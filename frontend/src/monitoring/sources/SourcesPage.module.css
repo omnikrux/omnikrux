@@ -384,3 +384,21 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* Phone: a text button still gets a finger-tall target. */
+@media (max-width: 640px) {
+  .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+/* Phone: every tap target is at least 44px tall. */
+@media (max-width: 640px) {
+  .primary,
+  .secondary,
+  .quiet {
+    min-height: 44px;
+  }
+}

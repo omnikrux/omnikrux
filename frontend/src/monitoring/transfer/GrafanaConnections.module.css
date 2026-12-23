@@ -190,3 +190,11 @@
     grid-column: 2 / -1;
   }
 }
+
+/* Phone: every tap target is at least 44px tall. */
+@media (max-width: 640px) {
+  .secondary,
+  .quiet {
+    min-height: 44px;
+  }
+}

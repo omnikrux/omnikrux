@@ -21,6 +21,8 @@ import s from "./Silences.module.css";
 export const NO_SILENCES = "No silences.";
 /** Some source did not answer, so an empty list is only what the others hold. */
 export const NO_SILENCES_PARTIAL = "No silences from the sources that answered.";
+/** No Alertmanager answered: an empty list says nothing about what they hold. */
+export const NO_SILENCES_READ = "No Alertmanager could be read, so there may be silences that are not shown.";
 /** Read, and none is muting anything now: the ones that ended are listed under Expired. */
 export const NO_ACTIVE_SILENCES = "No active silences.";
 export const EXPIRE_TITLE = "Expire this silence?";
@@ -72,6 +74,7 @@ function SilenceRow({ x, now, onExpire, onRemove, removing }: RowProps) {
       {x.comment && <p className={s.comment}>{x.comment}</p>}
       <p className={s.meta}>
         {whereWords(x)}
+        {x.where.kind === "alertmanager" && x.created_by && <> · Made by {x.created_by}</>}
         {x.affects !== null && !over && <> · Silences {plural(x.affects)} now</>}
       </p>
       {operator && !over && (
@@ -108,9 +111,17 @@ export interface SilencesTabProps {
 export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: SilencesTabProps) {
   const operator = useCan("monitoring", "operator");
   const client = useQueryClient();
+  const fresh = useRef(false);
   const query = useQuery<SilencesOut, AlertRequestError>({
-    queryKey: alertsKeys.silences, queryFn: ({ signal }) => listSilences(signal), refetchInterval: REFETCH_MS, retry: false,
+    queryKey: alertsKeys.silences, queryFn: ({ signal }) => listSilences(signal, fresh.current), refetchInterval: REFETCH_MS, retry: false,
   });
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    fresh.current = true;
+    try { await query.refetch(); } finally { fresh.current = false; setRefreshing(false); }
+  };
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { setNow(Date.now()); }, [query.dataUpdatedAt]);
   useEffect(() => {
@@ -233,7 +244,7 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
       <>
         {current.length > 0
           ? <ul className={s.list} aria-label="Silences">{current.map(row)}</ul>
-          : <p className={s.empty}>{past.length > 0 ? NO_ACTIVE_SILENCES : data.problems.length > 0 ? NO_SILENCES_PARTIAL : NO_SILENCES}</p>}
+          : <p className={s.empty}>{past.length > 0 ? NO_ACTIVE_SILENCES : data.problems.length > 0 ? (data.answered === 0 ? NO_SILENCES_READ : NO_SILENCES_PARTIAL) : NO_SILENCES}</p>}
         {past.length > 0 && (
           <details className={s.fold}>
             <summary ref={foldRef} className={s.foldTitle}>Expired ({past.length})</summary>
@@ -249,6 +260,9 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
       <div className={s.head}>
         <h2 className={s.headTitle}>Silences</h2>
         <span className={s.spacer} />
+        <button type="button" className={s.small} aria-disabled={refreshing || undefined} onClick={() => void refresh()}>
+          {refreshing ? "Refreshing…" : "Refresh list"}
+        </button>
         {operator && <button ref={newRef} type="button" className={s.secondary} onClick={openNew} aria-disabled={form !== null || undefined}>New silence</button>}
       </div>
       {note && <p className={s.notice} role="status">{note}</p>}
@@ -267,6 +281,7 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
       {expiring && (
         <DeleteReviewDialog title={EXPIRE_TITLE} action="Expire silence" busy={busy} error={error} restoreFocusTo={restore}
           onCancel={() => setExpiring(null)} onConfirm={() => void expire()}>
+          <div className={s.chips}>{splitMatchers(expiring.matchers).map((m, i) => <span key={`${i}:${m}`} className={s.chip}>{m}</span>)}</div>
           <p>{EXPIRE_BODY}</p>
         </DeleteReviewDialog>
       )}

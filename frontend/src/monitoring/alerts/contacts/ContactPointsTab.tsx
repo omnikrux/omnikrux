@@ -12,6 +12,7 @@ import {
 } from "../api";
 import type { LeaveRef } from "../leave";
 import { whenShort } from "../silences/when";
+import { NEEDS_ADMIN_CONTACTS } from "../../needsOperator";
 import { ContactPointDeleteDialog } from "./ContactPointDeleteDialog";
 import { ContactPointForm, TYPE_LABEL } from "./ContactPointForm";
 import s from "./Contacts.module.css";
@@ -169,6 +170,7 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
       <div className={s.head}>
         <h2 className={s.headTitle}>Contact points</h2>
         <span className={s.spacer} />
+        {!admin && <span className={s.meta}>{NEEDS_ADMIN_CONTACTS}</span>}
         {admin && <button ref={addRef} type="button" className={s.secondary} aria-disabled={open !== null || undefined}
           onClick={() => { if (open === null) setOpen({ mode: "new" }); }}>
           Add a contact point

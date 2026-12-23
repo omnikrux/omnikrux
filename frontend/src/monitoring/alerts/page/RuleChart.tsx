@@ -172,7 +172,7 @@ export function ThresholdChart({ input, op, threshold, caption, emptyWords, wind
       <>
         <div className={s.chartBox}>
           <Suspense fallback={<p className={s.chartWords} role="status">Loading…</p>}>
-            <ChartView panel={drawn ?? shown.panel} data={shown.data} range={shown.range} animate={false} changeId={0} alert={band} />
+            <ChartView panel={drawn ?? shown.panel} data={shown.data} range={shown.range} animate={false} changeId={0} alert={band} step={input.step} exactStep />
           </Suspense>
         </div>
         {shown.data.state === "empty" && <p className={s.chartWords}>The query found no series in {windowWords}.</p>}

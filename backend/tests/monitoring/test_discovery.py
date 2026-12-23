@@ -346,7 +346,7 @@ async def test_setup_on_an_unreachable_cluster_says_so_plainly(
 
 
 def test_cluster_words_say_what_to_do_when_the_cluster_is_gone():
-    gone = "If it's gone for good, remove it in Settings."
+    gone = "If it's gone for good, an Administrator can remove it in Settings."
     assert messages.CLUSTER_UNREACHABLE.format(cluster="kind-gone") == (
         "OmniKrux can't reach kind-gone. Check that the cluster is running, then try again. " + gone
     )

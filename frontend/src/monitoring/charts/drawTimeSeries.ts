@@ -169,11 +169,12 @@ function stepOf(points: ChartSeries["points"]): number {
 }
 
 /** One value per pixel column. Holes narrower than a few steps are bridged; wider ones and nulls stay gaps. */
-function columnValues(s: ChartSeries, start: number, end: number, cols: number): Float32Array {
+function columnValues(s: ChartSeries, start: number, end: number, cols: number, known?: number): Float32Array {
   const vals = new Float32Array(cols).fill(Number.NaN);
   const kind = new Uint8Array(cols); // 0 none, 1 value, 2 gap
   const points = decimate(s.points, start, end, cols);
-  const step = stepOf(s.points);
+  // The asked-for step wins: a series that only has every other step (a query true half the time) would else read as a coarser step and be bridged.
+  const step = known !== undefined && known > 0 ? known : stepOf(s.points);
   const per = cols / (end - start);
   let cur = -1;
   let before = Number.NaN;
@@ -196,7 +197,7 @@ function columnValues(s: ChartSeries, start: number, end: number, cols: number):
       cur = c;
     }
     if (kind[c] === 2) continue;
-    if (lastCol >= 0 && p[0] - lastT > BREAK_AFTER * step && c - lastCol >= 2) kind[lastCol + 1] = 2;
+    if (lastCol >= 0 && p[0] - lastT > (known !== undefined && known > 0 ? 1.5 : BREAK_AFTER) * step && c - lastCol >= 2) kind[lastCol + 1] = 2;
     if (kind[c] === 0) {
       vals[c] = v;
       kind[c] = 1;
@@ -230,6 +231,7 @@ export function buildFrame(
   alert: AlertBand | null = null,
   step?: number,
   highlight: string | null = null,
+  exactStep = false, // the rule chart: a missed sample is a gap, since the alert band says what the query did
 ): TimeSeriesFrame {
   // An alert's threshold is always on the chart: the y range (explicit bounds too) grows to hold it.
   const limit = alert && Number.isFinite(alert.threshold) ? alert.threshold : null;
@@ -271,7 +273,7 @@ export function buildFrame(
     return { lo, hi, yTicks, yLabels, left };
   };
   const colsFor = (left: number) => Math.max(1, Math.floor(Math.max(1, size.width - left - right)));
-  const valuesFor = (cols: number) => visible.map((s) => columnValues(s, range.start, range.end, cols));
+  const valuesFor = (cols: number) => visible.map((s) => columnValues(s, range.start, range.end, cols, exactStep ? step : undefined));
 
   let dom: ReturnType<typeof domainFor>;
   let left: number;

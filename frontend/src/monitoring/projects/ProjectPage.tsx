@@ -579,6 +579,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
             <button ref={undoButton} type="button" className={s.quiet} onClick={() => void undoUnlink()}>Undo</button>
           </p>
         )}
+        {!admin && <p className={s.muted}>Renaming, filters, checks and links of sources need the Admin role in Monitoring.</p>}
         {!admin ? null : adding === null ? (
           <div className={s.addRow}>
             <button ref={addExisting} type="button" className={s.secondary} onClick={() => { settle(); setAdding("existing"); }}>Use an existing source</button>

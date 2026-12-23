@@ -38,3 +38,18 @@
 .fixed {
   flex: none;
 }
+
+/* A phone: the close button and + are finger sized (44 px), the strip grows to fit. */
+@media (max-width: 640px) {
+  .tab {
+    min-height: 44px;
+  }
+
+  .fixed {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
