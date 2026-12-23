@@ -13,13 +13,12 @@ from pydantic import BaseModel, ConfigDict
 
 from omnikrux.monitoring.alerts import api as alerts
 from omnikrux.monitoring.alerts.silences import UnknownSilence, matchers_text
-from omnikrux.monitoring.assistant_plan import _free_title, _rule_view
+from omnikrux.monitoring.assistant_plan import _free_title, _rule_view, checked_document
 from omnikrux.monitoring.assistant_plan_common import answer as _answer
 from omnikrux.monitoring.dashboards import api as dash
 from omnikrux.monitoring.dashboards.store import UnknownDashboard, VersionConflict
 from omnikrux.monitoring.dashboards.writes import (
     check_document,
-    check_notify,
     dashboard_gone,
     dashboard_record,
     owner_of,
@@ -50,8 +49,9 @@ async def plan_dashboard_copy(from_id: str, body: CopyIn, request: Request) -> d
     owner, doc, source_title, _ = await dash.copy_document(
         services, dash.DashboardCopyIn(from_id=from_id, **body.model_dump())
     )
-    doc = check_document(doc, owner)
-    await check_notify(services, doc)
+    doc, blocked = await checked_document(services, doc, owner)
+    if blocked:
+        return blocked
     await _free_title(request, owner.kind, owner.id, doc["title"], None)
     target = {"kind": "dashboard", "id": None, "name": doc["title"], "owner": owner.name}
     return _answer(
