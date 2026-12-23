@@ -556,6 +556,11 @@
   overflow: hidden;
 }
 
+/* Nothing to say, no strip: the row grows by the one line only when a panel was added. */
+.addRow:not(:has(.addMessage)) {
+  height: 0;
+}
+
 .addRow .addMessage {
   flex-wrap: nowrap;
 }
