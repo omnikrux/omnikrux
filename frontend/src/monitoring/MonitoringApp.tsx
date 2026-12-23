@@ -103,10 +103,18 @@ function useNarrow(): boolean {
 type Page = MonitoringView["page"];
 
 /** Explore, Alerts and the Monitoring tools are their own chunks: each loads when a tab first shows it. */
-const ExplorePage = lazy(() => import("./explore/ExplorePage"));
-const AlertsPage = lazy(() => import("./alerts/page/AlertsPage"));
-const ToolsPage = lazy(() => import("./install/ToolsPage"));
-const ImportPage = lazy(() => import("./transfer/ImportPage"));
+/** A page that loads again after a failed load: React keeps a rejected lazy for good, so the shell's Try again could never bring the page back. */
+export function lazyPage(load: () => Promise<{ default: ComponentType<MonitoringPageProps> }>): ComponentType<MonitoringPageProps> {
+  let Page = lazy(forget);
+  function forget() {
+    return load().catch((e) => { Page = lazy(forget); throw e; });
+  }
+  return function LazyPage(props) { return <Page {...props} />; };
+}
+const ExplorePage = lazyPage(() => import("./explore/ExplorePage"));
+const AlertsPage = lazyPage(() => import("./alerts/page/AlertsPage"));
+const ToolsPage = lazyPage(() => import("./install/ToolsPage"));
+const ImportPage = lazyPage(() => import("./transfer/ImportPage"));
 
 /**
  * Every page by `view.page`.

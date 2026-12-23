@@ -19,6 +19,8 @@ import { splitMatchers, whenShort } from "./when";
 import s from "./Silences.module.css";
 
 export const NO_SILENCES = "No silences.";
+/** Some source did not answer, so an empty list is only what the others hold. */
+export const NO_SILENCES_PARTIAL = "No silences from the sources that answered.";
 /** Read, and none is muting anything now: the ones that ended are listed under Expired. */
 export const NO_ACTIVE_SILENCES = "No active silences.";
 export const EXPIRE_TITLE = "Expire this silence?";
@@ -231,7 +233,7 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
       <>
         {current.length > 0
           ? <ul className={s.list} aria-label="Silences">{current.map(row)}</ul>
-          : <p className={s.empty}>{past.length === 0 ? NO_SILENCES : NO_ACTIVE_SILENCES}</p>}
+          : <p className={s.empty}>{past.length > 0 ? NO_ACTIVE_SILENCES : data.problems.length > 0 ? NO_SILENCES_PARTIAL : NO_SILENCES}</p>}
         {past.length > 0 && (
           <details className={s.fold}>
             <summary ref={foldRef} className={s.foldTitle}>Expired ({past.length})</summary>
