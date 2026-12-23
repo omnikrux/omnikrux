@@ -144,8 +144,11 @@ async def set_rule(rule_id: str, body: RuleBody, request: Request) -> dict:
                 "settings": {**R.defaults(rule), **row.settings},
             }
 
-    return await audited(request, "secops_detection_rule_change", "detection rule", rule.title,
-                         {"on": body.on, "settings": settings}, work)  # fmt: skip
+    # `on` only when it was sent: a settings-only save leaves it out of the audit entry.
+    details = ({"on": body.on} if body.on is not None else {}) | {"settings": settings}
+    return await audited(
+        request, "secops_detection_rule_change", "detection rule", rule.title, details, work
+    )
 
 
 @router.get("/sources")

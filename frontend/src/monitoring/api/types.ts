@@ -62,6 +62,8 @@ export interface SourcePatch {
   auth?: AuthIn | null;
   headers?: HeaderIn[] | null;
   ca_pem?: string | null;
+  /** What the form opened with; the server checks it only when `headers` is sent. */
+  version?: string;
 }
 
 export interface AuthOut {
@@ -113,6 +115,8 @@ export interface SourceOut {
   created_by_project_id: string | null;
   used_by: ProjectRefOut[];
   health: HealthOut;
+  /** The stamp of the header names, to send back with a change of the headers. */
+  version?: string;
   created_at: string;
   updated_at: string;
   /** Whether OmniKrux installed the tool it reaches (Monitoring tools); left out reads as no. */

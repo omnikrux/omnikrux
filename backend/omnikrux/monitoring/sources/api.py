@@ -69,6 +69,7 @@ from omnikrux.monitoring.sources.types import (
     SourceSecrets,
     SourceType,
 )
+from omnikrux.stamp import check, guard, stamp
 
 # The source rules live in `rules.py`; these names stay importable from here.
 __all__ = [
@@ -114,6 +115,8 @@ class SourcePatch(BaseModel):
     auth: AuthIn | None = None
     headers: list[HeaderIn] | None = None
     ca_pem: str | None = None
+    # What the screen opened with; checked only when `headers` is sent.
+    version: str | None = None
 
 
 class AuthOut(BaseModel):
@@ -157,6 +160,7 @@ class SourceOut(BaseModel):
     installed_by_omnikrux: bool
     used_by: list[ProjectRefOut]
     health: HealthOut
+    version: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -327,6 +331,7 @@ def _out(
             has_client_cert=bool(s.client_cert_pem),
         ),
         headers=[HeaderOut(name=n, has_value=n in secrets.headers) for n in s.header_names],
+        version=headers_stamp(s),
         has_ca=bool(s.ca_pem),
         created_by_project_id=s.created_by_project_id,
         installed_by_omnikrux=s.installed_by_omnikrux,
@@ -335,6 +340,12 @@ def _out(
         created_at=s.created_at,
         updated_at=s.updated_at,
     )
+
+
+def headers_stamp(s: SourceConfig) -> str:
+    # shortcut: header NAMES only (a value is secret), so a value replaced under the same
+    # name is not noticed; upgrade when value changes need detecting.
+    return stamp(sorted(s.header_names))
 
 
 async def _one_out(request: Request, source: SourceConfig) -> SourceOut:
@@ -400,8 +411,15 @@ async def sources_health(request: Request, refresh: bool = False) -> dict[str, H
 
 @router.patch("/{id}")
 async def change_source(id: str, body: SourcePatch, request: Request) -> SourceOut:
+    async with guard(f"source:{id}"):
+        return await _change_source(id, body, request)
+
+
+async def _change_source(id: str, body: SourcePatch, request: Request) -> SourceOut:
     services, registry = _services(request), _registry(request)
     old = await _source(services, id)
+    if body.headers is not None:
+        check(body.version, headers_stamp(old))
     if (body.type is not None and body.type != old.type) or (
         body.reach is not None and body.reach != old.reach
     ):

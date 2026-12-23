@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import SecopsApp from "./SecopsApp";
@@ -127,5 +127,27 @@ describe("SecopsApp", () => {
     fireEvent.click(await screen.findByText("Open fix PR"));
     expect((await screen.findByRole("alert")).textContent).toContain("cannot open pull requests");
     expect(calls).not.toContain("POST /api/secops/fixes/fx1/apply");
+  });
+  it("sends the connection's stamp with a list change and, when it was stale, says so and refreshes", async () => {
+    connections = [{ ...conn, version: "v1" }];
+    grantsFixture.current = [{ app: "secops", role: "admin", scope: {} }];
+    const sent: unknown[] = [];
+    const base = fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        sent.push(JSON.parse(String(init.body)));
+        return { ok: false, status: 409, statusText: "Conflict", json: async () => ({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }) } as Response;
+      }
+      return base(url, init);
+    }));
+    location.hash = "#/secops/connections";
+    show();
+    fireEvent.change(await screen.findByLabelText("Exclude a repo, as owner/name", {}, { timeout: 1500 }), { target: { value: "acme/old" } });
+    fireEvent.click(screen.getByText("+ Add exclude"));
+    expect(await screen.findByText(/changed by someone else/, {}, { timeout: 1500 })).toBeTruthy();
+    expect(sent).toEqual([{ excluded: ["acme/old"], version: "v1" }]);
+    fireEvent.click(screen.getByText("Load the saved one"));
+    fireEvent.click(await screen.findByText("Load it"));
+    await waitFor(() => expect(screen.queryByText(/changed by someone else/)).toBeNull());
   });
 });

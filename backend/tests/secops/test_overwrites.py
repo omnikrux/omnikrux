@@ -156,3 +156,68 @@ async def test_two_night_half_savers_both_stay(sec, app_for):
         r for r in (await admin.get("/api/secops/detections/rules")).json() if r["id"] == rid
     )
     assert rule["settings"]["night"] == {"from": "21:00", "to": "05:00"}
+
+
+async def test_a_stale_chosen_list_is_refused_and_the_first_work_stays(sec, app_for):
+    sec.platform.files = {"acme/web": {}}
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    url = f"/api/secops/connections/{conn['id']}"
+    first = await admin.patch(
+        url, json={"mode": "chosen", "chosen": ["acme/web"], "version": conn["version"]}
+    )
+    assert first.status_code == 200 and first.json()["version"] != conn["version"]
+    late = await admin.patch(
+        url, json={"mode": "chosen", "chosen": ["acme/other"], "version": conn["version"]}
+    )
+    assert (late.status_code, late.json()["detail"]["code"]) == (409, "changed")
+    [got] = (await admin.get("/api/secops/connections")).json()["connections"]
+    assert got["chosen"] == ["acme/web"]
+    assert (await admin.patch(url, json={"name": "Renamed"})).status_code == 200  # no stamp
+
+
+async def test_two_chosen_lists_at_once_one_wins(sec, app_for):
+    sec.platform.files = {"acme/web": {}}
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    url = f"/api/secops/connections/{conn['id']}"
+    a, b = await asyncio.gather(
+        admin.patch(url, json={"chosen": ["acme/web"], "version": conn["version"]}),
+        admin.patch(url, json={"chosen": ["acme/lib"], "version": conn["version"]}),
+    )
+    assert sorted([a.status_code, b.status_code]) == [200, 409]
+
+
+async def test_a_stale_registry_list_is_refused_and_two_at_once_one_wins(sec, app_for):
+    sec.state.make_registry = lambda *a, **k: FakeRegistry({})
+    admin = await app_for("admin")
+    reg = (
+        await admin.post(
+            "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
+        )
+    ).json()
+    url = f"/api/secops/registries/{reg['id']}"
+    first = await admin.patch(
+        url, json={"mode": "chosen", "chosen": ["acme/lib"], "version": reg["version"]}
+    )
+    assert first.status_code == 200
+    late = await admin.patch(url, json={"excluded": ["acme/x"], "version": reg["version"]})
+    assert (late.status_code, late.json()["detail"]["code"]) == (409, "changed")
+    [got] = (await admin.get("/api/secops/registries")).json()["registries"]
+    assert got["chosen"] == ["acme/lib"] and got["excluded"] == []
+    fresh = got["version"]
+    a, b = await asyncio.gather(
+        admin.patch(url, json={"chosen": ["acme/a"], "version": fresh}),
+        admin.patch(url, json={"chosen": ["acme/b"], "version": fresh}),
+    )
+    assert sorted([a.status_code, b.status_code]) == [200, 409]
+
+
+async def test_a_settings_only_rule_save_leaves_on_out_of_the_audit_entry(sec, app_for):
+    admin = await app_for("admin")
+    url = "/api/secops/detections/rules/det.omnikrux-exec-night"
+    assert (await admin.put(url, json={"settings": {"production_only": False}})).status_code == 200
+    entry = next(
+        a for a in reversed(sec.hub.audit) if a["action"] == "secops_detection_rule_change"
+    )
+    assert "on" not in entry["details"] and "settings" in entry["details"]

@@ -40,6 +40,7 @@ from omnikrux.monitoring.projects.types import REVIEW_CHANGED, ReviewChanged
 from omnikrux.monitoring.services import MonitoringServices
 from omnikrux.monitoring.sources.rules import refuse
 from omnikrux.monitoring.sources.types import NameTaken
+from omnikrux.stamp import check, guard, stamp
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,8 @@ class ContactPointPatch(BaseModel):
     type: ContactPointType | None = None
     settings: dict[str, Any] | None = None
     secrets: dict[str, SecretStr | None] | None = None
+    # What the screen opened with; checked only when the email `to` list is sent.
+    version: str | None = None
 
 
 class RuleRefOut(BaseModel):
@@ -100,6 +103,7 @@ class ContactPointOut(BaseModel):
     problem: str | None = None
     # A webhook's host and first path segment, the rest hidden; None for the other types.
     address_hint: str | None = None
+    version: str | None = None
 
 
 class ContactPointChangedOut(ContactPointOut):
@@ -174,6 +178,11 @@ def _refs(refs: list[RuleRef] | tuple[RuleRef, ...]) -> list[RuleRefOut]:
     return [RuleRefOut(id=r.id, name=r.name) for r in refs]
 
 
+def to_stamp(cp: ContactPoint) -> str:
+    """The email `to` list only: public settings, nothing secret."""
+    return stamp(cp.settings.get("to"))
+
+
 def _out(cp: ContactPoint, used_by: list[RuleRef]) -> ContactPointOut:
     last = None
     if cp.last_delivery_at is not None:
@@ -195,6 +204,7 @@ def _out(cp: ContactPoint, used_by: list[RuleRef]) -> ContactPointOut:
         updated_at=cp.updated_at,
         problem=stored_problem(cp),
         address_hint=cp.settings.get("url_hint") if cp.type == "webhook" else None,  # type: ignore[arg-type]
+        version=to_stamp(cp),
     )
 
 
@@ -294,8 +304,17 @@ async def test_unsaved_contact_point(body: ContactPointIn, request: Request) -> 
 async def change_contact_point(
     id: str, body: ContactPointPatch, request: Request
 ) -> ContactPointChangedOut:
+    async with guard(f"contact_point:{id}"):
+        return await _change_contact_point(id, body, request)
+
+
+async def _change_contact_point(
+    id: str, body: ContactPointPatch, request: Request
+) -> ContactPointChangedOut:
     store = _store(request)
     old = await _contact_point(store, id)
+    if body.settings is not None and "to" in body.settings:
+        check(body.version, to_stamp(old))
     if body.type is not None and body.type != old.type:
         raise refuse(TYPE_FIXED)
     secrets = _plain(body.secrets)

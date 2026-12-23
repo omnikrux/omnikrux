@@ -42,6 +42,7 @@ from omnikrux.secops.router import (
     fail,
     finding_out,
     iso,
+    scope_stamp,
 )
 from omnikrux.security.identity import require
 from omnikrux.stamp import check, guard, stamp
@@ -309,6 +310,7 @@ class RegistryChange(BaseModel):
     mode: Literal["all", "chosen"] | None = None
     chosen: Names | None = None
     excluded: Names | None = None
+    version: str | None = None  # the lists this save started from (X150c)
 
 
 def registry_url(kind: str, base_url: str | None) -> str | None:
@@ -326,7 +328,7 @@ def registry_url(kind: str, base_url: str | None) -> str | None:
 def registry_out(reg: RegistryConn) -> dict:
     return {"id": reg.id, "kind": reg.kind, "name": reg.name, "base_url": reg.base_url,
             "username": reg.username, "mode": reg.mode, "chosen": reg.chosen,
-            "excluded": reg.excluded, "created_at": iso(reg.created_at),
+            "excluded": reg.excluded, "version": scope_stamp(reg), "created_at": iso(reg.created_at),
             "created_by": reg.created_by, "token_set": True}  # fmt: skip
 
 
@@ -372,9 +374,11 @@ async def add_registry(body: RegistryIn, request: Request) -> dict:
 @router.patch("/registries/{registry_id}", dependencies=WRITE)
 async def change_registry(registry_id: str, body: RegistryChange, request: Request) -> dict:
     state = request.app.state
-    async with state.sessionmaker() as session:
+    async with guard(f"registry:{registry_id}"), state.sessionmaker() as session:
         reg = await registry_or_404(session, registry_id)
         changed = body.model_dump(exclude_unset=True)
+        if changed.keys() & {"mode", "chosen", "excluded"}:
+            check(body.version, scope_stamp(reg))
         if "base_url" in changed:
             new_url = registry_url(reg.kind, body.base_url)
             if (
@@ -396,7 +400,7 @@ async def change_registry(registry_id: str, body: RegistryChange, request: Reque
             await session.commit()
 
         await audited(request, "secops_registry_change", "registry", reg.name,
-                      {"fields": sorted(changed)}, work)  # fmt: skip
+                      {"fields": sorted(changed.keys() - {"version"})}, work)  # fmt: skip
         out = registry_out(reg)
     await scanner.start(state, scanner.IMAGES, actor_of(request))
     return out
