@@ -5,6 +5,7 @@
 .lede b { color: var(--okx-text); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .filters:empty { display: none; }
+@media (max-width: 720px) { .filters :global(.okx-chip) { height: 36px; } }
 .cards { display: flex; flex-direction: column; gap: 16px; }
 .card { overflow: hidden; border-left: 4px solid var(--okx-warning); }
 .card[data-tone="bad"] { border-color: var(--okx-danger); }
@@ -35,11 +36,6 @@
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--okx-border); background: var(--okx-surface-2); }
 .acts > a { height: auto; min-height: 32px; padding-block: 4px; }
 .error { margin: 0 18px 12px; }
-.confirm { display: grid; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--okx-border); background: var(--okx-surface-2); overflow-wrap: anywhere; }
-.confirm p, .confirm ul { margin: 0; }
-.confirm ul { padding-left: 18px; }
-.confirm code { font: 12px var(--okx-font-code); }
-.confirm > div { display: flex; flex-wrap: wrap; gap: 10px; }
 .security { color: var(--okx-danger); font-weight: 600; }
 .expected ul li > button { justify-self: start; }
 .toast { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); box-shadow: var(--okx-shadow-lg); }
@@ -52,3 +48,8 @@
 .empty p { margin: 0; }
 .empty a { color: var(--okx-focus); font-weight: 600; }
 @container (max-width: 600px) { .diff { grid-template-columns: 1fr; } .head { flex-wrap: wrap; } }
+.line { border-top: 1px solid var(--okx-border); padding-top: 12px; }
+.line:first-of-type { border-top: 0; }
+.line h3 { margin: 0; padding: 0 18px 4px; font-size: 14px; font-weight: 600; }
+.lineacts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 18px 12px; }
+.left { margin: 0; padding: 0 18px 12px; }

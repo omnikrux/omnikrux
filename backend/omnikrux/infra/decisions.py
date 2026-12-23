@@ -115,7 +115,12 @@ def split(field: str) -> tuple[str | None, str]:
 def suggestion_of(field: str | None, missing: bool, extra: bool) -> str | None:
     if extra:
         return None
-    if missing or any(word in (field or "").lower() for word in SECURITY):
+    # managed-by is OmniKrux's own marker: accepting would drop it from the code for good
+    if (
+        missing
+        or field == "tags.managed-by"
+        or any(word in (field or "").lower() for word in SECURITY)
+    ):
         return "put_back"
     return "accept"
 

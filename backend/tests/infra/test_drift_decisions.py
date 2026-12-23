@@ -464,6 +464,7 @@ def test_security_fields_are_put_back(field):
 
     assert suggestion_of(field, False, False) == "put_back"
     assert suggestion_of("tags.team", False, False) == "accept"
+    assert suggestion_of("tags.managed-by", False, False) == "put_back"
 
 
 TAGS = {"name": "tags.team", "before": "ops", "after": "web"}
@@ -510,3 +511,15 @@ def test_a_map_whose_keys_are_listed_is_not_a_decision_of_its_own():
               {"name": "tags.env", "before": None, "after": "dev"}]  # fmt: skip
     out = found_in([{"key": "b", "type": "bucket", "action": "update", "fields": fields}])
     assert [d["field"] for d in out] == ["tags.env"]
+
+
+def test_a_half_done_apply_names_what_landed():
+    from omnikrux.infra.engine.runs import _done
+
+    lines = [
+        "aws_s3_bucket.bad: Creating...",
+        "aws_s3_bucket.good: Creation complete after 1s [id=lab-good]",
+        "aws_s3_bucket.bad: Creation errored after 0s",
+        "aws_db_instance.orders_db: Modifications complete after 2s",
+    ]
+    assert _done(lines) == ["good", "orders-db"]
