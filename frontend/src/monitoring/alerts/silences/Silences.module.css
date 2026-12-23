@@ -416,3 +416,13 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* Phone: every control is at least a finger tall. */
+@media (max-width: 640px) {
+  .primary,
+  .secondary,
+  .small,
+  .input {
+    min-height: 44px;
+  }
+}

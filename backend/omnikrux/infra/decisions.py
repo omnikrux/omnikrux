@@ -149,6 +149,8 @@ def found_in(listed: list[dict]) -> list[dict]:
                 twin = TAGS_ALL.sub(r"\1tags", field["name"])
                 if field["after"] == UNKNOWN or (twin != field["name"] and twin in names):
                     continue
+                if any(n.startswith(field["name"] + ".") for n in names):
+                    continue  # a map whose keys are listed below it: the keys say what changed
                 hidden = SENSITIVE in (field["before"], field["after"])
                 out.append(base | {"field": field["name"], "sensitive": hidden,
                                    "code": None if hidden else field["after"],

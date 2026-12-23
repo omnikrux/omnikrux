@@ -182,3 +182,9 @@
     transition: none;
   }
 }
+
+@media (max-width: 640px) {
+  .btn {
+    height: 44px;
+  }
+}

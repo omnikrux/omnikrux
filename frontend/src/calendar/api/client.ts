@@ -53,7 +53,7 @@ export const getChannels = () => getJson<ChannelsOut>(`${BASE}/channels`);
 export const putZone = (zone: string) => putJson<{ zone: string }>(`${BASE}/zone`, { zone, explicit: true });
 
 export const getNote = (kind: "day" | "event", key: string) => getJson<NoteOut>(`${BASE}/notes?kind=${kind}&key=${enc(key)}`);
-export const saveNote = (kind: "day" | "event", key: string, text: string) => putJson<NoteOut>(`${BASE}/notes`, { kind, key, text });
+export const saveNote = (kind: "day" | "event", key: string, text: string, version?: string) => putJson<NoteOut>(`${BASE}/notes`, { kind, key, text, version });
 
 export const listChecklists = () => getJson<ChecklistOut[]>(`${BASE}/checklists`);
 
@@ -78,7 +78,8 @@ export const addPto = (body: PtoIn) => postJson<PtoOut>(`${BASE}/pto`, body);
 export const updatePto = (id: string, body: PtoIn) => putJson<PtoOut>(`${BASE}/pto/${enc(id)}`, body);
 export const removePto = (id: string) => deleteEmpty(`${BASE}/pto/${enc(id)}`);
 export const getOncallSettings = () => getJson<OncallSettings>(`${BASE}/oncall-settings`);
-export const putOncallSettings = (body: OncallSettings) => putJson<OncallSettings>(`${BASE}/oncall-settings`, body);
+/** Send only what was changed: the server leaves the rest as it is. */
+export const putOncallSettings = (body: Partial<OncallSettings>) => putJson<OncallSettings>(`${BASE}/oncall-settings`, body);
 
 export const getInviteCalendar = () => getJson<InviteCalendarOut>(`${BASE}/invite-calendar`);
 export const putInviteCalendar = (choice: { account_id: string; calendar_id: string } | null) =>

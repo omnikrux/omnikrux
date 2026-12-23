@@ -42,7 +42,10 @@ async def call(state: Any, method: str, path: str, body=None):
 
 
 def say(why: str) -> str:
-    return "The Kubernetes app is not installed." if why == "not_installed" else why
+    if why == "not_installed":
+        return "The Kubernetes app is not installed."
+    # The Kubernetes app words it "while trying to <action>"; here the action is the cluster itself.
+    return why.replace(" while trying to read the cluster.", ".")
 
 
 async def set_row(session, key: str, now, *, source: str, place: str, error: str | None = None,

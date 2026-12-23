@@ -38,9 +38,10 @@ p.hint { margin: 6px 0; }
 .link:hover { text-decoration: underline; }
 .btn:focus-visible, .link:focus-visible, .envc:focus-visible, .sug:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 
-.alert { display: flex; gap: 12px; align-items: center; margin: 6px 0; padding: 8px 12px; border-radius: 12px; background: var(--okx-info-bg); line-height: 1.5; }
-.alert > span { flex: 1; min-width: 0; }
-.alert a { font-weight: 600; color: var(--okx-focus); white-space: nowrap; }
+.alert { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 6px 0; padding: 8px 12px; border-radius: 12px; background: var(--okx-info-bg); line-height: 1.5; }
+/* X122: at 375 px the buttons took the row and squeezed the words into a column; the words keep 14em and the buttons wrap under. */
+.alert > span { flex: 1 1 14em; min-width: 0; }
+.alert a { font-weight: 600; color: color-mix(in srgb, var(--okx-focus) 75%, var(--okx-text)); white-space: nowrap; }
 .alert[data-tone="warn"] { background: var(--okx-warning-bg); }
 .alert[data-tone="bad"] { background: var(--okx-danger-bg); }
 
@@ -129,12 +130,12 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .empty .btn { margin-top: 10px; }
 .empty:has(.tiles) { max-width: 640px; width: 100%; box-sizing: border-box; }
 .tiles { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 6px 0; }
-.tile { display: grid; gap: 2px; height: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--okx-border); border-top: 3px solid var(--c); border-radius: 12px; background: var(--okx-surface-2); color: var(--okx-text); text-decoration: none; }
+.provider { display: grid; gap: 2px; height: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--okx-border); border-top: 3px solid var(--c); border-radius: 12px; background: var(--okx-surface-2); color: var(--okx-text); text-decoration: none; }
 @media (max-width: 480px) { .empty:has(.tiles) { padding: 20px 14px; } }
-.tile b { font-weight: 650; }
-.tile span { color: var(--okx-text-muted); font-size: 12.5px; }
-.tile:hover { background: var(--okx-surface-3); }
-.tile:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
+.provider b { font-weight: 650; }
+.provider span { color: var(--okx-text-muted); font-size: 12.5px; }
+.provider:hover { background: var(--okx-surface-3); }
+.provider:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
 
 /* Resource panel */
 .panel { position: fixed; top: 10px; right: 10px; bottom: 10px; width: min(480px, calc(100vw - 20px)); z-index: 41; display: flex; flex-direction: column; background: var(--okx-surface-1); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); box-shadow: var(--okx-shadow-lg); overflow: hidden; }
@@ -177,7 +178,8 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .check { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px; padding: 6px 0; border-top: 1px solid var(--okx-border); align-items: start; line-height: 1.5; }
 .check:first-child { border-top: 0; }
 .check small { display: block; }
-.badge[data-tone="ok"] { background: var(--okx-success-bg); color: var(--okx-success); }
+/* X122: the plain green is 4.3 on its tint in the light theme; mixing in the text colour clears 4.5 in every theme. */
+.badge[data-tone="ok"] { background: var(--okx-success-bg); color: color-mix(in srgb, var(--okx-success) 55%, var(--okx-text)); }
 .badge { white-space: nowrap; justify-self: start; }
 .pre { margin: 0; font: 12px/1.5 var(--okx-font-code); white-space: pre-wrap; overflow-wrap: anywhere; }
 .raw { z-index: 44; }

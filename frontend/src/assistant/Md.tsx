@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
+import { CopyButton } from "../features/inspector/CopyButton";
 import { parseHash } from "../route";
 
-// Only bold, code, lists and links are drawn; everything else stays text, and React escapes it, so no HTML gets in.
-const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]*)\)/g;
+// Only headings, bold, code (inline and fenced, with Copy), lists, quotes, tables and links are drawn; everything else stays text, and React escapes it, so no HTML gets in.
+const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]*)\)|\*([^*\s][^*]*)\*/g;
 /** A link is kept only when the app's own route parser knows the address; anything else is plain text. */
 export const inside = (href: string) => href.startsWith("#") && parseHash(href) !== null;
 
@@ -13,6 +14,7 @@ function inline(text: string): ReactNode[] {
     out.push(text.slice(at, m.index));
     if (m[1] !== undefined) out.push(<strong key={m.index}>{m[1]}</strong>);
     else if (m[2] !== undefined) out.push(<code key={m.index}>{m[2]}</code>);
+    else if (m[5] !== undefined) out.push(<em key={m.index}>{m[5]}</em>);
     else out.push(inside(m[4]) ? <a key={m.index} href={m[4]}>{m[3]}</a> : m[3]);
     at = m.index + m[0].length;
   }
@@ -20,19 +22,66 @@ function inline(text: string): ReactNode[] {
   return out;
 }
 
+// An escaped pipe stays inside its cell.
+const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
+// A table needs a rule line with pipes and as many columns as the line above it, so "a | b" over "---" stays text.
+const isRule = (line: string, head: string) => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line) && line.includes("|") && cells(line).length === cells(head).length;
+
+type Item = { indent: number; ordered: boolean; n: number; text: string; extra: ReactNode[] };
+/** Items nest by indent; a code box or table between two steps stays inside its step, so the numbers carry on. */
+function list(items: Item[], at: number, key: number): [ReactNode, number] {
+  const base = items[at].indent, ordered = items[at].ordered, start = items[at].n, lis: ReactNode[] = [];
+  let i = at;
+  while (i < items.length && items[i].indent >= base) {
+    if (items[i].indent > base && lis.length) { const [kid, next] = list(items, i, i); lis[lis.length - 1] = <li key={lis.length - 1}>{(lis[lis.length - 1] as { props: { children: ReactNode } }).props.children}{kid}</li>; i = next; continue; }
+    if (items[i].ordered !== ordered) break;
+    lis.push(<li key={lis.length}>{inline(items[i].text)}{items[i].extra}</li>);
+    i++;
+  }
+  return [ordered ? <ol key={key} start={start}>{lis}</ol> : <ul key={key}>{lis}</ul>, i];
+}
+
 export function Md({ text }: { text: string }) {
   const blocks: ReactNode[] = [];
-  let items: string[] = [], ordered = false, para: string[] = [];
+  let items: Item[] = [], para: string[] = [], quote: string[] = [];
   const flush = () => {
     if (para.length) blocks.push(<p key={blocks.length}>{inline(para.join("\n"))}</p>);
-    if (items.length) { const li = items.map((t, i) => <li key={i}>{inline(t)}</li>); blocks.push(ordered ? <ol key={blocks.length}>{li}</ol> : <ul key={blocks.length}>{li}</ul>); }
-    para = []; items = [];
+    if (quote.length) blocks.push(<blockquote key={blocks.length}>{inline(quote.join("\n"))}</blockquote>);
+    for (let i = 0; i < items.length;) { const [node, next] = list(items, i, blocks.length); blocks.push(node); i = next; }
+    para = []; items = []; quote = [];
   };
-  for (const line of text.split("\n")) {
-    const b = /^\s*(?:([-*])|(\d+)\.)\s+(.*)$/.exec(line);
-    if (b) { if (items.length && ordered !== !!b[2]) flush(); else if (para.length) flush(); ordered = !!b[2]; items.push(b[3]); }
-    else if (!line.trim()) flush();
-    else { if (items.length) flush(); para.push(line); }
+  const lines = text.split("\n");
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const fence = /^\s*```(?!.*```)/.exec(line);
+    if (fence) {
+      const inList = items.length > 0 && !para.length && !quote.length;
+      if (!inList) flush();
+      const code: string[] = [];
+      while (++n < lines.length && !/^\s*```/.test(lines[n])) code.push(lines[n]);
+      const body = code.join("\n");
+      const box = <div key={`c${n}`} className="md-code"><pre tabIndex={0}><code>{body}</code></pre><CopyButton text={body} label="Copy code" /></div>;
+      if (inList) items[items.length - 1].extra.push(box); else blocks.push(box);
+      continue;
+    }
+    if (line.includes("|") && n + 1 < lines.length && isRule(lines[n + 1], line)) {
+      flush();
+      const head = cells(line), rows: string[][] = [];
+      n++;
+      while (n + 1 < lines.length && lines[n + 1].includes("|") && lines[n + 1].trim()) rows.push(cells(lines[++n]));
+      blocks.push(<div key={blocks.length} className="md-table" tabIndex={0} role="region" aria-label="Table"><table><thead><tr>{head.map((h, i) => <th key={i}>{inline(h)}</th>)}</tr></thead>
+        <tbody>{rows.map((r, i) => <tr key={i}>{head.map((_, j) => <td key={j}>{inline(r[j] ?? "")}</td>)}</tr>)}</tbody></table></div>);
+      continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(line), q = /^\s*>\s?(.*)$/.exec(line);
+    const b = /^(\s*)(?:([-*])|(\d+)\.)\s+(.*)$/.exec(line);
+    const next = lines.slice(n + 1).find(l => l.trim()), again = !line.trim() && items.length > 0 && next !== undefined && /^\s*(?:(?:[-*]|\d+\.)\s+|```)/.test(next);
+    if (h) { flush(); blocks.push(<h4 key={blocks.length}>{inline(h[2])}</h4>); }
+    else if (q) { if (!quote.length) flush(); quote.push(q[1]); }
+    else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { flush(); blocks.push(<hr key={blocks.length} />); }
+    else if (b) { if (para.length || quote.length) flush(); items.push({ indent: b[1].length, ordered: !!b[3], n: b[3] ? Number(b[3]) : 1, text: b[4], extra: [] }); }
+    else if (!line.trim()) { if (!again) flush(); }
+    else { if (items.length || quote.length) flush(); para.push(line); }
   }
   flush();
   return <>{blocks}</>;

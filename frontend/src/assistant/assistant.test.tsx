@@ -165,3 +165,23 @@ it("shows no raw ids in the chip and starts a new window below the page header",
   expect(chip({ app: "kubernetes", ref: { kind: "Pod", name: "crasher" } }, "Kubernetes")).toBe("Kubernetes: Pod crasher");
   expect(fit({}, 1280, 800).y).toBeGreaterThanOrEqual(72);
 });
+
+import { differing } from "./Card";
+it("a change card compares by position, and says where the change sits", () => {
+  const top = "kind: Deployment\nmetadata:\n  name: coredns";
+  const d = differing(`${top}\nspec:\n  replicas: 2`, `${top}\nspec:\n  replicas: 3`);
+  expect([d.removed, d.added, d.at]).toEqual([["  replicas: 2"], ["  replicas: 3"], "spec"]);
+  // a value equal to another line
+  const two = (x: string) => `spec:\n  containers:\n  - name: web\n    image: ${x}\n  - name: db\n    image: b`;
+  const e = differing(two("a"), two("b"));
+  expect([e.removed, e.added, e.at]).toEqual([["    image: a"], ["    image: b"], "spec › containers › web"]);
+  // a line added, a line removed
+  expect(differing("a\nb", "a\nx\nb")).toMatchObject({ removed: [], added: ["x"] });
+  expect(differing("a\nx\nb", "a\nb")).toMatchObject({ removed: ["x"], added: [] });
+  // two changes far apart keep both, and the lines between stay out
+  const far = differing("1\n2\n3\n4\n5", "1x\n2\n3\n4\n5x");
+  expect([far.removed, far.added]).toEqual([["1", "5"], ["1x", "5x"]]);
+  // identical, and a create
+  expect(differing("same", "same")).toMatchObject({ removed: [], added: [] });
+  expect(differing("", "a\nb")).toMatchObject({ removed: [], added: ["a", "b"] });
+});

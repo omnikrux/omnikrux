@@ -7,6 +7,7 @@
 .panel { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: 16px; min-width: 0; }
 .sec { padding: 14px 16px; display: grid; gap: 12px; }
 .head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.head > button { flex: none; white-space: nowrap; }
 .head > :last-child:not(:first-child) { margin-left: auto; }
 .faint { color: var(--okx-text-faint); }
 .muted { color: var(--okx-text-muted); }

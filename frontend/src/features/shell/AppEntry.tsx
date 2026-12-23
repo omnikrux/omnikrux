@@ -2,6 +2,7 @@ import { Component, Suspense, lazy, useState, type ComponentType, type ReactNode
 import type { HubApp } from "./hubApps";
 import { AppStop } from "./AppStop";
 import d from "../dock/Dock.module.css";
+import { runRetryLoads } from "./retries";
 
 /** The default export of an app's entry.js: the component the shell renders for it. */
 export type Entry = ComponentType<any>;
@@ -34,7 +35,7 @@ function load(app: HubApp, part: "default" | "settings" = "default"): Entry {
   return component;
 }
 /** Forget a failed load so Try again asks the network again. */
-export const forgetEntry = (app: HubApp) => { loads.delete(keyOf(app)); loads.delete(`${keyOf(app)}#settings`); };
+export const forgetEntry = (app: HubApp) => { runRetryLoads(); loads.delete(keyOf(app)); loads.delete(`${keyOf(app)}#settings`); };
 
 class LoadBoundary extends Component<{ app: HubApp; what?: string; onRetry(): void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };

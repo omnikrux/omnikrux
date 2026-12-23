@@ -19,7 +19,7 @@ type Props = { busy: boolean; error: string | null; onCancel: () => void }
   & ({ initial?: undefined; onSave: (b: RegistryBody) => void } | { initial: { kind: RegistryKind; name: string; base_url: string | null; username: string | null }; onSave: (b: RegistryEdit) => void });
 
 export function RegistryForm({ busy, error, onCancel, ...p }: Props) {
-  const was = p.initial;
+  const [was] = useState(p.initial); // as opened: a refresh behind the form never changes what counts as changed
   const [kind, setKind] = useState<RegistryKind>(was?.kind ?? "ghcr");
   const [name, setName] = useState(was?.name ?? "");
   const [url, setUrl] = useState(was?.base_url ?? "");
@@ -33,7 +33,13 @@ export function RegistryForm({ busy, error, onCancel, ...p }: Props) {
       if (!ok) return;
       const body = { name: name.trim(), base_url: needUrl ? url.trim() : undefined, username: needUser ? user.trim() : undefined };
       // An empty token on an edit keeps the stored one: it is not sent.
-      if (p.initial) p.onSave({ ...body, token: token.trim() || undefined });
+      // An edit sends only what was changed, so a save never puts back what another Admin set meanwhile.
+      if (p.initial) p.onSave({
+        ...(body.name !== was?.name ? { name: body.name } : {}),
+        ...(body.base_url !== undefined && body.base_url !== (was?.base_url ?? "") ? { base_url: body.base_url } : {}),
+        ...(body.username !== undefined && body.username !== (was?.username ?? "") ? { username: body.username } : {}),
+        token: token.trim() || undefined,
+      });
       else p.onSave({ ...body, kind, token: token.trim(), mode: "all" });
     }}>
       <b>{was ? `Edit ${was.name}` : "Connect a registry"}</b>

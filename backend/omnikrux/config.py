@@ -213,6 +213,16 @@ def get_settings() -> Settings:
 
 
 MIN_JOIN_KEY = 32
+APP_TITLES = {
+    "kubernetes": "Kubernetes",
+    "monitoring": "Monitoring",
+    "email": "Email",
+    "calendar": "Calendar",
+    "infra": "Cloud",
+    "compliance": "Compliance",
+    "secops": "Security",
+    "assistant": "Assistant",
+}
 MAKE_KEY = "make each with `openssl rand -hex 32`"
 
 
@@ -226,13 +236,31 @@ def join_key_problem(settings: Settings) -> str | None:
             f"{names} for the hub, and give each app its own one as OMNIKRUX_JOIN_KEY "
             f"({MAKE_KEY}). The single shared OMNIKRUX_JOIN_KEY is no longer used by the hub."
         )
-    short = [app for app in JOIN_KEY_APPS if len(keys.get(app, "")) < MIN_JOIN_KEY]
+    # Only the keys that are set are checked: an app without a key simply can't join (see
+    # `missing_join_keys`), so the hub runs with any subset, or none.
+    short = [app for app, key in keys.items() if len(key) < MIN_JOIN_KEY]
     if short:
         missing = ", ".join(f"OMNIKRUX_JOIN_KEY_{app.upper()}" for app in short)
         return f"{missing} must be set to at least {MIN_JOIN_KEY} characters ({MAKE_KEY})."
     if len(set(keys.values())) < len(keys):
         return f"every app needs a different join key: {names} must not repeat."
     return None
+
+
+def missing_join_keys(settings: Settings) -> str | None:
+    """One line naming the apps that have no key and so can't join; None when all have one."""
+    keys = settings.app_join_keys
+    apps = [a for a in JOIN_KEY_APPS if a not in keys]
+    if not apps:
+        return None
+    titles = [APP_TITLES[a] for a in apps]
+    who = titles[0] if len(titles) == 1 else ", ".join(titles[:-1]) + " and " + titles[-1]
+    names = (
+        " and ".join(f"OMNIKRUX_JOIN_KEY_{a.upper()}" for a in apps)
+        if len(apps) < 3
+        else (", ".join(f"OMNIKRUX_JOIN_KEY_{a.upper()}" for a in apps))
+    )
+    return f"No join key for {who}: these apps can't join until {names} are set."
 
 
 def load_settings(*, join_key: bool = False) -> Settings:
@@ -257,7 +285,7 @@ def load_settings(*, join_key: bool = False) -> Settings:
     if join_key and len(settings.join_key or "") < MIN_JOIN_KEY:
         raise SystemExit(
             f"OmniKrux can't start: OMNIKRUX_JOIN_KEY must be set to at least {MIN_JOIN_KEY} "
-            "characters, this app's own key, the same the hub has as "
-            f"OMNIKRUX_JOIN_KEY_<APP> ({MAKE_KEY})."
+            "characters (this app's own key, the same the hub has as "
+            f"OMNIKRUX_JOIN_KEY_<APP>). Set it in .env, {MAKE_KEY}."
         )
     return settings

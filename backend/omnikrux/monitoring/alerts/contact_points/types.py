@@ -79,6 +79,7 @@ MISSING_SECRET = {
     "webhook": "A webhook needs its address.",
 }
 URL_RULE = "Use an http or https address."
+URL_BLOCKED = "That address is a cloud metadata or link-local address. Use the address your receiver gives you for incoming alerts."
 SLACK_ADDRESS = "Use a Slack webhook address that starts with https://hooks.slack.com/."
 SLACK_PREFIX = "https://hooks.slack.com/"
 TO_NEEDED = "Add at least one address to send to."
@@ -92,6 +93,9 @@ UNKNOWN_FIELD = "Remove the unrecognized field and try again."
 # Not in the plan's copy list; needed for values none of the above describes.
 URL_CREDENTIALS = "Use an address without a user name or password in it."
 TOO_MANY_TO = f"Send to at most {MAX_RECIPIENTS} addresses."
+HOST_BLOCKED = (
+    "That address is a cloud metadata or link-local address. Use your mail provider's server name."
+)
 HOST_RULE = "Enter the mail server's host name, without spaces."
 SECURITY_RULE = "Use one of: starttls, tls, none."
 USERNAME_RULE = "Use a user name of up to 256 characters, without line breaks."
@@ -249,7 +253,7 @@ def checked_url(url: object) -> str:
     if "@" in parts.netloc:
         raise ContactPointInvalid(URL_CREDENTIALS)
     if blocklist.literal_blocked(url):
-        raise ContactPointInvalid(blocklist.BLOCKED)
+        raise ContactPointInvalid(URL_BLOCKED)
     return url
 
 
@@ -293,7 +297,7 @@ def _email_settings(given: Mapping[str, object]) -> dict[str, object]:
         raise ContactPointInvalid(HOST_RULE)
     host = host.strip()
     if blocklist.literal_blocked(blocklist.bare_host_url(host)):
-        raise ContactPointInvalid(blocklist.BLOCKED)
+        raise ContactPointInvalid(HOST_BLOCKED)
     if len(host) > MAX_HOST or not _HOST.fullmatch(host):
         raise ContactPointInvalid(HOST_RULE)
 

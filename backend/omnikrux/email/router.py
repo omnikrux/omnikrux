@@ -36,6 +36,7 @@ from omnikrux.email.send import NoRecipient, SendBusy, send_draft
 from omnikrux.email.sync import PENDING
 from omnikrux.mailsend import MailSendError
 from omnikrux.security.identity import can, identity_of, role_check
+from omnikrux.stamp import check, guard, stamp
 
 PAGE = 50
 HIDDEN_STATES = ("sign_in_expired", "unreachable")
@@ -1106,13 +1107,15 @@ async def send(body: SendIn, request: Request) -> Response:
 
 class SignatureIn(BaseModel):
     text: str = Field(max_length=2000)
+    version: str | None = None
 
 
 @router.get("/signatures/{account_id}")
 async def get_signature(account_id: str, request: Request) -> dict:
     async with request.app.state.sessionmaker() as session:
         row = await session.get(SignatureRow, account_id)
-    return {"text": row.text if row else ""}
+    text = row.text if row else ""
+    return {"text": text, "version": stamp(text)}
 
 
 @router.put("/signatures/{account_id}")
@@ -1122,8 +1125,13 @@ async def put_signature(account_id: str, body: SignatureIn, request: Request) ->
         request, "signature_change", "signature", address, {"account": address}
     )
     try:
-        async with request.app.state.sessionmaker() as session, session.begin():
+        async with (
+            guard(f"signature:{account_id}"),
+            request.app.state.sessionmaker() as session,
+            session.begin(),
+        ):
             row = await session.get(SignatureRow, account_id)
+            check(body.version, stamp(row.text if row else ""))
             if row is None:
                 session.add(SignatureRow(account_id=account_id, text=body.text))
             else:
@@ -1132,7 +1140,7 @@ async def put_signature(account_id: str, body: SignatureIn, request: Request) ->
         await audit.finish(request, record, False)
         raise
     await audit.finish(request, record, True)
-    return {"text": body.text}
+    return {"text": body.text, "version": stamp(body.text)}
 
 
 SHORTCUT_TAKEN = ("shortcut_taken", "Another template already uses that shortcut.")
@@ -1156,6 +1164,9 @@ async def change_template(request: Request, action: str, name: str, work) -> dic
     except templates.Gone:
         await audit.finish(request, record, False, "That template is gone.")
         raise fail(404, "not_found", "That template is gone.") from None
+    except HTTPException:  # 409 changed: the audit record is closed as failed
+        await audit.finish(request, record, False, "Changed by someone else.")
+        raise
     await audit.finish(request, record, True)
     return result
 
@@ -1180,9 +1191,10 @@ async def change_template_route(
             raise fail(404, "not_found", "That template is gone.")
         if await templates.taken(session, body.shortcut, template_id):
             raise fail(409, *SHORTCUT_TAKEN)
-    return await change_template(
-        request, "template_change", body.name, lambda s: templates.save(s, body, template_id)
-    )
+    async with guard(f"template:{template_id}"):
+        return await change_template(
+            request, "template_change", body.name, lambda s: templates.save(s, body, template_id)
+        )
 
 
 @router.delete("/templates/{template_id}", status_code=204)

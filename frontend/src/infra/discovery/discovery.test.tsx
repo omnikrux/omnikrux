@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
 import { cellText, valueOf } from "./cells";
 import { FOLD } from "./MapView";
+import { missedReads } from "./api";
 
 const iso = (min = 1) => new Date(Date.now() - min * 60_000).toISOString();
 const account = (over: object = {}) => ({
@@ -64,6 +65,28 @@ describe("Cloud discovery", () => {
     expect(within(nav).getByRole("link", { name: /Virtual machines/ }).getAttribute("href")).toBe("#/infra/inventory/ec2%3Ainstance");
     fireEvent.keyDown(window, { key: "/" });
     expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter the types" }));
+  });
+
+  it("says so when the type filter matches no type", async () => {
+    show("#/infra/inventory");
+    const box = await screen.findByRole("searchbox", { name: "Filter the types" });
+    fireEvent.change(box, { target: { value: "zzzzqq" } });
+    expect(await screen.findByText("No type matches. Clear the filter to see every type.")).toBeTruthy();
+  });
+
+  it("counts only the matching types while the type filter is on", async () => {
+    show("#/infra/inventory");
+    const box = await screen.findByRole("searchbox", { name: "Filter the types" });
+    expect(screen.queryByText(/match the filter/)).toBeNull();
+    fireEvent.change(box, { target: { value: "bucket" } });
+    expect(await screen.findByText(/match the filter/)).toBeTruthy();
+  });
+
+  it("heads each region and group of the map with a heading", async () => {
+    show("#/infra/map");
+    await screen.findByRole("region", { name: "orders prod, protected" });
+    expect(screen.getAllByRole("heading", { level: 3 }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("heading", { level: 2 }).length).toBeGreaterThan(0);
   });
 
   it("says nothing was found instead of an empty grid", async () => {
@@ -155,6 +178,12 @@ describe("Cloud discovery", () => {
     scan = { running: false, started_at: iso(2), finished_at: iso(1), steps: [{ service: "sqs", region: "eu-west-1", status: "failed", count: null }, { service: "kms", region: "eu-west-1", status: "denied", count: null }] };
     show("#/infra/scan");
     expect(await screen.findByText("Nothing was read: every read was denied or failed.")).toBeTruthy();
+  });
+
+  it("does not call a finished scan plain when a read failed", async () => {
+    scan = { running: false, started_at: iso(2), finished_at: iso(1), steps: [{ service: "sqs", region: "eu-west-1", status: "done", count: 4 }] };
+    show("#/infra/scan");
+    expect(await screen.findByText(/Finished .*, 1 read failed/)).toBeTruthy();
   });
 
   it("folds a full territory by type and opens a tile", async () => {
@@ -281,4 +310,12 @@ describe("Cloud discovery", () => {
 it("tells rows with the same name apart by the end of the native id, or the scope", () => {
   expect(shortId({ native_id: "sg-0abc", name: "default", scope: "111" })).toBe("sg-0abc");
   expect(shortId({ native_id: "/subscriptions/x/networkSecurityGroups/default", name: "default", scope: "rg-web" })).toBe("rg-web");
+});
+
+describe("missedReads (X121)", () => {
+  it("counts failed and denied reads only, and is 0 with no account", () => {
+    const svc = (status: string) => ({ status }) as never;
+    expect(missedReads({ services: [svc("ok"), svc("failed"), svc("denied"), svc("partial")] } as never)).toBe(2);
+    expect(missedReads(undefined)).toBe(0);
+  });
 });

@@ -148,8 +148,13 @@ async function planFor(item: Item): Promise<Omit<Open, "item"> | "done"> {
   return out.kind === "review" ? { plan: out.plan, install: null } : "done";
 }
 
-export function InstallReviewHost({ children, place }: {
+/** The plan's own words for a cluster that already runs a Prometheus Operator OmniKrux did not install (backend install/messages.py). */
+const FOREIGN_OPERATOR = /already runs a Prometheus Operator/;
+
+export function InstallReviewHost({ children, place, onConnect }: {
   children: ReactNode;
+  /** Opens where an existing Prometheus is connected, for the cluster. */
+  onConnect?: (clusterId: string) => void;
   /** Names the page the workspace shows: a status of successes only goes when it changes. */
   place?: string;
 }) {
@@ -473,8 +478,13 @@ export function InstallReviewHost({ children, place }: {
         onDone={onDone}
         onReview={onReview}
         options={install ? ({ busy, review }) => (
-          <InstallSettingsPanel settings={install.settings} problems={install.problems} facts={install.facts} busy={busy}
-            onUpdate={(next) => review({ settings: next })} onDraft={(next) => { item.draft = next; }} />
+          <>
+            {onConnect && plan.blocked.some((b) => FOREIGN_OPERATOR.test(b)) && (
+              <button type="button" className={t.dismiss} onClick={() => { onDone(); onConnect(plan.cluster.id); }}>Connect the Prometheus it runs</button>
+            )}
+            <InstallSettingsPanel settings={install.settings} problems={install.problems} facts={install.facts} busy={busy}
+              onUpdate={(next) => review({ settings: next })} onDraft={(next) => { item.draft = next; }} />
+          </>
         ) : item.kind === "uninstall" ? ({ busy, review }) => (
           <UninstallOptions checked={item.deleteData === true} busy={busy} onChange={(next) => review({ delete_data: next })} />
         ) : undefined}
@@ -488,9 +498,14 @@ export function InstallReviewHost({ children, place }: {
       {children}
       {dialog}
       {watched.map((w) => <JobWatch key={w.jobId} jobId={w.jobId} onEnd={onWatchedEnd} />)}
-      <div ref={region} className={hasLines ? t.tray : t.idle} style={hasLines && lift > 0 ? { bottom: 20 + lift } : undefined}
+      <div ref={region} className={hasLines || planning ? t.tray : t.idle} style={hasLines && lift > 0 ? { bottom: 20 + lift } : undefined}
         data-testid="install-review-status">
         <div role="status" aria-live="polite" className={t.lines}>
+          {planning && (
+            <ul className={t.list}>
+              <li className={t.line} data-tone="wait"><span className={t.shape} aria-hidden="true" /><span>Reading the cluster to prepare the review. This can take up to 20 seconds.</span></li>
+            </ul>
+          )}
           {hasLines && (
             <ul className={t.list}>
               {lines.map((line) => (

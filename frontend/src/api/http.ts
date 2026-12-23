@@ -100,6 +100,12 @@ export async function deleteEmpty(path: string): Promise<void> {
   if (!res.ok) return fail(res);
 }
 
+/** PUTs JSON to a route that answers 204, so there is no body to parse. */
+export async function putEmpty(path: string, body: unknown): Promise<void> {
+  const res = await fetch(path, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) return fail(res);
+}
+
 async function sendJson<T>(method: "PATCH" | "PUT", path: string, body: unknown): Promise<T> {
   const res = await fetch(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) return fail(res);

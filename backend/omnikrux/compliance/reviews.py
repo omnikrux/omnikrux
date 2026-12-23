@@ -94,7 +94,9 @@ async def _all_items(session) -> list[ReviewItem]:
 async def who_reaches_what(request: Request) -> dict:
     _may(request, "auditor")
     v, _ = await _now_view(request)
-    return _public(v)
+    shown = _public(v)
+    await access.mark_removed(request.app.state, shown)
+    return shown
 
 
 @router.get("/people")
@@ -301,7 +303,9 @@ async def review(review_id: str, request: Request) -> dict:
         items = list(
             await session.scalars(select(ReviewItem).where(ReviewItem.review_id == review_id))
         )
-    return _review(found, items) | {"rows": [_item(i) for i in items]}
+    out = _review(found, items) | {"rows": [_item(i) for i in items]}
+    await access.mark_removed(request.app.state, out)
+    return out
 
 
 class ReviewIn(BaseModel):
@@ -332,7 +336,7 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
         raise fail(
             422,
             "reviewer_unknown",
-            "Name the reviewer by their email, as one person OmniKrux knows.",
+            "Name the reviewer by their email, as a person OmniKrux knew at the last scan. Someone added since needs a new scan first.",
         )
     actor = actor_of(request)
     found = Review(id=scan.new_id("rev"), area=area["id"], area_name=area["name"],

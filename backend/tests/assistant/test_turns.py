@@ -264,7 +264,9 @@ async def test_a_provider_that_is_down_is_an_error_without_fallback(asst, as_rol
     before = len(asst.llm.seen)
     _, got = await turn(admin, f"{pid}/fake-big")
     assert kinds(got) == ["error", "usage", "done"]
-    assert got[0][1]["message"] == "Local answered HTTP 500."
+    assert (
+        got[0][1]["message"] == "Local had an error on its side (HTTP 500). Try again in a moment."
+    )
     assert len(asst.llm.seen) == before + 1  # one call, to the provider the person picked
 
 
@@ -699,3 +701,32 @@ async def test_the_review_names_only_what_really_changed_since_it_was_prepared(a
     assert (await admin.post(url, json={"diff": moved})).json() == {"changed": ["spec.replicas"]}
     other = await as_role("operator", "u-bob")
     assert (await other.post(url, json={"diff": diff})).status_code == 404
+
+
+def test_provider_statuses_are_said_in_words():
+    from omnikrux.assistant.chat import refused
+
+    assert "refused the key" in refused("A", 401)
+    assert "busy" in refused("A", 429) and "ask again" in refused("A", 429)
+    assert "error on its side" in refused("A", 503)
+    assert refused("A", 418) == "A answered HTTP 418."
+
+
+async def test_a_blocked_plan_says_why_and_a_proposal_names_its_cluster(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    blocked = {**PLAN, "blocked": ["Nothing changes: already 3 replicas."]}
+    asst.hub.answers[("kubernetes", "POST", "/api/actions/plan")] = (200, blocked)
+    asst.llm.script = [{"calls": [{"name": "kubernetes__prepare_scale", "arguments": SCALE}]},
+                       {"text": "No."}]  # fmt: skip
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert "proposal" not in kinds(got)
+    assert got[0][1]["not_prepared"] == "Nothing changes: already 3 replicas."
+    named = {**PLAN, "kind": "Deployment", "cluster": {"environment": "dev", "name": "Dev one"}}
+    asst.hub.answers[("kubernetes", "POST", "/api/actions/plan")] = (200, named)
+    asst.llm.script = [{"calls": [{"name": "kubernetes__prepare_scale", "arguments": SCALE}]},
+                       {"text": "Done."}]  # fmt: skip
+    _, got = await turn(admin, f"{pid}/fake-big")
+    proposal = next(d for k, d in got if k == "proposal")
+    assert proposal["cluster"]["name"] == "Dev one" and proposal["object_kind"] == "Deployment"

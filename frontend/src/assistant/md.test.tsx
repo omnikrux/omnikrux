@@ -21,3 +21,46 @@ describe("Md", () => {
     expect(container.textContent).toContain("b");
   });
 });
+
+describe("Md blocks", () => {
+  it("draws headings, quotes, fenced code with Copy and tables", () => {
+    const { container } = render(<Md text={"## Summary\n\n> careful\n\n```yaml\nreplicas: 3\n```\n\n| a | b |\n|---|---|\n| 1 | **2** |\n| 3 | 4 |\n"} />);
+    expect(container.querySelector("h4")?.textContent).toBe("Summary");
+    expect(container.querySelector("blockquote")?.textContent).toBe("careful");
+    expect(container.querySelector("pre code")?.textContent).toBe("replicas: 3");
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+    expect([...container.querySelectorAll("th")].map(h => h.textContent)).toEqual(["a", "b"]);
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(container.querySelector("td strong")?.textContent).toBe("2");
+    expect(container.textContent).not.toContain("```");
+  });
+  it("leaves a lone pipe line as text and keeps code content unrendered", () => {
+    const { container } = render(<Md text={"a | b\n\n```\n**not bold** <b>x</b>\n```"} />);
+    expect(container.querySelector("table")).toBeNull();
+    expect(container.querySelector("pre code")?.textContent).toBe("**not bold** <b>x</b>");
+    expect(container.querySelector("b,strong")).toBeNull();
+  });
+});
+
+describe("Md lists, fences and tables", () => {
+  it("accepts any info text after the backticks, and keeps numbers across code", () => {
+    const { container } = render(<Md text={"1. do this\n\n```c++ title=x\nint a;\n```\n\n2. do that\n\n3. then this\n\nDone."} />);
+    expect(container.querySelectorAll("ol")).toHaveLength(1);
+    expect([...container.querySelectorAll("ol > li")].map(l => l.firstChild?.textContent)).toEqual(["do this", "do that", "then this"]);
+    expect(container.querySelector("li pre code")?.textContent).toBe("int a;");
+    expect(container.querySelector("p")?.textContent).toBe("Done.");
+  });
+  it("starts at the number it is given and nests an indented item", () => {
+    const { container } = render(<Md text={"3. three\n4. four\n\n- a\n  - b\n- c"} />);
+    expect(container.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect(container.querySelectorAll("ul ul > li")).toHaveLength(1);
+  });
+  it("reads |-|-|, an escaped pipe and italic, and leaves a pipe line over --- as text", () => {
+    const { container } = render(<Md text={"| a | b |\n|-|-|\n| x\\|y | *z* |\n\nfoo | bar\n---\n\nend"} />);
+    expect(container.querySelectorAll("table")).toHaveLength(1);
+    expect(container.querySelector("td")?.textContent).toBe("x|y");
+    expect(container.querySelector("td em")?.textContent).toBe("z");
+    expect(container.querySelector("hr")).not.toBeNull();
+    expect(container.textContent).toContain("foo | bar");
+  });
+});

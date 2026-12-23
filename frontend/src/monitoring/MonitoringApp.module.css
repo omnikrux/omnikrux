@@ -55,7 +55,7 @@
    drawer behind the bar's Projects and pages, and the page takes the full height under the bar.
    Opened, the drawer (Sidebar.module.css) and its scrim lie over the page below the bar. */
 .app[data-narrow] {
-  --drawer-bar-h: 40px;
+  --drawer-bar-h: 48px;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--drawer-bar-h) minmax(0, 1fr);
 }
@@ -73,7 +73,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 30px;
+  height: 44px;
   min-width: 0;
   padding: 0 11px 0 8px;
   border: 1px solid transparent;

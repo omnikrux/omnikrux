@@ -26,7 +26,7 @@ export interface MailMessage {
   error: string | null; // set when Email can't read this message safely; the rest is empty
   unread?: boolean; // not read yet on the server: the reader keeps it open
 }
-export interface Template { id: number; name: string; shortcut: string; body: string }
+export interface Template { id: number; name: string; shortcut: string; body: string; version?: string }
 export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed" | "failed"; reason?: string; unsure?: boolean; subject?: string; to?: string }
 export type MailAction = "read" | "unread" | "flag" | "unflag" | "archive" | "move" | "trash" | "delete";
 
@@ -109,8 +109,8 @@ export const api = {
     await call<void>("POST", "/send", { account_id, draft_id, thread_id }, (h) => { kept = h.get("X-Sent-Copy") !== "missing"; });
     return kept;
   },
-  signature: (account: string) => call<{ text: string }>("GET", `/signatures/${enc(account)}`),
-  setSignature: (account: string, text: string) => call<{ text: string }>("PUT", `/signatures/${enc(account)}`, { text }),
+  signature: (account: string) => call<{ text: string; version: string }>("GET", `/signatures/${enc(account)}`),
+  setSignature: (account: string, text: string, version?: string) => call<{ text: string; version: string }>("PUT", `/signatures/${enc(account)}`, { text, version }),
   templates: () => call<{ templates: Template[] }>("GET", "/templates"),
   addTemplate: (t: Omit<Template, "id">) => call<unknown>("POST", "/templates", t),
   changeTemplate: (id: number, t: Omit<Template, "id">) => call<unknown>("PUT", `/templates/${id}`, t),

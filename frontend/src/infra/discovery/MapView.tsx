@@ -55,12 +55,25 @@ function Tiles({ tiles, openId, onOpen, named, labels }: { labels: Map<string, s
 function Folded({ tiles, labels, openId, onOpen, focus, named }: { labels: Map<string, string>; tiles: Tile[]; openId: string | null; onOpen(id: string): void; focus?: string; named?: boolean }) {
   // A type folded away opens when the tile to show on the map is in it.
   const [open, setOpen] = useState<string[]>(() => { const t = tiles.find(x => x.id === focus); return t ? [t.type] : []; });
-  if (tiles.length <= FOLD) return <Tiles labels={labels} tiles={tiles} openId={openId} onOpen={onOpen} named={named} />;
   const types = new Map<string, Tile[]>();
   for (const t of tiles) {
     const mine = types.get(t.type);
     if (mine) mine.push(t);
     else types.set(t.type, [t]);
+  }
+  if (tiles.length <= FOLD) {
+    // A group shown alone names each square. In the overview the squares of one type sit under what they are and how many, before any grade.
+    if (named) return <Tiles labels={labels} tiles={tiles} openId={openId} onOpen={onOpen} named={named} />;
+    return (
+      <div className={styles.folds}>
+        {[...types].map(([type, mine]) => (
+          <div key={type}>
+            <p className={styles.typeName}>{labels.get(type) ?? type} <b>{num(mine.length)}</b></p>
+            <Tiles labels={labels} tiles={mine} openId={openId} onOpen={onOpen} named={named} />
+          </div>
+        ))}
+      </div>
+    );
   }
   return (
     <div className={styles.folds}>

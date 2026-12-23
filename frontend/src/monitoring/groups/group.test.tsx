@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { GroupOut } from "../api/types";
 import type { RuleOut, TargetOut } from "../alerts/api";
@@ -60,10 +60,41 @@ describe("Groups", () => {
     await user.click(screen.getByRole("checkbox", { name: "Prod east" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.state.groups[0].project_ids).toEqual(["p3"]));
-    expect(api.requests.find((r) => r.method === "PATCH")!.body).toEqual({ project_ids: ["p3"] });
+    expect(api.requests.find((r) => r.method === "PATCH")!.body).toEqual({ project_ids: ["p3"], version: "p1" });
     expect(await screen.findByRole("button", { name: "Edit projects" })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit projects" }));
   });
+
+  it("a list someone else changed first is refused, with both ways out, and a refresh never moves the stamp", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({ projects: projects(), groups: [group("g1", "Prod", ["p1"])] }, fallback);
+    const { client } = renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g1" }) });
+    await user.click(await screen.findByRole("button", { name: "Edit projects" }));
+    await user.click(screen.getByRole("checkbox", { name: "Stage" }));
+    // someone else saves, and the page refreshes behind the ticks
+    api.state.groups[0].project_ids = ["p1", "p3"];
+    await act(async () => { await client.invalidateQueries({ queryKey: ["monitoring"] }); });
+    expect((screen.getByRole("checkbox", { name: "Stage" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Prod east" }) as HTMLInputElement).checked).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const notice = await screen.findByText(/changed by someone else/);
+    expect(api.requests.filter((r) => r.method === "PATCH").at(-1)!.body).toEqual({ project_ids: ["p1", "p2"], version: "p1" });
+    expect(document.activeElement).toBe(notice.closest("[role=alert]"));
+    expect(api.state.groups[0].project_ids).toEqual(["p1", "p3"]);
+    // Load the saved one: the ticks become the saved list
+    await user.click(screen.getByRole("button", { name: "Load the saved one" }));
+    await user.click(await screen.findByRole("button", { name: "Load it" }));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "Prod east" }) as HTMLInputElement).checked).toBe(true));
+    expect((screen.getByRole("checkbox", { name: "Stage" }) as HTMLInputElement).checked).toBe(false);
+    // tick again and save mine over it
+    await user.click(screen.getByRole("checkbox", { name: "Stage" }));
+    api.state.groups[0].project_ids = ["p1"];
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/changed by someone else/);
+    await user.click(screen.getByRole("button", { name: "Save mine over it" }));
+    await user.click(await screen.findByRole("button", { name: "Save mine" }));
+    await waitFor(() => expect(api.state.groups[0].project_ids.sort()).toEqual(["p1", "p2", "p3"]));
+  }, 30000);
 
   it("keeps the keyboard on Cancel when there are no projects to tick", async () => {
     const user = userEvent.setup();

@@ -30,6 +30,7 @@ from omnikrux.compliance.models import (
 from omnikrux.compliance.router import ROLES, WRITE, fail, refuse_cross_origin
 from omnikrux.security.identity import identity_of, require
 from omnikrux.security.secrets import SecretBox
+from omnikrux.stamp import check, guard, stamp
 
 EVIDENCE_LIMIT = 25 * MB
 STALE = timedelta(days=2)  # a directory read older than this is shown as old, never as current
@@ -77,7 +78,7 @@ def clean(kind: documents.RecordKind, given: dict) -> dict:
         value = value.strip()
         if not value:
             if f.required:
-                raise fail(422, "missing", f"Fill in {f.label.lower()}.")
+                raise fail(422, "missing", f'Fill in the "{f.label}" field.')
             continue
         if len(value) > (10_000 if f.type == "long" else 500):
             raise fail(422, "too_long", f"{f.label} is too long.")
@@ -99,6 +100,7 @@ def _record(r: Record) -> dict:
         "id": r.id,
         "kind": r.kind,
         "fields": r.fields,
+        "version": stamp(r.fields),
         "created_at": _stamp(r.created_at),
         "created_by": r.created_by,
         "updated_at": _stamp(r.updated_at),
@@ -131,20 +133,23 @@ async def _hold(state, session, changed: str, fields: dict | None) -> None:
         ) from None
 
 
-async def _save(request: Request, kind: str, record_id: str | None, given: dict) -> dict:
+async def _save(
+    request: Request, kind: str, record_id: str | None, given: dict, version: str | None = None
+) -> dict:
     if kind == "audit-period":  # changing one can lift the retention hold
         require(request, "compliance", "admin")
     state = request.app.state
     found = _kind(kind)
     fields = clean(found, given)
     actor = actor_of(request)
-    async with state.sessionmaker() as session:
+    async with guard(f"record:{record_id}"), state.sessionmaker() as session:
         if record_id is None:
             row = Record(id=scan.new_id("rec"), kind=kind, created_by=actor)
         else:
             row = await session.get(Record, record_id)
             if row is None or row.kind != kind:
                 raise fail(404, "not_found", "That record doesn't exist.")
+            check(version, stamp(row.fields))
         if kind == "soa":
             rows = await session.scalars(select(Record).where(Record.kind == "soa"))
             if any(o.fields["title"] == fields["title"] and o.id != row.id for o in rows):
@@ -166,6 +171,7 @@ async def _save(request: Request, kind: str, record_id: str | None, given: dict)
 
 class RecordIn(BaseModel):
     fields: dict
+    version: str | None = None  # what the form was opened from
 
 
 @router.get("/record-kinds")
@@ -190,7 +196,7 @@ async def add_record(kind: str, body: RecordIn, request: Request) -> dict:
 
 @router.put("/records/{kind}/{record_id}", dependencies=WRITE)
 async def change_record(kind: str, record_id: str, body: RecordIn, request: Request) -> dict:
-    return await _save(request, kind, record_id, body.fields)
+    return await _save(request, kind, record_id, body.fields, body.version)
 
 
 @router.delete("/records/{kind}/{record_id}", dependencies=WRITE, status_code=204)
@@ -206,8 +212,9 @@ async def delete_record(kind: str, record_id: str, request: Request) -> Response
         async def work() -> None:
             if kind == "audit-period":
                 await _hold(state, session, row.id, None)
-            await session.delete(row)
-            await session.commit()
+            async with guard(f"record:{row.id}"):
+                await session.delete(row)
+                await session.commit()
 
         await scan.audited(
             state,
@@ -281,8 +288,17 @@ def _placeholder(doc: documents.Policy, draft: str) -> str | None:
     return next((p for p in re.findall(r"\[[A-Z][^\]]*\]", doc.body) if p in draft), None)
 
 
+def _policy_stamp(doc: documents.Policy, row: Policy | None) -> str:
+    """What a policy form started from: the saved draft and details, not the published version."""
+    due = row.review_due.isoformat() if row and row.review_due else None
+    return stamp(
+        row.draft if row else doc.body, row.owner if row else None, due, doc.title, doc.controls
+    )
+
+
 def _policy_out(doc: documents.Policy, row: Policy | None, v: PolicyVersion | None) -> dict:
     return {
+        "stamp": _policy_stamp(doc, row),
         "id": doc.id,
         "title": doc.title,
         "controls": list(doc.controls),
@@ -337,6 +353,7 @@ class PolicyIn(BaseModel):
     # A company's own policy only, and only its Admin.
     title: str | None = Field(default=None, max_length=200)
     controls: list[str] | None = Field(default=None, max_length=200)
+    stamp: str | None = None  # what the form was opened from (`version` here is the published one)
 
 
 async def _write_policy(
@@ -382,14 +399,16 @@ async def add_policy(body: PolicyIn, request: Request) -> dict:
 
 @router.put("/policies/{policy_id}", dependencies=WRITE)
 async def save_policy(policy_id: str, body: PolicyIn, request: Request) -> dict:
-    async with request.app.state.sessionmaker() as session:
+    async with guard(f"policy:{policy_id}"), request.app.state.sessionmaker() as session:
         doc = await _policy(session, policy_id)
+        row = await session.get(Policy, policy_id)
+        check(body.stamp, _policy_stamp(doc, row))  # against what is stored, before a rename
         if body.title is not None or body.controls is not None:
             require(request, "compliance", "admin")
             if policy_id in POLICIES:
                 raise fail(422, "library_policy", "A library policy keeps its title and controls.")
             doc = _own(policy_id, body, doc)
-        row = await session.get(Policy, policy_id) or Policy(id=policy_id)
+        row = row or Policy(id=policy_id)
         return await _write_policy(request, session, row, doc, body)
 
 
@@ -407,8 +426,9 @@ async def delete_policy(policy_id: str, request: Request) -> None:
         row = await session.get(Policy, policy_id)
 
         async def work() -> None:
-            await session.delete(row)
-            await session.commit()
+            async with guard(f"policy:{policy_id}"):
+                await session.delete(row)
+                await session.commit()
 
         await scan.audited(
             state, actor_of(request), "compliance_record_delete", "Policy", doc.title,
@@ -416,14 +436,19 @@ async def delete_policy(policy_id: str, request: Request) -> None:
         )  # fmt: skip
 
 
+class PublishIn(BaseModel):
+    stamp: str | None = None  # the draft the person read
+
+
 @router.post("/policies/{policy_id}/publish", dependencies=WRITE)
-async def publish(policy_id: str, request: Request) -> dict:
+async def publish(policy_id: str, request: Request, body: PublishIn | None = None) -> dict:
     require(request, "compliance", "admin")
     state = request.app.state
     actor = actor_of(request)
-    async with state.sessionmaker() as session:
+    async with guard(f"policy:{policy_id}"), state.sessionmaker() as session:
         doc = await _policy(session, policy_id)
         row = await session.get(Policy, policy_id)
+        check(body and body.stamp, _policy_stamp(doc, row))  # not a draft its person never saw
         v = (await published(session)).get(policy_id)
         if row is None:
             raise fail(409, "not_saved", "Adapt the template and save it first.")

@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
-import { createSource, testNewSource, testSource, updateSource } from "../api/client";
+import { ChangedNotice, isChanged } from "../../api/Changed";
+import { createSource, listSources, testNewSource, testSource, updateSource } from "../api/client";
 import { invalidateMonitoring } from "../api/hooks";
 import { markAlertForm } from "../alerts/rules/formSessions";
 import type { MonitoringView } from "../shell/tabState";
@@ -127,7 +128,20 @@ function Secret({ label, value, onChange, saved, multiline = false, error, field
   );
 }
 
+/** Loading the saved one starts the form again from a fresh copy of the source. */
 export function SourceForm(props: SourceFormProps) {
+  const [seed, setSeed] = useState(props.initial);
+  const [round, setRound] = useState(0);
+  const saved = async () => {
+    const fresh = (await listSources()).find((x) => x.id === props.initial?.id);
+    if (!fresh) throw new Error("This source is gone.");
+    return fresh;
+  };
+  const adopt = async () => { setSeed(await saved()); setRound((r) => r + 1); };
+  return <SourceFormBody key={round} {...props} initial={seed} saved={props.initial ? saved : undefined} adopt={adopt} />;
+}
+
+function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceOut>; adopt: () => Promise<void> }) {
   const { initial, onCancel, mode, closeOnEscape = false, tabId, page, pageId } = props;
   const client = useQueryClient();
   const ids = useId();
@@ -137,6 +151,10 @@ export function SourceForm(props: SourceFormProps) {
   const busyRef = useRef(false);
   const byCluster = initial?.reach === "cluster";
   const stored = initial?.auth;
+  // The record as it was when the form opened: a refresh behind the form never changes what counts as changed.
+  const opened = useRef(initial);
+  const versionRef = useRef(initial?.version);
+  const [changedErr, setChangedErr] = useState<unknown>(null);
 
   const [type, setType] = useState<SourceType>(initial?.type ?? "prometheus");
   const [url, setUrl] = useState(initial?.url ?? "");
@@ -236,18 +254,29 @@ export function SourceForm(props: SourceFormProps) {
       ...(auth ? { auth } : {}), ...(hdrs ? { headers: hdrs } : {}), ...(ca.trim() ? { ca_pem: ca } : {}),
     };
     const caPatch = removeCa ? { ca_pem: "" } : ca.trim() ? { ca_pem: ca } : {};
+    // Only what was changed goes: a save never puts back what someone else saved in the meantime.
+    const base = opened.current;
+    const typedSecret = Object.values(secrets).some((v) => v !== "");
+    const authSame = !!base && !typedSecret && authType === base?.auth.type
+      && username === (base?.auth.username ?? "") && headerName === (base?.auth.header_name ?? "");
+    const headersSame = !!base && JSON.stringify(headers.map((h) => [h.name, h.value !== ""]))
+      === JSON.stringify(base?.headers.map((h) => [h.name, false]));
     const patch: SourcePatch = {
-      ...(typed ? { name: typed } : {}),
-      ...(byCluster ? {} : { url: url.trim(), auth, headers: hdrs }), ...caPatch,
+      ...(typed && typed !== base?.name ? { name: typed } : {}),
+      ...(byCluster ? {} : {
+        ...(url.trim() !== base?.url ? { url: url.trim() } : {}),
+        ...(authSame ? {} : { auth }), ...(headersSame ? {} : { headers: hdrs, version: versionRef.current }),
+      }), ...caPatch,
     };
     return { body, patch };
   }
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
+  async function save(e?: FormEvent) {
+    e?.preventDefault();
     // One save at a time, until the caller has finished with it: a second press would add the source twice.
     if (busyRef.current) return;
     setProblem(null);
+    setChangedErr(null);
     const built = build();
     if ("text" in built) return setProblem(built);
     if (props.mode === "collect") {
@@ -267,11 +296,25 @@ export function SourceForm(props: SourceFormProps) {
       release();
       await props.onSaved?.(saved, { failedTest: !initial && result !== null && !result.ok });
     } catch (caught) {
-      setProblem({ field: fieldOf(caught, authType), text: failure(caught) });
+      if (isChanged(caught)) { setChangedErr(caught); void invalidateMonitoring(client); }
+      else setProblem({ field: fieldOf(caught, authType), text: failure(caught) });
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
+  }
+
+  async function loadSaved() {
+    setBusy(true);
+    try { await props.adopt(); } catch (caught) { setChangedErr(null); setProblem({ field: null, text: failure(caught) }); } finally { setBusy(false); }
+  }
+
+  async function keepMine() {
+    setBusy(true);
+    try { versionRef.current = (await props.saved?.())?.version; } catch (caught) {
+      setChangedErr(null); setProblem({ field: null, text: failure(caught) }); return;
+    } finally { setBusy(false); }
+    await save();
   }
 
   async function test() {
@@ -420,6 +463,7 @@ export function SourceForm(props: SourceFormProps) {
         )}
       </div>}
 
+      {changedErr !== null && <ChangedNotice error={changedErr} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />}
       {problem && problem.field === null && <p className={s.error} role="alert">{problem.text}</p>}
       {result && <p className={result.ok ? s.ok : s.error} role="status">{result.text}</p>}
       <div ref={actions} className={s.actions}>

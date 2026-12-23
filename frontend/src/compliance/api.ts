@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../api/http";
+import { deleteEmpty, fail, getJson, postEmpty, postJson, putEmpty, putJson } from "../api/http";
 
 export interface Control { id: string; area: string; title: string; guidance: string; iso: string[]; soc2: string[] }
 export interface Library {
@@ -104,8 +104,8 @@ export const endRisk = (id: string) => postJson<Risk>(`/api/compliance/risks/${i
 // The ISMS core. Every change reads all of it again: one records change can move coverage and tasks.
 export interface Field { name: string; label: string; type: "text" | "long" | "date" | "choice" | "person"; required: boolean; choices: string[] }
 export interface RecordKind { id: string; title: string; hint: string; controls: string[]; fields: Field[] }
-export interface Rec { id: string; kind: string; fields: Record<string, string>; created_at: string; created_by: string; updated_at: string; updated_by: string }
-export interface Policy { id: string; title: string; controls: string[]; accepted_by_people: boolean; custom: boolean; placeholder?: string | null; draft: string; owner: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
+export interface Rec { id: string; kind: string; /** What the record said when it was read; saving sends it back. */ version: string; fields: Record<string, string>; created_at: string; created_by: string; updated_at: string; updated_by: string }
+export interface Policy { id: string; /** The text's stamp (`version` is the published number); saving and publishing send it back. */ stamp: string; title: string; controls: string[]; accepted_by_people: boolean; custom: boolean; placeholder?: string | null; draft: string; owner: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
 export interface EvidenceFile { id: string; name: string; size: number; sha256: string; controls: string[]; note: string | null; evidence_date: string; added_at: string; added_by: string }
 export interface Coverage { controls: Record<string, Record<string, number>> }
 export interface MyTasks {
@@ -124,12 +124,12 @@ export const usePolicies = () => useIsms<{ policies: Policy[]; people: number | 
 export const useEvidenceFiles = () => useIsms<EvidenceFile[]>(["evidence"], "evidence");
 export const useCoverage = (period: string) => useIsms<Coverage>(["coverage", period], `coverage?period=${encodeURIComponent(period)}`);
 export const useMine = () => useIsms<MyTasks>(["me"], "me");
-export function useIsmsChange<T>(send: (body: T) => Promise<unknown>) {
+export function useIsmsChange<T, R = unknown>(send: (body: T) => Promise<R>) {
   const client = useQueryClient();
   return useMutation({ mutationFn: send, onSettled: () => client.invalidateQueries({ queryKey: ISMS }) });
 }
-export const saveRecord = ({ kind, id, fields }: { kind: string; id?: string; fields: Record<string, string> }) =>
-  id ? putJson<Rec>(`/api/compliance/records/${kind}/${id}`, { fields }) : postJson<Rec>(`/api/compliance/records/${kind}`, { fields });
+export const saveRecord = ({ kind, id, fields, version }: { kind: string; id?: string; fields: Record<string, string>; version?: string }) =>
+  id ? putJson<Rec>(`/api/compliance/records/${kind}/${id}`, { fields, version }) : postJson<Rec>(`/api/compliance/records/${kind}`, { fields });
 export const deleteRecord = ({ kind, id }: { kind: string; id: string }) => deleteEmpty(`/api/compliance/records/${kind}/${id}`);
 /** A deleted audit period's coverage is not asked for again. */
 export function useDeleteRecord() {
@@ -138,9 +138,9 @@ export function useDeleteRecord() {
 }
 export const deletePolicy = (id: string) => deleteEmpty(`/api/compliance/policies/${encodeURIComponent(id)}`);
 /** Without an id, a new company policy. A title and controls go with a company policy only. */
-export const savePolicy = ({ id, ...body }: { id?: string; draft: string; owner: string | null; review_due: string | null; title?: string; controls?: string[] }) =>
+export const savePolicy = ({ id, ...body }: { id?: string; stamp?: string; draft: string; owner: string | null; review_due: string | null; title?: string; controls?: string[] }) =>
   id ? putJson<Policy>(`/api/compliance/policies/${id}`, body) : postJson<Policy>("/api/compliance/policies", body);
-export const publishPolicy = (id: string) => postJson<Policy>(`/api/compliance/policies/${id}/publish`);
+export const publishPolicy = ({ id, stamp }: { id: string; stamp: string }) => postJson<Policy>(`/api/compliance/policies/${id}/publish`, { stamp });
 export const addEvidence = async (body: FormData) => { const res = await fetch("/api/compliance/evidence", { method: "POST", body }); if (!res.ok) return fail(res); };
 export const deleteEvidence = ({ id, reason }: { id: string; reason: string }) => postEmpty(`/api/compliance/evidence/${encodeURIComponent(id)}/delete`, { reason });
 /** Where reminders go besides the bell; `known` is false while the hub can't say. */
@@ -153,6 +153,8 @@ export type Revoke =
   | { kind: "kubernetes"; cluster: string; resource: string; namespace: string | null; name: string; uid?: string | null }
   | { kind: "cloud"; resource: string } | { kind: "idp"; group: string; person: string };
 export interface AccessRow {
+  /** The grant is gone from OmniKrux but the next scan has not shown it yet. */
+  removed?: boolean;
   area: string; key: string; subject: { kind: string; name: string; id?: string }; what: string; revoke: Revoke;
   person: string | null; match: string | null; service: boolean; owner: string | null; flags: string[] | null;
   /** A group grant: how many directory people are in the group. */
@@ -187,7 +189,7 @@ export function useAccessChange<T>(send: (body: T) => Promise<unknown>) {
 }
 export const linkSubject = (body: { area: string; subject: string; person?: string | null; service?: boolean; owner?: string | null; reason: string }) => postEmpty("/api/compliance/access/links", body);
 export const unlinkSubject = ({ area, subject }: { area: string; subject: string }) => deleteEmpty(`/api/compliance/access/links?area=${encodeURIComponent(area)}&subject=${encodeURIComponent(subject)}`);
-export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putJson(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
+export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putEmpty(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
 export const startReview = (body: { area: string; reviewer: string }) => postJson<Review>("/api/compliance/access/reviews", body);
 export const cancelReview = ({ id, reason }: { id: string; reason: string }) => postEmpty(`/api/compliance/access/reviews/${encodeURIComponent(id)}/cancel`, { reason });
 export const decideItem = ({ id, ...body }: { id: string; key: string; decision: "keep" | "remove"; reason: string | null }) => postEmpty(`/api/compliance/me/reviews/${encodeURIComponent(id)}/decide`, body);

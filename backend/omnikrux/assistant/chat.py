@@ -120,6 +120,19 @@ async def _lines(response):
         raise ProviderDown("The provider sent a line too large to read.") from None
 
 
+def refused(name: str, status: int) -> str:
+    """What a provider's error status means, in words, and what to do (the number stays for support)."""
+    if status in (401, 403):
+        return f"{name} refused the key (HTTP {status}). Check the key in the assistant settings."
+    if status == 404:
+        return f"{name} does not know this model or address (HTTP 404). Check the provider in the assistant settings."
+    if status == 429:
+        return f"{name} is busy or over its own limit (HTTP 429). Wait a minute and ask again."
+    if status >= 500:
+        return f"{name} had an error on its side (HTTP {status}). Try again in a moment."
+    return f"{name} answered HTTP {status}."
+
+
 async def _openai(egress, p, key, model, messages, tools, held, seconds) -> Round:
     body: dict = {"model": model, "messages": messages, "stream": True,
                   "stream_options": {"include_usage": True}}  # fmt: skip
@@ -130,7 +143,7 @@ async def _openai(egress, p, key, model, messages, tools, held, seconds) -> Roun
     async with egress.open("POST", url, on_network=p.on_network, headers=auth(p.kind, key),
                            json=body, seconds=seconds) as r:  # fmt: skip
         if r.status >= 400:
-            raise ProviderDown(f"{p.name} answered HTTP {r.status}.")
+            raise ProviderDown(refused(p.name, r.status))
         async for line in _lines(r):
             if not line.startswith("data:"):
                 continue
@@ -211,7 +224,7 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
     async with egress.open("POST", url, on_network=p.on_network, headers=auth(p.kind, key),
                            json=body, seconds=seconds) as r:  # fmt: skip
         if r.status >= 400:
-            raise ProviderDown(f"{p.name} answered HTTP {r.status}.")
+            raise ProviderDown(refused(p.name, r.status))
         async for line in _lines(r):
             if not line.startswith("data:"):
                 continue

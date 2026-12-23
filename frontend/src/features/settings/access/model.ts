@@ -25,11 +25,12 @@ export const ROLES: { id: Role; name: string; words: string }[] = [
   { id: "auditor", name: "Auditor", words: "Look only, plus the audit log and evidence export" },
   { id: "member", name: "Member", words: "Only their own Compliance tasks" },
 ];
-/** The three plain choices of the invite, each a set of grants. */
+/** The plain choices of the invite, each a set of grants. */
 export const PRESETS: { id: string; name: string; words: string; grants: Spec[] }[] = [
   { id: "look", name: "Looks at everything", words: "Viewer on every app: sees everything, changes nothing. For leads and PMs. Reading the audit log also needs Auditor on OmniKrux.", grants: Object.keys(APPS).map(app => ({ role: "viewer", app })) },
   { id: "change", name: "Makes changes", words: "Operator in Kubernetes, Cloud and Monitoring, Viewer in the other apps: applies reviewed changes and approves another person's change. Every change is in the audit log.",
     grants: Object.keys(APPS).map(app => ({ role: ["kubernetes", "infra", "monitoring"].includes(app) ? "operator" : "viewer", app })) },
+  { id: "mail", name: "Mail and calendar only", words: "Operator on Email and Calendar, nothing else, so they can send their own mail and edit their own events. Operator also reaches what is shared: mailboxes shared with them (send, move, delete, folders, templates) and, in Calendar, every event and task, checklists, maintenance windows and change freezes, on-call shifts, people and time off that everyone sees. Give it on purpose.", grants: ["email", "calendar"].map(app => ({ role: "operator" as const, app })) },
   { id: "run", name: "Runs OmniKrux", words: "Admin on every app: everything above, plus people, sign-in and settings.", grants: Object.keys(APPS).map(app => ({ role: "admin", app })) },
 ];
 

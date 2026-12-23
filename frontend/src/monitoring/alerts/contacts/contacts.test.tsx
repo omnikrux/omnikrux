@@ -130,7 +130,7 @@ describe("contact points", () => {
     await user.click(screen.getByRole("button", { name: "Save contact point" }));
     await waitFor(() => expect(requests(api, "PATCH", "/contact-points/c1")).toHaveLength(1));
     const body = requests(api, "PATCH", "/contact-points/c1")[0].body as Record<string, unknown>;
-    expect(body).toEqual({ name: "Ops hook 2", settings: {}, secrets: {} });
+    expect(body).toEqual({ name: "Ops hook 2" }); // only what changed: no settings, no secrets
     expect(await screen.findByText("Ops hook 2")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit Ops hook 2" }));
   });
@@ -441,5 +441,34 @@ describe("contact points sent from an Alertmanager OmniKrux installed", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(installStatus().textContent).toBe("Contact points in kind-install's Alertmanager aren't updated yet. Review them from Monitoring tools.");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add a contact point" }));
+  });
+
+  it("a stale address list says so, keeps what was typed, sends the stamp, and Save mine tries again with the new one", async () => {
+    const user = userEvent.setup();
+    const mail = point({ id: "c2", name: "Mail", type: "email", settings: { host: "mail.example.test", port: 587, security: "starttls", from_address: "o@example.test", to: ["a@example.test"] }, secrets_set: [], version: "v1" });
+    const { api } = open({ contactPoints: [mail] });
+    const real = globalThis.fetch;
+    let sent: unknown[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/contact-points/c2") && init?.method === "PATCH") {
+        sent.push(JSON.parse(String(init.body)));
+        return Promise.resolve(sent.length === 1
+          ? json({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }, 409)
+          : json({ ...mail, settings: { ...mail.settings, to: ["a@example.test", "b@example.test"] }, version: "v3", alert_changes: [] }));
+      }
+      if (String(url).endsWith("/contact-points") && (!init?.method || init.method === "GET")) return Promise.resolve(json([{ ...mail, settings: { ...mail.settings, to: ["z@example.test"] }, version: "v2" }]));
+      return real(url, init);
+    });
+    await user.click(await screen.findByRole("button", { name: "Edit Mail" }));
+    await user.type(screen.getByLabelText("To"), ", b@example.test");
+    await user.click(screen.getByRole("button", { name: "Save contact point" }));
+    expect(await screen.findByText(/changed by someone else/)).toBeTruthy();
+    expect((screen.getByLabelText("To") as HTMLInputElement).value).toBe("a@example.test, b@example.test");
+    expect((sent[0] as { version: string }).version).toBe("v1");
+    await user.click(screen.getByRole("button", { name: "Save mine over it" }));
+    await user.click(await screen.findByRole("button", { name: "Save mine" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect((sent[1] as { version: string }).version).toBe("v2");
+    expect(requests(api, "PATCH", "/contact-points/c2")).toHaveLength(0); // answered by the stub above
   });
 });

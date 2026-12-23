@@ -1,9 +1,10 @@
 import { useCan } from "../../api/useCan";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { ChangedNotice, isChanged } from "../../api/Changed";
 import { failure, HttpError } from "../../api/http";
 import { OwnerRuleLines, waitsForClusterRules } from "../alerts/reviews/OwnerRuleLines";
-import { deleteGroup, groupDeleteReview, updateGroup } from "../api/client";
+import { deleteGroup, groupDeleteReview, listGroups, updateGroup } from "../api/client";
 import { invalidateMonitoring, useGroups, useProjects, useSourceHealth } from "../api/hooks";
 import type { GroupDeleteReviewOut, GroupOut, HealthOut, ProjectOut } from "../api/types";
 import { takeHeadingFocus } from "../dashboards/create/arrival";
@@ -33,41 +34,68 @@ function EditProjects({ group, onDone }: { group: GroupOut; onDone(): void }) {
   const client = useQueryClient();
   const projects = useProjects();
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set(group.project_ids));
+  // The list's stamp as it was when the panel opened (or last loaded): a background refresh never moves it.
+  const [shown, setShown] = useState(group.version);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const first = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<unknown>(null);
+  const first = useRef<HTMLFormElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   // The first project, or Cancel when there are none to tick: the button that opened this is gone.
   useEffect(() => { (first.current?.querySelector("input") ?? cancel.current)?.focus(); }, [projects.data?.length]);
 
-  const save = async () => {
+  const save = async (version: string | undefined = shown) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
       const project_ids = (projects.data ?? []).filter((p) => picked.has(p.id)).map((p) => p.id);
-      await updateGroup(group.id, { project_ids });
+      await updateGroup(group.id, { project_ids, ...(version !== undefined ? { version } : {}) });
       await invalidateMonitoring(client);
       onDone();
     } catch (err) {
-      setError(failure(err, "try again"));
+      setError(err);
       setBusy(false);
     }
   };
+  /** The saved list as it is now (read fresh, not from the page's last refresh). */
+  const saved = async () => {
+    await invalidateMonitoring(client);
+    return (await listGroups()).find((g) => g.id === group.id) ?? group;
+  };
+  /** The saved list, shown in place of what was ticked. */
+  const loadSaved = async () => {
+    setBusy(true);
+    try {
+      const now = await saved();
+      setPicked(new Set(now.project_ids));
+      setShown(now.version);
+      setError(null);
+    } catch (err) { setError(err); }
+    setBusy(false);
+  };
+  /** Keep what was ticked: save it against the list as it is now. */
+  const keepMine = async () => {
+    setBusy(true);
+    let version: string | undefined;
+    try { version = (await saved()).version; } catch (err) { setError(err); setBusy(false); return; }
+    setBusy(false);
+    await save(version);
+  };
 
   return (
-    <div ref={first} className={s.panel} onKeyDown={escapeCloses(onDone, busy)}>
+    <form ref={first} className={s.panel} onSubmit={(e) => e.preventDefault()} onKeyDown={escapeCloses(onDone, busy)}>
       {projects.isError && !projects.data && <p className={s.bad} role="alert">{failure(projects.error)}</p>}
       {projects.data && (
         <ProjectPicker projects={projects.data} picked={picked} legend="Pick the projects"
           onToggle={(id, on) => setPicked((cur) => { const next = new Set(cur); if (on) next.add(id); else next.delete(id); return next; })} />
       )}
-      {error && <p className={s.bad} role="alert">{error}</p>}
+      <ChangedNotice error={error} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
+      {error !== null && !isChanged(error) && <p className={s.bad} role="alert">{failure(error, "try again")}</p>}
       <div className={s.actions}>
         <button type="button" className={s.primary} aria-disabled={busy || undefined} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
         <button ref={cancel} type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => { if (!busy) onDone(); }}>Cancel</button>
       </div>
-    </div>
+    </form>
   );
 }
 

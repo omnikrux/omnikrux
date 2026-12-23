@@ -11,6 +11,7 @@ import { recordActionLabel, whatOf } from "../audit/labels";
 import { getAccounts } from "../settings/api/hubAccounts";
 import { useInvites, usePeople } from "../settings/access/data";
 import { appName } from "../shell/apps";
+import { READERS, useInstalled } from "../shell/installedApps";
 import { ago } from "../shell/NoticeBell";
 import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, setupOf, startOfDay, useAgenda, useAttention, type Severity } from "./today";
 import s from "./TodayView.module.css";
@@ -48,7 +49,7 @@ export function TodayView() {
     </header>
     <div className={s.grid}>
       <div className={s.main}>
-        <Attention q={attention} />
+        <Attention q={attention} admin={admin} />
         <Changes auditor={canDo(grants, "omnikrux", "auditor")} />
       </div>
       <aside className={s.side}>
@@ -60,7 +61,10 @@ export function TodayView() {
   </div>;
 }
 
-function Attention({ q }: { q: ReturnType<typeof useAttention> }) {
+function Attention({ q, admin }: { q: ReturnType<typeof useAttention>; admin: boolean }) {
+  const inst = useInstalled();
+  // Roles only on apps that report no problems (Email, Calendar): say so instead of asking for a role they already have.
+  const useApps = [...new Set((useMe().data?.grants ?? []).filter((g) => g.app === "email" || g.app === "calendar").map((g) => appName(g.app)))];
   const [all, setAll] = useState(false);
   const reply = q.data;
   const rows = reply ? attentionRows(reply.apps) : [];
@@ -68,7 +72,9 @@ function Attention({ q }: { q: ReturnType<typeof useAttention> }) {
   return <Card title="Needs attention" wide>
     {q.isError ? <p className={s.problem} role="alert">OmniKrux could not ask the apps. <button type="button" className="okx-btn okx-btn--sm" onClick={() => void q.refetch()}>Try again</button></p>
       : !reply ? <p className={s.quiet} role="status">Asking the apps…</p>
-      : reply.apps.length === 0 ? <p className={s.quiet}>None of your apps share what needs attention yet. Ask an administrator for a role on an app to see its problems here.</p>
+      : reply.apps.length === 0 ? (inst.none ? <p className={s.quiet}>No apps are installed yet.{admin && <> <a href="#/settings/apps">Open Apps and versions</a> to install one.</>}</p>
+        : (useApps.length ? <p className={s.quiet}>The apps you use, {useApps.join(" and ")}, report no problems here. Your meetings and tasks are under My work.</p>
+          : <p className={s.quiet}>None of your apps share what needs attention yet. Ask an administrator for a role on an app to see its problems here.</p>))
       : <>
         <Coverage total={reply.apps.length} noun="app" gaps={gaps} when={ago(reply.read_at)} onRetry={() => void q.refetch()} />
         {rows.length === 0 ? <p className={s.quiet}>{gaps.length ? "Nothing needs attention in the apps that answered." : "Nothing needs attention right now."}</p>
@@ -154,15 +160,18 @@ function GetStarted({ attention }: { attention: Parameters<typeof setupOf>[0] })
   const mail = useQuery({ queryKey: ["hub", "accounts"], queryFn: getAccounts, retry: false });
   const people = usePeople();
   const invites = useInvites();
+  const inst = useInstalled();
   if (hidden) return null;
   const known = <T,>(q: { data?: T; isError: boolean }, done: (d: T) => boolean) => q.isError ? "unknown" as const : q.data !== undefined ? done(q.data) : null;
   const monitoring = setupOf(attention, "monitoring");
+  const first: Step = { id: "first", title: "Install your first app", text: "Kubernetes, Monitoring, Email and more run beside the hub.", done: false, href: "#/settings/apps", action: "Apps and versions" };
   const steps: Step[] = [
-    { id: "cluster", title: "Connect a cluster", text: "Add a kubeconfig or find clusters in a cloud account.", done: known(clusters, (d) => d.length > 0), href: "#/settings/clusters", action: "Add a cluster" },
-    ...(sees ? [{ id: "cloud", title: "Add a cloud account", text: "AWS, Azure, Google Cloud and others, for Cloud, Kubernetes and Security.", done: known(cloud, (d) => d.length > 0), href: "#/settings/cloud-accounts", action: "Add an account" }] : []),
-    { id: "mail", title: "Connect mail and calendar", text: "Your own mail, invites and meetings in OmniKrux.", done: known(mail, (d) => d.length > 0), href: "#/settings/mail-accounts", action: "Connect" },
+    ...(inst.none ? [first] : []),
+    ...(inst.anyOf(READERS.clusters) && !inst.none ? [{ id: "cluster", title: "Connect a cluster", text: "Add a kubeconfig or find clusters in a cloud account.", done: known(clusters, (d) => d.length > 0), href: "#/settings/clusters", action: "Add a cluster" }] : []),
+    ...(sees && inst.anyOf(READERS["cloud-accounts"]) && !inst.none ? [{ id: "cloud", title: "Add a cloud account", text: "AWS, Azure, Google Cloud and others, for Cloud, Kubernetes and Security.", done: known(cloud, (d) => d.length > 0), href: "#/settings/cloud-accounts", action: "Add an account" }] : []),
+    ...(inst.anyOf(READERS["mail-accounts"]) && !inst.none ? [{ id: "mail", title: "Connect mail and calendar", text: "Your own mail, invites and meetings in OmniKrux.", done: known(mail, (d) => d.length > 0), href: "#/settings/mail-accounts", action: "Connect" }] : []),
     { id: "invite", title: "Invite someone", text: "Invite people by email, or set up single sign-on.", done: people.isError || invites.isError ? "unknown" : people.data && invites.data ? people.data.users.filter((p) => p.kind !== "break_glass").length > 1 || invites.data.length > 0 : null, href: "#/settings/people", action: "Invite people" },
-    ...(monitoring === "absent" ? [] : [{ id: "monitoring", title: "Set up Monitoring", text: "Connect Prometheus, Loki or another source.", done: monitoring === "unknown" ? (attention ? "unknown" as const : null) : monitoring === "done", href: "#/monitoring/sources", action: "Set up" }]),
+    ...(monitoring === "absent" || !inst.has("monitoring") ? [] : [{ id: "monitoring", title: "Set up Monitoring", text: "Connect Prometheus, Loki or another source.", done: monitoring === "unknown" ? (attention ? "unknown" as const : null) : monitoring === "done", href: "#/monitoring/sources", action: "Set up" }]),
   ];
   const done = steps.filter((x) => x.done === true).length;
   const hide = () => { try { localStorage.setItem(HIDE_KEY, "1"); } catch { /* private mode: hidden until reload */ } setHidden(true); };

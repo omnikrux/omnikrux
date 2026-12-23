@@ -320,7 +320,7 @@ function Recorded({ install, onSource }: { install: InstallOut; onSource(id: str
               return ref && (
                 <li key={t}>
                   <button type="button" className={s.link} onClick={(e) => onSource(ref.id, e.ctrlKey || e.metaKey)}>{ref.name}</button>
-                  <span className={s.sourceType}>{TOOL_WORDS[t]}</span>
+                  {!ref.name.toLowerCase().includes(TOOL_WORDS[t].toLowerCase()) && <span className={s.sourceType}>{TOOL_WORDS[t]}</span>}
                 </li>
               );
             })}
@@ -427,7 +427,7 @@ function Installed({ admin, status, install, others, gate, closed, takeFocus, on
               return ref && (
                 <li key={t}>
                   <button type="button" className={s.link} onClick={(e) => onSource(ref.id, e.ctrlKey || e.metaKey)}>{ref.name}</button>
-                  <span className={s.sourceType}>{TOOL_WORDS[t]}</span>
+                  {!ref.name.toLowerCase().includes(TOOL_WORDS[t].toLowerCase()) && <span className={s.sourceType}>{TOOL_WORDS[t]}</span>}
                 </li>
               );
             })}

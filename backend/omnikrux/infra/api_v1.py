@@ -67,6 +67,7 @@ class EnvironmentOut(BaseModel):
     protected: bool
     account_ids: list[str]
     definitions: list[dict]
+    version: str  # send it back with a save to refuse one made from an older read
     status: str
     plan_id: str | None
     last_apply_at: str | None
@@ -81,6 +82,7 @@ class EnvironmentChange(BaseModel):
 class DraftOut(BaseModel):
     code: dict
     problems: list[dict]
+    version: str
 
 
 class PlanOut(BaseModel):

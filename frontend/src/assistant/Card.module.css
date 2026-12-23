@@ -8,6 +8,7 @@
 .bad { background:var(--okx-danger-bg); color:var(--okx-danger); }
 .warn { margin:0; font-size:12.5px; color:var(--okx-warning); line-height:1.45; }
 .diff { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px; }
+.diff > p { grid-column:1 / -1; margin:0; }
 .old, .new { margin:0; padding:8px; border-radius:8px; font:12px/1.4 var(--okx-font-code); overflow:auto; max-height:150px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .old { background:var(--okx-danger-bg); } .new { background:var(--okx-success-bg); }
 .card footer { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
@@ -16,4 +17,6 @@
 .card button:disabled { opacity:.45; cursor:default; }
 .card button:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .card .go { background:var(--okx-accent); border-color:transparent; color:var(--okx-text-on-accent); font-weight:600; }
-@media (max-width:420px) { .diff { grid-template-columns:1fr; } }
+@media (max-width:420px) { .diff { grid-template-columns:1fr; } .card button { min-height:44px; } }
+
+.what { margin: 0; font-weight: 600; overflow-wrap: anywhere; }

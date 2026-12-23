@@ -1657,3 +1657,55 @@ it("on a phone the bar holds Today, Alerts, Mail and More, and More lists the ot
   expect(picked).toEqual(["kubernetes"]);
   expect(screen.queryByRole("group", { name: "More apps" })).toBeNull();
 });
+it("a typed address of an app that is not installed says so, with a way on for an administrator", async () => {
+  stubClusters([]);
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  location.hash = "#/email";
+  renderShell();
+  expect(await screen.findByRole("heading", { name: "Email is not installed" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Apps and versions" }).getAttribute("href")).toBe("#/settings/apps");
+  expect(screen.getByText("Install it from Apps and versions.")).toBeTruthy();
+  // The page and the tab say Email; no other app stays current behind it.
+  await waitFor(() => expect(document.title).toBe("Email · OmniKrux"));
+  expect(document.querySelector('[aria-current="page"]')).toBeNull();
+  location.hash = "";
+});
+it("a typed address of a missing app tells a person who is not an administrator to ask", async () => {
+  stubClusters([]);
+  grantsFixture.current = [{ app: "monitoring", role: "viewer", scope: {} }];
+  location.hash = "#/email";
+  renderShell();
+  expect(await screen.findByText("Ask an administrator to install it.")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Open Apps and versions" })).toBeNull();
+  location.hash = "";
+});
+it("a typed address of a missing Kubernetes keeps its history arrows and Kubernetes buttons off the page", async () => {
+  stubClusters([]);
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  hubFixture.current = { ...bothRunning(), apps: [hubApp("calendar")] } as HubApps;
+  location.hash = "#/kubernetes";
+  try {
+    renderShell();
+    expect(await screen.findByRole("heading", { name: "Kubernetes is not installed" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  } finally { hubFixture.current = bothRunning(); location.hash = ""; }
+});
+it("a person without a role on an app does not see it in the rail", async () => {
+  stubClusters([]);
+  const plain = fetch as unknown as (u: string) => Promise<Response>;
+  vi.stubGlobal("fetch", vi.fn((u: string) => String(u).startsWith("/api/hub/me")
+    ? Promise.resolve(new Response(JSON.stringify({ setup: "done", user: { id: "u1", kind: "user", name: "Ana", email: null, method: "sso", actor: "Ana" }, grants: [{ app: "monitoring", role: "viewer", scope: null }], sso: { configured: false } }), { status: 200, headers: { "content-type": "application/json" } }))
+    : plain(u)));
+  renderShell();
+  expect(await screen.findByRole("button", { name: "Monitoring" })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Kubernetes" })).toBeNull());
+});
+it("asks for no kinds when Kubernetes is not installed", async () => {
+  hubFixture.current = { ...bothRunning(), apps: [hubApp("monitoring")] };
+  stubClusters([]);
+  try {
+    renderShell();
+    await screen.findByRole("button", { name: "Monitoring" });
+    expect((fetch as unknown as { mock: { calls: [string][] } }).mock.calls.some(([u]) => String(u).startsWith("/api/kinds"))).toBe(false);
+  } finally { hubFixture.current = bothRunning(); }
+});

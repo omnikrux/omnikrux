@@ -1,4 +1,5 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { OpenIn } from "./OpenIn";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useCan } from "../api/useCan";
 import {
   cancelReview, decideItem, findPeople, linkSubject, removeGrant, unlinkSubject, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
@@ -63,13 +64,17 @@ function AreaLine({ a }: { a: AccessArea }) {
 const partial = (v: AccessView) => v.stale || !!v.directory?.stale || v.areas.some(a => a.truncated || (a.error && !(a.kind === "cloud" && a.iam === false)));
 const areaName = (v: AccessView, id: string) => v.areas.find(a => a.id === id)?.name ?? id;
 
+const focusOnce = (el: HTMLElement | null) => { el?.focus(); };
+
 /** Where a grant is removed. Compliance itself never removes a cluster binding, an IAM principal or a group membership. */
 export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
   const [sure, setSure] = useState(false);
   const remove = useAccessChange(removeGrant);
   const r = row.revoke;
   if (r.kind === "omnikrux") {
-    if (remove.isSuccess) return <span className={s.hint} role="status">Removed in OmniKrux. The next scan shows it gone.</span>;
+    // The button is gone once the grant is removed, so the answer takes focus (it would fall to the page otherwise).
+    // A read after the removal marks the row too (`removed`), so it stays said after a reload; then nothing takes focus.
+    if (remove.isSuccess || row.removed) return <span className={s.hint} role="status" tabIndex={-1} ref={remove.isSuccess ? focusOnce : undefined}>Removed in OmniKrux. The next scan shows it gone.</span>;
     return (
       <>
         <button type="button" className={s.btn} onClick={() => { remove.reset(); setSure(true); }}>Remove grant…</button>
@@ -79,8 +84,8 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
       </>
     );
   }
-  if (r.kind === "kubernetes") return <a className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</a>;
-  if (r.kind === "cloud") return <a className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</a>;
+  if (r.kind === "kubernetes") return <OpenIn app="kubernetes" className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</OpenIn>;
+  if (r.kind === "cloud") return <OpenIn app="infra" className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</OpenIn>;
   if (r.kind === "token") return <a className={s.btn} href="#/settings/tokens">Revoke the token in Settings</a>;
   if (r.kind === "idp") return <span className={s.hint}>Ask your identity provider's admin to take {person ?? "them"} out of the group {r.group}.</span>;
   return <span className={s.hint}>Always there, for when sign-in fails.</span>;
@@ -89,12 +94,15 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
 // Matched to nobody: no person, not a service identity, not a group the directory knows.
 const loose = (r: AccessRow) => !r.person && !r.service && !(r.subject.kind === "Group" && r.members);
 
+/** The row a change takes out of its list is gone, so focus goes to the heading of the list it was in. */
+const backTo = (id: string) => () => { setTimeout(() => document.getElementById(id)?.focus(), 0); };
+
 /** An Admin undoes a link or a service mark: the subject is matched as the read finds it again. Audited. */
 function Unlink({ row }: { row: AccessRow }) {
   const admin = useCan("compliance", "admin");
   const undo = useAccessChange(unlinkSubject);
   if (!admin || !row.link || !row.subject.id) return null;
-  return <><button type="button" className={s.btn} aria-label={`Undo link of ${row.subject.name}`} disabled={undo.isPending} onClick={() => undo.mutate({ area: row.area, subject: row.subject.id! })}>Undo link</button><Failed error={undo.error} /></>;
+  return <><button type="button" className={s.btn} aria-label={`Undo link of ${row.subject.name}`} disabled={undo.isPending} onClick={() => undo.mutate({ area: row.area, subject: row.subject.id! }, { onSuccess: backTo(row.person && !row.service ? "acc-people" : "acc-loose") })}>Undo link</button><Failed error={undo.error} /></>;
 }
 
 function Grant({ v, row, person }: { v: AccessView; row: AccessRow; person?: string }) {
@@ -113,7 +121,7 @@ function Grant({ v, row, person }: { v: AccessView; row: AccessRow; person?: str
 function Person({ v, p }: { v: AccessView; p: AccessPerson }) {
   const [g, label] = STATUS[p.status];
   return (
-    <li><details className={s.issue}>
+    <li><details className={`${s.issue} ${s.people}`}>
       <summary><span className={s.badge} data-g={p.marked ? "risk" : g}>{p.marked ? "Kept on purpose" : label}</span><span><b>{p.name}</b>{p.email && <span className={s.count}>{p.email}</span>}</span><span className={s.r}>{p.rows.length} {p.rows.length === 1 ? "grant" : "grants"}</span></summary>
       <div className={s.fix}>
         {p.marked && <p className={s.hint}>Marked by {p.marked.by}: {p.marked.reason}</p>}
@@ -125,7 +133,7 @@ function Person({ v, p }: { v: AccessView; p: AccessPerson }) {
 
 /** An Admin links a subject the read could not match, or marks it a service identity with its owner. Audited. */
 function LinkForm({ row }: { row: AccessRow }) {
-  const [service, setService] = useState(false);
+  const [service, setService] = useState(!!row.service);
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ key: string; name: string; email: string | null }[] | null>(null);
   const [person, setPerson] = useState("");
@@ -135,7 +143,7 @@ function LinkForm({ row }: { row: AccessRow }) {
   const look = async () => { setFound(await findPeople(q)); setPerson(""); };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    link.mutate({ area: row.area, subject: row.subject.id!, reason: reason.trim(), ...(service ? { service: true, owner: owner.trim() } : { person }) });
+    link.mutate({ area: row.area, subject: row.subject.id!, reason: reason.trim(), ...(service ? { service: true, owner: owner.trim() } : { person }) }, { onSuccess: backTo(service ? "acc-loose" : "acc-people") });
   };
   return (
     <form className={s.form} onSubmit={submit}>
@@ -152,11 +160,28 @@ function LinkForm({ row }: { row: AccessRow }) {
   );
 }
 
+const SHOW = ["All", "Not matched", "No owner"] as const;
+
+/** The loose rows by where they come from, each group counted, with a filter for the two things someone has to act on. */
+function LooseList({ v }: { v: AccessView }) {
+  const [only, setOnly] = useState<(typeof SHOW)[number]>("All");
+  const rows = [...v.unmatched, ...v.services];
+  const hit = (r: AccessRow, f: (typeof SHOW)[number]) => f === "All" || (f === "Not matched" ? !r.service : !!r.service && !r.owner);
+  const shown = rows.filter(r => hit(r, only));
+  const order = [...v.areas.map(a => a.id), ...new Set(rows.map(r => r.area))];
+  const groups = [...new Set(order)].map(id => [id, shown.filter(r => r.area === id)] as const).filter(([, list]) => list.length);
+  return <>
+    <div className={s.chips} role="group" aria-label="Show">{SHOW.map(f => <button key={f} type="button" className={s.chip} aria-pressed={only === f} onClick={() => setOnly(f)}>{f} {rows.filter(r => hit(r, f)).length}</button>)}</div>
+    {groups.length ? groups.map(([id, list]) => <div key={id} className={s.group}><h3>{areaName(v, id)}<span>{list.length}</span></h3><ul className={s.list}>{list.map(r => <Loose key={r.key} v={v} row={r} />)}</ul></div>)
+      : <p className={s.hint} role="status">Nothing is in this list.</p>}
+  </>;
+}
+
 function Loose({ v, row }: { v: AccessView; row: AccessRow }) {
   const admin = useCan("compliance", "admin");
   return (
     <li><details className={s.issue}>
-      <summary><span className={s.badge} data-g={row.service ? "" : "warn"}>{row.service ? "Service" : "Not matched"}</span><span><b>{row.subject.name}</b><span className={s.count}>{row.what}, {areaName(v, row.area)}</span></span><span className={s.r}>{row.service ? (row.owner ? `Owner ${row.owner}` : "No owner") : row.subject.kind}</span></summary>
+      <summary><span className={s.badge} data-g={row.service ? "" : "warn"}>{row.service ? "Service" : "Not matched"}</span><span><b>{row.subject.name}</b><span className={s.count}>{row.what}</span></span><span className={s.r}>{row.service ? (row.owner ? `Owner ${row.owner}` : <span className={s.badge} data-g="warn">No owner</span>) : row.subject.kind}</span></summary>
       <div className={s.fix}>
         {row.link && <p className={s.hint}>{row.link.by}: {row.link.reason}</p>}
         <ul className={s.plain}><Grant v={v} row={row} /></ul>
@@ -194,11 +219,11 @@ function Read({ page, head }: { page: Exclude<AccessPage, "reviews">; head: Reac
       }
       return <>{top}
         <section className={s.island} aria-labelledby="acc-parts"><h2 id="acc-parts" className={s.h2}>What was read</h2><Parts v={v} /></section>
-        <section className={s.island} aria-labelledby="acc-people"><h2 id="acc-people" className={s.h2}>People</h2>
+        <section className={s.island} aria-labelledby="acc-people"><h2 id="acc-people" tabIndex={-1} className={s.h2}>People</h2>
           {v.people.length ? <ul className={s.list}>{v.people.map(p => <Person key={p.key} v={v} p={p} />)}</ul> : <Empty title="Nobody holds a grant">Nothing in the read is matched to a person.</Empty>}</section>
-        <section className={s.island} aria-labelledby="acc-loose"><h2 id="acc-loose" className={s.h2}>Not matched and service identities</h2>
+        <section className={s.island} aria-labelledby="acc-loose"><h2 id="acc-loose" tabIndex={-1} className={s.h2}>Not matched and service identities</h2>
           <p className={s.lede}>A subject the read could not tie to one person, and every token, service account and role. Each service identity needs an owner.</p>
-          {v.unmatched.length + v.services.length ? <ul className={s.list}>{[...v.unmatched, ...v.services].map(r => <Loose key={r.key} v={v} row={r} />)}</ul> : <Empty title="Everything is matched">Every subject is a known person.</Empty>}</section>
+          {v.unmatched.length + v.services.length ? <LooseList v={v} /> : <Empty title="Everything is matched">Every subject is a known person.</Empty>}</section>
       </>;
     }}</Load>
   );
@@ -228,6 +253,7 @@ function Reviews({ head }: { head: ReactNode }) {
   const auditor = useCan("compliance", "auditor");
   const q = useReviews();
   const [open, setOpen] = useState<string | null>(null);
+  const rowEls = useRef<Record<string, HTMLLIElement | null>>({});
   if (!operator && !auditor) return <section className={s.island}>{head}<Empty title="This needs Operator, Auditor or Admin on Compliance">Reviewers decide their own items in <a href="#/compliance/mine">My tasks</a>.</Empty></section>;
   return (
     <>
@@ -236,11 +262,10 @@ function Reviews({ head }: { head: ReactNode }) {
         {operator && <Start areas={q.data!.areas} going={q.data!.reviews.filter(r => !r.closed_at).map(r => r.area)} />}
         <section className={s.island} aria-labelledby="acc-reviews"><h2 id="acc-reviews" className={s.h2}>Reviews</h2>
           {q.data!.reviews.length ? <ul className={s.list}>{q.data!.reviews.map(r => (
-            <li key={r.id}><button type="button" className={s.scan} aria-expanded={auditor ? open === r.id : undefined} disabled={!auditor} onClick={() => setOpen(open === r.id ? null : r.id)}>
-              <span><b>{r.area_name}</b><span className={s.count}>{r.reviewer}, started {when(r.started_at)}</span></span>
-              <span>{r.decided} of {r.items} decided, {r.removed} removed, {r.gone} seen gone</span>
+            <li key={r.id} ref={el => { rowEls.current[r.id] = el; }} tabIndex={-1} className={s.revli}><button type="button" className={`${s.scan} ${s.revrow}`} aria-expanded={auditor ? open === r.id : undefined} disabled={!auditor} onClick={() => setOpen(open === r.id ? null : r.id)}>
+              <span><b>{r.area_name}</b><span className={s.count}>{r.reviewer}, started {when(r.started_at)}</span><span className={s.count}>{r.decided} of {r.items} decided, {r.removed} removed, {r.gone} seen gone</span></span>
               <span className={s.badge} data-g={r.cancelled ? "" : r.closed_at ? "done" : "warn"}>{r.cancelled ? "Cancelled" : r.closed_at ? `Finished ${when(r.closed_at)}` : "Going"}</span>
-            </button>{operator && !r.closed_at && <Cancel id={r.id} />}{open === r.id && <Detail id={r.id} />}</li>
+            </button>{operator && !r.closed_at && <Cancel id={r.id} done={() => rowEls.current[r.id]?.focus()} />}{open === r.id && <Detail id={r.id} />}</li>
           ))}</ul> : <Empty title="No review yet">{operator ? "Start one above: pick an area and who reviews it." : "An Operator starts a review for each area."}</Empty>}
         </section>
       </>}</Load>
@@ -253,6 +278,7 @@ function Start({ areas, going }: { areas: { id: string; name: string; items: num
   const [reviewer, setReviewer] = useState("");
   const start = useAccessChange(startReview);
   const picked = areas.find(a => a.id === area);
+  const off = areas.filter(a => !a.whole || !a.items || going.includes(a.id));
   return (
     <section className={s.island} aria-labelledby="acc-start"><h2 id="acc-start" className={s.h2}>Start a review</h2>
       <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); start.mutate({ area, reviewer: reviewer.trim() }, { onSuccess: () => { setArea(""); setReviewer(""); } }); }}>
@@ -262,22 +288,26 @@ function Start({ areas, going }: { areas: { id: string; name: string; items: num
         <button type="submit" className={`${s.btn} ${s.primary}`} disabled={start.isPending || !picked}>Start review</button>
         <Failed error={start.error} />
       </form>
+      {off.length > 0 && <ul className={`${s.plain} ${s.hint}`}>{off.map(a => <li key={a.id}><b>{a.name}</b> can't be picked: {going.includes(a.id) ? "a review of it is going" : !a.whole ? "it was not read whole, so some grants are missing" : "it holds no grants"}.</li>)}</ul>}
       <p className={s.hint}>The reviewer sees each grant in My tasks, with a Member role or more on Compliance.</p>
     </section>
   );
 }
 
 /** An Operator ends a review that can't finish, with a reason. It never counts as a review. */
-function Cancel({ id }: { id: string }) {
+function Cancel({ id, done }: { id: string; done: () => void }) {
   const [asking, setAsking] = useState(false);
   const [why, setWhy] = useState("");
   const cancel = useAccessChange(cancelReview);
-  if (!asking) return <button type="button" className={s.btn} onClick={() => setAsking(true)}>Cancel review…</button>;
+  const opener = useOpened(asking);
+  if (!asking) return <button ref={opener} type="button" className={s.btn} onClick={() => setAsking(true)}>Cancel review…</button>;
   return (
-    <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); cancel.mutate({ id, reason: why.trim() }); }}>
-      <label className={s.wide}>Why it is cancelled<input value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="The reviewer left the company" /></label>
-      <button type="submit" className={`${s.btn} ${s.primary}`} disabled={cancel.isPending}>Cancel review</button>
-      <button type="button" className={s.btn} onClick={() => setAsking(false)}>Back</button><Failed error={cancel.error} />
+    <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); cancel.mutate({ id, reason: why.trim() }, { onSuccess: done }); }}>
+      <label className={s.wide}>Why it is cancelled<input autoFocus value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="The reviewer left the company" /></label>
+      <div className={s.actions}>
+        <button type="submit" className={`${s.btn} ${s.primary}`} disabled={cancel.isPending}>Cancel review</button>
+        <button type="button" className={s.btn} onClick={() => setAsking(false)}>Back</button>
+      </div><Failed error={cancel.error} />
     </form>
   );
 }
@@ -295,7 +325,7 @@ const decidedBy = (i: ReviewItem) => i.decider === "admin" ? "an Admin on Compli
 function Detail({ id }: { id: string }) {
   const q = useReview(id);
   const admin = useCan("compliance", "admin");
-  return <div className={s.fix}><Load q={q} what="The review">{() => <ul className={`${s.plain} ${s.decided}`}>{q.data!.rows.map(i => (
+  return <div className={`${s.fix} ${s.flush}`}><Load q={q} what="The review">{() => <ul className={`${s.plain} ${s.decided}`}>{q.data!.rows.map(i => (
     <li key={i.key} className={s.li}>
       <Decision i={i} />
       <span><b>{i.row.subject.name}</b>{loose(i.row) && <span className={s.badge} data-g="warn">Not matched to a person</span>}<span className={s.count}>{i.row.what}{i.reason && `. ${i.reason}`}{i.decided_by && `, ${i.decided_by}`}{!i.decision && i.decider && `. The reviewer's own access: ${decidedBy(i)} decides it`}</span>
@@ -331,26 +361,40 @@ function MyReview({ r }: { r: Review & { rows: ReviewItem[] } }) {
   );
 }
 
+/** Focus goes into a form that just opened, and back to the button that opened it when it closes. */
+function useOpened(open: boolean) {
+  const opener = useRef<HTMLButtonElement>(null);
+  const was = useRef(false);
+  useEffect(() => { if (was.current && !open) opener.current?.focus(); was.current = open; }, [open]);
+  return opener;
+}
+
 function Item({ id, i }: { id: string; i: ReviewItem }) {
   const [why, setWhy] = useState(i.reason ?? "");
   const [removing, setRemoving] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const choosing = !i.decision || changing;
+  const opener = useOpened(removing);
+  const changer = useOpened(choosing);
   const decide = useAccessChange(decideItem);
+  const done = { onSuccess: () => { setRemoving(false); setChanging(false); } };
   return (
-    <li className={s.risk}>
-      <div><b>{i.row.subject.name}</b><p>{i.row.what}{loose(i.row) && ". Not matched to a person: a Compliance Admin can link it to someone"}</p>{i.decision === "remove" && !i.gone_at && <RevokeAt row={i.row} person={i.row.subject.name} />}</div>
+    <li className={`${s.risk} ${s.review}`}>
+      <div><b>{i.row.subject.name}</b><p>{i.row.what}{loose(i.row) && ". Not matched to a person: a Compliance Admin can link it to someone"}</p>{i.decision === "remove" && i.reason && <p className={s.hint}>{i.reason}</p>}{i.decision === "remove" && !i.gone_at && <RevokeAt row={i.row} person={i.row.subject.name} />}</div>
       <Decision i={i} />
       {i.gone_at ? <span /> : i.mine === false ? <span className={s.hint}>Your own access: {decidedBy(i)} decides it.</span> : removing ? (
-        <form className={s.act} onSubmit={(e: FormEvent) => { e.preventDefault(); decide.mutate({ id, key: i.key, decision: "remove", reason: why.trim() }, { onSuccess: () => setRemoving(false) }); }}>
-          <input aria-label="Why it is removed" value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="Why it is removed" />
+        <form className={s.act} onSubmit={(e: FormEvent) => { e.preventDefault(); decide.mutate({ id, key: i.key, decision: "remove", reason: why.trim() }, done); }}>
+          <input autoFocus aria-label="Why it is removed" value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="Why it is removed" />
           <button type="submit" className={`${s.btn} ${s.primary}`} disabled={decide.isPending}>Remove</button>
           <button type="button" className={s.btn} onClick={() => setRemoving(false)}>Back</button><Failed error={decide.error} />
         </form>
-      ) : (
+      ) : choosing ? (
         <span className={s.act}>
-          <button type="button" className={s.btn} disabled={decide.isPending} onClick={() => decide.mutate({ id, key: i.key, decision: "keep", reason: null })}>Keep</button>
-          {i.row.revoke.kind !== "none" && <button type="button" className={s.btn} onClick={() => setRemoving(true)}>Remove…</button>}<Failed error={decide.error} />
+          <button type="button" className={s.btn} disabled={decide.isPending} onClick={() => decide.mutate({ id, key: i.key, decision: "keep", reason: null }, done)}>Keep</button>
+          {i.row.revoke.kind !== "none" && <button ref={opener} type="button" className={s.btn} onClick={() => setRemoving(true)}>Remove…</button>}
+          {changing && <button type="button" className={s.btn} onClick={() => setChanging(false)}>Leave it</button>}<Failed error={decide.error} />
         </span>
-      )}
+      ) : <span className={s.act}><button ref={changer} type="button" className={s.btn} aria-label={`Change the decision on ${i.row.subject.name}`} onClick={() => setChanging(true)}>Change</button></span>}
     </li>
   );
 }

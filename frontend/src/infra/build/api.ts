@@ -11,7 +11,7 @@ export interface Definition {
 }
 export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "planning" | "waiting_delete" | "applying" | "failed" | "new" | "changed" | "in_code" | "approval";
 export interface Environment {
-  id: string; service: string; name: string; protected: boolean; account_ids: string[]; region: string; definitions: Definition[];
+  id: string; service: string; name: string; protected: boolean; account_ids: string[]; region: string; definitions: Definition[]; version?: string;
   status: EnvStatus; last_apply_at: string | null; plan_id: string | null; secrets: { id: string; key: string; name: string }[];
   problems?: Saved["problems"]; // sent when one environment is read
   snapshots: Snapshot[];
@@ -51,7 +51,7 @@ export interface Plan {
   approval?: Approval | null; asks_approval?: boolean;
   edit?: boolean; // from Code mode: applying it saves the code, even with no resource change
 }
-export interface Saved { code: Record<string, string>; problems: { key: string | null; field: string | null; message: string }[] }
+export interface Saved { version: string; code: Record<string, string>; problems: { key: string | null; field: string | null; message: string }[] }
 export interface Drift { key: string; field: string; definition: unknown; live: unknown; missing?: boolean }
 export interface AdoptRow { id: string; name: string; type: string; provider: Provider; include: boolean; reason: string | null; pickable: boolean }
 
@@ -75,7 +75,8 @@ const plan = (id: string) => `${BASE}/plans/${enc(id)}`;
 export const createEnvironment = (body: { service: string; name: string; account_id: string; region: string }) => postJson<Environment>(`${BASE}/environments`, body);
 export const patchEnvironment = (id: string, body: { protected?: boolean; name?: string }) => patchJson<Environment>(env(id), body);
 export const removeEnvironment = (id: string) => deleteEmpty(env(id));
-export const saveDefinitions = (id: string, definitions: Definition[]) => putJson<Saved>(`${env(id)}/definitions`, { definitions });
+/** `version` is the stamp of the list this one was made from: a save from an older one is refused (409 changed). */
+export const saveDefinitions = (id: string, definitions: Definition[], version?: string) => putJson<Saved>(`${env(id)}/definitions`, { definitions, version });
 export interface ReplicaField { key: string; type: string; path: string; label: string; value: string | number | null; from: string | number | null; options: string[] | null }
 export interface ReplicaPreview { fields: ReplicaField[]; not_carried: { key: string; what: string; reason: string }[]; unresolved: string[]; problems?: { message: string }[]; moving?: boolean }
 export type Picks = Record<string, Record<string, string | number>>;

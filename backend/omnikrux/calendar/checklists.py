@@ -20,6 +20,7 @@ from omnikrux.calendar.reminders import fire_at
 from omnikrux.calendar.tasks import Step, end_of
 from omnikrux.calendar.web import Session, fail, new_id
 from omnikrux.calendar.zones import get_zone, today
+from omnikrux.stamp import check, guard, stamp
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -43,6 +44,7 @@ class ChecklistIn(BaseModel):
     steps: list[Step] = Field(default_factory=list, max_length=100)
     schedule: Schedule
     during_freeze: bool = False
+    version: str | None = None
 
 
 def _day_in(year: int, month: int, day: int) -> date:
@@ -147,8 +149,14 @@ def schedule_of(row: Checklist) -> dict:
     }
 
 
+def _version(row: Checklist) -> str:
+    schedule = {k: v for k, v in schedule_of(row).items() if k != "start_on"}
+    return stamp(row.title, row.label, row.steps, schedule, row.during_freeze)
+
+
 def checklist_out(row: Checklist, last: ChecklistRun | None, today_: date) -> dict:
     return {
+        "version": _version(row),
         "id": row.id,
         "title": row.title,
         "label": row.label,
@@ -321,22 +329,24 @@ async def create_checklist(body: ChecklistIn, request: Request, session: Session
 async def change_checklist(
     checklist_id: str, body: ChecklistIn, request: Request, session: Session
 ) -> dict:
-    row = await find(session, checklist_id)
-    day = today(request.app.state.clock(), await get_zone(session))
-    before = {k: v for k, v in schedule_of(row).items() if k != "start_on"}
-    fill(row, body)
-    if {k: v for k, v in schedule_of(row).items() if k != "start_on"} != before:
-        row.start_on = (
-            day  # a new cycle counts from today, so it never makes a task for a past date
+    async with guard(f"checklist:{checklist_id}"):
+        row = await find(session, checklist_id)
+        check(body.version, _version(row))
+        day = today(request.app.state.clock(), await get_zone(session))
+        before = {k: v for k, v in schedule_of(row).items() if k != "start_on"}
+        fill(row, body)
+        if {k: v for k, v in schedule_of(row).items() if k != "start_on"} != before:
+            row.start_on = (
+                day  # a new cycle counts from today, so it never makes a task for a past date
+            )
+
+        async def work() -> dict:
+            await session.flush()
+            return checklist_out(row, await _last(session, row.id), day)
+
+        return await run_audited(
+            request, session, "calendar_checklist_change", "checklist", row.title, None, work
         )
-
-    async def work() -> dict:
-        await session.flush()
-        return checklist_out(row, await _last(session, row.id), day)
-
-    return await run_audited(
-        request, session, "calendar_checklist_change", "checklist", row.title, None, work
-    )
 
 
 @router.delete("/checklists/{checklist_id}", status_code=204)

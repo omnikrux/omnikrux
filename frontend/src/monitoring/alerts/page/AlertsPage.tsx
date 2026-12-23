@@ -7,6 +7,7 @@
 // the details' place; picking another rule or leaving asks first about a form with changes.
 
 import { useCan } from "../../../api/useCan";
+import { NEEDS_OPERATOR_ALERTS } from "../../needsOperator";
 import {
   useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MutableRefObject, type RefObject,
 } from "react";
@@ -209,13 +210,15 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
             );
           })}
         </div>
-        {operator && <button ref={newButton} type="button" className={s.primary}
+        <button ref={newButton} type="button" className={s.primary}
+          aria-disabled={operator ? undefined : true} title={operator ? undefined : NEEDS_OPERATOR_ALERTS}
           onClick={() => {
+            if (!operator) return;
             if (tab !== "rules") write({ tab: "rules" });
             setNewAsk((n) => (n ?? 0) + 1);
           }}>
           New alert rule
-        </button>}
+        </button>
       </header>
       <EngineNote overview={overview.data} error={overview.error} staleAt={overviewStaleAt} />
       <div id={`${ids}-panel`} role="tabpanel" aria-labelledby={`${ids}-tab-${tab}`} className={s.panel}>

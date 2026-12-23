@@ -30,7 +30,7 @@ def _sent(scope: Scope) -> bytes | None:
 
 def key_matches(scope: Scope, key: str) -> bool:
     sent = _sent(scope)
-    return sent is not None and hmac.compare_digest(sent, key.encode())
+    return bool(sent and key) and hmac.compare_digest(sent, key.encode())
 
 
 def key_owner(scope: Scope, keys: Mapping[str, str]) -> str | None:
@@ -38,7 +38,7 @@ def key_owner(scope: Scope, keys: Mapping[str, str]) -> str | None:
     sent = _sent(scope)
     owner = None
     for app_id, key in keys.items():
-        if sent is not None and hmac.compare_digest(sent, key.encode()):
+        if sent and key and hmac.compare_digest(sent, key.encode()):
             owner = app_id
     return owner
 

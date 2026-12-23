@@ -36,6 +36,7 @@ function TypeList({ inv, type, filter }: { inv: Inventory; type: string | null; 
   return (
     <nav className={`${base.island} ${styles.side}`} aria-label="Resource types found">
       <a className={styles.sideHome} href="#/infra/inventory" aria-current={type ? undefined : "page"}>Everything found</a>
+      {!inv.categories.some(c => matching(c.types, filter).length) && <p className={base.hint}>{filter.trim() ? "No type matches. Clear the filter to see every type." : "No resource has been found yet."}</p>}
       {inv.categories.map(c => {
         const types = matching(c.types, filter);
         if (!types.length) return null;
@@ -58,18 +59,22 @@ function TypeList({ inv, type, filter }: { inv: Inventory; type: string | null; 
 
 function Home({ inv, filter }: { inv: Inventory; filter: string }) {
   const own = inv.totals.ownership;
+  const found = filter.trim() ? inv.categories.flatMap(c => matching(c.types, filter)) : null;
   return (
     <div className={styles.main}>
-      <p className={styles.totals}>
-        <b>{num(inv.totals.resources)}</b> resources of {plural(inv.totals.types, "type")}
-        {(Object.keys(own) as OwnStatus[]).filter(k => own[k] > 0).map(k => <span key={k}><Own status={k} /> {num(own[k])}</span>)}
-      </p>
+      {/* The ownership split is for every type, so it is left out while the filter narrows the list. */}
+      {found
+        ? <p className={styles.totals}><b>{num(found.reduce((n, t) => n + t.count, 0))}</b> resources of {plural(found.length, "type")} match the filter</p>
+        : <p className={styles.totals}>
+          <b>{num(inv.totals.resources)}</b> resources of {plural(inv.totals.types, "type")}
+          {(Object.keys(own) as OwnStatus[]).filter(k => own[k] > 0).map(k => <span key={k}><Own status={k} /> {num(own[k])}</span>)}
+        </p>}
       <div className={styles.cats}>
         {inv.categories.map(c => {
           const types = matching(c.types, filter);
           if (!types.length) return null;
-          const total = c.types.reduce((n, t) => n + t.count, 0);
-          const most = Math.max(...c.types.map(t => t.count), 1);
+          const total = types.reduce((n, t) => n + t.count, 0);
+          const most = Math.max(...types.map(t => t.count), 1);
           return (
             <section key={c.name} className={`${base.island} ${styles.cat}`} aria-label={c.name}>
               <h2>{c.name} <em>{num(total)}</em></h2>

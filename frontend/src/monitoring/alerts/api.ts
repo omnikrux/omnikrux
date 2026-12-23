@@ -325,6 +325,8 @@ export interface ContactPointPatch {
   type?: ContactPointType;
   settings?: Record<string, unknown>;
   secrets?: Record<string, string | null>;
+  /** What the form opened with; the server checks it only when the email `to` list is sent. */
+  version?: string;
 }
 
 export interface ContactPointOut {
@@ -332,6 +334,8 @@ export interface ContactPointOut {
   name: string;
   type: ContactPointType;
   settings: Record<string, unknown>;
+  /** The stamp of the email `to` list, to send back with a change of it. */
+  version?: string;
   /** The names of the secrets that are set, never their values. */
   secrets_set: string[];
   summary: string;
@@ -404,6 +408,8 @@ export interface SilencesOut {
   silences: SilenceOut[];
   /** Alertmanagers that couldn't be read; they never hide the others. */
   problems: SilenceProblemOut[];
+  /** Alertmanagers that answered; none while problems exist means nothing could be read. */
+  answered?: number;
 }
 
 export interface SilencePreviewOut {
@@ -414,12 +420,12 @@ export interface SilencePreviewOut {
 // --- Errors -----------------------------------------------------------------------------------
 
 export type RuleErrorCode = "invalid_rule" | "rule_changed" | "not_found" | "unknown_scope" | "panel_rule" | "tool_rule";
-export type AlertErrorCode = RuleErrorCode | DashboardErrorCode | QueryErrorCode | "invalid_silence" | "still_active" | "network";
+export type AlertErrorCode = RuleErrorCode | DashboardErrorCode | QueryErrorCode | "invalid_silence" | "still_active" | "network" | "changed";
 
 const CODES: readonly AlertErrorCode[] = [
   "invalid_rule", "rule_changed", "not_found", "unknown_scope", "panel_rule", "tool_rule", "invalid_silence", "still_active",
   "invalid_dashboard", "version_conflict", "name_taken", "unknown_owner", "read_only", "bad_request",
-  "not_linked", "bad_query", "unreachable", "timeout", "unauthorized", "too_large", "tool_error",
+  "not_linked", "bad_query", "unreachable", "timeout", "unauthorized", "too_large", "tool_error", "changed",
 ];
 
 /**
@@ -582,7 +588,8 @@ export const testUnsavedContactPoint = (body: ContactPointIn) => request<Contact
 
 // --- Routes: silences -------------------------------------------------------------------------
 
-export const listSilences = (signal?: AbortSignal) => request<SilencesOut>("GET", "/silences", undefined, signal);
+/** `fresh` skips the server's 10 second memory of what the Alertmanagers answered (Refresh list). */
+export const listSilences = (signal?: AbortSignal, fresh = false) => request<SilencesOut>("GET", fresh ? "/silences?fresh=1" : "/silences", undefined, signal);
 export const previewSilence = (body: SilenceIn) => request<SilencePreviewOut>("POST", "/silences/preview", body);
 export const createSilence = (body: SilenceIn) => request<SilenceOut>("POST", "/silences", body);
 /** Ends it now; an Alertmanager's silence needs its `sourceId`. */

@@ -2123,6 +2123,8 @@ class SilenceProblemOut(BaseModel):
 class SilencesOut(BaseModel):
     silences: list[SilenceOut]
     problems: list[SilenceProblemOut]
+    # Alertmanagers that answered: none while some are linked means nothing could be read.
+    answered: int
 
 
 class SilencePreviewOut(BaseModel):
@@ -2235,11 +2237,14 @@ _am_answers: dict[tuple[str, datetime], tuple[float, list[ToolSilence]]] = {}
 
 
 @router.get("/silences")
-async def list_silences(request: Request) -> SilencesOut:
+async def list_silences(request: Request, fresh: bool = False) -> SilencesOut:
     """OmniKrux's silences and every linked Alertmanager's, newest first; ended ones only from
     the last 24 hours. An Alertmanager that can't be read is a problem in words; it never hides
-    the others. `affects` counts the instances an OmniKrux silence matches now."""
+    the others. `affects` counts the instances an OmniKrux silence matches now. `fresh=1` skips the
+    Alertmanagers' short cache (the Refresh button)."""
     services = _services(request)
+    if fresh:
+        _am_answers.clear()
     moment = now_utc()
     since = moment - timedelta(seconds=EXPIRED_FOR)
     instances = await _checked_instances(services)
@@ -2293,7 +2298,7 @@ async def list_silences(request: Request) -> SilencesOut:
             continue
         out += [_tool_out(s, source) for s in held if s.state != "expired" or s.ends_at >= since]
     out.sort(key=lambda s: (s.starts_at, s.id), reverse=True)
-    return SilencesOut(silences=out, problems=problems)
+    return SilencesOut(silences=out, problems=problems, answered=len(managers) - len(problems))
 
 
 @router.post("/silences/preview")

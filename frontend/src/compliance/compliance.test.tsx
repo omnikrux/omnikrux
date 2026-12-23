@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
+import { hubApp, hubFixture } from "../test/hubApps";
 import ComplianceApp from "./ComplianceApp";
 import { useChange, useScanRunning } from "./api";
+import { RevokeAt } from "./Access";
 import { countedOver, RecordForm } from "./Isms";
 import { dueGroup, since, when } from "./Process";
 import { controlState, readiness, stateWord } from "./Readiness";
@@ -63,6 +65,7 @@ function answer(method: string, url: string): unknown {
 beforeEach(() => {
   status = 200; view = fresh; calls = []; security = null; secops = null; extra = {};
   grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: ["compliance", "infra", "secops", "kubernetes"].map((id) => hubApp(id)), available: [] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -111,6 +114,12 @@ describe("Controls", () => {
     expect((await screen.findAllByText(/No scan has run yet/)).length).toBeGreaterThan(0);
     act(() => { location.hash = "#/compliance/controls/NOPE-1"; dispatchEvent(new HashChangeEvent("hashchange")); });
     expect(screen.getByText("There is no control NOPE-1")).toBeTruthy();
+  });
+
+  it("opens a control from the singular address too", async () => {
+    location.hash = "#/compliance/control/OPS-3";
+    show();
+    expect(await screen.findByRole("heading", { name: "Backups that restore" })).toBeTruthy();
   });
 
   it("shows the error with a retry when the library cannot load", async () => {
@@ -371,21 +380,82 @@ describe("ISMS core", () => {
     expect(countedOver({ ...failed, list: "signed_in", read_at: null })).toMatch(/^Acceptance is counted over the people who have signed in\. The directory read at .* failed/);
     expect(countedOver(null)).toMatch(/can't be read just now/);
   });
-  it("keeps typed text when the record is refreshed, and offers the new one", () => {
+  it("keeps typed text through a refresh and a 409, and both choices ask first", async () => {
     const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
-    const rec = (at: string, title: string) => ({ id: "r1", kind: "risks", fields: { title }, created_at: at, created_by: "a", updated_at: at, updated_by: "a" });
+    const rec = (v: string, title: string) => ({ id: "r1", kind: "risks", version: v, fields: { title }, created_at: "1", created_by: "a", updated_at: v, updated_by: "a" });
+    const puts: { version: string; title: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body));
+      puts.push({ version: b.version, title: b.fields.title });
+      return b.version === "v2" ? new Response(JSON.stringify(rec("v3", b.fields.title)), { status: 200 })
+        : new Response(JSON.stringify({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }), { status: 409 });
+    }));
     const ui = (r: ReturnType<typeof rec>) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={r} /></QueryClientProvider>;
-    const { rerender } = render(ui(rec("1", "Old")));
-    const box = screen.getByLabelText("Risk") as HTMLInputElement;
-    fireEvent.change(box, { target: { value: "Mine" } });
-    rerender(ui(rec("2", "Theirs")));
+    const { rerender } = render(ui(rec("v1", "Old")));
+    fireEvent.change(screen.getByLabelText("Risk"), { target: { value: "Mine" } });
+    rerender(ui(rec("v2", "Theirs")));
     expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Mine");
-    fireEvent.click(screen.getByRole("button", { name: "Reload it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const notice = await screen.findByText(/changed by someone else/);
+    expect(puts).toEqual([{ version: "v1", title: "Mine" }]); // the stamp it was opened from, not the refreshed one
+    expect(document.activeElement).toBe(notice.closest("[role=alert]"));
+    expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Mine");
+    fireEvent.click(screen.getByRole("button", { name: "Save mine over it" }));
+    expect(puts.length).toBe(1); // asks first
+    fireEvent.click(screen.getByRole("button", { name: "Save mine" }));
+    await screen.findByText("Saved.");
+    expect(puts[1]).toEqual({ version: "v2", title: "Mine" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Risk")));
+  });
+  it("a record deleted by someone else keeps the typed text on screen and cannot be saved", () => {
+    const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
+    const rec = { id: "r1", kind: "risks", version: "v1", fields: { title: "Old" }, created_at: "1", created_by: "a", updated_at: "1", updated_by: "a" };
+    const ui = (gone: boolean) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={rec} gone={gone} /></QueryClientProvider>;
+    const { rerender } = render(ui(false));
+    fireEvent.change(screen.getByLabelText("Risk"), { target: { value: "Mine" } });
+    rerender(ui(true));
+    expect(screen.getByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Mine");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("says a removed grant is removed, with no button, also after a reload", () => {
+    const row = { area: "omnikrux", key: "k", subject: { kind: "User", name: "Bo" }, what: "Admin", revoke: { kind: "omnikrux", grant: "g1" }, removed: true } as never;
+    render(<QueryClientProvider client={new QueryClient()}><RevokeAt row={row} /></QueryClientProvider>);
+    expect(screen.getByText("Removed in OmniKrux. The next scan shows it gone.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Remove grant/ })).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+  it("loads the saved one after a 409 once confirmed", async () => {
+    const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
+    const rec = (v: string, title: string) => ({ id: "r1", kind: "risks", version: v, fields: { title }, created_at: "1", created_by: "a", updated_at: v, updated_by: "a" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: { code: "changed", message: "x" } }), { status: 409 })));
+    const ui = (r: ReturnType<typeof rec>) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={r} /></QueryClientProvider>;
+    const { rerender } = render(ui(rec("v1", "Old")));
+    fireEvent.change(screen.getByLabelText("Risk"), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/changed by someone else/);
+    rerender(ui(rec("v2", "Theirs")));
+    fireEvent.click(screen.getByRole("button", { name: "Load the saved one" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load it" }));
     expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Theirs");
+    expect(screen.queryByText(/changed by someone else/)).toBeNull();
+  });
+  it("never writes over an answer that appeared after a form opened with none", async () => {
+    const kind = { id: "soa", title: "Applicability", hint: "", controls: [], fields: [{ name: "note", label: "Note", type: "text", required: false }] } as never;
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => { sent.push(JSON.parse(String(init?.body)).version); return new Response(JSON.stringify({ detail: { code: "changed", message: "x" } }), { status: 409 }); }));
+    const ui = (r?: { id: string; kind: string; version: string; fields: Record<string, string>; created_at: string; created_by: string; updated_at: string; updated_by: string }) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={r} /></QueryClientProvider>;
+    const { rerender } = render(ui());
+    fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Mine" } });
+    rerender(ui({ id: "r9", kind: "soa", version: "v1", fields: { note: "Theirs" }, created_at: "1", created_by: "a", updated_at: "1", updated_by: "a" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/changed by someone else/);
+    expect(sent).toEqual([""]);
+    expect((screen.getByLabelText("Note") as HTMLInputElement).value).toBe("Mine");
   });
 });
 
-const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+const at =(days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const vuln = { namespace: "shop", workload: "ReplicaSet/web", container: "app", image: "docker.io/shop:1.2", updated: at(0),
   counts: { critical: 2, high: 1, medium: 0, low: 0 }, top: [{ id: "CVE-2026-1", severity: "CRITICAL", package: "openssl", installed: "3.0.1", fixed: "3.0.9", published: "2026-10-01T00:00:00Z" }] };
 const prod = {
@@ -592,6 +662,28 @@ describe("Access", () => {
     expect(calls.filter(c => c.url === "/api/compliance/me/reviews/r-1/decide").at(-1)?.body).toEqual({ key: "g:g-2", decision: "remove", reason: "Left the team" });
   });
 
+  it("groups the loose list by where it was read and filters it to the ones with no owner", async () => {
+    const svc = { ...loose, area: "omnikrux", service: true, owner: null, subject: { id: "s-1", name: "svc-bot", kind: "service" } };
+    extra["GET /api/compliance/access"] = { ...reach, unmatched: [loose], services: [svc] };
+    location.hash = "#/compliance/access";
+    show();
+    await screen.findByText("Ana");
+    expect(screen.getByRole("button", { name: /^No owner/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^No owner/ }));
+    expect(screen.getByText("svc-bot")).toBeTruthy();
+    expect(screen.queryByText(loose.subject.name)).toBeNull();
+  });
+
+  it("says what was decided and offers one Change button", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "member", scope: {} }];
+    extra["GET /api/compliance/me/reviews"] = [{ ...open, rows: [item("g:g-1", grant, { decision: "keep", decided_at: READ, decided_by: "u-ada" })] }];
+    show();
+    await screen.findByText("Access review: OmniKrux");
+    expect(screen.queryByRole("button", { name: "Keep", hidden: true })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Change the decision on/, hidden: true }));
+    expect(screen.getByRole("button", { name: "Keep", hidden: true })).toBeTruthy();
+  });
+
   it("never offers a reviewer their own access: it says who decides it", async () => {
     grantsFixture.current = [{ app: "compliance", role: "member", scope: {} }];
     extra["GET /api/compliance/me/reviews"] = [{ ...open, rows: [item("g:g-1", grant, { decider: "op@x.io", mine: false }), item("g:g-2", leaver)] }];
@@ -648,6 +740,18 @@ it("a failing check found in another app links to that app", async () => {
   location.hash = "#/compliance";
   show();
   expect((await screen.findByRole("link", { name: "Open Calendar" })).getAttribute("href")).toBe("#/calendar");
+});
+
+describe("Apps that are not installed", () => {
+  it("leaves out the Cloud grade tab and the links into Cloud and Security", async () => {
+    view = scanned; security = { clusters: {}, cloud: null };
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("compliance")], available: [] };
+    location.hash = "#/compliance/vulnerabilities";
+    show();
+    await screen.findByRole("heading", { name: "Vulnerabilities" });
+    expect(screen.queryByRole("link", { name: "Cloud grade" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open in (Cloud|Security)/ })).toBeNull();
+  });
 });
 
 describe("Security summary", () => {
@@ -758,6 +862,22 @@ describe("Safety steps", () => {
     expect(sent("POST", "/api/compliance/policies/custom-1/publish")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Publish it" }));
     await vi.waitFor(() => expect(sent("POST", "/api/compliance/policies/custom-1/publish")).toHaveLength(1));
+  });
+
+  it("keeps the saved text and sends the new stamp when the list read after a save still shows the old one", async () => {
+    extra = { "GET /api/compliance/policies": policies({ ...draft, stamp: "s1" }), "PUT /api/compliance/policies/custom-1": { ...draft, stamp: "s2", draft: "Mine" } };
+    go("#/compliance/policies");
+    show();
+    fireEvent.click(await screen.findByText("Clean desk"));
+    fireEvent.change(within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByLabelText("Text"), { target: { value: "Mine" } });
+    fireEvent.click(within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved.");
+    await vi.waitFor(() => expect(calls.filter(c => c.method === "GET" && c.url === "/api/compliance/policies").length).toBeGreaterThan(1)); // the stale read came back
+    expect((within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByLabelText("Text") as HTMLTextAreaElement).value).toBe("Mine");
+    fireEvent.change(within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByLabelText("Text"), { target: { value: "Mine again" } });
+    fireEvent.click(within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(sent("PUT", "/api/compliance/policies/custom-1")).toHaveLength(2));
+    expect(sent("PUT", "/api/compliance/policies/custom-1").map(c => (c.body as { stamp: string }).stamp)).toEqual(["s1", "s2"]);
   });
 
   it("deletes a company policy that was never published, after a second click", async () => {
