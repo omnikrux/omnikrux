@@ -151,6 +151,7 @@ async def test_anyone_but_an_admin_is_refused(tmp_path, monkeypatch, role):
         unlocked_at(s, secret)
         for method, path, body in (
             ("GET", "status", None),
+            ("GET", "instructions", None),
             ("POST", "claim", None),
             ("POST", "sessions", {"agent": "shell"}),
         ):
@@ -178,6 +179,16 @@ async def test_a_token_is_refused_even_with_admin(tmp_path, monkeypatch):
             status, out = await call("GET", direct, headers=headers)
             assert status == 403 and out["detail"]["code"] == "browser_only", kind
         assert (await call("GET", direct, headers={HEADER: who.encode()}))[0] == 401
+
+
+async def test_the_page_shows_the_text_the_shell_writes(tmp_path, monkeypatch):
+    from omnikrux.agents.home import INSTRUCTIONS
+
+    async with agents(tmp_path, monkeypatch) as (s, _):
+        await unlock(s)
+        status, out = await api(s, "GET", "instructions")
+        assert status == 200 and out["text"] == INSTRUCTIONS
+        assert out["files"] == {"claude-code": "~/.claude/CLAUDE.md", "codex": "~/.codex/AGENTS.md"}
 
 
 async def test_another_admin_gets_nothing_until_taking_over(tmp_path, monkeypatch):
