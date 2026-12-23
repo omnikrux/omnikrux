@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { dashboardHash, exploreHash, hashFor, parseHash } from "../../route";
 import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
 import { NO_FILTER } from "../territories/model";
+import { get, setWin } from "./assistant";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
 
 type Move<V> = V | ((view: V) => V);
@@ -57,6 +58,8 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
   }, [addressNow]);
 
   const applyLink = useCallback(() => {
+    // #/assistant has no page: it opens the window (the Launcher may not be mounted yet), and replace() then puts the page address back.
+    if (/^#\/assistant(\/|$)/.test(location.hash)) { setWin({ mode: get("win").mode === "min" ? "normal" : get("win").mode }); return; }
     const target = parseHash(location.hash);
     const state = current.current;
     if (!target) return;

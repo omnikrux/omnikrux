@@ -3,12 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AssistantSettings } from "./Settings";
 
-const put = vi.fn(), post = vi.fn();
+const put = vi.fn(), post = vi.fn(), patch = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
 const tokenRows: unknown[] = [], del = vi.fn(), broken = { connections: false, personal: false };
 vi.mock("../api/http", () => ({
   getJson: vi.fn(async (url: string) => url.includes("/connections") ? (broken.connections ? Promise.reject(new Error("down")) : [ { token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }]) : url.includes("/providers") ? { personal_keys: broken.personal, providers: [provider] } : url.includes("/api/hub/my-tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
-  postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: vi.fn(), deleteEmpty: (...a: unknown[]) => del(...a),
+  postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: (...a: unknown[]) => patch(...a), deleteEmpty: (...a: unknown[]) => del(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
 const grants = [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }];
@@ -45,7 +45,8 @@ it("shows the connection token once, with the setup filled in", async () => {
   fireEvent.change(await screen.findByRole("textbox", { name: /^Name/ }), { target: { value: "Laptop Claude Code" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   const setup = await screen.findByLabelText("Setup");
-  expect(setup.textContent).toContain("claude mcp add --transport http omnikrux");
+  expect(setup.textContent).toContain("claude mcp add --scope user --transport http omnikrux");
+  expect(screen.getByText(/Using omnikrux, which pods are failing\?/)).toBeTruthy();
   expect(setup.textContent).toContain("Bearer okx_secret_value");
   expect(post).toHaveBeenCalledWith("/api/hub/my-tokens", { name: "Laptop Claude Code", expires_in_days: 90 });
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -187,4 +188,35 @@ it("someone who is not an administrator is told who can add a server on your own
   page();
   fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
   expect(await screen.findByText(/only an administrator can add one on your own network/)).toBeTruthy();
+});
+
+it("an admin adding Ollama for only me still sends where it runs", async () => {
+  broken.personal = true;
+  post.mockResolvedValue({});
+  page();
+  const dlg = await open(/Ollama/);
+  fireEvent.change(dlg.getByRole("combobox", { name: /^For/ }), { target: { value: "personal" } });
+  expect(dlg.getByRole("radio", { name: /On this machine/ })).toBeTruthy();
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ scope: "personal", local: true, on_network: true })));
+});
+
+it("a member who is not an admin is told an administrator is needed and sends no network reach", async () => {
+  can.mockReturnValue(false); broken.personal = true;
+  post.mockResolvedValue({});
+  page();
+  const dlg = await open(/Ollama/);
+  expect(dlg.getByText(/has to be added by an administrator/)).toBeTruthy();
+  expect(dlg.queryByRole("radio", { name: /On this machine/ })).toBeNull();
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ local: false, on_network: false })));
+});
+
+it("an admin sets where an existing provider runs from its menu, and a web service has no machine entry", async () => {
+  patch.mockResolvedValue({});
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: /More for Acme AI/ }));
+  expect(screen.queryByRole("menuitem", { name: "Runs on this machine" })).toBeNull();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Runs on your own network" }));
+  await waitFor(() => expect(patch).toHaveBeenCalledWith(expect.stringContaining("/providers/p1"), { local: false, on_network: true }));
 });

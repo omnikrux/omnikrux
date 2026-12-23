@@ -4,6 +4,7 @@ import { useWorkspace } from "./storage";
 import { useMonitoringNav, usePaneNav, useTabNav, useWorkspaceNav } from "./browserHistory";
 import { setMonitoringLeaveCheck } from "../../monitoring/shell/tabState";
 import { kindView } from "./workspace";
+import { get, put } from "./assistant";
 afterEach(cleanup);
 
 it("pushes browser history while tab back stays inside the page", () => {
@@ -261,4 +262,14 @@ it("a link does not leave a half-written form: it is asked about first (M20)", (
  act(()=>{ history.replaceState(null,"","#/monitoring/sources");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
  setMonitoringLeaveCheck(null);
  expect(result.current.ws.monitoring.tabs).toEqual(before);
+});
+
+it("an address #/assistant opens the assistant window and puts the page address back", () => {
+ put({ win: { mode: "min" } });
+ renderHook(()=>{const {ws,dispatch}=useWorkspace(null);return useTabNav(ws,dispatch);});
+ history.replaceState(null, "", "/#/assistant");
+ act(()=>window.dispatchEvent(new PopStateEvent("popstate",{state:null})));
+ expect(get("win").mode).toBe("normal");
+ expect(location.hash).not.toMatch(/^#\/assistant/);
+ put({ win: { mode: "min" } });
 });

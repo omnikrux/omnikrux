@@ -87,9 +87,9 @@ function AddProvider({ admin, personalKeys, first, onBack, onDone }: { admin: bo
   const web = !(f.kind in LOCAL);
   const submit = async () => {
     setTried(true); if (miss.name || miss.base_url) return;
-    const team = admin && f.scope === "team", { reach, ...rest } = f;
+    const { reach, ...rest } = f;
     setBusy(true);
-    const ok = await run(() => postJson("/api/assistant/providers", { ...rest, key: f.key || undefined, cap_per: "everyone", local: team && reach === "machine", on_network: team && reach !== "internet" }));
+    const ok = await run(() => postJson("/api/assistant/providers", { ...rest, key: f.key || undefined, cap_per: "everyone", local: admin && reach === "machine", on_network: admin && reach !== "internet" }));
     setBusy(false); if (ok) onDone();
   };
   const where: [Reach, string, string][] = [["machine", "On this machine", "The computer where OmniKrux runs."], ["network", "On your own network", "Another computer you control, on a network you trust."], ...(web ? [["internet", "A service on the internet", "Run by another company. Questions leave your network."] as [Reach, string, string]] : [])];
@@ -99,7 +99,8 @@ function AddProvider({ admin, personalKeys, first, onBack, onDone }: { admin: bo
     <label className={h.field}>Address<input required type="url" aria-describedby="as-url-help" aria-invalid={tried && miss.base_url} value={f.base_url} onChange={e => set("base_url", e.target.value)} placeholder={LOCAL[f.kind] ?? "https://api.example.com/v1"} /><small id="as-url-help" className={tried && miss.base_url ? x.bad : undefined}>{tried && miss.base_url ? `Type the address of the server, for example ${LOCAL[f.kind] ?? "https://api.example.com/v1"}.` : web ? "Where the service answers." : "host.docker.internal is the computer OmniKrux runs on, seen from Docker."}</small></label>
     <label className={h.field}>Key<input type="password" autoComplete="off" value={f.key} onChange={e => set("key", e.target.value)} /><small>Leave it empty if the model needs none. Stored encrypted.</small></label>
     {admin && personalKeys && <label className={h.field}>For<select value={f.scope} onChange={e => set("scope", e.target.value)}><option value="team">Everyone on the team</option><option value="personal">Only me</option></select></label>}
-    {admin && f.scope === "team" && <fieldset className={x.where}><legend>Where it runs</legend>
+    {!admin && !web && <p role="note" className={h.sm}>A model on this machine or your network has to be added by an administrator. Ask one to add it, or choose a service on the internet.</p>}
+    {admin && <fieldset className={x.where}><legend>Where it runs</legend>
       {where.map(([k, l, s]) => <label key={k} className={x.opt}><input type="radio" name="as-where" checked={f.reach === k} onChange={() => set("reach", k)} /><span><b>{l}</b><small>{s}</small></span></label>)}</fieldset>}
     {note}
     <div className={`${h.foot} ${x.drawerFoot}`}><span /><button type="button" className={h.btn} onClick={onDone}>Cancel</button><button type="submit" className={h.primary} disabled={busy}>{busy ? "Checking…" : "Add and check"}</button></div>
@@ -136,6 +137,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
         <button type="submit" className={h.btn} disabled={!capDirty}>Save limit</button>{capSaved && !capDirty && <span className={`${pg.status} okx-saved`} role="status">Saved.</span>}</SettingsRow></form>}
     {note && <div className={x.note}>{note}</div>}
     {menu && <ContextMenu anchor={menu} label={`More for ${p.name}`} onClose={() => setMenu(null)} items={[
+      ...(admin ? ([["machine", "Runs on this machine", { local: true, on_network: true }], ["network", "Runs on your own network", { local: false, on_network: true }], ["internet", "Is a service on the internet", { local: false, on_network: false }]] as const).filter(([id]) => id !== "machine" || p.kind in LOCAL).map(([id, label, body]) => ({ id, label, onSelect: () => void run(() => patchJson(api, body)) })) : []),
       { id: "toggle", label: p.enabled ? "Turn off" : "Turn on", onSelect: () => void run(() => patchJson(api, { enabled: !p.enabled })) },
       { id: "remove", label: "Remove", danger: true, onSelect: () => void remove() }]} />}
     {sheet}
