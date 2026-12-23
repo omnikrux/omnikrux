@@ -37,12 +37,15 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
     try { await act(); onChanged(); onClose(); } catch (err) { setError(err); } finally { setBusy(false); }
   }
   /** Each account of the pair is saved on its own stamp; one that went through keeps its new stamp, so a retry is not refused for it. */
+  const refused = useRef<string | null>(null); // the account whose save was refused, so "Load" shows that one's list
   async function saveShares(use: Record<string, string | null | undefined> = versions) {
     setBusy(true); setError(null);
     const done = await Promise.allSettled(accounts.map(a => putShares(a.id, shares, use[a.id])));
     setVersions(Object.fromEntries(accounts.map((a, i) => { const r = done[i]; return [a.id, r.status === "fulfilled" ? r.value.version : use[a.id]]; })));
     const bad = done.find(r => r.status === "rejected");
-    if (bad) setError(bad.reason); else { onChanged(); onClose(); }
+    refused.current = bad ? accounts[done.indexOf(bad)].id : null;
+    if (done.some(r => r.status === "fulfilled")) onChanged();
+    if (bad) setError(bad.reason); else onClose();
     setBusy(false);
   }
   /** A finished fresh read, never an old copy; says so when it cannot be had or the account is gone. */
@@ -55,7 +58,7 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
     setBusy(true);
     try {
       const now = await fresh();
-      setShares(now[0].shared_with ?? []);
+      setShares((now.find(a => a.id === refused.current) ?? now[0]).shared_with ?? []);
       setVersions(Object.fromEntries(now.map(a => [a.id, a.version])));
       setError(null);
       picker.current?.focus();

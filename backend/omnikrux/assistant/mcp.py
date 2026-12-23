@@ -236,9 +236,11 @@ async def put_connection(token_id: str, body: ConnectionIn, request: Request) ->
         if body.version is not None:  # checked before anything is written or audited
             async with request.app.state.sessionmaker() as session:
                 row = await session.get(Connection, (token_id, me.person))
-            if row is None:
+            if (
+                row is None and body.version != "none"
+            ):  # "none": the form was opened before any switch was saved
                 raise fail(404, "gone", "This was deleted by someone else.")
-            check(body.version, connection_out(row)["version"])
+            check(body.version, "none" if row is None else connection_out(row)["version"])
         return await audited(request, "assistant_connection_change", "connection", token_id,
                              details, work)  # fmt: skip
 

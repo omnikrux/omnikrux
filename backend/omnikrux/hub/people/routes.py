@@ -776,6 +776,8 @@ async def put_sso(body: SsoIn | None, request: Request) -> dict[str, Any]:
                     await request.app.state.oidc.meta(issuer)
                 except OidcError as exc:
                     raise _fail(422, "issuer_unreachable", exc.message) from None
+            if old is None and not body.client_secret:
+                raise _fail(422, "secret_needed", "Give the client secret.")
             moved = old and (old["provider"], old["issuer"]) != (merged["provider"], issuer)
             if moved and not body.client_secret and await people.sso_secret():
                 # The old secret belongs to the old provider: never send it to the new one.
@@ -791,7 +793,7 @@ async def put_sso(body: SsoIn | None, request: Request) -> dict[str, Any]:
             request, "sso_change", "Setting", "Single sign-on", config and {**config}
         ):
             await people.save_sso(config, body.client_secret if body else None)
-    return await get_sso(request)
+        return await get_sso(request)  # inside the guard: the answer is what this save wrote
 
 
 class SessionSettingsIn(BaseModel):

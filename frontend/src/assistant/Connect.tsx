@@ -48,7 +48,7 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
   async function flip(key: string, on: boolean, from: Conn | undefined = conn) {
     setBusy(true); setProblem(null); setLast([key, on]);
     try {
-      await putJson(url, { client: from?.client ?? name, groups: flipped(from?.groups ?? STARTING, key, on), ...(from?.version ? { version: from.version } : {}) });
+      await putJson(url, { client: from?.client ?? name, groups: flipped(from?.groups ?? STARTING, key, on), version: from?.version ?? "none" });
       await qc.invalidateQueries({ queryKey: ["assistant", "connections"] });
     } catch (e) {
       setProblem(e); // a 404 means someone else deleted it: the row goes away at the next read

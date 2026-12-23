@@ -213,6 +213,13 @@ def test_two_directory_saves_at_once_keep_both(hub, entra):  # noqa: F811
     assert (saved["client_id"], saved["admin_email"]) == ("app-1", "a@example.com")
 
 
+def test_a_directory_save_for_another_provider_is_refused(hub, entra):  # noqa: F811
+    hub.put(URL, json={"secret": "dir-secret-123"})
+    answer = hub.put(URL, json={"provider": "google", "client_id": "late"})
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "changed"
+    assert hub.get(URL).json()["settings"]["client_id"] is None
+
+
 # --- channels (separate values: only the settings sent change) ------------------------------
 
 

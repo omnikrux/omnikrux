@@ -59,20 +59,21 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
   const [done, setDone] = useState(false);
   const [problem, setProblem] = useState<unknown>(null);
 
-  async function put(body: object | null, after: () => void) {
+  async function put(body: object | null, after: (saved: Sso) => void) {
     setBusy(true);
     setProblem(null);
     setDone(false);
     try {
-      await putJson("/api/hub/sso", body);
+      const now = await putJson<Sso>("/api/hub/sso", body);
       await reload();
-      after();
+      after(now);
     } catch (e) { setProblem(e); }
     setBusy(false);
   }
   // Only what changed goes out (a new setup sends everything), with the stamp the form was opened with.
-  function bodyFor(o: typeof opened) {
-    const was = o.f, body: Record<string, unknown> = { version: o.version };
+  // `o` says whether a setup exists now and its stamp; `was` is always what this form was opened with.
+  function bodyFor(o: { saved: boolean; version: string | null }) {
+    const was = opened.f, body: Record<string, unknown> = { version: o.version };
     const send = (k: keyof Fields, v: string) => { if (!o.saved || v !== was[k]) body[k] = v; };
     send("provider", provider); send("issuer", issuer.trim()); send("client_id", clientId.trim());
     if (secret) body.client_secret = secret;
@@ -82,11 +83,8 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
     else if (was.label && provider !== was.provider) body.label = "";
     return body;
   }
-  // the form now stands on what was just saved: its stamp and values, so a second save sends only the next change
-  const after = () => {
-    setSecret(""); setDone(true);
-    getJson<Sso>("/api/hub/sso").then(n => setOpened({ saved: !!n.settings, version: n.version ?? null, f: fieldsOf(n.settings) })).catch(() => {});
-  };
+  // the form now stands on what this save answered: its stamp and values, so a second save sends only the next change
+  const after = (n: Sso) => { setSecret(""); setDone(true); setOpened({ saved: !!n.settings, version: n.version ?? null, f: fieldsOf(n.settings) }); };
   const save = () => put(bodyFor(opened), after);
   const firstField = useRef<HTMLSelectElement>(null);
   async function fresh() {
@@ -106,9 +104,9 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
   async function keepMine() {
     const now = await fresh();
     if (!now) return;
-    const o = { saved: !!now.settings, version: now.version ?? null, f: fieldsOf(now.settings) };
-    // shortcut: when the other person turned sign-on off, mine goes as a new setup (every field sent); a secret is then needed
-    setOpened(o);
+    const o = { saved: !!now.settings, version: now.version ?? null };
+    // when the other person turned sign-on off, mine goes as a new setup (every field sent) and needs a secret
+    if (!o.saved && !secret) { setProblem(new Error("Sign-on was turned off meanwhile. Give the client secret to set it up again.")); return; }
     void put(bodyFor(o), after);
   }
 
@@ -129,7 +127,7 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
       <ChangedNotice error={problem} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
       {done && <p role="status" className={`${h.sm} okx-saved`}>Saved. Test sign-in opens in a new tab and leaves you signed in as you are now.</p>}
       <div className={`${h.foot} ${a.stick}`}>
-        {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { void ask({ title: "Turn single sign-on off?", text: "Only the local account will be able to sign in.", confirmLabel: "Turn off", danger: true }).then(yes => { if (yes) void put(null, onClose); }); }}>Turn off</button> : <span />}
+        {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { void ask({ title: "Turn single sign-on off?", text: "Only the local account will be able to sign in.", confirmLabel: "Turn off", danger: true }).then(yes => { if (yes) void put(null, () => onClose()); }); }}>Turn off</button> : <span />}
         {saved && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener" title="Tests the saved settings">Test sign-in</a>}
         <button type="submit" className={h.primary} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </div>

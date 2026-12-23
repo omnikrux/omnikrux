@@ -176,14 +176,14 @@ function Rules() {
   useEffect(() => { if (rules.data && !opened) start(rules.data); }, [rules.data, opened]);
   const d = opened, dirty = !!d && (t !== d.team_instructions || days !== String(d.retention_days) || keys !== d.personal_keys);
   const edit = (f: () => void) => { f(); setSaved(false); };
-  async function put(from: Rules) {
+  async function put(base: Rules, from: Rules) {
     // Only what changed goes out; the text carries the stamp it was opened with.
     const body: Record<string, unknown> = {};
-    if (t !== from.team_instructions) { body.team_instructions = t; body.version = from.version; }
+    if (t !== from.team_instructions) { body.team_instructions = t; body.version = base.version; }
     if (days !== String(from.retention_days)) body.retention_days = Number(days);
     if (keys !== from.personal_keys) body.personal_keys = keys;
     setBusy(true); setProblem(null); setSaved(false);
-    try { const now = await putJson<Rules>("/api/assistant/settings", body); setOpened(now); setDays(String(now.retention_days)); setKeys(now.personal_keys); setSaved(true); void qc.invalidateQueries({ queryKey: ["assistant"] }); }
+    try { const now = await putJson<Rules>("/api/assistant/settings", body); setOpened(now); setDays(String(now.retention_days)); setKeys(now.personal_keys); if (!('team_instructions' in body)) setT(now.team_instructions); setSaved(true); void qc.invalidateQueries({ queryKey: ["assistant"] }); }
     catch (e) { setProblem(e); }
     setBusy(false);
   }
@@ -192,10 +192,11 @@ function Rules() {
     catch (e) { setProblem(new Error(`The saved rules could not be read, nothing was changed. ${failure(e)}`)); return null; }
   }
   async function loadSaved() { const now = await fresh(); if (!now) return; start(now); setProblem(null); setSaved(false); first.current?.focus(); }
-  async function keepMine() { const now = await fresh(); if (!now) return; await put({ ...now }); }
+  // Mine over theirs: only what I changed against what I opened goes out, with the fresh stamp.
+  async function keepMine() { const now = await fresh(); if (!now || !d) return; await put(now, d); }
   return <SettingsSection title="Rules for everyone" hint="They apply to every conversation of every person.">
     {rules.isError ? <p role="alert" className={h.err}>The rules could not be read. {failure(rules.error)}</p> :
-    <form onSubmit={e => { e.preventDefault(); if (d) void put(d); }}>
+    <form onSubmit={e => { e.preventDefault(); if (d) void put(d, d); }}>
       <SettingsCard footer={<SaveFooter label="Save rules" dirty={dirty} busy={busy} done={saved} />}>
         <SettingsField label="Team instructions" hint="Added to every conversation. Up to 4,000 characters."><textarea ref={first} rows={4} maxLength={4000} value={t} onChange={e => edit(() => setT(e.target.value))} /></SettingsField>
         <SettingsField label="Keep conversations" unit="days" hint="0 keeps them until someone deletes them."><input type="number" min={0} max={365} value={days} onChange={e => edit(() => setDays(e.target.value))} /></SettingsField>

@@ -86,3 +86,16 @@ async def test_two_switch_saves_at_once_one_wins(asst, as_role):
         ada.put(CONNECTION, json={"client": "B", "groups": READ, "version": made["version"]}),
     )
     assert sorted([a.status_code, b.status_code]) == [200, 409]
+
+
+async def test_a_first_switch_save_is_refused_when_one_was_saved_meanwhile(asst, as_role):
+    serve(asst)
+    ada = await as_role("viewer", "u-ada")
+    first = await ada.put(CONNECTION, json={"client": "Desk", "groups": READ, "version": "none"})
+    assert first.status_code == 200
+    late = await ada.put(
+        CONNECTION, json={"client": "Desk", "groups": ["changes"], "version": "none"}
+    )
+    assert code(late) == (409, "changed")
+    [kept] = (await ada.get("/api/assistant/connections")).json()
+    assert kept["groups"] == READ
