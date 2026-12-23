@@ -1679,6 +1679,17 @@ it("a typed address of a missing app tells a person who is not an administrator 
   expect(screen.queryByRole("link", { name: "Open Apps and versions" })).toBeNull();
   location.hash = "";
 });
+it("a typed address of a missing Kubernetes keeps its history arrows and Kubernetes buttons off the page", async () => {
+  stubClusters([]);
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  hubFixture.current = { ...bothRunning(), apps: [hubApp("calendar")] } as HubApps;
+  location.hash = "#/kubernetes";
+  try {
+    renderShell();
+    expect(await screen.findByRole("heading", { name: "Kubernetes is not installed" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  } finally { hubFixture.current = bothRunning(); location.hash = ""; }
+});
 it("a person without a role on an app does not see it in the rail", async () => {
   stubClusters([]);
   const plain = fetch as unknown as (u: string) => Promise<Response>;

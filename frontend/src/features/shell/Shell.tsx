@@ -119,7 +119,7 @@ export function Shell() {
   const isAdmin = useCan("omnikrux", "admin");
   const hub = useHubApps();
   const ids = hub.data?.apps.map(a => a.id);
-  const kindsQuery = useKinds(ws.app === "kubernetes", !ids || ids.includes("kubernetes"));
+  const kindsQuery = useKinds(ws.app === "kubernetes", !!ids?.includes("kubernetes"));
   const kinds = kindsQuery.data?.kinds;
   const kindsError = kinds === undefined && kindsQuery.isError ? failure(kindsQuery.error, "retry") : null;
   const slowClusters = clusters.filter(c => kindsQuery.data?.clusters[c.id]?.state === "loading").map(c => c.name);
@@ -170,10 +170,10 @@ export function Shell() {
   const titleOf = (id: string) => APPS.find((a) => a.id === id)?.title;
   const pageTitle = titleOf(current);
   useEffect(() => { document.title = (pageTitle ? pageTitle + " · " : "") + "OmniKrux"; }, [pageTitle]);
-  const kube = current === "kubernetes";
-  const monitoring = current === "monitoring";
-  const email = current === "email";
-  const calendar = current === "calendar";
+  const kube = current === "kubernetes" && !missingApp;
+  const monitoring = current === "monitoring" && !missingApp;
+  const email = current === "email" && !missingApp;
+  const calendar = current === "calendar" && !missingApp;
   const anyRole = useAnyGrant(current);
   // The hub refuses an app's files to anyone without a grant on it. Audit and Settings are the shell's own.
   const noAccess = current !== "today" && current !== "audit" && current !== "settings" && !anyRole;
@@ -408,8 +408,8 @@ export function Shell() {
         <Rail app={current} apps={railApps} onSelect={switchApp} audit={canAudit} assistant={listedApp("assistant")} />
         <div className={s.content}>
           <TopBar appName={pageTitle} crumb={kube && active.view.page !== "home" ? page : undefined} clusters={activeScope}
-            nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
-            onAppSettings={!noAccess && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
+            nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={ids?.includes("kubernetes") ? <ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} /> : undefined}
+            onAppSettings={!noAccess && !missingApp && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
             onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…", prompt: "" })} />
           <div className={s.island} data-assistant-bounds data-bare={OWN_ISLANDS.has(current) || undefined}>
