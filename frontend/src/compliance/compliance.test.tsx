@@ -115,6 +115,12 @@ describe("Controls", () => {
     expect(screen.getByText("There is no control NOPE-1")).toBeTruthy();
   });
 
+  it("opens a control from the singular address too", async () => {
+    location.hash = "#/compliance/control/OPS-3";
+    show();
+    expect(await screen.findByRole("heading", { name: "Backups that restore" })).toBeTruthy();
+  });
+
   it("shows the error with a retry when the library cannot load", async () => {
     status = 503;
     show();

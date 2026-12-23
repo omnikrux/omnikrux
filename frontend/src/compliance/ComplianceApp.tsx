@@ -21,6 +21,7 @@ type Page = { page: "overview" | "controls" | (typeof PLAIN)[number]; id?: strin
 function pageOf(hash: string): Page {
   const m = /^#\/compliance\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
   if (!m) return { page: "overview" };
+  if (m[1] === "control") m[1] = "controls"; // the singular is what people type
   const plain = PLAIN.find(p => p === m[1]);
   if (plain) return { page: plain, id: m[2] && decodeURIComponent(m[2]) }; // a policy to open
   if (m[1] !== "controls" && m[1] !== "scans") return { page: "overview" };

@@ -1,5 +1,5 @@
 import { OpenIn } from "./OpenIn";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useCan } from "../api/useCan";
 import {
   cancelReview, decideItem, findPeople, linkSubject, removeGrant, unlinkSubject, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
@@ -114,7 +114,7 @@ function Grant({ v, row, person }: { v: AccessView; row: AccessRow; person?: str
 function Person({ v, p }: { v: AccessView; p: AccessPerson }) {
   const [g, label] = STATUS[p.status];
   return (
-    <li><details className={s.issue}>
+    <li><details className={`${s.issue} ${s.people}`}>
       <summary><span className={s.badge} data-g={p.marked ? "risk" : g}>{p.marked ? "Kept on purpose" : label}</span><span><b>{p.name}</b>{p.email && <span className={s.count}>{p.email}</span>}</span><span className={s.r}>{p.rows.length} {p.rows.length === 1 ? "grant" : "grants"}</span></summary>
       <div className={s.fix}>
         {p.marked && <p className={s.hint}>Marked by {p.marked.by}: {p.marked.reason}</p>}
@@ -273,12 +273,15 @@ function Cancel({ id }: { id: string }) {
   const [asking, setAsking] = useState(false);
   const [why, setWhy] = useState("");
   const cancel = useAccessChange(cancelReview);
-  if (!asking) return <button type="button" className={s.btn} onClick={() => setAsking(true)}>Cancel review…</button>;
+  const opener = useOpened(asking);
+  if (!asking) return <button ref={opener} type="button" className={s.btn} onClick={() => setAsking(true)}>Cancel review…</button>;
   return (
     <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); cancel.mutate({ id, reason: why.trim() }); }}>
-      <label className={s.wide}>Why it is cancelled<input value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="The reviewer left the company" /></label>
-      <button type="submit" className={`${s.btn} ${s.primary}`} disabled={cancel.isPending}>Cancel review</button>
-      <button type="button" className={s.btn} onClick={() => setAsking(false)}>Back</button><Failed error={cancel.error} />
+      <label className={s.wide}>Why it is cancelled<input autoFocus value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="The reviewer left the company" /></label>
+      <div className={s.actions}>
+        <button type="submit" className={`${s.btn} ${s.primary}`} disabled={cancel.isPending}>Cancel review</button>
+        <button type="button" className={s.btn} onClick={() => setAsking(false)}>Back</button>
+      </div><Failed error={cancel.error} />
     </form>
   );
 }
@@ -296,7 +299,7 @@ const decidedBy = (i: ReviewItem) => i.decider === "admin" ? "an Admin on Compli
 function Detail({ id }: { id: string }) {
   const q = useReview(id);
   const admin = useCan("compliance", "admin");
-  return <div className={s.fix}><Load q={q} what="The review">{() => <ul className={`${s.plain} ${s.decided}`}>{q.data!.rows.map(i => (
+  return <div className={`${s.fix} ${s.flush}`}><Load q={q} what="The review">{() => <ul className={`${s.plain} ${s.decided}`}>{q.data!.rows.map(i => (
     <li key={i.key} className={s.li}>
       <Decision i={i} />
       <span><b>{i.row.subject.name}</b>{loose(i.row) && <span className={s.badge} data-g="warn">Not matched to a person</span>}<span className={s.count}>{i.row.what}{i.reason && `. ${i.reason}`}{i.decided_by && `, ${i.decided_by}`}{!i.decision && i.decider && `. The reviewer's own access: ${decidedBy(i)} decides it`}</span>
@@ -332,9 +335,18 @@ function MyReview({ r }: { r: Review & { rows: ReviewItem[] } }) {
   );
 }
 
+/** Focus goes into a form that just opened, and back to the button that opened it when it closes. */
+function useOpened(open: boolean) {
+  const opener = useRef<HTMLButtonElement>(null);
+  const was = useRef(false);
+  useEffect(() => { if (was.current && !open) opener.current?.focus(); was.current = open; }, [open]);
+  return opener;
+}
+
 function Item({ id, i }: { id: string; i: ReviewItem }) {
   const [why, setWhy] = useState(i.reason ?? "");
   const [removing, setRemoving] = useState(false);
+  const opener = useOpened(removing);
   const decide = useAccessChange(decideItem);
   return (
     <li className={s.risk}>
@@ -342,14 +354,14 @@ function Item({ id, i }: { id: string; i: ReviewItem }) {
       <Decision i={i} />
       {i.gone_at ? <span /> : i.mine === false ? <span className={s.hint}>Your own access: {decidedBy(i)} decides it.</span> : removing ? (
         <form className={s.act} onSubmit={(e: FormEvent) => { e.preventDefault(); decide.mutate({ id, key: i.key, decision: "remove", reason: why.trim() }, { onSuccess: () => setRemoving(false) }); }}>
-          <input aria-label="Why it is removed" value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="Why it is removed" />
+          <input autoFocus aria-label="Why it is removed" value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="Why it is removed" />
           <button type="submit" className={`${s.btn} ${s.primary}`} disabled={decide.isPending}>Remove</button>
           <button type="button" className={s.btn} onClick={() => setRemoving(false)}>Back</button><Failed error={decide.error} />
         </form>
       ) : (
         <span className={s.act}>
           <button type="button" className={s.btn} disabled={decide.isPending} onClick={() => decide.mutate({ id, key: i.key, decision: "keep", reason: null })}>Keep</button>
-          {i.row.revoke.kind !== "none" && <button type="button" className={s.btn} onClick={() => setRemoving(true)}>Remove…</button>}<Failed error={decide.error} />
+          {i.row.revoke.kind !== "none" && <button ref={opener} type="button" className={s.btn} onClick={() => setRemoving(true)}>Remove…</button>}<Failed error={decide.error} />
         </span>
       )}
     </li>

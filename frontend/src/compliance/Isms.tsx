@@ -290,7 +290,7 @@ export function Policies({ open }: { open?: string }) {
         {q.data && <span className={s.count}>{countedOver(q.data.counted_over)}</span>}</p>
       <Reminders />
       <Load q={q} what="The policies">{() => <ul className={s.list}>{q.data!.policies.map(p => <PolicyRow key={p.id} policy={p} people={q.data!.people} open={p.id === open} />)}</ul>}</Load>
-      <NewPolicy />
+      {q.data && <NewPolicy />}
     </section>
   );
 }

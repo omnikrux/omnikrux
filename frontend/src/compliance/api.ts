@@ -187,7 +187,12 @@ export function useAccessChange<T>(send: (body: T) => Promise<unknown>) {
 }
 export const linkSubject = (body: { area: string; subject: string; person?: string | null; service?: boolean; owner?: string | null; reason: string }) => postEmpty("/api/compliance/access/links", body);
 export const unlinkSubject = ({ area, subject }: { area: string; subject: string }) => deleteEmpty(`/api/compliance/access/links?area=${encodeURIComponent(area)}&subject=${encodeURIComponent(subject)}`);
-export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putJson(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
+/** PUTs JSON to a route that answers 204, so there is no body to parse. */
+export async function putEmpty(path: string, body: unknown): Promise<void> {
+  const res = await fetch(path, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) return fail(res);
+}
+export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putEmpty(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
 export const startReview = (body: { area: string; reviewer: string }) => postJson<Review>("/api/compliance/access/reviews", body);
 export const cancelReview = ({ id, reason }: { id: string; reason: string }) => postEmpty(`/api/compliance/access/reviews/${encodeURIComponent(id)}/cancel`, { reason });
 export const decideItem = ({ id, ...body }: { id: string; key: string; decision: "keep" | "remove"; reason: string | null }) => postEmpty(`/api/compliance/me/reviews/${encodeURIComponent(id)}/decide`, body);

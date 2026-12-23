@@ -220,3 +220,13 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 .exp { margin: 10px 0 12px; }
 .exp + .chips { margin: 0 0 8px; }
 .count .late { color: var(--okx-danger); font-weight: 600; }
+
+/* X115 */
+/* People: the status words ("Local administrator", "Not in directory") are wider than the 84px badge column. */
+.people summary { grid-template-columns: 150px minmax(0, 1fr) auto; }
+.people .fix { padding-left: 168px; }
+@media (max-width: 720px) { .people summary { grid-template-columns: auto minmax(0, 1fr); } .people .fix { padding-left: 6px; } }
+/* A review's grants use the whole row; the 102px inset of .fix belongs to findings. */
+.fix.flush { padding-left: 6px; max-width: none; }
+/* What was read: on a phone the sign-in prefix form drops under the name instead of squeezing it. */
+@media (max-width: 720px) { .li:has(> .act) { grid-template-columns: auto minmax(0, 1fr); } .li > .act { grid-column: 1 / -1; } }
