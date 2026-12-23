@@ -28,7 +28,7 @@ export const sizeText = (n: number) => (n < MB ? `${Math.max(1, Math.round(n / 1
 /** An address field that shows what is in it: it grows to about four lines, then scrolls inside. */
 function Line({ name, label, value, onChange, first, bad, note }: { name: string; label: string; value: string; onChange(v: string): void; first?: boolean; bad?: boolean; note?: string }) {
   const el = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => { const t = el.current; if (!t) return; t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; }, [value]);
+  useLayoutEffect(() => { const t = el.current; if (!t) return; t.style.height = "auto"; t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`; }, [value]);
   return (
     <label className={s.field}>{label}
       <textarea ref={el} rows={1} className={s.line} name={name} aria-label={label} value={value} spellCheck={false} data-first={first ? "" : undefined}
@@ -242,7 +242,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
           {wrong?.field === "bcc" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
         </> : <button type="button" className={`${s.link} ${s.ccButton}`} onClick={() => setShowCc(true)}>Cc and Bcc</button>}
         <label className={s.field}>Subject<textarea rows={1} className={s.line} name="subject" aria-label="Subject" value={subject} spellCheck onChange={(e) => { setSubject(e.target.value.replace(/[\r\n]+/g, " ")); touch(); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.preventDefault(); }}
-          ref={(t) => { if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; } }} /></label>
+          ref={(t) => { if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`; } }} /></label>
         {init.note && <p className={s.dim} role="note">{init.note}</p>}
         <div className={s.writeBox}>
           <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" || init.mode === "forward" ? undefined : ""} value={body}
