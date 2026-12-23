@@ -22,7 +22,7 @@ export function TurnOnDialog({ item, view, busy, error, onSave, onCancel }: Prop
   };
   const ok = repo !== "" && folder.trim() !== "" && !/(^|\/)\.\.(\/|$)|^\//.test(folder.trim());
   return (
-    <div className={c.scrim} onKeyDown={trap}>
+    <div className={`okx-scrim ${c.scrim}`} onKeyDown={trap}>
       <form className={c.dlg} role="dialog" aria-modal="true" aria-labelledby="turnon-h" onSubmit={e => { e.preventDefault(); if (ok) onSave({ repo, folder: folder.trim().replace(/\/+$/, ""), mode, kind }); }}>
         <h3 id="turnon-h">Turn on: {item.name}</h3>
         <p className={s.tiny} style={{ margin: 0 }}>This opens a pull request that adds the policy file. Nothing changes until it is merged.</p>

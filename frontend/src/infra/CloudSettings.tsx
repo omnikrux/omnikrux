@@ -56,7 +56,7 @@ function AllSettings() {
   const none = useEnvironments().data?.environments.length === 0;
   const accounts = useCloudAccounts(seesAccounts && !!s?.watch_problems.length).data;
   const nameOf = (id: string) => accounts?.find(a => a.id === id)?.name ?? id;
-  const status = <p className={`${a.note} ${a.live} ${a.padded}`} role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>;
+  const status = <p className={`${a.note} ${a.live} ${a.padded}`} role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note === "Saved" ? <span key="s" className="okx-saved">Saved</span> : note}</p>;
   return <SettingsPage title="Cloud" hint="How OmniKrux keeps watch on your clouds." action={seesAccounts ? <a className={a.go} href="#/settings/cloud-accounts">Open Cloud accounts</a> : undefined}>
     <SettingsSection title="Drift check" hint="OmniKrux compares every environment written or applied in Build with the cloud, by planning only. It never applies anything. When the cloud no longer matches the code, the environment shows Drifted and the bell tells you once.">
       <SettingsCard padded={false}>

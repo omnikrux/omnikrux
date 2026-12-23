@@ -212,7 +212,7 @@ export function CommandPalette({
   let index = 0;
 
   return (
-    <div className={s.backdrop} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`okx-scrim ${s.backdrop}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       {/* A click anywhere but the field keeps focus in the field, so the keys (Esc) keep working. */}
       <div
         ref={dialogRef}

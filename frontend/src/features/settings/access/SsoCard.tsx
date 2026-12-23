@@ -84,7 +84,7 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
       {provider === "google" && <label className={h.field}>Allowed domain<input value={domain} onChange={e => setDomain(e.target.value)} placeholder="example.com" /><small>Only accounts of this domain may sign in.</small></label>}
       {provider === "oidc" && <label className={h.field}>Name on the sign-in button<input value={label} onChange={e => setLabel(e.target.value)} /></label>}
       {problem && <p role="alert" className={h.err}>{problem}</p>}
-      {done && <p role="status" className={h.sm}>Saved. Test sign-in opens in a new tab and leaves you signed in as you are now.</p>}
+      {done && <p role="status" className={`${h.sm} okx-saved`}>Saved. Test sign-in opens in a new tab and leaves you signed in as you are now.</p>}
       <div className={`${h.foot} ${a.stick}`}>
         {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { void ask({ title: "Turn single sign-on off?", text: "Only the local account will be able to sign in.", confirmLabel: "Turn off", danger: true }).then(yes => { if (yes) void put(null, onClose); }); }}>Turn off</button> : <span />}
         {saved && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener" title="Tests the saved settings">Test sign-in</a>}

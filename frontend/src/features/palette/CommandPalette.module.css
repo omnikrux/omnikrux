@@ -8,7 +8,6 @@
   justify-items: center;
   align-items: start;
   padding: min(14vh, 120px) 16px 16px;
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
 }
 
 .box {

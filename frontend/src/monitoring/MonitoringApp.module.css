@@ -116,7 +116,6 @@
   position: absolute;
   inset: var(--drawer-bar-h) 0 0;
   z-index: 19;
-  background: color-mix(in srgb, var(--bg) 55%, transparent);
 }
 
 /* A page loading its own chunk: a quiet line where the page will be. */

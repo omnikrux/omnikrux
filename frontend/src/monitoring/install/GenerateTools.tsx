@@ -5,6 +5,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { failure } from "../../api/http";
 import { generateFiles, type GeneratedFile, type GeneratedOut, type ProbeResultOut, type ToolType } from "./api";
+import { Swap } from "../../design/Swap";
 import s from "./GenerateTools.module.css";
 import { allAnswer, useToolsProbe } from "./useToolsProbe";
 
@@ -269,7 +270,7 @@ export function GenerateTools({ kind, onAnswered, connected = "done" }: {
           <div className={s.fileBar}>
             <span className={s.fileName}>{file.name}</span>
             <span className={s.fileActions}>
-              <button type="button" className={s.secondary} onClick={() => void copy()}>Copy</button>
+              <button type="button" className={s.secondary} onClick={() => void copy()}><Swap face={said === COPIED ? "on" : "off"} faces={{ off: "Copy", on: "Copied" }} /></button>
               <button type="button" className={s.secondary} onClick={() => download(file)}>Download {file.name}</button>
             </span>
           </div>
