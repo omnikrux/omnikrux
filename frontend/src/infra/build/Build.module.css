@@ -165,7 +165,7 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
 .historyOutput { max-height: 220px; margin-top: 8px; border: 1px solid var(--okx-border); border-radius: 8px; }
 @container (max-width: 1000px) {
   .history { max-height: none; }
-  .historyLine { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .historyLine { grid-template-columns: 96px minmax(0, 1fr) auto; }
   .historyWho { grid-column: 2; grid-row: 2; font-size: 11.5px; }
 }
 

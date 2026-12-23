@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNow } from "../../hooks/useNow";
 import { failure } from "../../api/http";
 import { ago, type Account } from "../api";
-import { useScan, type Scan, type StepStatus } from "./api";
+import { missedReads, useCoverage, useScan, type Scan, type StepStatus } from "./api";
 import { Failed, num, regionLabel, Skeleton, useRescan } from "./parts";
 import { useCan } from "../../api/useCan";
 import base from "../Infra.module.css";
@@ -60,13 +60,14 @@ function Live({ scan }: { scan: Scan }) {
 function AccountScan({ account, now }: { account: Account; now: Date }) {
   const q = useScan(account.id);
   const scan = q.data;
+  const missed = missedReads(useCoverage("").data?.accounts.find(c => c.id === account.id));
   const first = !account.updated_at;
   return (
     <section aria-label={`Scan of ${account.name}`}>
       <div className={styles.head}>
         <h2>{scan?.running && first ? `First scan of ${account.name}` : `Scan of ${account.name}`}</h2>
         {scan?.running && <span className={base.spin} aria-hidden="true" />}
-        {scan && !scan.running && <span className={base.hint} role="status">{scan.finished_at ? `Finished ${ago(scan.finished_at, now)}` : "No scan has run yet"}</span>}
+        {scan && !scan.running && <span className={base.hint} role="status">{scan.finished_at ? `Finished ${ago(scan.finished_at, now)}${missed > 0 ? `, ${missed} ${missed === 1 ? "read" : "reads"} failed` : ""}` : "No scan has run yet"}</span>}
       </div>
       {scan?.running && <p className={base.hint}>Reads only: nothing is created, changed or turned on in the account. You can leave this page, the scan goes on.</p>}
       {account.state === "failed" && account.error && <p className={base.alert} data-tone="bad" role="alert"><span>{account.error.message}{account.updated_at ? ` The inventory still shows what was read ${ago(account.updated_at, now)}.` : ""}</span></p>}
