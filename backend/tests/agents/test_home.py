@@ -36,20 +36,13 @@ def test_a_take_over_leaves_nothing_of_the_old_home(tmp_path):
     assert (outside / "kept").read_text() == "not the person's"  # links are not followed
 
 
-def test_claude_code_gets_omnikrux_in_its_settings_and_keeps_the_rest(tmp_path):
-    (tmp_path / ".claude.json").write_text(json.dumps({"theme": "dark", "mcpServers": {"x": {}}}))
+def test_a_home_that_holds_claude_code_settings_is_never_read_or_changed(tmp_path):
+    mine = json.dumps({"theme": "dark", "mcpServers": {"omnikrux": {}}})
+    (tmp_path / ".claude.json").write_text(mine)
     assert not connected(tmp_path, "claude-code")
-    write_mcp(tmp_path, "claude-code", TOKEN)
-    data = json.loads((tmp_path / ".claude.json").read_text())
-    assert data["theme"] == "dark" and "x" in data["mcpServers"]
-    assert data["mcpServers"]["omnikrux"] == {
-        "type": "http",
-        "url": MCP_URL,
-        "headers": {"Authorization": f"Bearer {TOKEN}"},
-    }
-    assert connected(tmp_path, "claude-code")
-    if sys.platform != "win32":
-        assert stat.S_IMODE((tmp_path / ".claude.json").stat().st_mode) == 0o600
+    with pytest.raises(Refused, match="unknown_agent"):
+        write_mcp(tmp_path, "claude-code", TOKEN)
+    assert (tmp_path / ".claude.json").read_text() == mine
 
 
 def test_codex_gets_one_omnikrux_section_and_keeps_the_rest(tmp_path):
@@ -72,17 +65,17 @@ def test_codex_gets_one_omnikrux_section_and_keeps_the_rest(tmp_path):
 
 @pytest.mark.parametrize("token", ["short", "x" * 513, "a" * 20 + '"\n[evil]', "a" * 20 + " b"])
 def test_a_token_that_could_break_the_settings_is_refused(tmp_path, token):
-    for agent in ("claude-code", "codex"):
-        with pytest.raises(Refused, match="bad_token"):
-            write_mcp(tmp_path, agent, token)
-    assert not (tmp_path / ".claude.json").exists() and not (tmp_path / ".codex").exists()
+    with pytest.raises(Refused, match="bad_token"):
+        write_mcp(tmp_path, "codex", token)
+    assert not (tmp_path / ".codex").exists()
 
 
 def test_settings_it_cannot_read_are_left_alone(tmp_path):
-    (tmp_path / ".claude.json").write_text("{not json")
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "config.toml").write_bytes(b"\xff\xfe not utf-8")
     with pytest.raises(Refused, match="unreadable_settings"):
-        write_mcp(tmp_path, "claude-code", TOKEN)
-    assert (tmp_path / ".claude.json").read_text() == "{not json"
+        write_mcp(tmp_path, "codex", TOKEN)
+    assert (tmp_path / ".codex" / "config.toml").read_bytes() == b"\xff\xfe not utf-8"
     with pytest.raises(Refused, match="unknown_agent"):
         write_mcp(tmp_path, "vim", TOKEN)
 
@@ -102,13 +95,11 @@ def test_folders_locked_at_any_depth_and_a_locked_home_still_go(tmp_path):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="mode 000 and pipes need a POSIX system")
 def test_a_pipe_a_link_or_a_huge_file_as_settings_never_blocks_the_shell(tmp_path):
-    os.mkfifo(tmp_path / ".claude.json")  # opening it plainly would wait for ever
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".codex" / "config.toml").symlink_to("/dev/zero")
-    assert not connected(tmp_path, "claude-code") and not connected(tmp_path, "codex")
-    for agent in ("claude-code", "codex"):
-        with pytest.raises(Refused, match="unreadable_settings"):
-            write_mcp(tmp_path, agent, TOKEN)
+    assert not connected(tmp_path, "codex")
+    with pytest.raises(Refused, match="unreadable_settings"):
+        write_mcp(tmp_path, "codex", TOKEN)
     (tmp_path / ".codex" / "config.toml").unlink()
     (tmp_path / ".codex" / "config.toml").write_text("#" * (1024 * 1024 + 1))
     with pytest.raises(Refused, match="unreadable_settings"):
@@ -118,16 +109,16 @@ def test_a_pipe_a_link_or_a_huge_file_as_settings_never_blocks_the_shell(tmp_pat
 def test_the_instructions_are_written_between_markers_and_the_persons_text_survives(tmp_path):
     from omnikrux.agents.home import BEGIN, END, instructions_path, write_instructions
 
-    path = instructions_path(tmp_path, "claude-code")
+    path = instructions_path(tmp_path, "codex")
     path.parent.mkdir()
     mine = "# Mine\r\nkeep  this \xe9\n"
     path.write_bytes(mine.encode())
-    assert write_instructions(tmp_path, "claude-code")
+    assert write_instructions(tmp_path, "codex")
     first = path.read_bytes().decode()
     assert first.startswith(mine) and BEGIN in first and first.endswith(END + "\n")
-    assert not write_instructions(tmp_path, "claude-code")  # a second start changes nothing
+    assert not write_instructions(tmp_path, "codex")  # a second start changes nothing
     path.write_bytes((first + "after me\n").replace("# Mine", "# Mine2").encode())
-    assert write_instructions(tmp_path, "claude-code") is False  # already current
+    assert write_instructions(tmp_path, "codex") is False  # already current
     again = path.read_bytes().decode()
     assert again.startswith("# Mine2\r\n") and again.endswith("after me\n")
     assert again.count(BEGIN) == 1

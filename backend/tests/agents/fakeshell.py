@@ -49,7 +49,7 @@ class FakeShell:
         if op == "status":
             agents = {
                 a: {"installed": a in self.installed, "version": None, "connected": False}
-                for a in ("claude-code", "codex")
+                for a in ("codex",)
             }
             live = [s for s in self.sessions.values() if not s.ended]
             sessions = [

@@ -366,7 +366,7 @@ CMD ["python", "-m", "omnikrux.agents"]
 
 # The agent terminal's shell: the person's own home and the vendors' programs, nothing of
 # OmniKrux's but the small terminal server (standard library only). bash, curl and git for the
-# vendors' installers and the agents' work; libgcc, libstdc++ and ripgrep for Claude Code on musl.
+# vendors' installers and the agents' work; libgcc, libstdc++ and ripgrep for the vendors' programs on musl.
 FROM ${PYTHON_IMAGE} AS agents-shell
 RUN set -eu; \
     apk upgrade --no-cache; \
@@ -377,7 +377,6 @@ RUN set -eu; \
     chmod 700 /home/agent
 COPY backend/omnikrux/agents/server.py backend/omnikrux/agents/home.py /opt/agents/
 ENV HOME=/home/agent \
-    USE_BUILTIN_RIPGREP=0 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 LABEL org.opencontainers.image.vendor="OmniKrux" \

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeWebSocket } from "../features/logs/fakeWebSocket";
 
@@ -27,9 +27,8 @@ vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 import AgentsApp from "./AgentsApp";
 
-const programs = (over: object[] = [{}, {}]) => [
-  { id: "claude-code", title: "Claude Code", installed: false, version: null, connected: false, ...over[0] },
-  { id: "codex", title: "Codex", installed: false, version: null, connected: false, ...over[1] },
+const programs = (over: object[] = [{}]) => [
+  { id: "codex", title: "Codex", installed: false, version: null, connected: false, ...over[0] },
 ];
 const base = { shell: "ready", owner: { name: "Ada" }, mine: true, unlocked: true, agents: programs(), sessions: [] };
 let status: object | null = base, connectFails = false, replaces: string | null = null;
@@ -78,29 +77,29 @@ describe("agent terminal page", () => {
   it("shows the maker's terms before Install, then the installer session", async () => {
     show();
     const terms = await screen.findAllByText(/You sign in with your own account, and their terms apply/);
-    expect(terms).toHaveLength(2);
-    expect(screen.getAllByRole("link", { name: /from Anthropic|from OpenAI/ })[0].getAttribute("href")).toMatch(/^https:/);
-    fireEvent.click(screen.getAllByText("Install")[0]);
-    await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/claude-code/install")).toBe(true));
+    expect(terms).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /from OpenAI/ }).getAttribute("href")).toMatch(/^https:/);
+    fireEvent.click(screen.getByText("Install"));
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/codex/install")).toBe(true));
   });
   it("connects with a 90 day token that is never shown or kept", async () => {
-    status = { ...base, agents: programs([{ installed: true, version: "1.0" }, {}]) }; const { container } = show();
+    status = { ...base, agents: programs([{ installed: true, version: "1.0" }]) }; const { container } = show();
     fireEvent.click(await screen.findByText("Connect to OmniKrux"));
-    await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/claude-code/connect")).toBe(true));
-    expect(calls.find((c) => c.url === "/api/hub/my-tokens")?.body).toEqual({ name: "Claude Code in the agent terminal", expires_in_days: 90 });
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/codex/connect")).toBe(true));
+    expect(calls.find((c) => c.url === "/api/hub/my-tokens")?.body).toEqual({ name: "Codex in the agent terminal", expires_in_days: 90 });
     expect(calls.find((c) => c.url.endsWith("/connect"))?.body).toEqual({ token: "okx_SECRET_TOKEN_VALUE_123", token_id: "tk1" });
     expect(container.textContent).not.toContain("SECRET_TOKEN");
     expect(JSON.stringify(sessionStorage) + JSON.stringify(localStorage)).not.toContain("SECRET_TOKEN");
   });
   it("revokes the token it made when the connect fails", async () => {
     connectFails = true;
-    status = { ...base, agents: programs([{ installed: true, version: "1.0" }, {}]) }; show();
+    status = { ...base, agents: programs([{ installed: true, version: "1.0" }]) }; show();
     fireEvent.click(await screen.findByText("Connect to OmniKrux"));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/hub/my-tokens/tk1")).toBe(true));
   });
   it("connects again and revokes only the token the server says it replaced, after the new one is written", async () => {
     replaces = "old1";
-    status = { ...base, agents: programs([{ installed: true, connected: true }, {}]) }; show();
+    status = { ...base, agents: programs([{ installed: true, connected: true }]) }; show();
     fireEvent.click(await screen.findByText("Connect again"));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/hub/my-tokens/old1")).toBe(true));
     const at = (f: (c: { method: string; url: string }) => boolean) => calls.findIndex(f);
@@ -111,14 +110,14 @@ describe("agent terminal page", () => {
     status = { ...base, sessions: [{ id: "s1", agent: "shell", started_at: "x", attached: true }] }; show();
     await inSession();
     fireEvent.click(screen.getByRole("tab", { name: "Programs" }));
-    expect(await screen.findAllByText("Install")).toHaveLength(2);
+    expect(await screen.findAllByText("Install")).toHaveLength(1);
   });
   it("starts a connected program and shows the running session with the way out of the terminal", async () => {
-    status = { ...base, agents: programs([{ installed: true, connected: true }, {}]) }; show();
+    status = { ...base, agents: programs([{ installed: true, connected: true }]) }; show();
     const start = await screen.findByText("Start");
-    status = { ...base, agents: programs([{ installed: true, connected: true }, {}]), sessions: [{ id: "s1", agent: "claude-code", started_at: "x", attached: false }] };
+    status = { ...base, agents: programs([{ installed: true, connected: true }]), sessions: [{ id: "s1", agent: "codex", started_at: "x", attached: false }] };
     fireEvent.click(start);
-    await waitFor(() => expect(calls.find((c) => c.url === "/api/agents/sessions")?.body).toEqual({ agent: "claude-code" }));
+    await waitFor(() => expect(calls.find((c) => c.url === "/api/agents/sessions")?.body).toEqual({ agent: "codex" }));
     await inSession();
     act(() => FakeWebSocket.last.emit({ type: "stdout", data: "hello" }));
     expect(fake.FakeTerminal.last.written).toContain("hello");
@@ -240,13 +239,44 @@ describe("panes, tabs and keys", () => {
     expect((screen.getByRole("button", { name: "New shell" }) as HTMLButtonElement).disabled).toBe(true);
   });
   it("shows what a program is told at the start, from the server", async () => {
-    status = { ...base, agents: programs([{ installed: true, connected: true }, {}]) };
+    status = { ...base, agents: programs([{ installed: true, connected: true }]) };
     const f = fetch as unknown as ReturnType<typeof vi.fn>, was = f.getMockImplementation()!;
-    f.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/agents/instructions" ? new Response(JSON.stringify({ text: "You are in OmniKrux.", begin: "b", end: "e", files: { "claude-code": "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md" } }), { status: 200, headers: { "content-type": "application/json" } }) : (was as (u: string, i?: RequestInit) => Promise<Response>)(url, init));
+    f.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/agents/instructions" ? new Response(JSON.stringify({ text: "You are in OmniKrux.", begin: "b", end: "e", files: { codex: "~/.codex/AGENTS.md" } }), { status: 200, headers: { "content-type": "application/json" } }) : (was as (u: string, i?: RequestInit) => Promise<Response>)(url, init));
     show();
     fireEvent.click((await screen.findAllByText("What it is told at the start"))[0]);
     expect(await screen.findByText("You are in OmniKrux.")).toBeTruthy();
     expect(screen.getByText(/outside the two marker lines/)).toBeTruthy();
+  });
+  it("shows the notice from the Claude Code card, installs and starts nothing, and gives focus back", async () => {
+    show();
+    const button = await screen.findByRole("button", { name: "Use Claude Code" });
+    button.focus(); fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Claude Code doesn't run in this terminal" });
+    expect(dialog.textContent).toContain("OmniKrux has not accepted them");
+    expect(dialog.textContent).toContain("claude mcp add --scope user --transport http omnikrux");
+    expect(dialog.textContent).toContain("Bearer YOUR_TOKEN");
+    expect(dialog.textContent).toContain(`${location.origin}/api/assistant/mcp`);
+    expect(dialog.textContent).toContain("claude mcp list");
+    expect(within(dialog).getByRole("link", { name: "Read Anthropic's page" }).getAttribute("href")).toBe("https://code.claude.com/docs/en/legal-and-compliance");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(button);
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+  it("goes to Settings from the notice", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Use Claude Code" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect your own agent" }));
+    expect(location.hash).toBe("#/settings/assistant");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("shows the notice, not a new session, when an old Claude Code session is started again", async () => {
+    status = { ...base, sessions: [{ id: "s1", agent: "claude-code", started_at: "x", attached: true }] }; show();
+    await inSession();
+    act(() => FakeWebSocket.last.emit({ type: "exit", code: 0 }));
+    fireEvent.click(await screen.findByText("Start again"));
+    expect(await screen.findByRole("dialog", { name: "Claude Code doesn't run in this terminal" })).toBeTruthy();
+    expect(calls.filter((c) => c.url === "/api/agents/sessions")).toEqual([]);
   });
   it("says the terminal is a window and can show it or put it back", async () => {
     const onShow = vi.fn(), onWhere = vi.fn();

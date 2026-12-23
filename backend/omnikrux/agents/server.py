@@ -56,11 +56,6 @@ HUB = (os.environ.get("AGENTS_HUB_HOST", "hub"), 8080)
 
 # The vendors' own installers, run visibly in the terminal into the person's own home.
 AGENTS = {
-    "claude-code": {
-        "run": ["claude"],
-        "version": ["claude", "--version"],
-        "install": "curl -fsSL https://claude.ai/install.sh | bash",
-    },
     "codex": {
         "run": ["codex"],
         "version": ["codex", "--version"],
@@ -72,7 +67,7 @@ AGENTS = {
 
 def _env() -> dict[str, str]:
     path = f"{HOME}/.local/bin:{HOME}/.codex/bin:/usr/local/bin:/usr/bin:/bin"
-    keep = {k: v for k, v in os.environ.items() if k in ("LANG", "TZ", "USE_BUILTIN_RIPGREP")}
+    keep = {k: v for k, v in os.environ.items() if k in ("LANG", "TZ")}
     return {**keep, "HOME": str(HOME), "PATH": path, "TERM": "xterm-256color", "USER": "agent"}
 
 
@@ -243,7 +238,7 @@ class Server:
         if self._versions and time.monotonic() - self._versions[0] < 60:
             return self._versions[1]
         found = {}
-        for agent in ("claude-code", "codex"):
+        for agent in ("codex",):
             version = await _version(AGENTS[agent]["version"])
             installed = shutil.which(AGENTS[agent]["run"][0], path=_env()["PATH"]) is not None
             found[agent] = {

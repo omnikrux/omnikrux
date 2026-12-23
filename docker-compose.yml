@@ -211,7 +211,7 @@ services:
     volumes:
       - assistant-data:/data
 
-  # The agent terminal: an OmniKrux admin runs Claude Code or Codex in a shell in the browser.
+  # The agent terminal: an OmniKrux admin runs Codex or a plain shell in the browser.
   # Off unless asked for: `--profile agents`. The app checks the person, audits and relays; the
   # shell below holds the person's home and nothing of OmniKrux's.
   agents:
