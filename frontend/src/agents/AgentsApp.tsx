@@ -292,8 +292,8 @@ export default function AgentsApp({ place = "page", where = "page", canWindow = 
   else if (st.shell === "unreachable") body = <Panel title="The terminal does not answer"><p>The container is there, but its shell is not reachable. Wait a moment, or restart it with <code>docker compose --profile agents restart</code>. This page checks again every few seconds.</p></Panel>;
   else if (!st.owner) body = <Claim onClaim={async (p, c) => { await act.unlock(p, c); await act.claim(); }} />;
   else if (!st.mine) body = <Elsewhere owner={st.owner.name} unlocked={st.unlocked} unlock={act.unlock} takeOver={act.takeOver} />;
-  else if (!st.unlocked) body = <Panel title="The terminal is locked"><p>It locks after 12 hours. Your sessions keep running while it is locked.</p><Password label="Unlock" onDone={act.unlock} /></Panel>;
   else if (place === "page" && where === "window") body = <Panel title="The terminal is open as a window"><p>It floats over every page and your sessions keep running in it.</p><div className={css.row}><button type="button" className="okx-btn okx-btn--primary" onClick={onShow}>Show the window</button><button type="button" className="okx-btn" onClick={() => onWhere?.("page")}>Put it back on this page</button></div></Panel>;
+  else if (!st.unlocked) body = <Panel title="The terminal is locked"><p>It locks after 12 hours. Your sessions keep running while it is locked.</p><Password label="Unlock" onDone={act.unlock} /></Panel>;
   else body = <Workspace st={st} act={act} place={place} onWhere={canWindow ? onWhere : undefined} />;
   return (
     <div className={css.app} data-place={place}>
