@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { threeDays, agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, nextWorkHour, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapResizeStart, snapStep, weekStart } from "./time";
+import { threeDays, agoText, fromZoned, isStale, layoutLanes, monthGrid, packRows, nextSlot, nextWorkHour, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapResizeStart, snapStep, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -147,5 +147,12 @@ describe("resizing from the top edge", () => {
     const e = { start: "2026-12-03T10:00:00Z", end: "2026-12-03T11:00:00Z", all_day: false };
     expect(shiftedTimes(e, 0, -30, "start", "UTC")).toEqual({ start: "2026-12-03T09:30:00Z", end: "2026-12-03T11:00:00Z" });
     expect(shiftedTimes(e, 0, 120, "start", "UTC")).toEqual({ start: "2026-12-03T10:45:00Z", end: "2026-12-03T11:00:00Z" });
+  });
+});
+
+describe("packRows", () => {
+  it("gives overlapping spans their own row and reuses a row once its span ended", () => {
+    expect(packRows([{ from: 0, to: 5 }, { from: 2, to: 6 }, { from: 3, to: 4 }, { from: 5, to: 9 }, { from: 6, to: 8 }])).toEqual([0, 1, 2, 0, 1]);
+    expect(packRows([])).toEqual([]);
   });
 });

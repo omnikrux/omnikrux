@@ -1,3 +1,5 @@
+import asyncio
+
 from sqlalchemy import create_engine, text
 
 from omnikrux.db import CALENDAR_CHAIN, upgrade_chain
@@ -319,3 +321,12 @@ def test_a_stored_national_days_number_survives_the_empty_migration(tmp_path):
         upgrade_chain(conn, CALENDAR_CHAIN)
         settings = dict(conn.execute(text("SELECT key, value FROM calendar_settings")).all())
     assert settings == {"national_days": "10"}
+
+
+async def test_two_requests_at_once_make_one_person(cal):
+    body = {"name": "Twin", "email": "twin@example.test"}
+    first, second = await asyncio.gather(
+        cal.client.post(f"{API}/people", json=body), cal.client.post(f"{API}/people", json=body)
+    )
+    assert sorted([first.status_code, second.status_code]) == [200, 409]
+    assert len((await cal.client.get(f"{API}/people")).json()) == 1

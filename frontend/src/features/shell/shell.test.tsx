@@ -141,7 +141,7 @@ it("lists Calendar in the rail when the hub has it running, and Alt+4 selects it
     fireEvent.keyDown(document.body, { key: "4", code: "Digit4", altKey: true });
     expect(rail.getAttribute("aria-current")).toBe("page");
     expect(await screen.findByRole("tab", { name: "Board" }, { timeout: 5000 })).toBeTruthy();
-    expect(location.hash).toBe("#/calendar");
+    expect(location.hash.startsWith("#/calendar")).toBe(true); // Calendar writes its place, such as #/calendar/week/<day>
   } finally { hubFixture.current = bothRunning(); }
 });
 // Shell's lazy Monitoring component loads once per test file: this test must be the first to show it.

@@ -40,11 +40,47 @@ async function addStep(text = "Check it") {
 }
 
 describe("Recurring checklists", () => {
+  it("shows next due and last made on the list card", async () => {
+    await open();
+    expect(await screen.findByText("Next due 1 Jan, last made 25 Dec")).toBeTruthy();
+  });
+
   it("shows next and last of a checklist", async () => {
     await open();
     await userEvent.click(await screen.findByRole("button", { name: /Patch Tuesday/ }));
     expect(await screen.findByText("Next: Fri 1 Jan 2027")).toBeTruthy();
     expect(screen.getByText(/Last: Fri 25 Dec 2026/)).toBeTruthy();
+  });
+
+  it("asks before a tab click or Back throws away typed text, and not for an untouched editor", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Calendar" }).getAttribute("aria-selected")).toBe("true"));
+    await userEvent.click(screen.getByRole("tab", { name: "Checklists" }));
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Half typed");
+    await userEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Checklists" }).getAttribute("aria-selected")).toBe("true");
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe("Half typed");
+    await userEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Calendar" }).getAttribute("aria-selected")).toBe("true"));
+  });
+
+  it("asks before another checklist or New replaces typed text, then the new form wins", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Half typed");
+    await userEvent.click(screen.getByRole("button", { name: /Patch Tuesday/ }));
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Checklist name")));
+    await userEvent.click(screen.getByRole("button", { name: /Patch Tuesday/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe("Patch Tuesday"));
   });
 
   it("puts the cursor in the step that Add step adds (R12)", async () => {

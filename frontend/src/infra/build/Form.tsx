@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { Swap } from "../../design/Swap";
 import { failure, needsReason } from "../../api/http";
 import { ReasonField } from "../../features/actions/ReasonField";
 import { providerOf } from "../api";
@@ -114,7 +115,7 @@ function Secret({ id, name }: { id: string; name: string }) {
     <div className={styles.secret}>
       <span>{name}</span>
       <code>{value ?? "••••••••"}</code>
-      <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`${value === null ? "Show" : "Hide"} ${name}`} onClick={() => (value === null ? get() : setValue(null))}>{value === null ? "Show" : "Hide"}</button>
+      <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`${value === null ? "Show" : "Hide"} ${name}`} onClick={() => (value === null ? get() : setValue(null))}><Swap face={value === null ? "show" : "hide"} faces={{ show: "Show", hide: "Hide" }} /></button>
       {value === null && reason !== null && <ReasonField value={reason} onChange={setReason} onEnter={() => reason.trim() && get()} />}
       {value !== null && <small className={shared.hint}>Hidden again in 30 seconds. This was recorded in the audit log.</small>}
       {error && <small className={styles.bad} role="alert">{error}</small>}

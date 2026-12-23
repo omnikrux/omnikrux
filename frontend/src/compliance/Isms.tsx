@@ -49,7 +49,7 @@ export function RecordForm({ kind, record, fixed = {}, done, extra }: { kind: Re
       {stale && dirty.current && <span className={s.hint} role="status">This record changed. <button type="button" className={s.btn} onClick={() => { dirty.current = false; setShownAt(record?.updated_at); }}>Reload it</button></span>}
       <button className={`${s.btn} ${s.primary}`} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
       {extra}
-      {record && save.isSuccess && <span className={s.hint} role="status">Saved.</span>}
+      {record && save.isSuccess && <span className={`${s.hint} okx-saved`} role="status">Saved.</span>}
       <Failed error={save.error} />
     </form>
   );
@@ -322,7 +322,7 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
               {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || !!p.placeholder || publish.isPending} onClick={() => { save.reset(); publish.reset(); setAsked("publish"); }}>Publish…</button>}
               {admin && dirty && <span className={s.hint}>Save before publishing.</span>}
               {admin && !dirty && p.placeholder && <span className={s.hint}>Replace {p.placeholder} with your own words before publishing.</span>}
-              {save.isSuccess && !dirty && <span className={s.hint} role="status">Saved.</span>}
+              {save.isSuccess && !dirty && <span className={`${s.hint} okx-saved`} role="status">Saved.</span>}
               <Failed error={save.error ?? publish.error} />
             </form>
           ) : <p className={s.text}>{p.draft}</p>}

@@ -36,7 +36,7 @@ export function Drawer({ title, hint, wide, keep, onClose, onBack, children }: {
     if (edge || at === -1) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0].focus(); }
   }
   return createPortal(<>
-    <div className={s.overlay} onClick={() => { if (!held.current) onClose(); }} />
+    <div className={`okx-scrim ${s.overlay}`} onClick={() => { if (!held.current) onClose(); }} />
     <div ref={root} className={s.drawer} data-wide={wide || undefined} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} tabIndex={-1} onKeyDown={onKey} onInput={() => { held.current = true; }}
       onClick={e => { if ((e.target as Element).closest("a[href]")) held.current = true; }}>
       <div className={s.bar}>

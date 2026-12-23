@@ -37,14 +37,5 @@
 .bad .shape {
   border-radius: 2px;
   transform: rotate(45deg);
-  animation: pulse 2.4s ease-out infinite;
 }
 
-@keyframes pulse {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 55%, transparent); }
-  70%, 100% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 0%, transparent); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bad .shape { animation: none; }
-}

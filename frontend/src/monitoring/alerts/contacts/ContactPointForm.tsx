@@ -7,6 +7,7 @@
 // A change that an Alertmanager OmniKrux installed needs (the answer's `contacts` changes) is
 // reviewed through the tool review queue once the form is gone.
 
+import { Swap } from "../../../design/Swap";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { failure } from "../../../api/http";
 import { pressed } from "../../../features/chrome/shortcuts";
@@ -288,7 +289,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
         {spec.key === ADDRESS_SECRET[type] && !removed[spec.key] && (
           <button type="button" className={s.small} aria-pressed={!!shown[spec.key]} aria-label={`Show the ${spec.noun}`}
             onClick={() => setShown((cur) => ({ ...cur, [spec.key]: !cur[spec.key] }))}>
-            {shown[spec.key] ? "Hide" : "Show"}
+            <Swap face={shown[spec.key] ? "h" : "s"} faces={{ s: "Show", h: "Hide" }} />
           </button>
         )}
         {saved && <span id={`${id}-h`} className={s.hint}>{removed[spec.key] ? `The saved ${spec.noun} is removed when you save.` : KEEP_HINT}</span>}

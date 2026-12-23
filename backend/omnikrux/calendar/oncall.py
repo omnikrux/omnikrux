@@ -2,6 +2,7 @@
 the user's own days off (PTO). PTO stays in OmniKrux and is never written to a provider. Contact
 details and PTO notes never go into audit records."""
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -114,6 +115,10 @@ async def find_person(session: AsyncSession, person_id: str) -> Person:
     return p
 
 
+# Names are unique, so the check and the insert run one request at a time (one process serves Calendar).
+_names = asyncio.Lock()
+
+
 async def fill_person(session: AsyncSession, p: Person, body: PersonIn) -> None:
     clash = await session.scalar(
         select(Person.id).where(func.lower(Person.name) == body.name.lower(), Person.id != p.id)
@@ -145,7 +150,6 @@ async def list_people(session: Session) -> list[dict]:
 @router.post("/people")
 async def add_person(body: PersonIn, request: Request, session: Session) -> dict:
     p = Person(id=new_id("p"), added_at=datetime.now(UTC))
-    await fill_person(session, p, body)
 
     async def work() -> dict:
         session.add(p)
@@ -153,13 +157,16 @@ async def add_person(body: PersonIn, request: Request, session: Session) -> dict
         await only_me(session, p)
         return person_out(p)
 
-    return await run_audited(request, session, "calendar_person_add", "person", p.name, None, work)
+    async with _names:
+        await fill_person(session, p, body)
+        return await run_audited(
+            request, session, "calendar_person_add", "person", p.name, None, work
+        )
 
 
 @router.put("/people/{person_id}")
 async def change_person(person_id: str, body: PersonIn, request: Request, session: Session) -> dict:
     p = await find_person(session, person_id)
-    await fill_person(session, p, body)
 
     async def work() -> dict:
         await session.flush()
@@ -167,9 +174,11 @@ async def change_person(person_id: str, body: PersonIn, request: Request, sessio
         await session.execute(update(Shift).where(Shift.person_id == p.id).values(name=p.name))
         return person_out(p)
 
-    return await run_audited(
-        request, session, "calendar_person_change", "person", p.name, None, work
-    )
+    async with _names:
+        await fill_person(session, p, body)
+        return await run_audited(
+            request, session, "calendar_person_change", "person", p.name, None, work
+        )
 
 
 @router.delete("/people/{person_id}", status_code=204)

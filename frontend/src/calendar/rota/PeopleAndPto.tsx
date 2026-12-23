@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState } from "react";
 import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
 import { addPerson, addPto, putOncallSettings, removePerson, removePto, updatePerson, updatePto } from "../api/client";
@@ -7,6 +7,7 @@ import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { monthGrid, weekStart } from "../time";
 import { weekdayIndex } from "../views/items";
+import Panel from "../Panel";
 import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, intent, ptoTone, useLoading, when } from "./bits";
 import Stepper from "./Stepper";
 import { balance, ptoClashes, ptoStatus, workdays, workdaysByYear } from "./oncall";
@@ -55,12 +56,14 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const [pError, setPError] = useState<string | null>(null);
   const editP = (p: PersonOut | null) => { setForm({ id: p?.id ?? null, body: p ? { name: p.name, email: p.email, phone: p.phone, pager: p.pager, role: p.role, is_me: p.is_me } : { ...EMPTY, is_me: !me } }); setPError(null); setRemoving(null); setRError(null); };
   const setP = (patch: Partial<PersonIn>) => { setForm(f => f && { ...f, body: { ...f.body, ...patch } }); setPError(null); };
-  const saveP = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!form) return;
+  const [busyP, setBusyP] = useState(false);
+  const sending = useRef(false); // a second click or Enter before the first save answers must not send again
+  const saveP = async () => {
+    if (!form || sending.current) return;
     const body = { ...form.body, name: form.body.name.trim(), email: form.body.email.trim(), phone: form.body.phone.trim(), pager: form.body.pager.trim(), role: form.body.role.trim() };
     if (!body.name) return setPError("Type the person's name.");
-    try { await (form.id ? updatePerson(form.id, body) : addPerson(body)); setForm(null); onChanged("people"); } catch (err) { setPError(failure(err)); }
+    sending.current = true; setBusyP(true);
+    try { await (form.id ? updatePerson(form.id, body) : addPerson(body)); setForm(null); onChanged("people"); } catch (err) { setPError(failure(err)); } finally { sending.current = false; setBusyP(false); }
   };
   const dropP = async (p: PersonOut) => { try { await removePerson(p.id); setRemoving(null); setForm(null); onChanged("people"); addBtn.current?.focus({ preventScroll: true }); } catch (err) { setRError(failure(err)); } };
   const editing = form?.id ? people.find(p => p.id === form.id) : undefined;
@@ -75,8 +78,9 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const [pickEnd, setPickEnd] = useState(false);
   const [dropping, setDropping] = useState<PtoOut | null>(null);
   const [oError, setOError] = useState<string | null>(null);
-  const resetO = () => { setKind("vacation"); setFrom(""); setTo(""); setNote(""); setPtoId(null); setPickEnd(false); setOError(null); };
-  const editO = (p: PtoOut) => { setKind(p.kind); setFrom(p.start_date); setTo(p.end_date); setNote(p.note); setPtoId(p.id); setMonth(p.start_date.slice(0, 7)); setOError(null); };
+  const [offOpen, setOffOpen] = useState(false);
+  const resetO = () => { setOffOpen(false); setKind("vacation"); setFrom(""); setTo(""); setNote(""); setPtoId(null); setPickEnd(false); setOError(null); };
+  const editO = (p: PtoOut) => { setOffOpen(true); setKind(p.kind); setFrom(p.start_date); setTo(p.end_date); setNote(p.note); setPtoId(p.id); setMonth(p.start_date.slice(0, 7)); setOError(null); };
   const pickDay = (d: string) => {
     setOError(null);
     setYear(Number(d.slice(0, 4)));
@@ -88,12 +92,15 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const byYear = range ? workdaysByYear(from, to) : {};
   const overlap = candidate ? others.find(o => o.start_date <= to && o.end_date >= from) : undefined; // the server refuses it too; say so before showing days
   const clash = candidate && !overlap ? ptoClashes(rota, [candidate], me!.id, zone).filter(c => c.end > now)[0] : undefined;
-  const saveO = async (e: FormEvent) => {
-    e.preventDefault();
+  const [busyO, setBusyO] = useState(false);
+  const sendingO = useRef(false);
+  const saveO = async () => {
+    if (sendingO.current) return;
     if (!me) return setOError("Mark yourself as Me in the people list first.");
     if (!range) return setOError("Pick the first and the last day off.");
     const body = { kind, start_date: from, end_date: to, note: note.trim() };
-    try { await (ptoId ? updatePto(ptoId, body) : addPto(body)); resetO(); onChanged("pto"); } catch (err) { setOError(failure(err)); }
+    sendingO.current = true; setBusyO(true);
+    try { await (ptoId ? updatePto(ptoId, body) : addPto(body)); resetO(); onChanged("pto"); } catch (err) { setOError(failure(err)); } finally { sendingO.current = false; setBusyO(false); }
   };
   const dropO = async (p: PtoOut) => { try { await removePto(p.id); setDropping(null); if (ptoId === p.id) resetO(); onChanged("pto"); } catch (err) { setOError(failure(err)); } };
 
@@ -141,7 +148,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                       <tr key={p.id} aria-current={form?.id === p.id}>
                         <td><span className={css.nameCell}><Avatar id={p.id} name={p.name} size={28} /><b>{p.name}</b>{p.is_me && <span className="okx-badge okx-badge--success">Me</span>}</span></td>
                         <td>{p.role ? <span className="okx-badge okx-badge--plain">{p.role}</span> : <span className={css.faint}>None</span>}</td>
-                        {(["email", "phone", "pager"] as const).map(k => (
+                        {!p.email && !p.phone && !p.pager ? <td colSpan={3}><span className={css.faint}>No contact details</span></td> : (["email", "phone", "pager"] as const).map(k => (
                           <td key={k}>{p[k] ? <span className={css.cell2}><span>{p[k]}</span><Copy text={p[k]} label={`Copy ${k} of ${p.name}`} /></span> : <span className={css.faint}>Not set</span>}</td>
                         ))}
                         <td className={n ? undefined : css.faint}>{n ? `${n} coming up` : "None coming up"}</td>
@@ -176,11 +183,15 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
             })()}
           </section>
 
-          {form && (
-            <form className={`${css.panel} ${css.sec}`} aria-labelledby="pp-form" onSubmit={e => void saveP(e)}>
-              <div className={css.head}><h3 id="pp-form">{form.id ? "Edit person" : "Add person"}</h3>{form.id && <span className="okx-badge okx-badge--info">Editing</span>}</div>
+          {form && !needs && (
+            <Panel label={form.id ? "Edit person" : "Add person"} title={form.id ? "Edit person" : "Add person"} onClose={() => setForm(null)} onSubmit={() => void saveP()} onEdit={() => setPError(null)} busy={busyP} error={pError ? { text: pError } : null}
+              footer={<>
+                {editing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} data-keep onClick={() => { setRError(null); setForm(null); setRemoving(editing); }}>Remove person</button>}
+                <button type="button" className={`${styles.btn} ${styles.push}`} data-keep onClick={() => setForm(null)}>Cancel</button>
+                <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busyP}>{form.id ? "Save changes" : "Add person"}</button>
+              </>}>
               <div className={css.grid2}>
-                <div className={styles.field}><label htmlFor="pp-name">Name</label><input id="pp-name" placeholder="Full name" maxLength={80} value={form.body.name} onChange={e => setP({ name: e.target.value })} autoFocus /></div>
+                <div className={styles.field}><label htmlFor="pp-name">Name</label><input id="pp-name" placeholder="Full name" maxLength={80} value={form.body.name} onChange={e => setP({ name: e.target.value })} /></div>
                 <div className={styles.field}><label htmlFor="pp-email">Email</label><input id="pp-email" type="email" placeholder="name@company.example" maxLength={200} value={form.body.email} onChange={e => setP({ email: e.target.value })} /></div>
                 <div className={styles.field}><label htmlFor="pp-phone">Phone</label><input id="pp-phone" type="tel" placeholder="+40 7xx xxx xxx" maxLength={40} value={form.body.phone} onChange={e => setP({ phone: e.target.value })} /></div>
                 <div className={styles.field}><label htmlFor="pp-pager">Pager id</label><input id="pp-pager" placeholder="Pager or on-call app id" maxLength={80} value={form.body.pager} onChange={e => setP({ pager: e.target.value })} /></div>
@@ -194,18 +205,15 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               {me && me.id !== form.id && <span className={styles.hint}>{me.name} is Me today. Turning this on moves Me and your days off to this person.</span>}
               {me && me.id === form.id && <span className={styles.hint}>To change who is Me, turn it on for another person.</span>}
               {!me && <span className={styles.hint}>Nobody is Me yet. Your days off and the PTO lane follow the person marked Me.</span>}
-              {pError && <p className={styles.err} role="alert">{pError}</p>}
-              <div className={styles.row}>
-                {editing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => { setRError(null); setRemoving(editing); }}>Remove person</button>}
-                <button type="button" className={`${styles.btn} ${styles.push}`} onClick={() => setForm(null)}>Cancel</button>
-                <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>{form.id ? "Save changes" : "Add person"}</button>
-              </div>
-            </form>
+            </Panel>
           )}
 
           <section className={css.panel} aria-labelledby="pp-off">
             <div className={css.sec} style={{ paddingBottom: 6 }}>
-              <div style={{ display: "grid", gap: 2 }}><h3 id="pp-off">Days off in {year}</h3><span className={styles.hint}>Only yours for now. The list is ready to show a team later.</span></div>
+              <div className={css.head}>
+                <div style={{ display: "grid", gap: 2 }}><h3 id="pp-off">Days off in {year}</h3><span className={styles.hint}>Only yours for now. The list is ready to show a team later.</span></div>
+                <button type="button" className={styles.btn} disabled={!!needs} title={needs ?? undefined} onClick={() => { resetO(); setOffOpen(true); }}>Add days off</button>
+              </div>
             </div>
             <div style={{ overflowX: "auto" }}>
               <table className={css.table}>
@@ -296,9 +304,12 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
           </section>
 
 
-          <form className={`${css.panel} ${css.sec}`} aria-labelledby="pp-add" onSubmit={e => void saveO(e)}>
-            <fieldset disabled={!!needs} className={styles.bare}>
-            <div className={css.head}><h3 id="pp-add">{ptoId ? "Edit days off" : "Add days off"}</h3>{ptoId && <span className="okx-badge okx-badge--info">Editing</span>}</div>
+          {offOpen && !needs && (
+            <Panel label={ptoId ? "Edit days off" : "Add days off"} title={ptoId ? "Edit days off" : "Add days off"} onClose={resetO} onSubmit={() => void saveO()} onEdit={() => setOError(null)} busy={busyO} error={oError ? { text: oError } : null}
+              footer={<>
+                <button type="button" className={`${styles.btn} ${styles.push}`} data-keep onClick={resetO}>Cancel</button>
+                <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!me || busyO}>{ptoId ? "Save days off" : "Add days off"}</button>
+              </>}>
             {!me && <p className={styles.note} role="note">Mark yourself as Me in the people list to add days off.</p>}
             <div className={styles.field} role="group" aria-labelledby="pp-kind">
               <span id="pp-kind">Type</span>
@@ -331,13 +342,8 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               </div>
             )}
             <div className={styles.field}><label htmlFor="pp-note">Note</label><input id="pp-note" placeholder="Optional" maxLength={300} value={note} onChange={e => setNote(e.target.value)} /></div>
-            {oError && <p className={styles.err} role="alert">{oError}</p>}
-            <div className={styles.row}>
-              <button type="button" className={`${styles.btn} ${styles.push}`} onClick={resetO}>Cancel</button>
-              <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!me}>{ptoId ? "Save days off" : "Add days off"}</button>
-            </div>
-            </fieldset>
-          </form>
+            </Panel>
+          )}
         </div>
       </div>
     </div>
