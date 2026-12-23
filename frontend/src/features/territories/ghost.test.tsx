@@ -22,7 +22,7 @@ describe("GhostNote", () => {
   it("shows what the assistant proposed for this object", () => {
     act(() => put({ proposals: [scale] }));
     render(<GhostNote at={at} />);
-    expect(screen.getByRole("note").textContent).toBe("Proposed by the assistantScale to 5");
+    expect(screen.getByRole("note").textContent).toBe("Proposed by the OmniKrux assistantScale to 5");
   });
   it("shows nothing when no proposal matches or the proposal is another app's", () => {
     act(() => put({ proposals: [{ ...scale, app: "infra" }] }));

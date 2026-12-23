@@ -127,7 +127,7 @@ export function Connect() {
       {guide ? <div role="status">
         <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
         <pre className={h.mono} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} aria-label="Setup">{guide.text}</pre>
-        <p className={h.sm}>Then start a new session of the agent and ask it a first question, for example: <q>{first}</q> <CopyButton className={h.btn} text={first} label="Copy question" /></p>
+        <p className={h.sm}>Then start a new session of the agent and ask it a first question, for example: <q>{first}</q> <span style={{ display: "block", marginTop: 8 }}><CopyButton className={h.btn} text={first} label="Copy question" /></span></p>
         <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
       </div> : <><ol className={x.steps} aria-label="Connection steps"><li>Pick your agent and give this connection a name, then press Connect.</li><li>Copy the setup that appears. The token in it is shown once.</li><li>Paste it into the agent's settings or run the command it shows, on the computer where the agent runs.</li><li>Start a new session of the agent and ask it the first question.</li></ol><form id="as-connect-form" className={x.connectForm} noValidate onSubmit={e => { e.preventDefault(); void make(); }}>
         <fieldset className={x.seg} role="radiogroup"><legend>Agent <HelpTip label="About the agent sign-in">It signs in to your own account on your own computer. OmniKrux never sees that sign-in.</HelpTip></legend>
