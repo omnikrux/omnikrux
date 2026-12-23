@@ -919,9 +919,12 @@ class People:
                 if top is None or low is None
                 else [Grant(min(low, top, key=("viewer", "operator").index), "assistant")]
             )
-            if agent and kept:
-                # through the Assistant it reads and plans with what its maker holds now, each
-                # grant cut to its own role; the Assistant keeps it to the ticked groups
+            if agent and kept and kept[0].role == "operator":
+                # through the Assistant an Operator connection reads and plans with what its
+                # maker holds now, Admin included (X172); the Assistant keeps it to the ticked
+                # groups, and the hub still lets it reach only reads and plans
+                kept += [g for g in held.grants if g.app != "assistant"]
+            elif agent and kept:  # a Viewer connection: each grant cut to viewer
                 cap = SATISFIES[kept[0].role]
                 kept += [
                     replace(g, role=role)

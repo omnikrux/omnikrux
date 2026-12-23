@@ -193,7 +193,7 @@ async def test_it_applies_only_once_the_person_turned_asking_off(tmp_path):
         assert (
             acting.actor == "token laptop agent for ana@example.com"
         )  # "by <connection> for <person>"
-        assert acting.grants == (Grant("operator", "monitoring"),)  # at the token's role, now
+        assert acting.grants == (Grant("admin", "monitoring"),)  # what the maker holds now
         # one apply per draft
         assert (await apply(s, second, told))[1]["outcome"] == "refused" and len(seen) == 1
 
