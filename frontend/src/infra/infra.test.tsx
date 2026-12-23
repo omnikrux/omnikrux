@@ -147,6 +147,30 @@ describe("Cloud", () => {
     expect(within(alert).getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
+  const failing = { code: "net", message: "Old failure text.", fix: "Try later." };
+  const row = { code: "accounts_failing", count: 1, text: "1 cloud account failed its last sync", worst: "Beta", resource_id: null };
+
+  it("says syncing again after a failure, and hides the old failure and its row", async () => {
+    ov = overview({ accounts: [account({ id: "b", name: "Beta", state: "syncing", phase: "Reading", updated_at: iso(90), error: failing })], needs_look: [{ ...row }] });
+    show();
+    await screen.findByText(/Syncing again, the last try failed: Reading/);
+    expect(screen.queryByText("Old failure text.")).toBeNull();
+    expect(screen.queryByText(/failed its last sync/)).toBeNull();
+  });
+
+  it("keeps the failed account in the row while another account syncs", async () => {
+    ov = overview({ accounts: [account({ id: "a", name: "Alpha", state: "syncing", phase: "Reading", updated_at: iso(90) }), account({ id: "b", name: "Beta", state: "failed", updated_at: iso(90), error: failing })], needs_look: [{ ...row, count: 1 }] });
+    show();
+    expect(await screen.findByText("1 cloud account failed its last sync")).toBeTruthy();
+    expect(screen.getAllByText("Beta").length).toBeGreaterThan(0);
+  });
+
+  it("shows no tabs or search before the first answer", () => {
+    show();
+    expect(screen.queryByRole("navigation", { name: "Cloud views" })).toBeNull();
+    expect(screen.getByText("Loading Cloud…")).toBeTruthy();
+  });
+
   it("searches with the keyboard: / focuses, arrows move, Enter opens, Escape clears", async () => {
     show();
     await screen.findByText("Services and environments");

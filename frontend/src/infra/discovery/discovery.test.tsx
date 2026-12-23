@@ -31,17 +31,18 @@ const tile = (i: number) => ({ id: `t${i}`, name: `queue-${i}`, type: "sqs:queue
 const map = { read_at: iso(), regions: ["eu-west-1"], territories: [{ service: "orders", env: "prod", region: "eu-west-1", protected: true, tiles: Array.from({ length: FOLD + 1 }, (_, i) => tile(i)) }], fog: { cloud_made: [], elsewhere: [], no_service: [] } };
 const coverage = { accounts: [{ id: "a1", name: "AWS 1234", read_at: iso(), next_scan_at: new Date(Date.now() + 10 * 60_000).toISOString(), regions: [{ region: "eu-west-1", enabled: true }, { region: "ap-east-1", enabled: false }],
   services: [{ service: "sqs", region: "eu-west-1", status: "read", count: 4, action: null, message: null }, { service: "kms", region: "eu-west-1", status: "denied", count: null, action: "kms:ListKeys", message: null }] }] };
-const scan = { running: true, started_at: iso(2), finished_at: null, steps: [{ service: "sqs", region: "eu-west-1", status: "done", count: 4 }, { service: "kms", region: "eu-west-1", status: "reading", count: null }] };
+const scan0 = { running: true, started_at: iso(2), finished_at: null, steps: [{ service: "sqs", region: "eu-west-1", status: "done", count: 4 }, { service: "kms", region: "eu-west-1", status: "reading", count: null }] };
 
 const stamp = "2026-01-02T03:04:05+00:00";
 const detail = { fields: [{ label: "Launched", value: stamp }], sections: [], fetched_at: iso(), error: null, rich: true };
+let scan: object = scan0;
 let accounts: object[];
 let det: object = detail;
 let inv: object;
 let resourceFor = "r1";
 const asked: string[] = [];
 beforeEach(() => {
-  accounts = [account()]; det = detail; inv = inventory; resourceFor = "r1"; asked.length = 0; sessionStorage.clear();
+  scan = scan0; accounts = [account()]; det = detail; inv = inventory; resourceFor = "r1"; asked.length = 0; sessionStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     asked.push(url);
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
@@ -148,6 +149,12 @@ describe("Cloud discovery", () => {
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
     expect(location.hash).toBe("#/infra/scan");
     expect(sessionStorage.getItem("okx.infra.scan.a1")).toBe("1");
+  });
+
+  it("says nothing was read when every read was denied or failed", async () => {
+    scan = { running: false, started_at: iso(2), finished_at: iso(1), steps: [{ service: "sqs", region: "eu-west-1", status: "failed", count: null }, { service: "kms", region: "eu-west-1", status: "denied", count: null }] };
+    show("#/infra/scan");
+    expect(await screen.findByText("Nothing was read: every read was denied or failed.")).toBeTruthy();
   });
 
   it("folds a full territory by type and opens a tile", async () => {

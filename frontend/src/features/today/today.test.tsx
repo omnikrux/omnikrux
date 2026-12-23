@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TodayView } from "./TodayView";
+import { hubApp, hubFixture } from "../../test/hubApps";
 import { agendaParts, attentionRows, groupByApp, gapsOf, localIso, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem } from "./today";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({ id, severity: "warning", label: "Alert", title: `Item ${id}`, detail: null, link: `#/monitoring/alerts/${id}`, at: null, ...over });
@@ -86,6 +87,7 @@ describe("the Today page", () => {
   const me = (grants: { role: string; app: string }[]) => ({ setup: "done", user: { id: "u1", kind: "user", name: "Ana", email: null, method: "sso", actor: "Ana" }, grants: grants.map((g) => ({ ...g, scope: null })), sso: { configured: false, provider: null, label: null } });
 
   it("shows what needs attention, who did not answer, and the first steps for an administrator", async () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: ["kubernetes", "monitoring", "email"].map((id) => hubApp(id)), available: [] };
     serve({
       "/api/hub/me": me([{ role: "admin", app: "omnikrux" }, { role: "viewer", app: "monitoring" }]),
       "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [
@@ -114,6 +116,34 @@ describe("the Today page", () => {
     fireEvent.click(within(start).getByRole("button", { name: "Hide this list" }));
     expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
     expect(localStorage.getItem("omnikrux.today.getStarted.hidden")).toBe("1");
+  });
+
+  const quiet = { "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [] }, "/api/hub/across/agenda": { read_at: new Date().toISOString(), apps: [] },
+    "/api/audit": { records: [], next_before: null }, "/api/hub/people": { users: [], grants: [] }, "/api/hub/invites": [], "/api/clusters": [], "/api/cloud/accounts": [], "/api/hub/accounts": { accounts: [] } };
+
+  it("with no app installed an administrator is told so, and the only step is to install one", async () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [], available: [] };
+    serve({ ...quiet, "/api/hub/me": me([{ role: "admin", app: "omnikrux" }]) });
+    show();
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    expect((await within(attention).findByText(/No apps are installed yet/)).textContent).toContain("No apps are installed yet.");
+    expect(within(attention).getByRole("link", { name: "Open Apps and versions" }).getAttribute("href")).toBe("#/settings/apps");
+    const start = screen.getByRole("region", { name: "Get started" });
+    expect(await within(start).findByText("Install your first app")).toBeTruthy();
+    expect(within(start).queryByText("Connect a cluster")).toBeNull();
+    expect(within(start).getByText("Invite someone")).toBeTruthy();
+  });
+
+  it("with only Email and Calendar, Get started leaves out clusters and cloud accounts, and the person with those roles is not told to ask for one", async () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: ["email", "calendar"].map((id) => hubApp(id)), available: [] };
+    serve({ ...quiet, "/api/hub/me": me([{ role: "admin", app: "omnikrux" }, { role: "viewer", app: "email" }]) });
+    show();
+    const start = await screen.findByRole("region", { name: "Get started" });
+    expect(await within(start).findByText("Connect mail and calendar")).toBeTruthy();
+    expect(within(start).queryByText("Connect a cluster")).toBeNull();
+    expect(within(start).queryByText("Add a cloud account")).toBeNull();
+    expect(within(start).queryByText("Set up Monitoring")).toBeNull();
+    expect((await screen.findByText(/report no problems here/)).textContent).toContain("Email");
   });
 
   it("asks nothing it may not read for someone without OmniKrux roles", async () => {

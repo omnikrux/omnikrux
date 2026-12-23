@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import type { CloudAccount } from "../../api/types";
 import { useCan } from "../../api/useCan";
+import { useInstalled } from "../shell/installedApps";
 import { checkAccount, removeAccount, useCliLogins, useCloudAccounts } from "../../api/useCloud";
 import { useNow } from "../../hooks/useNow";
 import { CLOUD_NAME, ProviderBadge } from "../territories/ProviderBadge";
@@ -46,7 +47,7 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
         <b>{account.name}</b>
         <small>{[account.principal, source, account.regions?.length ? `Regions: ${account.regions.join(", ")}` : null].filter(Boolean).join(" · ")}</small>
         <small>{check.checked_at ? <time dateTime={check.checked_at} title={new Date(check.checked_at).toLocaleString()}>Checked {formatAgo(check.checked_at, now)}</time> : "Never checked"}
-          {!(account.provider in CLOUD_NAME) && ` · ${counts.found} clusters${check.state === "error" && counts.found > 0 ? " at the last check that worked" : ""} · ${counts.added} in OmniKrux`}</small>
+          {!(account.provider in CLOUD_NAME) && ` · ${counts.found} ${counts.found === 1 ? "cluster" : "clusters"} found${check.state === "error" && counts.found > 0 ? " at the last check that worked" : ""}, ${counts.added} added to OmniKrux`}</small>
         {error && <small className={h.warnText} role="alert">{error}</small>}
         {check.message && <small className={h.warnText}>{check.message}</small>}
         {check.problems.map((problem, index) => <small className={h.warnText} key={`${index}:${problem}`}>{problem}</small>)}
@@ -64,6 +65,7 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
 }
 
 export function AccountsSection() {
+  const kubeInstalled = useInstalled().has("kubernetes");
   const client = useQueryClient();
   const allowed = useCan("omnikrux", "viewer");
   const accounts = useCloudAccounts(allowed);
@@ -88,7 +90,7 @@ export function AccountsSection() {
       <SettingsCard padded={false}>
         {accounts.isPending && <p className={s.muted} role="status">Loading cloud accounts…</p>}
         {accounts.isError && <p className={s.warning} role="alert">{failure(accounts.error)} <button type="button" data-reads onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
-        {accounts.data?.length === 0 && <div className={ps.empty}><p>No cloud accounts yet. Connect one and the Kubernetes app finds its clusters.</p>
+        {accounts.data?.length === 0 && <div className={ps.empty}><p>No cloud accounts yet.{kubeInstalled ? " Connect one and the Kubernetes app finds its clusters." : ""}</p>
           <button type="button" className={h.primary} disabled={logins.isPending} onClick={() => setConnecting(true)}>Connect an account</button></div>}
         {!!accounts.data?.length && <div role="list" aria-label="Connected accounts">
           {accounts.data.map(account => <AccountCard key={account.id} account={account} now={now} onEdit={() => setEditing(account.id)} onRemove={() => setRemoving(account)} />)}

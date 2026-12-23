@@ -5,6 +5,7 @@ import { useAnyGrant, useCan } from "../../api/useCan";
 import { MENU, HUB_ONLY, JOINED, FIND_ALSO } from "./menu";
 import { parseHash, settingsHash, SETTINGS_TABS, type HubSection, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
+import { useInstalled } from "../shell/installedApps";
 import { PinnedKindsSection } from "./PinnedKindsSection";
 import { usePinnedKinds } from "./pinnedKinds";
 import { StorageSaveNotices } from "./StorageSaveNotices";
@@ -82,6 +83,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const hub = useHubApps();
+  const inst = useInstalled();
   const user = useSignedIn();
   const access = useCan("omnikrux", "viewer");
   const auditor = useCan("omnikrux", "auditor");
@@ -101,7 +103,8 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   };
   // An app page is listed only to a person who has a role on that app; one asked for by address still shows its who-to-ask notice.
   const roleOn: Record<string, boolean> = { kubernetes: useAnyGrant("kubernetes"), monitoring: useAnyGrant("monitoring"), email: useAnyGrant("email"), calendar: useAnyGrant("calendar"), infra: useAnyGrant("infra"), assistant: useAnyGrant("assistant") };
-  const listed = (p: SettingsTab) => shown(p) && (!isAppPage(p) || roleOn[p] !== false || p === asked);
+  // A list no installed app reads is not listed either; its address still opens it.
+  const listed = (p: SettingsTab) => shown(p) && (!isAppPage(p) || roleOn[p] !== false || p === asked) && (p === asked || inst.wants(p));
   const menu = MENU.map(([group, items]) => [group, items.filter(([id]) => listed(id))] as const).filter(([, items]) => items.length);
   const current = asked && shown(asked) ? asked : menu[0][1][0][0];
   const panel = useRef<HTMLDivElement>(null);
