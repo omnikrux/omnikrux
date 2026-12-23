@@ -372,7 +372,7 @@ export const VERBS: Record<string, string> = {
   "Removed": "remove", "Connected": "connect", "Replaced": "replace", "Restored": "restore", "Imported": "import", "Updated": "update", "Exported": "export", "Renamed": "rename", "Answered": "answer",
   "Granted": "grant", "Revoked": "revoke", "Ended": "end", "Invited": "invite", "Cancelled": "cancel", "Joined": "join", "Turned": "turn", "Planned": "plan", "Applied": "apply", "Adopted": "adopt",
   "Dismissed": "dismiss", "Reopened": "reopen", "Committed": "commit", "Disconnected": "disconnect", "Tested": "test", "Pulled": "pull", "Linked": "link", "Unlinked": "unlink", "Uploaded": "upload",
-  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign",
+  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign", "Scheduled": "schedule", "Discarded": "discard",
 };
 
 /** The same sentence when the action failed ("Could not remove ...") or its end is not known ("Tried to remove ..."). */

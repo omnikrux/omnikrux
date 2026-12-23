@@ -329,9 +329,11 @@ async def test_a_job_whose_draft_is_gone_fails_at_once(app, clock, fake_hub):
     assert not app.graph.sent and not await listed(app)
     (notice,) = fake_hub.notices
     assert "is gone" in notice["title"]
-    calls = len(app.graph.requests)
+    # only what the job asks for: the background sync makes requests of its own
+    asked = lambda: [r for r in app.graph.requests if did in r[1] or r[0] == "POST"]
+    calls = len(asked())
     await app.email.state.jobs.run_due()
-    assert len(app.graph.requests) == calls
+    assert len(asked()) == calls
 
 
 async def test_discard_and_send_now_say_what_happened(app, clock):
