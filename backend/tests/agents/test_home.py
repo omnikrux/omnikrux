@@ -159,3 +159,43 @@ def test_the_text_names_only_tools_that_exist():
 
     names = set(re.findall(r"`([a-z_]+)`", INSTRUCTIONS)) - {"omnikrux"}
     assert names == {SEARCH_TOOL["name"], READ_TOOL["name"]}
+
+
+def test_a_marker_quoted_in_a_sentence_is_not_a_marker(tmp_path):
+    from omnikrux.agents.home import BEGIN, END, with_instructions
+
+    mine = f"I saw `{BEGIN}` and `{END}` in a doc\n"
+    assert with_instructions(mine) is None
+    assert with_instructions(f"{BEGIN}\nold\n{END}\n".replace("\n", "\r\n")).count("old") == 0
+
+
+def test_a_crlf_file_does_not_grow_a_blank_line_each_start(tmp_path):
+    from omnikrux.agents.home import BEGIN, END, with_instructions
+
+    first = with_instructions(f"mine\r\n{BEGIN}\r\nold\r\n{END}\r\nafter\r\n")
+    assert first.startswith("mine\r\n") and first.endswith(f"{END}\nafter\r\n")
+    assert with_instructions(first) == first
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need privileges on Windows")
+def test_the_instructions_never_write_through_a_link_at_the_temp_name(tmp_path):
+    from omnikrux.agents.home import write_instructions
+
+    (tmp_path / ".codex").mkdir()
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    (tmp_path / ".codex" / ".AGENTS.md.omnikrux").symlink_to(victim)
+    assert write_instructions(tmp_path, "codex")
+    assert victim.read_text() == "keep"
+    assert (tmp_path / ".codex" / "AGENTS.md").read_text().startswith("<!-- omnikrux:begin")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="hard links need privileges on Windows")
+def test_a_hard_linked_instructions_file_is_left_alone(tmp_path):
+    from omnikrux.agents.home import write_instructions
+
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / "dot").write_text("mine")
+    os.link(tmp_path / "dot", tmp_path / ".codex" / "AGENTS.md")
+    assert not write_instructions(tmp_path, "codex")
+    assert (tmp_path / "dot").read_text() == "mine"

@@ -69,16 +69,17 @@ def with_instructions(text: str) -> str | None:
     """The person's file with OmniKrux's block set in: only what sits between the markers is
     replaced, everything else stays byte for byte. None when the markers are damaged."""
     block = f"{BEGIN}\n{INSTRUCTIONS}{END}\n"
-    start, end = text.count(BEGIN), text.count(END)
-    if start == 0 and end == 0:
+    # A marker counts only as a whole line, so the person quoting it in a sentence is safe.
+    begins = list(re.finditer(rf"^{re.escape(BEGIN)}\r?$", text, re.MULTILINE))
+    ends = list(re.finditer(rf"^{re.escape(END)}\r?(?:\n|$)", text, re.MULTILINE))
+    if not begins and not ends:
+        if BEGIN in text or END in text:
+            return None
         gap = "" if not text else "\n" * (2 - min(2, len(text) - len(text.rstrip("\n"))))
         return text + gap + block
-    i, j = text.find(BEGIN), text.find(END)
-    if start != 1 or end != 1 or j < i:
+    if len(begins) != 1 or len(ends) != 1 or ends[0].start() < begins[0].start():
         return None
-    tail = j + len(END)
-    tail += text[tail : tail + 1] == "\n"
-    return text[:i] + block + text[tail:]
+    return text[: begins[0].start()] + block + text[ends[0].end() :]
 
 
 def write_instructions(home: Path, agent: str) -> bool:
@@ -93,6 +94,8 @@ def write_instructions(home: Path, agent: str) -> bool:
             text = _read(path)
         except FileNotFoundError:
             text = ""
+        if path.exists() and os.stat(path).st_nlink > 1:
+            return False  # a hard link: replacing the file would silently cut it
         new = with_instructions(text)
         if new is None or new == text:
             return False
@@ -115,7 +118,9 @@ def connected(home: Path, agent: str) -> bool:
 def _write_private(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temp = path.with_name(f".{path.name}.omnikrux")
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with contextlib.suppress(FileNotFoundError):
+        temp.unlink()  # never write through a link or pipe left at the temp name
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="") as file:
         file.write(text)
     os.replace(temp, path)

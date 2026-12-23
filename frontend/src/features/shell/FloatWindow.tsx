@@ -1,6 +1,6 @@
 // The floating window both the assistant and the agent terminal use: moved, resized from every edge, fullscreen,
 // minimized to a pill, kept inside the browser. What is inside, and what the pill is, belongs to the caller.
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Icon } from "../../assistant/Icon";
 import s from "./FloatWindow.module.css";
 
@@ -28,7 +28,11 @@ export function resizedTo(dir: Dir, g: Geo, dx: number, dy: number, l: Pick<Limi
   return { x, y, w, h };
 }
 
-let top = 30; // the window clicked last is in front (the pills stay at 30)
+// The window clicked last is in front: two layers only (31 behind, 32 in front), so a window never climbs over a dialog. The pills stay at 30.
+let front = 0, seq = 0;
+const watchers = new Set<() => void>();
+const bringFront = (id: number) => { if (front !== id) { front = id; watchers.forEach((w) => w()); } };
+const watchFront = (w: () => void) => { watchers.add(w); return () => { watchers.delete(w); }; };
 
 export interface FloatProps {
   win: Place;
@@ -47,7 +51,10 @@ export interface FloatProps {
 
 export function FloatWindow({ win, setWin, limits, phone, label, title, closeLabel, onMin, onClose, onKeyDown, hidden, children }: FloatProps) {
   const [live, setLive] = useState<Geo | null>(null);
-  const [z, setZ] = useState(() => ++top);
+  const id = useRef(0);
+  if (!id.current) id.current = ++seq;
+  useEffect(() => bringFront(id.current), []);
+  const z = useSyncExternalStore(watchFront, () => (front === id.current ? 32 : 31));
   const [, tick] = useState(0);
   const full = win.mode === "full";
   // Focus goes back to what opened the window (the pill, the palette) when it closes.
@@ -88,7 +95,7 @@ export function FloatWindow({ win, setWin, limits, phone, label, title, closeLab
   const toggleFull = () => setWin({ mode: full ? "normal" : "full" });
   return (
     <section className={s.win} style={style} data-mode={win.mode} data-phone={phone || undefined} hidden={hidden} role="dialog" aria-modal="false" aria-label={label}
-      onPointerDownCapture={() => { if (z !== top) setZ(++top); }} onKeyDown={onKeyDown}>
+      onPointerDownCapture={() => bringFront(id.current)} onKeyDown={onKeyDown}>
       <header className={s.bar} tabIndex={0} aria-label={`${label} window. Arrow keys move it.`} onPointerDown={e => gesture(e, "move")} onDoubleClick={e => { if (!phone && !(e.target as HTMLElement).closest("button")) toggleFull(); }} onKeyDown={step}>
         <strong className={s.name}>{title}</strong>
         <span className={s.grow} />

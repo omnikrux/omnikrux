@@ -195,23 +195,20 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
   // One pane and nothing in it: the first session is shown (a second pane starts with the list).
   useEffect(() => { const t = tabs.find((x) => !panes.some((p) => p.s === x.id)); if (t && panes.length === 1 && current.s === null) setLayout((l) => show(l, t.id)); }, [tabs, panes, current.s, setLayout]);
   const choose = (id: string) => setLayout((l) => show(l, id));
-  const actRef = useRef(act); actRef.current = act;
-  // Leaving the screen (to the window, to another page) does not cancel an end the person asked for.
-  useEffect(() => { const t = timers.current; return () => { t.forEach((h, id) => { clearTimeout(h); void actRef.current.end(id); }); t.clear(); }; }, []);
+  // Leaving the screen (to the window, to another page) does not cancel an end the person asked for: its timer still fires.
   const end = (t: Tab) => {
     setLayout((l) => empty(l, t.id));
     if (!live.has(t.id)) { setEnded((e) => e.filter((x) => x.id !== t.id)); return; } // already ended: only close its tab
     setUndoing((u) => [...u, t]);
     timers.current.set(t.id, setTimeout(() => {
       timers.current.delete(t.id);
-      void act.end(t.id).finally(() => { setUndoing((u) => u.filter((x) => x.id !== t.id)); setEnded((e) => e.filter((x) => x.id !== t.id)); });
+      void run(() => act.end(t.id)).finally(() => { setUndoing((u) => u.filter((x) => x.id !== t.id)); setEnded((e) => e.filter((x) => x.id !== t.id)); });
     }, UNDO_MS));
   };
   const undo = (t: Tab) => { clearTimeout(timers.current.get(t.id)); timers.current.delete(t.id); setUndoing((u) => u.filter((x) => x.id !== t.id)); choose(t.id); };
-  const last = undoing.at(-1);
   const start = (agent: "shell" | "claude-code" | "codex") => void run(() => act.start(agent)).then((id) => id && choose(id));
   const full = st.sessions.length >= MAX_SESSIONS;
-  const intoTerminal = () => root.current?.querySelector<HTMLElement>("[data-current] .xterm-helper-textarea")?.focus();
+  const intoTerminal = () => (root.current?.querySelector<HTMLElement>("[data-current] .xterm-helper-textarea") ?? root.current?.querySelector<HTMLElement>("[data-current] button"))?.focus();
   const toTabs = useCallback(() => tablist.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(), []);
   const doKey = (k: "right" | "down" | "next") => { if (k === "next") setLayout(next); else setLayout((l) => split(l, l.cur, k === "right" ? "row" : "col")); setTimeout(intoTerminal, 0); };
   const keys = (e: KeyboardEvent) => { const k = paneKey(e); if (k) { doKey(k); return true; } return false; }; // not memoized: Session reads it through a ref, and a stale copy would act on an unmounted Workspace
@@ -272,7 +269,7 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
         {onWhere && <button type="button" className="okx-btn okx-btn--sm" onClick={() => onWhere(place === "page" ? "window" : "page")}>{place === "page" ? "Open as a window" : "Put it back on this page"}</button>}
       </div>
       <Err text={error} />
-      {last && <p className={css.note} role="status">Session ended. <button type="button" className="okx-btn okx-btn--sm" onClick={() => undo(last)}>Undo</button></p>}
+      {undoing.map((t) => <p key={t.id} className={css.note} role="status">{title(t.agent)} session ended. <button type="button" className="okx-btn okx-btn--sm" onClick={() => undo(t)}>Undo</button></p>)}
       <div className={css.panes} data-multi={panes.length > 1 || undefined}><Panes layout={layout} node={layout.root} pane={view} onRatio={(id, r) => setLayout((l) => setRatio(l, id, r))} /></div>
       <p className={css.hint}>Press Alt and Up Arrow in a terminal to go to the tabs. Ctrl and the backquote key shows or hides the window. Ctrl Shift Backslash splits right, Ctrl Shift Enter splits down, Ctrl Shift backquote goes to the next pane.</p>
     </div>

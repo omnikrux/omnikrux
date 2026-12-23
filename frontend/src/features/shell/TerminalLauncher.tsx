@@ -41,7 +41,7 @@ export default function TerminalLauncher({ app, stack, onRetry }: { app: HubApp;
   // Showing the window again (pill, Ctrl and backquote) puts the cursor back in the terminal; the first show after a page load does not take focus.
   const now = shown && !hold, was = useRef(now);
   useEffect(() => {
-    if (now && !was.current) setTimeout(() => document.querySelector<HTMLElement>('section[aria-label="Agent terminal"] textarea.xterm-helper-textarea')?.focus(), 50);
+    if (now && !was.current) setTimeout(() => { const sec = document.querySelector<HTMLElement>('section[aria-label="Agent terminal"]'); (sec?.querySelector<HTMLElement>("textarea.xterm-helper-textarea") ?? sec?.querySelector<HTMLElement>("input, button"))?.focus(); }, 50);
     was.current = now;
   }, [now]);
   if (!ready) return null;
