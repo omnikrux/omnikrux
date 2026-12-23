@@ -17,26 +17,38 @@ export function OwnerPicker({ name, label = "Owner", optional = false, id, curre
 }) {
   const q = usePeople();
   const [find, setFind] = useState("");
+  const [val, setVal] = useState(id ?? ""); // the person picked now: the search never drops them from the list
   const people = q.data?.people;
   const shown = useMemo(() => {
     const t = find.trim().toLowerCase();
     const list = people ?? [];
-    return t ? list.filter(p => p.name.toLowerCase().includes(t) || p.id === id) : list;
-  }, [people, find, id]);
-  // The person already set stays in the list even when the search hides them.
+    return t ? list.filter(p => p.name.toLowerCase().includes(t) || p.id === val) : list;
+  }, [people, find, val]);
   if (q.isError) return <p className={className} role="alert">{label}: the people could not be read ({failure(q.error)}). {current ? `The owner stays ${current}.` : "Try again in a moment."}</p>;
   if (!people) return <p className={className} role="status">{label}: loading the people…</p>;
   const legacy = !id && !!current;
+  const gone = !!id && !people.some(p => p.id === id); // a person removed from OmniKrux stays until someone is picked
   return (
     <label className={className}>{label}
       {people.length >= SEARCH_FROM && <input type="search" aria-label={`Search ${label.toLowerCase()}`} placeholder="Search people" value={find} onChange={e => setFind(e.target.value)} />}
-      <select name={name} className={selectClass} defaultValue={id ?? ""} required={!optional} onChange={e => onPick?.(e.target.value || null)}>
+      <select name={name} className={selectClass} value={val} required={!optional && !legacy} onChange={e => { setVal(e.target.value); onPick?.(e.target.value || null); }}>
         <option value="">{optional ? "Nobody" : "Pick a person"}</option>
+        {gone && <option value={id}>{current ?? "A person"} (no longer in OmniKrux, pick one)</option>}
         {shown.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
       {legacy && <small role="note">{current} is not a person in OmniKrux, pick one.</small>}
     </label>
   );
+}
+
+/**
+ * What a form says about the owner: nothing (left out, so the server keeps it) unless the picker is on screen and the
+ * person differs from `initial`. An unreadable list, a text owner or a removed person is never cleared by a save.
+ */
+export function ownerChange(form: HTMLFormElement, name: string, initial?: string | null): { owner_id?: string | null } {
+  const sel = form.elements.namedItem(name);
+  if (!(sel instanceof HTMLSelectElement) || sel.value === (initial ?? "")) return {};
+  return { owner_id: sel.value || null };
 }
 
 /** Who made something, in words: what OmniKrux does by itself says so, never "local" or "system" (X158). A person stays as recorded. */

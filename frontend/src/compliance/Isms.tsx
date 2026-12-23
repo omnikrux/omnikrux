@@ -1,7 +1,7 @@
 /** The ISMS core: policies, the company's records, the Statement of Applicability, uploaded
  * evidence, audit periods with their coverage and export, and each person's own tasks. */
 import { taskHash } from "./TaskPage";
-import { OwnerPicker } from "../features/people/OwnerPicker";
+import { OwnerPicker, ownerChange } from "../features/people/OwnerPicker";
 import { Fragment, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ChangedNotice, GoneNotice, isChanged, isGone, useKept } from "../api/Changed";
 import { failure } from "../api/http";
@@ -336,7 +336,7 @@ function PolicyRow({ policy: p, people, open, gone, typed, onClose }: { policy: 
     const d = new FormData(f);
     const get = (k: string) => String(d.get(k) ?? "").trim();
     const named = own ? { title: get("title"), controls: d.getAll("controls").map(String) } : {};
-    save.mutate({ id: p.id, stamp, ...named, draft: get("draft"), ...(get("owner") || !p.owner || p.owner_id ? { owner_id: get("owner") || null } : {}), review_due: get("review_due") || null }, { onSuccess: r => { setDirty(edits.current !== at); setSeen(r.stamp); } });
+    save.mutate({ id: p.id, stamp, ...named, draft: get("draft"), ...ownerChange(f, "owner", p.owner_id), review_due: get("review_due") || null }, { onSuccess: r => { setDirty(edits.current !== at); setSeen(r.stamp); } });
   };
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

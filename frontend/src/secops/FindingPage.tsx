@@ -3,14 +3,14 @@ import type { FindingDetail } from "./model";
 import { Score, Sev, plain, where } from "./parts";
 import { Across, type Related } from "../design/Across";
 import s from "./Secops.module.css";
-import { OwnerPicker } from "../features/people/OwnerPicker";
+import { OwnerPicker, ownerChange } from "../features/people/OwnerPicker";
 
 type Props = {
   f: FindingDetail; across?: Related | null; canFix: boolean; canAccept: boolean; today: string; // today: YYYY-MM-DD, the clock stays outside
   busy: boolean; error: string | null;
   back?: { label: string; href: string }; // the page you came from, with its filters
   onBack?: () => void; onOpenFix: () => void; onReopen: () => void; onAccept: (a: { reason: string; until: string }) => void;
-  onOwner?: (a: { owner_id: string | null; due: string | null }) => void;
+  onOwner?: (a: { owner_id?: string | null; due: string | null }) => void;
 };
 
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso) + n * 864e5).toISOString().slice(0, 10);
@@ -87,7 +87,7 @@ export function FindingPage({ f, across = null, canFix, canAccept, today, busy, 
             {(f.status === "fixed" || f.status === "gone") && <div className={s.kv}><span>{f.status === "fixed" ? "Fixed on" : "Closed on"}</span><span>{long(f.ends) || "-"}</span></div>}
             {f.namesHidden ? <div className={s.kv}><span>Owner</span><span className={s.faint}>Hidden for Viewers</span></div>
               : canAccept && onOwner && f.status !== "gone" ? (
-                <form className={s.ownerf} onSubmit={e => { e.preventDefault(); const o = String(new FormData(e.currentTarget).get("owner") ?? ""); onOwner({ owner_id: o || null, due: due || null }); }}>
+                <form className={s.ownerf} onSubmit={e => { e.preventDefault(); onOwner({ ...ownerChange(e.currentTarget, "owner", f.ownerId), due: due || null }); }}>
                   <OwnerPicker name="owner" optional className="okx-field" selectClass="okx-select" id={f.ownerId} current={f.owner} />
                   <label className="okx-field">Due<input className="okx-input" type="date" min={addDays(today, 1)} value={due} onChange={e => setDue(e.target.value)} /></label>
                   <button className="okx-btn okx-btn--sm" type="submit" disabled={busy}>Save owner</button>

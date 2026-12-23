@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { HttpError, failure } from "../api/http";
 import { useCan } from "../api/useCan";
-import { madeBy, OwnerPicker } from "../features/people/OwnerPicker";
+import { madeBy, OwnerPicker, ownerChange } from "../features/people/OwnerPicker";
 import { editTask, useChange, useTask, type TaskView } from "./api";
 import s from "./Compliance.module.css";
 import { AskOwner, AttestForm, controlHash, day, Failed, field, when } from "./Process";
@@ -28,7 +28,7 @@ function Task({ view, crumb, operator, viewer }: { view: TaskView; crumb: React.
   const done = !!task.done_at;
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    save.mutate({ id: task.id, owner_id: field(e, "owner") || task.owner_id, due: field(e, "due") || null, version: task.version }, {
+    save.mutate({ id: task.id, ...ownerChange(e.currentTarget, "owner", task.owner_id), due: field(e, "due") || null, version: task.version }, {
       onSuccess: () => setEditing(false),
     });
   };

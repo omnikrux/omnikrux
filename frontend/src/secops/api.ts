@@ -48,7 +48,7 @@ export const useAddConnection = () => useWrite((b: { kind: Kind; name: string; b
 export const useChangeConnection = () => useWrite(({ id, ...b }: { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[]; version?: string }) => patchJson(`/api/secops/connections/${encodeURIComponent(id)}`, b));
 export const useRemoveConnection = () => useWrite((id: string) => deleteEmpty(`/api/secops/connections/${encodeURIComponent(id)}`));
 export const useAccept = () => useWrite(({ id, reason, until }: { id: string; reason: string; until: string }) => postJson(`/api/secops/findings/${encodeURIComponent(id)}/accept`, { reason, until }));
-export const useOwner = () => useWrite(({ id, ...body }: { id: string; owner_id: string | null; due: string | null }) => patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, body));
+export const useOwner = () => useWrite(({ id, ...body }: { id: string; owner_id?: string | null; due: string | null }) => patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, body));
 export const useReopen = () => useWrite((id: string) => postJson(`/api/secops/findings/${encodeURIComponent(id)}/reopen`));
 /** Plan, then apply: the plan reads the real files, apply writes the audit record and opens the PR. */
 export const useOpenFix = () => useWrite(async (findingId: string) => {
