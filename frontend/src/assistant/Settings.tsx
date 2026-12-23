@@ -137,7 +137,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
         <button type="submit" className={h.btn} disabled={!capDirty}>Save limit</button>{capSaved && !capDirty && <span className={`${pg.status} okx-saved`} role="status">Saved.</span>}</SettingsRow></form>}
     {note && <div className={x.note}>{note}</div>}
     {menu && <ContextMenu anchor={menu} label={`More for ${p.name}`} onClose={() => setMenu(null)} items={[
-      ...(admin ? ([["machine", "Runs on this machine", { local: true, on_network: true }], ["network", "Runs on your own network", { local: false, on_network: true }], ["internet", "Is a service on the internet", { local: false, on_network: false }]] as const).map(([id, label, body]) => ({ id, label: `Set: ${label.toLowerCase()}`, onSelect: () => void run(() => patchJson(api, body)) })) : []),
+      ...(admin ? ([["machine", "Runs on this machine", { local: true, on_network: true }], ["network", "Runs on your own network", { local: false, on_network: true }], ["internet", "Is a service on the internet", { local: false, on_network: false }]] as const).map(([id, label, body]) => ({ id, label, onSelect: () => void run(() => patchJson(api, body)) })) : []),
       { id: "toggle", label: p.enabled ? "Turn off" : "Turn on", onSelect: () => void run(() => patchJson(api, { enabled: !p.enabled })) },
       { id: "remove", label: "Remove", danger: true, onSelect: () => void remove() }]} />}
     {sheet}

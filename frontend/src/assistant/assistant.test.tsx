@@ -212,3 +212,15 @@ it("opens from #/assistant when no model is connected and a change waits", async
   launcher();
   expect(await screen.findByRole("dialog", { name: "Assistant" })).toBeTruthy();
 });
+
+it("opens from a #/assistant link even when the shell's popstate handler rewrites the address first", async () => {
+  status = { configured: true }; location.hash = "#/today";
+  const shell = () => { if (location.hash.startsWith("#/assistant")) history.replaceState(null, "", "#/today"); };
+  window.addEventListener("popstate", shell);
+  launcher();
+  await screen.findByRole("button", { name: /Open the assistant/ });
+  location.hash = "#/assistant";
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  window.removeEventListener("popstate", shell);
+  expect(await screen.findByRole("dialog", { name: "Assistant" })).toBeTruthy();
+});
