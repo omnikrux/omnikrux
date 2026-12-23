@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getJson, HttpError, patchJson, postJson, putJson } from "./http";
-import { putEmpty } from "../compliance/api";
+import { getJson, HttpError, patchJson, postJson, putEmpty, putJson } from "./http";
 
 afterEach(() => vi.unstubAllGlobals());
 

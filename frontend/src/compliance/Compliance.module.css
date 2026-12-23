@@ -201,7 +201,6 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 .btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 
 /* X113 round 3: chip columns line up, state words read as one column */
-.chipcol > .li { grid-template-columns: 112px minmax(0, 1fr) auto; }
 .stcol { display: flex; }
 .row:has(.stcol) { grid-template-columns: 74px minmax(0, 1fr) 170px 240px; }
 .row:has(.stcol) .maps { justify-content: flex-start; }
@@ -209,8 +208,6 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 @container (max-width: 720px) {
   .row:has(.stcol) { grid-template-columns: 64px minmax(0, 1fr); }
   .row .stcol, .row .maps { grid-column: 2; }
-  .chipcol > .li { grid-template-columns: 96px minmax(0, 1fr); }
-  .chipcol > .li > .r { grid-column: 2; }
 }
 
 /* X114 round 2 */
@@ -224,9 +221,26 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 /* X115 */
 /* People: the status words ("Local administrator", "Not in directory") are wider than the 84px badge column. */
 .people summary { grid-template-columns: 150px minmax(0, 1fr) auto; }
-.people .fix { padding-left: 168px; }
+.people .fix { padding-left: 168px; padding-bottom: 6px; max-width: none; }
 @media (max-width: 720px) { .people summary { grid-template-columns: auto minmax(0, 1fr); } .people .fix { padding-left: 6px; } }
 /* A review's grants use the whole row; the 102px inset of .fix belongs to findings. */
 .fix.flush { padding-left: 6px; max-width: none; }
-/* What was read: on a phone the sign-in prefix form drops under the name instead of squeezing it. */
-@media (max-width: 720px) { .li:has(> .act) { grid-template-columns: auto minmax(0, 1fr); } .li > .act { grid-column: 1 / -1; } }
+/* X115 round 2 */
+/* A long image or subject name must wrap, never push the page sideways on a phone. */
+.li, .issue summary { overflow-wrap: anywhere; }
+/* Cyan on its own tint is 2.9 to 1 in the light theme; darkened it passes 4.5. */
+[data-theme="light"] .fw[data-fw="soc2"] { color: color-mix(in srgb, var(--okx-cyan) 55%, black); }
+/* A status chip before a name takes one column in every list, so the names start in the same place. At phone width the chip sits above the name. */
+.li:has(> .badge:first-child) { grid-template-columns: 118px minmax(0, 1fr) auto; }
+.fix .li, .fix .li:has(> .badge:first-child) { grid-template-columns: 118px minmax(0, 1fr); }
+.fix .li > .act { grid-column: 2; justify-self: start; }
+.decided > .li:has(> .badge:first-child) { grid-template-columns: subgrid; }
+.scan.revrow { grid-template-columns: minmax(0, 1fr) auto; }
+.revli:focus-visible { outline: 2px solid var(--okx-accent); outline-offset: 2px; }
+.review { grid-template-columns: minmax(0, 1fr) 140px 190px; }
+@container (max-width: 720px) {
+  .li:has(> .badge:first-child) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .review { grid-template-columns: minmax(0, 1fr); }
+  .fix .li, .fix .li:has(> .badge:first-child) { grid-template-columns: minmax(0, 1fr); }
+  .fix .li > .act { grid-column: 1; }
+}

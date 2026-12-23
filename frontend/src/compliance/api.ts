@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../api/http";
+import { deleteEmpty, fail, getJson, postEmpty, postJson, putEmpty, putJson } from "../api/http";
 
 export interface Control { id: string; area: string; title: string; guidance: string; iso: string[]; soc2: string[] }
 export interface Library {
@@ -187,11 +187,6 @@ export function useAccessChange<T>(send: (body: T) => Promise<unknown>) {
 }
 export const linkSubject = (body: { area: string; subject: string; person?: string | null; service?: boolean; owner?: string | null; reason: string }) => postEmpty("/api/compliance/access/links", body);
 export const unlinkSubject = ({ area, subject }: { area: string; subject: string }) => deleteEmpty(`/api/compliance/access/links?area=${encodeURIComponent(area)}&subject=${encodeURIComponent(subject)}`);
-/** PUTs JSON to a route that answers 204, so there is no body to parse. */
-export async function putEmpty(path: string, body: unknown): Promise<void> {
-  const res = await fetch(path, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (!res.ok) return fail(res);
-}
 export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putEmpty(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
 export const startReview = (body: { area: string; reviewer: string }) => postJson<Review>("/api/compliance/access/reviews", body);
 export const cancelReview = ({ id, reason }: { id: string; reason: string }) => postEmpty(`/api/compliance/access/reviews/${encodeURIComponent(id)}/cancel`, { reason });
