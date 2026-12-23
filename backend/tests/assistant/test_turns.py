@@ -536,7 +536,7 @@ def test_a_monitoring_draft_carries_the_documents_for_before_and_after():
     now = datetime(2026, 12, 20, tzinfo=UTC)
     d = SimpleNamespace(id="d1", app="monitoring", kind="dashboard_save", title="t", ref={}, plan=plan, args={},
                         destructive=False, production=False, confirm=None, prepared_after=[], source=None, conversation_id=None,
-                        created_at=now, expires_at=now)  # fmt: skip
+                        created_at=now, expires_at=now, route=None, next_step=None)  # fmt: skip
     out = draft_out(d)
     assert out["before"] == plan["before"] and out["after"] == plan["after"]
     assert out["changes"] == plan["changes"] and out["base_version"] == 7

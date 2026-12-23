@@ -3,7 +3,8 @@ the changes it may prepare. Served at `GET /api/monitoring/assistant/pack`.
 
 Read tools are the app's own GET routes, plus two thin GET wrappers for what only had a POST or a
 different gap shape: a query (always through a project's filter) and the silences with their gaps.
-Every change names a dry-run plan step (`assistant_plan.py`), never a write."""
+Every change names a dry-run plan step (`assistant_plan.py`) and the write it stands for (`apply`),
+which only the person's browser calls."""
 
 from typing import Annotated, Literal
 
@@ -69,6 +70,11 @@ def _change(kind, description, path, props, required):
             "additionalProperties": False,
         },
         "plan": {"method": "POST", "path": f"{API}{path}"},
+        # The write each plan stands for: `POST /x` adds, `PUT /x/{id}` saves.
+        "apply": {
+            "method": "PUT" if path.endswith("/{id}/plan") else "POST",
+            "path": f"{API}{path.removesuffix('/plan')}",
+        },
         "destructive": False,
     }
 

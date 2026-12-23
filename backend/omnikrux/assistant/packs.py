@@ -122,6 +122,21 @@ def _schema(args: Any) -> dict | None:
             "additionalProperties": False}  # fmt: skip
 
 
+def _apply(app: str, apply: Any, args: dict) -> dict | None:
+    """A change's write route when it is one of the app's own (under `/api/<app>/`, every place a
+    required arg), else None: the draft is then shown but can't be applied. Kubernetes changes
+    apply through the action pipeline, never this way."""
+    if (
+        app != "kubernetes" and isinstance(apply, dict)
+        and apply.get("method") in ("POST", "PUT", "PATCH", "DELETE")
+        and API_PATH.match(path := str(apply.get("path")))
+        and path.startswith(f"/api/{app}/")
+        and set(PLACE.findall(path)) <= set(args["required"])
+    ):  # fmt: skip
+        return {"method": apply["method"], "path": path}
+    return None
+
+
 def checked(app: str, pack: Any) -> dict | None:
     """The pack with only the tools and changes the Assistant can run safely, or None."""
     if not isinstance(pack, dict) or pack.get("app") != app:
@@ -146,8 +161,10 @@ def checked(app: str, pack: Any) -> dict | None:
             and API_PATH.match(str(plan.get("path"))) and plan["path"].endswith("/plan")
             and (args := _schema(c.get("args_schema")))
             and set(PLACE.findall(plan["path"])) <= set(args["required"])
+            and "then" not in args["properties"]
         ):  # fmt: skip
             changes.append({**c, "args_schema": args, "description": str(c.get("description"))[:500],
+                            "apply": _apply(app, c.get("apply"), args),
                             "destructive": c.get("destructive") is not False})  # fmt: skip
     return {"app": app, "summary": str(pack.get("summary") or "")[:1000],
             "instructions": str(pack.get("instructions") or "")[:4000],

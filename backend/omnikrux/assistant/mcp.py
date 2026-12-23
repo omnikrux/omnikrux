@@ -20,8 +20,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from omnikrux.assistant import consent
-from omnikrux.assistant.loop import BASE_RULES, Turn, iso, utcnow
-from omnikrux.assistant.models import Connection
+from omnikrux.assistant.loop import BASE_RULES, REVIEW, Turn, iso, utcnow, wrap
+from omnikrux.assistant.models import Connection, Draft
 from omnikrux.assistant.packs import APPS
 from omnikrux.assistant.router import WRITE, audited, fail, refuse_cross_origin, signed_in
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
@@ -39,6 +39,28 @@ GROUPS = {f"read:{a}" for a in APPS} | {CHANGES}
 # Mail and calendar stay off until the person turns them on, like consent for a provider.
 DEFAULT_GROUPS = [f"read:{a}" for a in APPS if a not in consent.SENSITIVE]
 SWITCHED_OFF = -32001  # JSON-RPC server error: the tool exists, the connection has it off
+STATUS = "change_status"
+STATUS_TOOL = {
+    "name": STATUS,
+    "description": "What became of a change you prepared: waiting, applied, dismissed or expired, "
+    "and the id and name of what applying it made.",
+    "inputSchema": {"type": "object", "additionalProperties": False, "required": ["id"],
+                    "properties": {"id": {"type": "string", "maxLength": 64}}},
+}  # fmt: skip
+SWITCH = "Settings, Assistant, Connect your own agent: this agent's Prepare changes switch"
+WITH_CHANGES = f"""
+
+Changes over this connection: a change tool prepares a draft and answers its id. Tell the person \
+to review and apply it in OmniKrux ({REVIEW}) Then ask {STATUS} with that id. Once it is applied, \
+go on with the next step; if it was dismissed or expired, ask the person before preparing it again."""
+NO_CHANGES = f"""
+
+Changes are switched off for this connection, so you can only read. If the person wants a change \
+prepared, tell them where to turn it on in OmniKrux: {SWITCH}."""
+NOT_ALLOWED = """
+
+This person's role in OmniKrux only reads, so you can't prepare changes for them. If they want \
+one, they ask an OmniKrux admin for a role that may make changes in the assistant."""
 
 
 def cleaned(name: object) -> str:
@@ -106,7 +128,28 @@ class McpTurn(Turn):
 
     def listed(self) -> list[dict]:
         return [{"name": t["name"], "description": t["description"], "inputSchema": t["parameters"]}
-                for t in self.offered()]  # fmt: skip
+                for t in self.offered()] + ([STATUS_TOOL] if self.operator else [])  # fmt: skip
+
+    def instructions(self, groups: list[str]) -> str:
+        if self.operator:
+            return BASE_RULES + WITH_CHANGES
+        return BASE_RULES + (NO_CHANGES if CHANGES not in groups else NOT_ALLOWED)
+
+    async def status(self, args: dict) -> tuple[str, bool]:
+        """A draft's state, for this person's own drafts only (anyone else's reads as unknown)."""
+        moment = utcnow(self.state)
+        async with self.state.sessionmaker() as session:
+            d = (
+                await session.get(Draft, str(args.get("id"))[:64])
+                if isinstance(args, dict)
+                else None
+            )
+        if d is None or d.person != self.me.person:
+            return "No change with that id is known: it may be past its 24 hours.", True
+        state = "expired" if d.state == "waiting" and d.expires_at <= moment else d.state
+        said = {"id": d.id, "title": d.title, "app": d.app, "state": state, "made": d.made,
+                "then": d.next_step, "expires_at": iso(d.expires_at)}  # fmt: skip
+        return wrap(STATUS, iso(moment), said), False
 
 
 def answer(mid, result: dict) -> JSONResponse:
@@ -153,7 +196,7 @@ async def mcp(request: Request):
             "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "omnikrux", "version": request.app.version},
-            "instructions": BASE_RULES,
+            "instructions": McpTurn(request, row).instructions(row.groups),
         })  # fmt: skip
     if method == "ping":
         return answer(mid, {})
@@ -166,6 +209,11 @@ async def mcp(request: Request):
     name, args = params.get("name"), params.get("arguments", {})
     if not isinstance(name, str):
         return error(mid, -32602, "The tool name is missing.")
+    if name == STATUS:
+        if not turn.operator:
+            return error(mid, SWITCHED_OFF, "This tool is switched off for this connection.", 403)
+        text, failed = await turn.status(args)
+        return answer(mid, {"content": [{"type": "text", "text": text}], "isError": failed})
     if turn.switched_off(name):
         return error(mid, SWITCHED_OFF, "This tool is switched off for this connection.", 403)
     turn.on = [a for a in turn.on if a == name.partition("__")[0]]  # only this tool's pack
