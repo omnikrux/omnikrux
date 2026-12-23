@@ -149,3 +149,56 @@ it("marks an answer the person stopped", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(await screen.findByText("You stopped this answer.")).toBeTruthy();
 });
+
+it("keeps the typed question when the turn fails, and puts tool lines above the answer", async () => {
+  localStorage.removeItem("omnikrux.assistant.conversation");
+  stream = async function* () {
+    yield { event: "tool", data: { name: "monitoring__list", read_from: "Monitoring", at: "" } };
+    yield { event: "error", data: { message: "Fake is busy." } };
+    yield { event: "done", data: { conversation_id: "c1", tools: 1 } };
+  };
+  body();
+  const box = await screen.findByLabelText("Message the assistant") as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: "How are the dashboards?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("Fake is busy.")).toBeTruthy();
+  await waitFor(() => expect(box.value).toBe("How are the dashboards?"));
+  const kinds = [...screen.getByRole("list", { name: "Conversation" }).children].map(li => li.textContent);
+  expect(kinds.indexOf("Read Monitoring")).toBeLessThan(kinds.indexOf("Fake is busy."));
+});
+
+it("offers suggestions on an empty start and sends one when pressed", async () => {
+  localStorage.removeItem("omnikrux.assistant.conversation");
+  let asked = "";
+  stream = async function* () { yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
+  const real = stream;
+  stream = async function* (s) { asked = "sent"; yield* real(s); };
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: /Is anything here unhealthy/ }));
+  await waitFor(() => expect(asked).toBe("sent"));
+});
+
+it("opens the start screen, not an error, when the remembered conversation is gone", async () => {
+  const http = await import("../api/http");
+  const real = vi.mocked(http.getJson).getMockImplementation()!;
+  vi.mocked(http.getJson).mockImplementation(async (url: string) => {
+    if (url.includes("/conversations/c1")) throw Object.assign(new http.HttpError(404, "No such conversation."), { status: 404 });
+    return real(url);
+  });
+  body();
+  await screen.findByLabelText("Message the assistant");
+  await waitFor(() => expect(localStorage.getItem("omnikrux.assistant.conversation")).toBeNull());
+  expect(screen.queryByText("No such conversation.")).toBeNull();
+  vi.mocked(http.getJson).mockImplementation(real);
+});
+
+it("says so when the model ends without any answer, and keeps the question", async () => {
+  localStorage.removeItem("omnikrux.assistant.conversation");
+  stream = async function* () { yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
+  body();
+  const box = await screen.findByLabelText("Message the assistant") as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: "Hello?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("The model sent no answer. Ask again, or pick another model.")).toBeTruthy();
+  await waitFor(() => expect(box.value).toBe("Hello?"));
+});

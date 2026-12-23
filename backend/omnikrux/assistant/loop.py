@@ -150,7 +150,7 @@ def draft_out(d: Draft) -> dict:
     plan = d.plan
     return {
         "id": d.id, "app": d.app, "kind": d.kind, "title": d.title, "ref": d.ref,
-        "target": plan.get("target"), "args": d.args, "diff": plan.get("diff"),
+        "target": plan.get("target"), "cluster": plan.get("cluster"), "object_kind": plan.get("kind"), "args": d.args, "diff": plan.get("diff"),
         "summary": plan.get("summary"), "warnings": plan.get("warnings"),
         "before": plan.get("before"), "after": plan.get("after"), "changes": plan.get("changes"),
         "base_version": plan.get("base_version"), "destructive": d.destructive, "production": d.production, "confirm": d.confirm,
@@ -178,6 +178,7 @@ class Turn:
         self.spent = 0  # this provider's tokens used before the turn
         self.apps: set[str] = set()  # apps whose data reached the model this turn
         self.source: str | None = None  # the client, for a draft made over MCP
+        self.unprepared: str | None = None  # why the last change was not prepared, for the window
 
     def allowed(self, app: str) -> bool:
         return consent.refusal(self.p, app) is None
@@ -266,9 +267,14 @@ class Turn:
         async with self.state.sessionmaker() as s:
             return await count(s)
 
+    def refuse(self, name: str, said: str, moment: str | None = None) -> str:
+        self.unprepared = said
+        return wrap(name, moment or iso(utcnow(self.state)), {"not_prepared": said})
+
     def full(self, name: str) -> str:
-        said = f"{MAX_DRAFTS} changes already wait for review. Ask the person to review them first."
-        return wrap(name, iso(utcnow(self.state)), {"not_prepared": said})
+        return self.refuse(
+            name, f"{MAX_DRAFTS} changes already wait for review. Review them first."
+        )
 
     async def change_tool(self, name: str, app: str, change: dict, args: Any):
         """(text for the model, draft or None)."""
@@ -276,7 +282,7 @@ class Turn:
             return problem, None
         if HIDDEN in json.dumps(args):  # the model saw masked data: never write the mask back
             said = "This would write a hidden value back. Change only the fields that need it."
-            return wrap(name, iso(utcnow(self.state)), {"not_prepared": said}), None
+            return self.refuse(name, said), None
         try:
             path, body = fill(change["plan"]["path"], args)
         except ValueError as exc:
@@ -291,11 +297,13 @@ class Turn:
         )
         moment = iso(utcnow(self.state))
         if status >= 400 or not isinstance(answer, dict):
-            said = message_of(answer, status)
-            return wrap(name, moment, {"not_prepared": said}), None
+            return self.refuse(name, message_of(answer, status), moment), None
         plan = mask(answer)
         if plan.get("blocked"):
-            return wrap(name, moment, {"not_prepared": plan["blocked"]}), None
+            blocked = plan["blocked"]
+            said = " ".join(str(b) for b in blocked) if isinstance(blocked, list) else str(blocked)
+            self.unprepared = said[:300]
+            return wrap(name, moment, {"not_prepared": blocked}), None
         ref = ref_of(plan.get("target")) or ref_of(args.get("target")) or ref_of(args)
         cluster = plan.get("cluster") if isinstance(plan.get("cluster"), dict) else {}
         destructive = bool(change["destructive"] or plan.get("confirm_text"))
@@ -470,9 +478,12 @@ async def run_call(t: Turn, tools: dict, call: chat.Call):
     if kind == "read":
         text, event = await t.read_tool(call.name, app, spec, args)
         return text, event, None
+    t.unprepared = None
     text, draft = await t.change_tool(call.name, app, spec, args)
     event = {"name": call.name, "args": mask(args), "read_from": TITLES.get(app, app),
              "at": iso(utcnow(t.state))}  # fmt: skip
+    if draft is None and t.unprepared:
+        event["not_prepared"], t.unprepared = t.unprepared, None
     return text, event, draft
 
 

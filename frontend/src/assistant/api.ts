@@ -16,6 +16,7 @@ export interface Draft extends Proposal {
   target?: Record<string, unknown> | null; args: Record<string, unknown>; diff?: { before: string; after: string } | string | null;
   summary?: string[] | string | null; warnings?: string[] | null; destructive: boolean; production: boolean; confirm: string | null;
   prepared_after: { source: string; at: string }[]; conversation_id: string | null; created_at: string; expires_at: string;
+  cluster?: { id: string; name: string; provider: string; environment: string } | null; object_kind?: string | null;
   before?: unknown; after?: unknown; changes?: { path: string; before: unknown; after: unknown }[] | null;
 }
 export interface Said { role: "user" | "assistant"; text: string; meta?: { sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean }; at?: string }
@@ -28,7 +29,7 @@ export const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >
 
 export type TurnEvent =
   | { event: "text"; data: { text: string } }
-  | { event: "tool"; data: { name: string; read_from: string; at: string } }
+  | { event: "tool"; data: { name: string; read_from: string; at: string; not_prepared?: string } }
   | { event: "proposal"; data: Draft }
   | { event: "usage"; data: { tokens: number; estimated: boolean; used: number; cap: number | null; level: string } }
   | { event: "error"; data: { message: string } }
