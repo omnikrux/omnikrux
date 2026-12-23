@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import { hubApp, hubFixture } from "../test/hubApps";
 import ComplianceApp from "./ComplianceApp";
 import { useChange, useScanRunning } from "./api";
+import { RevokeAt } from "./Access";
 import { countedOver, RecordForm } from "./Isms";
 import { dueGroup, since, when } from "./Process";
 import { controlState, readiness, stateWord } from "./Readiness";
@@ -379,17 +380,54 @@ describe("ISMS core", () => {
     expect(countedOver({ ...failed, list: "signed_in", read_at: null })).toMatch(/^Acceptance is counted over the people who have signed in\. The directory read at .* failed/);
     expect(countedOver(null)).toMatch(/can't be read just now/);
   });
-  it("keeps typed text when the record is refreshed, and offers the new one", () => {
+  it("keeps typed text through a refresh and a 409, and both choices ask first", async () => {
     const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
-    const rec = (at: string, title: string) => ({ id: "r1", kind: "risks", fields: { title }, created_at: at, created_by: "a", updated_at: at, updated_by: "a" });
+    const rec = (v: string, title: string) => ({ id: "r1", kind: "risks", version: v, fields: { title }, created_at: "1", created_by: "a", updated_at: v, updated_by: "a" });
+    const puts: { version: string; title: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body));
+      puts.push({ version: b.version, title: b.fields.title });
+      return b.version === "v2" ? new Response(JSON.stringify(rec("v3", b.fields.title)), { status: 200 })
+        : new Response(JSON.stringify({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }), { status: 409 });
+    }));
     const ui = (r: ReturnType<typeof rec>) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={r} /></QueryClientProvider>;
-    const { rerender } = render(ui(rec("1", "Old")));
-    const box = screen.getByLabelText("Risk") as HTMLInputElement;
-    fireEvent.change(box, { target: { value: "Mine" } });
-    rerender(ui(rec("2", "Theirs")));
+    const { rerender } = render(ui(rec("v1", "Old")));
+    fireEvent.change(screen.getByLabelText("Risk"), { target: { value: "Mine" } });
+    rerender(ui(rec("v2", "Theirs")));
     expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Mine");
-    fireEvent.click(screen.getByRole("button", { name: "Reload it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const notice = await screen.findByText(/changed by someone else/);
+    expect(puts).toEqual([{ version: "v1", title: "Mine" }]); // the stamp it was opened from, not the refreshed one
+    expect(document.activeElement).toBe(notice.closest("[role=alert]"));
+    expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Mine");
+    fireEvent.click(screen.getByRole("button", { name: "Save mine over it" }));
+    expect(puts.length).toBe(1); // asks first
+    fireEvent.click(screen.getByRole("button", { name: "Save mine" }));
+    await screen.findByText("Saved.");
+    expect(puts[1]).toEqual({ version: "v2", title: "Mine" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Risk")));
+  });
+  it("says a removed grant is removed, with no button, also after a reload", () => {
+    const row = { area: "omnikrux", key: "k", subject: { kind: "User", name: "Bo" }, what: "Admin", revoke: { kind: "omnikrux", grant: "g1" }, removed: true } as never;
+    render(<QueryClientProvider client={new QueryClient()}><RevokeAt row={row} /></QueryClientProvider>);
+    expect(screen.getByText("Removed in OmniKrux. The next scan shows it gone.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Remove grant/ })).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+  it("loads the saved one after a 409 once confirmed", async () => {
+    const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
+    const rec = (v: string, title: string) => ({ id: "r1", kind: "risks", version: v, fields: { title }, created_at: "1", created_by: "a", updated_at: v, updated_by: "a" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: { code: "changed", message: "x" } }), { status: 409 })));
+    const ui = (r: ReturnType<typeof rec>) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={r} /></QueryClientProvider>;
+    const { rerender } = render(ui(rec("v1", "Old")));
+    fireEvent.change(screen.getByLabelText("Risk"), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/changed by someone else/);
+    rerender(ui(rec("v2", "Theirs")));
+    fireEvent.click(screen.getByRole("button", { name: "Load the saved one" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load it" }));
     expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Theirs");
+    expect(screen.queryByText(/changed by someone else/)).toBeNull();
   });
 });
 

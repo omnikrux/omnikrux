@@ -94,7 +94,9 @@ async def _all_items(session) -> list[ReviewItem]:
 async def who_reaches_what(request: Request) -> dict:
     _may(request, "auditor")
     v, _ = await _now_view(request)
-    return _public(v)
+    shown = _public(v)
+    await access.mark_removed(request.app.state, shown)
+    return shown
 
 
 @router.get("/people")

@@ -73,7 +73,8 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
   const r = row.revoke;
   if (r.kind === "omnikrux") {
     // The button is gone once the grant is removed, so the answer takes focus (it would fall to the page otherwise).
-    if (remove.isSuccess) return <span className={s.hint} role="status" tabIndex={-1} ref={focusOnce}>Removed in OmniKrux. The next scan shows it gone.</span>;
+    // A read after the removal marks the row too (`removed`), so it stays said after a reload; then nothing takes focus.
+    if (remove.isSuccess || row.removed) return <span className={s.hint} role="status" tabIndex={-1} ref={remove.isSuccess ? focusOnce : undefined}>Removed in OmniKrux. The next scan shows it gone.</span>;
     return (
       <>
         <button type="button" className={s.btn} onClick={() => { remove.reset(); setSure(true); }}>Remove grant…</button>
