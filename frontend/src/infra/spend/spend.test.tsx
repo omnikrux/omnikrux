@@ -12,7 +12,7 @@ const page = (): SpendPage => ({
     { id: "az", name: "Azure main", provider: "azure", state: "ok", running: false, updated_at: at, message: null, fix: null, currency: "EUR", last30: 40, month: 10,
       services: [{ name: "shop", last30: 40, month: 10 }], environments: [{ name: "prod", last30: 40, month: 10 }] },
     { id: "oc", name: "Oracle", provider: "oci", state: "failed", running: false, updated_at: null, message: "The usage API said no.", fix: "Check the policy.", last30: 999 },
-    { id: "aw", name: "AWS main", provider: "aws", state: "setup", running: false, updated_at: null, message: "Create a cost export.", fix: "It may add small S3 charges.", aws: { bucket: null, prefix: "", region: null } },
+    { id: "aw", name: "AWS main", provider: "aws", state: "setup", running: false, updated_at: null, message: "Create a cost export.", fix: "It may add small S3 charges.", aws: { bucket: null, prefix: "", region: null, version: "none" } },
     { id: "gc", name: "Google", provider: "gcp", state: "unavailable", running: false, updated_at: null, message: "Needs a BigQuery export, which may cost money.", fix: null },
   ],
 });
@@ -50,14 +50,27 @@ describe("spend", () => {
     fireEvent.change(await screen.findByLabelText("S3 bucket"), { target: { value: "my-bills" } });
     fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu-west-1" } });
     fireEvent.click(screen.getByRole("button", { name: /Save and read/ }));
-    await waitFor(() => expect(calls.find(c => c.method === "PUT")?.body).toEqual({ bucket: "my-bills", prefix: "", region: "eu-west-1" }));
+    await waitFor(() => expect(calls.find(c => c.method === "PUT")?.body).toEqual({ bucket: "my-bills", prefix: "", region: "eu-west-1", version: "none" }));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/infra/spend/refresh")).toBe(true));
   });
 
+  it("keeps what was typed when someone else saved the source first", async () => {
+    const real = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (init?.method === "PUT"
+      ? ({ ok: false, status: 409, json: async () => ({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }) }) as Response
+      : real(url, init))));
+    open();
+    fireEvent.change(await screen.findByLabelText("S3 bucket"), { target: { value: "my-bills" } });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu-west-1" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save and read/ }));
+    expect(await screen.findByRole("button", { name: "Save mine over it" })).toBeTruthy();
+    expect((screen.getByLabelText("S3 bucket") as HTMLInputElement).value).toBe("my-bills");
+  });
+
   it("removes a wrong export only after a second press", async () => {
     const p = page();
-    p.accounts[2].aws = { bucket: "typo-bills", prefix: "", region: "eu-west-1" };
+    p.accounts[2].aws = { bucket: "typo-bills", prefix: "", region: "eu-west-1", version: "v1" };
     const real = fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (url === "/api/infra/spend" ? ({ ok: true, status: 200, json: async () => p }) as Response : real(url, init))));
     open();

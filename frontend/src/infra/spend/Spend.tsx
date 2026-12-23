@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChangedNotice, isChanged } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useCan } from "../../api/useCan";
 import { useNow } from "../../hooks/useNow";
@@ -7,7 +8,7 @@ import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import { ago, providerOf } from "../api";
 import { Failed, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
-import { money, refreshSpend, removeSource, saveSource, useInvalidateSpend, useSpend, type Named, type SpendAccount } from "./api";
+import { SPEND_KEY, money, readSpend, refreshSpend, removeSource, saveSource, useInvalidateSpend, useSpend, type Named, type SpendAccount } from "./api";
 import styles from "./Spend.module.css";
 
 function Table({ title, rows, currency }: { title: string; rows: Named[]; currency: string }) {
@@ -27,8 +28,18 @@ function Source({ a }: { a: SpendAccount }) {
   const [bucket, setBucket] = useState(a.aws?.bucket ?? "");
   const [prefix, setPrefix] = useState(a.aws?.prefix ?? "");
   const [region, setRegion] = useState(a.aws?.region ?? "");
-  const save = useMutation({ mutationFn: () => saveSource(a.id, { bucket: bucket.trim(), prefix: prefix.trim(), region: region.trim() }), onSuccess: invalidate });
-  const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(); };
+  // The stamp the form was opened with: it moves when this form saves or loads, not with the refresh behind it.
+  const [version, setVersion] = useState(a.aws?.version ?? "none");
+  const client = useQueryClient();
+  const save = useMutation({ mutationFn: (stamp: string) => saveSource(a.id, { bucket: bucket.trim(), prefix: prefix.trim(), region: region.trim(), version: stamp }), onSuccess: r => { setVersion(r.version); invalidate(); } });
+  const fresh = async () => { const page = await client.fetchQuery({ queryKey: SPEND_KEY, queryFn: readSpend, staleTime: 0 }); return page.accounts.find(x => x.id === a.id)?.aws; };
+  const load = async () => {
+    const now = await fresh();
+    setBucket(now?.bucket ?? ""); setPrefix(now?.prefix ?? ""); setRegion(now?.region ?? ""); setVersion(now?.version ?? "none");
+    save.reset();
+  };
+  const keepMine = async () => save.mutate((await fresh())?.version ?? "none");
+  const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(version); };
   if (!operator) return null;
   return (
     <form className={styles.setup} onSubmit={submit}>
@@ -36,7 +47,8 @@ function Source({ a }: { a: SpendAccount }) {
       <label><span>Folder (optional)</span><input className={shared.field} value={prefix} onChange={e => setPrefix(e.target.value)} /></label>
       <label><span>Region</span><input className={shared.field} value={region} required placeholder="eu-west-1" onChange={e => setRegion(e.target.value)} /></label>
       <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={save.isPending}>{a.aws?.bucket ? "Save and read" : "Save and read the export"}</button>
-      {save.isError && <p className={`${shared.alert} ${styles.note}`} data-tone="bad" role="alert">{failure(save.error)}</p>}
+      <ChangedNotice error={save.error} onLoad={() => void load()} onKeep={() => void keepMine()} busy={save.isPending} reread={fresh} />
+      {save.isError && !isChanged(save.error) && <p className={`${shared.alert} ${styles.note}`} data-tone="bad" role="alert">{failure(save.error)}</p>}
     </form>
   );
 }

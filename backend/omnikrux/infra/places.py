@@ -48,6 +48,7 @@ from omnikrux.infra.environments import (
 )
 from omnikrux.infra.models import Account, Environment, PlaceMove, Plan, Repo, Secret
 from omnikrux.infra.routes import Session, fail, iso
+from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -144,6 +145,9 @@ class RepoIn(BaseModel):
     branch: str = Field(default="main", max_length=200)
     folder: str = Field(default="", max_length=300)
     token: SecretStr | None = Field(default=None, max_length=2000)  # write only; omit to keep
+    version: str | None = Field(
+        default=None, max_length=40
+    )  # what the form opened with; "none": no repo yet
 
 
 def _checked_repo(body: RepoIn, protocols: str) -> tuple[str, str, str]:
@@ -162,8 +166,14 @@ def _checked_repo(body: RepoIn, protocols: str) -> tuple[str, str, str]:
     return url, body.branch, folder
 
 
+def repo_version(repo: Repo | None) -> str:
+    """The stamp of the saved address, branch and folder; never the token or what a pull reads."""
+    return "none" if repo is None else stamp(repo.url, repo.branch, repo.folder)
+
+
 def repo_out(repo: Repo) -> dict:
     return {
+        "version": repo_version(repo),
         "url": repo.url,
         "branch": repo.branch,
         "folder": repo.folder,
@@ -194,9 +204,19 @@ async def set_repo(account_id: str, body: RepoIn, request: Request, session: Ses
     state = request.app.state
     account = await _account_or_404(session, account_id)
     url, branch, folder = _checked_repo(body, state.git_protocols)
-    repo = await session.get(Repo, account_id)
-    if repo is not None and repo.token and repo.url != url and body.token is None:
-        raise fail(422, "token_needed", "Give the token again for a new repo address.")
+    async with guard(f"infra-repo:{account_id}"):
+        repo = await session.get(Repo, account_id)
+        if repo is None and body.version not in (None, "none"):
+            raise fail(404, "gone", "This repo was removed by someone else.")
+        check(body.version, repo_version(repo))
+        if repo is not None and repo.token and repo.url != url and body.token is None:
+            raise fail(422, "token_needed", "Give the token again for a new repo address.")
+        return await _save_repo(request, session, account, body, (url, branch, folder), repo)
+
+
+async def _save_repo(request, session, account, body, where, repo) -> dict:
+    state, account_id = request.app.state, account.id
+    url, branch, folder = where
     record = await begin(request, "infra_repo_set", "account", account.name, {
         "url": url, "branch": branch, "folder": folder,
         "token": "changed" if body.token is not None else "kept",

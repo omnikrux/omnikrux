@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { useCanChange } from "../roles";
 import { useCan } from "../../api/useCan";
 import { useQueryClient } from "@tanstack/react-query";
+import { ChangedNotice } from "../../api/Changed";
 import { failure, getJson, HttpError } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Account } from "../api";
@@ -182,7 +183,6 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   const stamp = useRef(env.version);
   const conflicted = useRef(false);
   const [conflict, setConflict] = useState<{ theirs: Environment | null } | null>(null);
-  const [arm, setArm] = useState<"load" | "mine" | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const drift = useDrift(env.id, env.last_apply_at !== null);
   const now = useNow(30_000);
@@ -190,9 +190,9 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   // An apply cannot be stopped, and what it works from must not change under it.
   const applying = env.status === "applying";
 
+  // Rejects when the saved copy cannot be read: the notice then says so and offers to try again.
   const readTheirs = () => getJson<Environment>(`/api/infra/environments/${encodeURIComponent(env.id)}`).then(
     theirs => { if (conflicted.current) setConflict({ theirs }); },
-    err => { if (conflicted.current) setNote(failure(err)); }, // the buttons stay: pressing one reads again
   );
 
   /** Sends what is unsent, one write at a time, so an older list can never land after a newer one. */
@@ -213,7 +213,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
           conflicted.current = true;
           setConflict(c => c ?? { theirs: null });
           // What is stored now, so Load and Save mine both know what they replace.
-          void readTheirs();
+          void readTheirs().catch(() => undefined);
         } else if (list === latest.current) setSaveError(failure(err));
         return null;
       },
@@ -319,22 +319,17 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     else onEnv(r.environment, true);
   });
   const theirs = conflict?.theirs;
-  /** Blocks that are not the same on screen and in what the other save stored. */
-  const differ = theirs ? new Set([...defs, ...theirs.definitions].map(d => d.key)).size - [...defs].filter(d => JSON.stringify(theirs.definitions.find(t => t.key === d.key)) === JSON.stringify(d)).length : 0;
   const loadSaved = () => {
-    if (!theirs) { void readTheirs(); return; }
-    if (arm !== "load") { setArm("load"); return; }
+    if (!theirs) return;
     unsent.current = null;
     clearTimeout(timer.current);
     onEnv(theirs, true); // the page is built again from what is stored
   };
   const saveMine = () => {
-    if (!theirs) { void readTheirs(); return; }
-    if (arm !== "mine") { setArm("mine"); return; }
+    if (!theirs) return;
     stamp.current = theirs.version; // only now, after the yes
     conflicted.current = false;
     setConflict(null);
-    setArm(null);
     unsent.current = latest.current;
     void flush();
   };
@@ -420,17 +415,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       {replica && <Suspense fallback={null}>{replica === "template" ? <SaveTemplate env={env} onClose={() => setReplica(null)} /> : replica === "copy" ? <CopyPanel env={env} accounts={accounts} onClose={() => setReplica(null)} /> : <RebuildPanel env={env} accounts={accounts} onClose={() => setReplica(null)} />}</Suspense>}
       {!planId && cost && <p className={styles.envCost}><CostHead cost={cost} /></p>}
       {note && <p className={`${shared.alert} ${styles.note}`} data-tone="bad" role="alert">{note}</p>}
-      {conflict && (
-        <p className={shared.alert} data-tone="bad" role="alert">
-          <span><b>Not saved.</b> {CHANGED}</span>
-          <button type="button" className={`${shared.btn} ${arm === "load" ? styles.armed : ""}`} onBlur={() => setArm(null)} onClick={loadSaved}>
-            {arm === "load" ? `Press again: ${plural(differ, "block")} differ, yours will be dropped` : "Load the saved version"}
-          </button>
-          <button type="button" className={`${shared.btn} ${arm === "mine" ? styles.armed : ""}`} onBlur={() => setArm(null)} onClick={saveMine}>
-            {arm === "mine" ? "Press again: this replaces what the other person saved" : "Save mine over it"}
-          </button>
-        </p>
-      )}
+      <ChangedNotice error={conflict ? CHANGED_ERROR : null} onLoad={loadSaved} onKeep={saveMine} reread={readTheirs} ready={!!theirs} />
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
       {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so {env.from_cloud ? "it cannot be checked against the cloud" : "its blocks cannot be planned"}. <a href="#/settings/cloud-accounts">Add the login in Settings</a></span></p>}
       {!planId && !lost && [...reasons].filter(([, blocks]) => blocks.size > 1).map(([message, blocks]) => (
@@ -497,6 +482,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
 
 const FIX_FIRST = "Fix the marked fields first.";
 const CHANGED = "This environment was saved from another window or by someone else since you opened it. Your last change is not saved.";
+const CHANGED_ERROR = new HttpError(409, CHANGED, "changed"); // one object, so the notice reads once per refusal
 
 export default function Editor({ id, plan, accounts, environments, onResource }: { id: string; plan?: string | null; accounts: Account[]; environments: Environment[]; onResource(id: string): void }) {
   const q = useEnvironment(id);
