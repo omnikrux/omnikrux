@@ -21,7 +21,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
-from omnikrux.assistant import chat, consent, docs, usage
+from omnikrux.assistant import chat, chatgpt, consent, docs, usage
 from omnikrux.assistant.models import Conversation, Draft, Message, Provider, ProviderModel, new_id
 from omnikrux.assistant.packs import APPS, TITLES, args_problem, fill
 from omnikrux.assistant.router import (
@@ -187,6 +187,9 @@ class Turn:
         self.spent = 0  # this provider's tokens used before the turn
         self.apps: set[str] = set()  # apps whose data reached the model this turn
         self.source: str | None = None  # the client, for a draft made over MCP
+        self.action: str | None = (
+            None  # what the window offers after an error: usage, signin, retry
+        )
         self.unprepared: str | None = None  # why the last change was not prepared, for the window
 
     def allowed(self, app: str) -> bool:
@@ -457,7 +460,8 @@ async def turn(body: TurnIn, request: Request):
         t.spent = spent
         t.team = await setting(session, "team_instructions", "")
         t.mine = (await setting(session, f"instructions:{me.person}", ""))[:MY_INSTRUCTIONS]
-        key = state.box.decrypt(p.key_enc).decode() if p.key_enc else None
+        # a ChatGPT sign-in is a token bundle: each round asks `chatgpt.access_token` for the live one
+        key = state.box.decrypt(p.key_enc).decode() if p.key_enc and p.kind != "chatgpt" else None
         if keep:
             if conversation is None:
                 conversation = Conversation(
@@ -551,7 +555,7 @@ async def save(t: Turn, answer: str, stopped: bool, error: str | None, tokens: i
     async with state.sessionmaker() as session:
         if t.conversation_id and (answer or error):
             meta = {"model_id": t.body.model_id, "tools": t.used_tools, "sources": t.read,
-                    "stopped": stopped, "error": error, "apps": sorted(t.apps)}  # fmt: skip
+                    "stopped": stopped, "error": error, "action": t.action, "apps": sorted(t.apps)}  # fmt: skip
             session.add(Message(conversation_id=t.conversation_id, role="assistant",
                                 text=answer[: chat.MAX_ANSWER + 100], meta=meta))  # fmt: skip
         month = usage.month_of(state.clock())
@@ -597,6 +601,8 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
             sent += len(json.dumps(messages)) + len(json.dumps(offered))
             result = chat.Round(stopped=True)
             round_start, pending = len(answer), True
+            if t.p.kind == "chatgpt":
+                key = await chatgpt.access_token(state, t.p.id)
             async for kind, value in chat.stream(
                 state.egress, t.p, key, model, messages, offered, t.mode, seconds
             ):
@@ -617,7 +623,7 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
             messages.append({"role": "assistant", "content": result.text, "tool_calls": [
                 {"id": c.id, "type": "function",
                  "function": {"name": c.name, "arguments": c.raw or json.dumps(c.args)}}
-                for c in result.calls]})  # fmt: skip
+                for c in result.calls], **({"_raw": result.raw} if result.raw else {})})  # fmt: skip
             for n, call in enumerate(result.calls):
                 if n >= MAX_CALLS:  # every call id still needs an answer
                     messages.append({"role": "tool", "tool_call_id": call.id,
@@ -635,7 +641,7 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
             answer += line
             yield sse("text", {"text": line})
     except chat.ProviderDown as exc:
-        error = str(exc.args[0])
+        error, t.action = str(exc.args[0]), getattr(exc, "action", None)
         if len(answer) == round_start:  # a refused call spent nothing
             pending = False
     except Exception:
@@ -659,7 +665,7 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
 
         await finish_even_if_cancelled(saving())  # also when the window was closed
     if error:
-        yield sse("error", {"message": error})
+        yield sse("error", {"message": error, "action": t.action})
     yield sse("usage", {"tokens": tokens, "estimated": estimated, **spent})
     yield sse("done", {"conversation_id": t.conversation_id, "tools": t.mode,
                        "stopped": stopped})  # fmt: skip

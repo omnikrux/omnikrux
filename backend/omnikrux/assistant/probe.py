@@ -6,6 +6,7 @@ none; context is a number or None (unknown). The person's override sits on top, 
 
 from dataclasses import dataclass
 
+from omnikrux.assistant.chatgpt import slugs
 from omnikrux.assistant.egress import Egress, EgressRefused
 
 KINDS = ("openai_compatible", "anthropic", "ollama", "lmstudio", "llamacpp")
@@ -54,6 +55,12 @@ def _int(value: object) -> int | None:
 
 async def probe(egress: Egress, kind: str, base_url: str, key: str | None, on_network: bool):
     """The models found, or `EgressRefused` with a sentence for the admin."""
+    if kind == "chatgpt":  # the plan's own list: `slug` of the rows OpenAI marks "list"
+        listed = await egress.get_json(f"{base_url.rstrip('/')}/models", on_network=on_network,
+                                       headers=auth(kind, key))  # fmt: skip
+        if not (found := slugs(listed)[:MODEL_LIMIT]):
+            raise EgressRefused("ChatGPT lists no models for your plan.")
+        return [Found(i, "native", None) for i in found]
     root, headers = root_of(base_url), auth(kind, key)
     listed = await egress.get_json(f"{root}/v1/models", on_network=on_network, headers=headers)
     ids = _ids(listed)

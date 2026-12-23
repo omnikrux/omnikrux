@@ -20,7 +20,7 @@ from omnikrux.appkit import (
     own_url,
     secure_app,
 )
-from omnikrux.assistant import drafts, loop, mcp
+from omnikrux.assistant import chatgpt, drafts, loop, mcp
 from omnikrux.assistant.egress import Egress
 from omnikrux.assistant.packs import Hub
 from omnikrux.assistant.router import fail
@@ -61,6 +61,9 @@ def create_app(
         state.clock = lambda: datetime.now(UTC)
         state.box = SecretBox.from_settings(settings)
         state.egress = Egress()
+        state.wire = chatgpt.Wire()  # where OpenAI is; tests point it at a fake
+        state.refreshing = {}  # one ChatGPT token refresh at a time per provider
+        state.signins = chatgpt.SignIns()
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
         state.assistant_hub = Hub(settings.hub_url, settings.join_key or "")
         try:

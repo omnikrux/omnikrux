@@ -5,14 +5,15 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlencode
 
 import aiohttp
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.responses import JSONResponse, RedirectResponse
+from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
@@ -309,6 +310,26 @@ def create_app(
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/auth/callback", include_in_schema=False)
+    async def chatgpt_callback(request: Request) -> Response:
+        """Where OpenAI sends the browser after "Continue with ChatGPT" (X164). No session needed
+        (the browser may be on `localhost`, the redirect is to `127.0.0.1`): it stores nothing and
+        hands the values to the Settings page in the fragment, on the host named by the state's
+        first letter, never one from the request."""
+        q = request.query_params
+        host = {"l": "localhost", "i": "127.0.0.1"}.get(q.get("state", "")[:1])
+        port = request.url.port
+        if host is None or (port is not None and not 1 <= port <= 65535):
+            return Response(
+                "This sign-in link is not valid.", status_code=400, media_type="text/plain"
+            )
+        keep = {k: q[k][:2000] for k in ("code", "state", "client_id", "error") if k in q}
+        to = f"http://{host}{f':{port}' if port else ''}/#/settings/assistant?{urlencode(keep)}"
+        return Response(
+            status_code=303,
+            headers={"Location": to, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
 
     # The scripts that run in the hub's origin come from the hub's own files, never from an app.
     @app.get("/apps/{app_id}/", include_in_schema=False)
