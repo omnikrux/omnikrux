@@ -35,4 +35,10 @@
 .set { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--okx-surface-3); }
 .skel { display: grid; gap: 6px; }
 .skel span { height: 44px; border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); }
-@media (max-width: 720px) { .hhead { display: none; } .hline, .sline { grid-template-columns: 24px minmax(0, 1fr); } }
+@media (max-width: 720px) { .hhead { display: none; } .hline { grid-template-columns: 24px minmax(0, 1fr); } .sline { grid-template-columns: minmax(0, 1fr); } .hline > :nth-child(n+3) { grid-column: 2; } }
+
+/* A phone: every control is at least 44 px to tap. */
+@media (max-width: 600px) {
+  .root :is(button, select, a.okx-btn) { min-height: 44px; }
+  .root .sevs button { height: auto; }
+}
