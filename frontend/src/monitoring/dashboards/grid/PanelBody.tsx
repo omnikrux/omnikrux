@@ -5,6 +5,7 @@ import type { PanelDataResult, PanelRun } from "../runPanel";
 import type { PanelSpec } from "../schema";
 import { usePanelEmptyState } from "../emptyReason";
 import { LOG_QUERY_IN_CHART, LOGS_NEED_LOKI, logQueryInChart, metricQueryInLogs } from "../logQueries";
+import { useZoom } from "../zoom";
 import { PANEL_COPY, PanelFailure, PanelLoading, PanelNote, PanelWait } from "./PanelState";
 
 const ChartView = lazy(() => import("../../charts"));
@@ -65,6 +66,7 @@ function useHeldWords(empty: boolean, pending: boolean, reasonShown: boolean): b
 
 export function PanelBody({ panel, run, result, waiting, changeId, animate, compact = false, retryable = true, missingNote = null }: Props) {
   const { data } = result;
+  const zoom = useZoom();
   // Before any return (hooks keep their order): why an empty answer was empty, once it is known.
   // A log query in a chart panel answers lines (so it is rarely empty): its note wins over any reason.
   const logsInChart = logQueryInChart(panel);
@@ -106,7 +108,11 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
       return (
         <Suspense fallback={<PanelLoading />}>
           {/* Refreshes and time changes never animate: only a newer edit count morphs (F28). */}
-          <ChartView panel={panel} data={data} range={run.range} animate={animate} changeId={changeId} step={run.step} />
+          {/* Drag across a time graph to zoom the whole dashboard to that zone; a double click zooms out. */}
+          <div style={{ display: "contents" }} onDoubleClick={zoom && panel.type === "timeseries" ? zoom.out : undefined}>
+            <ChartView panel={panel} data={data} range={run.range} animate={animate} changeId={changeId} step={run.step}
+              onSelect={zoom ? (r) => { if (r) zoom.to(r); } : undefined} />
+          </div>
         </Suspense>
       );
   }

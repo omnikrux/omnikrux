@@ -193,8 +193,10 @@ export function monitoringTabsReducer(tabs: AppTabs<MonitoringView>, action: Pre
     next = { ...tab, scrollTop: action.top };
 
   } else if (action.type === "navigate") {
-    // A push to the same place is a no-op; a replace lands whenever the view state differs.
-    if (action.mode === "push" ? sameMonitoringView(tab.view, action.view) : equalMonitoringView(tab.view, action.view)) return tabs;
+    // A push to the same place is a no-op, except a dashboard moved to or from a fixed time range (a zoom step Back undoes);
+    // a replace lands whenever the view state differs.
+    const zoomed = action.view.page === "dashboard" && tab.view.page === "dashboard" && !equalValue(action.view.time, tab.view.time) && [action.view.time, tab.view.time].some((t) => t && !t.to.startsWith("now"));
+    if (action.mode === "push" ? sameMonitoringView(tab.view, action.view) && !zoomed : equalMonitoringView(tab.view, action.view)) return tabs;
     next = action.mode === "replace"
       ? { ...tab, view: action.view }
       : { ...tab, view: action.view, back: [...tab.back, tab.view].slice(-MAX_BACK), forward: [] };

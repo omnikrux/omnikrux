@@ -15,7 +15,7 @@
 import { useCan } from "../../../api/useCan";
 import { clockText } from "../../clockText";
 import { copyAddress } from "./DashboardHeader";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import { isEditable, pressed } from "../../../features/chrome/shortcuts";
@@ -59,6 +59,7 @@ import { DashboardHeader, type DashboardTab, type MenuAction } from "./Dashboard
 import { pageLetter } from "./keys";
 import { laterDigest, READY_REMOVED, ReadyUpdateNote, rememberLater, SAVE_FIRST } from "./ReadyUpdateNote";
 import { RefreshControl } from "./RefreshControl";
+import { MIN_ZOOM_SECONDS, ZoomContext, zoomedOut, zoomedTime, type Zoom } from "../zoom";
 import { TimeRangePicker } from "./TimeRangePicker";
 import { PROJECTS_VAR, useDashboardContext, usePanelStatus, type DashboardViewState, type PanelStatusStore } from "./useDashboardContext";
 import { VariablesBar } from "./VariablesBar";
@@ -328,6 +329,19 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     replace({ time: t });
     timeButton.current?.focus();
   };
+  // Drag to zoom: a new time range that Back undoes (a push). Zoom out doubles the range.
+  const [zoomNote, setZoomNote] = useState("");
+  const zoom = useMemo<Zoom>(() => ({
+    to: (range) => {
+      const { time, widened } = zoomedTime(range);
+      setZoomNote(widened ? `The smallest range shown is ${MIN_ZOOM_SECONDS} seconds.` : "");
+      nav.navigate((v) => (v.page === "dashboard" && v.id === view.id ? { ...v, time } : v), "push");
+    },
+    out: () => {
+      setZoomNote("");
+      nav.navigate((v) => (v.page === "dashboard" && v.id === view.id && ctx.range ? { ...v, time: zoomedOut(ctx.range, Date.now() / 1000) } : v), "push");
+    },
+  }), [nav, view.id, ctx.range]);
   const closeTime = useCallback((restore: boolean) => {
     setTimeOpen(false);
     if (restore) timeButton.current?.focus();
@@ -987,12 +1001,15 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const saveProblems = saveError?.code === "invalid_dashboard" ? saveError.problems : undefined;
 
   return (
+    <ZoomContext.Provider value={editing ? undefined : zoom}>
     <section ref={page} className={s.page} aria-labelledby={titleId}>
       <DashboardHeader title={spec.title || dashboard.title} titleId={titleId} titleRef={title}
         ownerName={dashboard.owner_name || ctx.ownerName} onOwner={openOwner} readyMade={ready}
         tabs={tabs} tab={tab} tabIds={tabIds} onTab={selectTab} tabRefs={tabRefs}
-        timeControl={<TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton}
-          note={editing ? "For viewing only. The range isn't saved with the dashboard." : undefined} />}
+        timeControl={<><TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton}
+          note={editing ? "For viewing only. The range isn't saved with the dashboard." : undefined} />
+          {!editing && <button type="button" className={s.zoomOut} aria-label="Zoom out" title="Zoom out: twice the range" onClick={zoom.out}><span aria-hidden="true">⊖</span></button>}
+          {zoomNote && <span className={s.zoomNote} role="status">{zoomNote}</span>}</>}
         refreshControl={<><RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
           onChange={(r: RefreshSpec) => {
             replace({ refresh: r });
@@ -1119,6 +1136,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         )}
       </div>
     </section>
+    </ZoomContext.Provider>
   );
 }
 
