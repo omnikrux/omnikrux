@@ -121,7 +121,7 @@ describe("audit view", () => {
     expect((await screen.findByRole("link", { name: "Open shop/dev in Build" })).getAttribute("href")).toBe("#/infra/build/e1");
     const groups = Array.from(screen.getByRole("combobox", { name: "Action" }).querySelectorAll("optgroup"), g => g.label);
     expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Sign-in", "Cloud", "Compliance", "Security", "Assistant"]);
-    expect(ACTION_GROUPS.at(-3)!.actions.every(([a]) => a.startsWith("compliance_")) && ACTION_GROUPS.at(-2)!.actions.every(([a]) => a.startsWith("secops_")) && ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("assistant_") || a === "app_remove")).toBe(true);
+    expect(ACTION_GROUPS.at(-3)!.actions.every(([a]) => a.startsWith("compliance_")) && ACTION_GROUPS.at(-2)!.actions.every(([a]) => a.startsWith("secops_")) && ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("assistant_") || a.startsWith("agents_") || a === "app_remove")).toBe(true);
   });
 
   it("reads an apply cancelled in its wait as Cancelled, not as done work", () => {

@@ -18,7 +18,8 @@ from starlette.responses import RedirectResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 from yarl import URL
 
-from omnikrux.hub import KNOWN_APPS
+from omnikrux.hub import ADMIN_APPS, KNOWN_APPS, grant_app
+from omnikrux.hub.agents import UNLOCK_HEADER
 from omnikrux.hub.apps import AppDirectory, RegisteredApp
 from omnikrux.joinkey import HEADER
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
@@ -46,7 +47,7 @@ WS_OWN = {
     "sec-websocket-protocol",
 }
 # What the browser sends that is the hub's alone: its credentials and any identity it made up.
-BROWSER_ONLY = {IDENTITY_HEADER, "authorization", "cookie"}
+BROWSER_ONLY = {IDENTITY_HEADER, UNLOCK_HEADER, "authorization", "cookie"}
 HEADERS_SECONDS = 120  # an app that sends no headers in this long is stuck, not slow
 CONNECT_SECONDS = 5
 REVOKED = 4401  # a stream closed because its session ended or its grants changed
@@ -110,7 +111,7 @@ def _forward_headers(
     ]
     headers.append((HEADER, key))
     if identity is not None:
-        told = identity.for_app(app.id)
+        told = identity.for_app(grant_app(app.id))
         if identity.credential is not None and app.id in (
             "kubernetes",
             "compliance",
@@ -122,6 +123,16 @@ def _forward_headers(
             # the Assistant hands it back to reach other apps for this caller (`/internal/assistant`).
             told = replace(told, ref=conn.app.state.people.ref_of(identity.credential))
         headers.append((IDENTITY_HEADER, told.encode()))
+    return headers
+
+
+def _headers(conn: Request | WebSocket, app: RegisteredApp, *, skip: set[str]) -> list:
+    headers = _forward_headers(conn, app, _directory(conn).join_key(app.id), skip=skip)
+    if app.id in ADMIN_APPS:
+        state = conn.app.state
+        until = state.unlocks.until(identity_of(conn))
+        if until is not None:
+            headers.append((UNLOCK_HEADER, until.isoformat()))
     return headers
 
 
@@ -143,7 +154,7 @@ async def forward(request: Request) -> Response:
     if request.url.path.startswith("/apps/"):  # the hub serves every app's UI itself (mount_ui)
         raise HTTPException(status_code=404, detail="Not Found")
     app = _target(directory, request.url.path)
-    headers = _forward_headers(request, app, directory.join_key(app.id), skip=HOP_BY_HOP)
+    headers = _headers(request, app, skip=HOP_BY_HOP)
     has_body = "content-length" in request.headers or "transfer-encoding" in request.headers
     session: aiohttp.ClientSession = request.app.state.proxy_http
     hung_up = False
@@ -181,7 +192,7 @@ async def forward(request: Request) -> Response:
 
     async def body():
         # Closing the answer ends the stream when the caller's session or grants change.
-        stream = streams.add(identity_of(request), app.id, upstream.close)
+        stream = streams.add(identity_of(request), grant_app(app.id), upstream.close)
         try:
             async for chunk in upstream.content.iter_any():
                 yield chunk
@@ -213,7 +224,7 @@ async def forward_socket(websocket: WebSocket) -> None:
     except HTTPException:
         await websocket.close(code=1008)  # before accepting: the browser sees a refusal (403)
         return
-    headers = _forward_headers(websocket, app, directory.join_key(app.id), skip=HOP_BY_HOP | WS_OWN)
+    headers = _headers(websocket, app, skip=HOP_BY_HOP | WS_OWN)
     session: aiohttp.ClientSession = websocket.app.state.proxy_http
     try:
         upstream = await session.ws_connect(
@@ -233,7 +244,7 @@ async def forward_socket(websocket: WebSocket) -> None:
         return
     streams = websocket.app.state.streams
     revoked = asyncio.Event()
-    stream = streams.add(identity_of(websocket), app.id, revoked.set)
+    stream = streams.add(identity_of(websocket), grant_app(app.id), revoked.set)
     try:
         await websocket.accept(subprotocol=upstream.protocol)
         await _pump(websocket, upstream, revoked)

@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, no_audit_message
-from omnikrux.hub import KNOWN_APPS
+from omnikrux.hub import ADMIN_APPS, KNOWN_APPS
 from omnikrux.hub.accounts.routes import FORGET_SECONDS, _takers
 from omnikrux.hub.address import public_address, remember_origin
 from omnikrux.hub.api import audited_change
@@ -67,7 +67,7 @@ router = APIRouter()
 
 CALLBACK = "/api/hub/signin/callback"
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
-GRANT_APPS = (HUB_APP, *KNOWN_APPS)
+GRANT_APPS = (HUB_APP, *(a for a in KNOWN_APPS if a not in ADMIN_APPS))
 PROVIDERS = {
     "entra": "Microsoft Entra ID",
     "google": "Google Workspace",
@@ -407,7 +407,9 @@ def _login_name(user: UserRecord) -> str:
     return user.subject.split("@", 1)[0]
 
 
-async def _check_password(request: Request, user: UserRecord, password: str) -> None:
+async def _check_password(
+    request: Request, user: UserRecord, password: str, *, action: Action = "password_change"
+) -> None:
     """Their current password again, with the sign-in try limit, or 401."""
     state = request.app.state
     key = f"pw|{user.id}"
@@ -421,13 +423,28 @@ async def _check_password(request: Request, user: UserRecord, password: str) -> 
         await _event(
             request,
             actor_of_user(user),
-            "password_change",
+            action,
             user.subject,
             "failed",
             "Wrong current password.",
         )
         await _lockout(request, key, MAX_FAILURES, "password")
         raise _fail(401, "bad_password", "Your current password is wrong.")
+
+
+async def check_code(request: Request, user: UserRecord, code: str, action: Action) -> None:
+    """Their authenticator's code, when one is enrolled, counted with the password's tries."""
+    people = _people(request)
+    enrolled = people.totp_key(user)
+    if enrolled is None:
+        return
+    step = totp_step(enrolled, code)
+    if step is None or not await people.use_step(user.id, step):
+        key = f"pw|{user.id}"
+        request.app.state.failures.add(key)
+        await _event(request, actor_of_user(user), action, user.subject, "failed", "Wrong code.")
+        await _lockout(request, key, MAX_FAILURES, "password")
+        raise _fail(401, "bad_code", "The code from your authenticator is wrong.")
 
 
 @router.post("/api/hub/me/totp/new")

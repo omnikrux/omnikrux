@@ -21,6 +21,7 @@ from omnikrux.audit.store import AuditLog
 from omnikrux.blocked_hosts import is_blocked_ip
 from omnikrux.clusters.apps import UNKNOWN_STATUS, ClusterStatus
 from omnikrux.hub import (
+    ADMIN_APPS,
     APP_NEEDS,
     APP_PREFIXES,
     CLUSTER_SCOPED,
@@ -183,7 +184,7 @@ class AppDirectory:
         return [
             {"id": app_id, "title": title}
             for app_id, title in KNOWN_APPS.items()
-            if app_id not in self._apps
+            if app_id not in self._apps and app_id not in ADMIN_APPS
         ]
 
     def owner(self, path: str) -> RegisteredApp | None:

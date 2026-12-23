@@ -270,6 +270,12 @@ Action = Literal[
     "assistant_consent_change",
     "assistant_setting_change",
     "assistant_connection_change",
+    "agents_unlock",  # X155: the agent terminal (what is typed is never recorded)
+    "agents_claim",
+    "agents_take_over",
+    "agents_install",
+    "agents_session",
+    "agents_connect",
 ]
 App = Literal[
     "kubernetes",
@@ -280,6 +286,7 @@ App = Literal[
     "compliance",
     "secops",
     "assistant",
+    "agents",
     "hub",
 ]
 ANY_APP = "*"
@@ -355,7 +362,15 @@ class AppAuditEntry:
 
     actor: str
     app: Literal[
-        "monitoring", "email", "calendar", "infra", "compliance", "secops", "assistant", "hub"
+        "monitoring",
+        "email",
+        "calendar",
+        "infra",
+        "compliance",
+        "secops",
+        "assistant",
+        "agents",
+        "hub",
     ]
     action: Action
     kind: str

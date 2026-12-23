@@ -1,0 +1,87 @@
+"""The shell's files in the home: the take-over wipe and each program's MCP settings."""
+
+import json
+import os
+import stat
+import sys
+
+import pytest
+
+from omnikrux.agents.home import MCP_URL, Refused, connected, wipe_home, write_mcp
+
+TOKEN = "omk_" + "t" * 40
+
+
+def test_a_take_over_leaves_nothing_of_the_old_home(tmp_path):
+    home = tmp_path / "home"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept").write_text("not the person's")
+    deep = home / ".config" / "locked" / "deeper"
+    deep.mkdir(parents=True)
+    (deep / "secret").write_text("x")
+    (home / ".claude.json").write_text("{}")
+    (home / "notes.txt").write_text("y")
+    try:
+        (home / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pass  # Windows without the right to make links
+    os.chmod(deep / "secret", stat.S_IRUSR)
+    os.chmod(deep, stat.S_IRUSR | stat.S_IXUSR)  # a folder the person made read-only
+    os.chmod(home / ".config" / "locked", stat.S_IRUSR | stat.S_IXUSR)
+
+    wipe_home(home)
+
+    assert list(home.iterdir()) == []
+    assert (outside / "kept").read_text() == "not the person's"  # links are not followed
+
+
+def test_claude_code_gets_omnikrux_in_its_settings_and_keeps_the_rest(tmp_path):
+    (tmp_path / ".claude.json").write_text(json.dumps({"theme": "dark", "mcpServers": {"x": {}}}))
+    assert not connected(tmp_path, "claude-code")
+    write_mcp(tmp_path, "claude-code", TOKEN)
+    data = json.loads((tmp_path / ".claude.json").read_text())
+    assert data["theme"] == "dark" and "x" in data["mcpServers"]
+    assert data["mcpServers"]["omnikrux"] == {
+        "type": "http",
+        "url": MCP_URL,
+        "headers": {"Authorization": f"Bearer {TOKEN}"},
+    }
+    assert connected(tmp_path, "claude-code")
+    if sys.platform != "win32":
+        assert stat.S_IMODE((tmp_path / ".claude.json").stat().st_mode) == 0o600
+
+
+def test_codex_gets_one_omnikrux_section_and_keeps_the_rest(tmp_path):
+    config = tmp_path / ".codex" / "config.toml"
+    config.parent.mkdir()
+    config.write_text(
+        'model = "o4"\n[mcp_servers.omnikrux]\nurl = "old"\n'
+        '[mcp_servers.omnikrux.env]\nA = "1"\n[mcp_servers.other]\nurl = "keep"\n'
+    )
+    write_mcp(tmp_path, "codex", TOKEN)
+    write_mcp(tmp_path, "codex", TOKEN)
+    text = config.read_text()
+    assert 'model = "o4"' in text and 'url = "keep"' in text
+    assert text.count("[mcp_servers.omnikrux]") == 1 and "old" not in text and "A = " not in text
+    assert f'"Authorization" = "Bearer {TOKEN}"' in text and MCP_URL in text
+    assert connected(tmp_path, "codex")
+    if sys.platform != "win32":
+        assert stat.S_IMODE(config.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("token", ["short", "x" * 513, "a" * 20 + '"\n[evil]', "a" * 20 + " b"])
+def test_a_token_that_could_break_the_settings_is_refused(tmp_path, token):
+    for agent in ("claude-code", "codex"):
+        with pytest.raises(Refused, match="bad_token"):
+            write_mcp(tmp_path, agent, token)
+    assert not (tmp_path / ".claude.json").exists() and not (tmp_path / ".codex").exists()
+
+
+def test_settings_it_cannot_read_are_left_alone(tmp_path):
+    (tmp_path / ".claude.json").write_text("{not json")
+    with pytest.raises(Refused, match="unreadable_settings"):
+        write_mcp(tmp_path, "claude-code", TOKEN)
+    assert (tmp_path / ".claude.json").read_text() == "{not json"
+    with pytest.raises(Refused, match="unknown_agent"):
+        write_mcp(tmp_path, "vim", TOKEN)

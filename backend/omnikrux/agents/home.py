@@ -1,0 +1,103 @@
+"""The agent shell's files in the person's home: the MCP settings each program reads, and the
+wipe on take-over. Standard library only, no pty, so it is tested on every system."""
+
+import contextlib
+import json
+import os
+import re
+import shutil
+import stat
+from pathlib import Path
+
+# The MCP address the agents are given: this relay to the hub's public port, so the Host header
+# is "localhost", which every hub allows (`OMNIKRUX_ALLOWED_HOSTS` defaults).
+RELAY_PORT = 8080
+MCP_URL = f"http://localhost:{RELAY_PORT}/api/assistant/mcp"
+TOKEN = re.compile(r"[A-Za-z0-9._~-]{16,512}")  # an OmniKrux personal token; never written out
+
+
+class Refused(Exception):
+    pass
+
+
+def connected(home: Path, agent: str) -> bool:
+    try:
+        if agent == "claude-code":
+            data = json.loads((home / ".claude.json").read_text())
+            return isinstance(data, dict) and "omnikrux" in (data.get("mcpServers") or {})
+        return "[mcp_servers.omnikrux]" in (home / ".codex" / "config.toml").read_text()
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp = path.with_name(f".{path.name}.omnikrux")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write(text)
+    os.replace(temp, path)
+
+
+def write_mcp(home: Path, agent: str, token: str) -> None:
+    """OmniKrux's MCP address and the person's token in the program's own user settings:
+    never on a command line, never echoed back."""
+    if not TOKEN.fullmatch(token):
+        raise Refused("bad_token")
+    if agent == "claude-code":
+        path = home / ".claude.json"
+        try:
+            data = json.loads(path.read_text())
+        except FileNotFoundError:
+            data = {}
+        except ValueError:
+            raise Refused("unreadable_settings") from None
+        if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
+            raise Refused("unreadable_settings")
+        server = {"type": "http", "url": MCP_URL, "headers": {"Authorization": f"Bearer {token}"}}
+        data.setdefault("mcpServers", {})["omnikrux"] = server
+        _write_private(path, json.dumps(data, indent=2))
+    elif agent == "codex":
+        path = home / ".codex" / "config.toml"
+        try:
+            text = path.read_text()
+        except FileNotFoundError:
+            text = ""
+        kept, skipping = [], False
+        for line in text.splitlines():
+            header = line.strip()
+            if header.startswith("["):
+                name = header.strip("[] ")
+                skipping = name == "mcp_servers.omnikrux" or name.startswith(
+                    "mcp_servers.omnikrux."
+                )
+            if not skipping:
+                kept.append(line)
+        block = [
+            "[mcp_servers.omnikrux]",
+            f'url = "{MCP_URL}"',
+            f'http_headers = {{ "Authorization" = "Bearer {token}" }}',
+        ]
+        _write_private(path, "\n".join([*kept, "", *block]).lstrip("\n") + "\n")
+    else:
+        raise Refused("unknown_agent")
+
+
+def _writable(func, path, _exc) -> None:
+    with contextlib.suppress(OSError):  # a folder the person made read-only still goes
+        os.chmod(os.path.dirname(path), stat.S_IRWXU)
+        os.chmod(path, stat.S_IRWXU)
+        func(path)
+
+
+def wipe_home(home: Path) -> None:
+    """Everything the previous owner left: files, settings and sign-ins. Links are removed,
+    never followed."""
+    for entry in home.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            os.chmod(entry, stat.S_IRWXU)
+            shutil.rmtree(entry, onexc=_writable)
+        else:
+            entry.unlink(missing_ok=True)
+    if any(home.iterdir()):
+        raise OSError("the home is not empty")

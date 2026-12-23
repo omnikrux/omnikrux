@@ -13,7 +13,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from omnikrux.hub import KNOWN_APPS
+from omnikrux.hub import ADMIN_APPS, KNOWN_APPS
 from omnikrux.hub.apps import utcnow
 from omnikrux.hub.models import (
     COMPLIANCE_KEY,
@@ -49,7 +49,9 @@ INVITE_HOURS = 48
 COMPLIANCE_OFF = {"on": False}
 SEEN_EVERY = timedelta(seconds=60)  # last-seen writes, at most once a minute per session
 # The break-glass administrator is Admin everywhere, so an emergency sign-in sees everything.
-BREAK_GLASS_GRANTS = tuple(Grant("admin", app) for app in (HUB_APP, *KNOWN_APPS))
+BREAK_GLASS_GRANTS = tuple(
+    Grant("admin", app) for app in (HUB_APP, *KNOWN_APPS) if app not in ADMIN_APPS
+)
 
 
 def aware(value: datetime) -> datetime:
