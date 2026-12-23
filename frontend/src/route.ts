@@ -71,7 +71,7 @@ function exploreQuery(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   const expr = q.get("expr");
   if (expr && expr.length <= 10000) out.expr = expr;
-  for (const key of ["project", "source"]) { const v = q.get(key); if (v !== null && ID_PART.test(v)) out[key] = v; }
+  for (const key of ["project", "source"]) { const v = q.get(key); if (v && ID_PART.test(v)) out[key] = v; }
   const from = q.get("from"), to = q.get("to");
   if (from !== null && to !== null && readTime(from) && readTime(to) && endMs(from) < endMs(to)) { out.from = from; out.to = to; }
   return out;
@@ -79,10 +79,7 @@ function exploreQuery(text: string): Record<string, string> {
 /** The address of Explore as it is now: the query, project, source and range (relative ranges stay relative). */
 export function exploreHash(view: { expr?: string; project?: string; source?: string; time?: { from: string; to: string } }): string {
   const q = new URLSearchParams();
-  if (view.expr) q.set("expr", view.expr);
-  if (view.project) q.set("project", view.project);
-  if (view.source) q.set("source", view.source);
-  if (view.time) { q.set("from", view.time.from); q.set("to", view.time.to); }
+  for (const [k, v] of Object.entries({ expr: view.expr, project: view.project, source: view.source, from: view.time?.from, to: view.time?.to })) if (v) q.set(k, v);
   const text = q.toString();
   return `#/monitoring/explore${text ? `?${text}` : ""}`;
 }
