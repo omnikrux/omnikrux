@@ -118,7 +118,10 @@ PACK = {
         "find_tools for the cluster, pod_data_in_cluster to pick the Prometheus that holds "
         "Kubernetes objects (a Prometheus without kube_pod_* cannot chart pods), then prepare "
         "project_setup (then: the dashboard you will prepare next), then the dashboard or rule "
-        "asked for. Otherwise start with list_projects for project ids and sources. A query "
+        "asked for. The project exists but lacks the tool (a Prometheus for pods)? "
+        "project_add_source with the tool find_tools found, never a new project_setup. A tool "
+        "found that does not answer yet: say so and read find_tools again in a minute, never "
+        "settle for less. Otherwise start with list_projects for project ids and sources. A query "
         "always names a project; say which source and time range you read. No data may be a "
         "source that is down: say so, never call it healthy. Everything you change is prepared "
         "for the person to apply; a panel's own alert is not a separate rule. A delete needs "
@@ -345,9 +348,33 @@ PACK = {
                 "kind": {"type": "string", "enum": ["kubernetes", "docker", "servers", "custom"]},
                 "cluster_id": {"type": "string"},
                 "sources": {"type": "array", "items": _SOURCE_PICK},
+                "without_prometheus": {
+                    "type": "boolean",
+                    "description": "true only when the person asked for no Prometheus",
+                },
             },
             ["name"],
             ("POST", "/setup"),
+        ),
+        _change(
+            "project_add_source",
+            "Save a tool find_tools found in the project's own cluster as a source and link it "
+            "to a project that exists (id from list_projects). Use it when the project lacks "
+            "the tool a dashboard needs.",
+            "/projects/{id}/sources/plan",
+            {
+                "id": _ID,
+                "tool": {
+                    "type": "object",
+                    "description": (
+                        "{type: prometheus|loki|alertmanager, namespace, service, port} "
+                        "copied from find_tools"
+                    ),
+                },
+                "filter": {"type": "string"},
+            },
+            ["id", "tool"],
+            ("POST", "/projects/{id}/sources"),
         ),
         _change(
             "project_rename",
