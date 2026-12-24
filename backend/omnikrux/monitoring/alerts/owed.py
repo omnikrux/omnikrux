@@ -112,8 +112,8 @@ async def owe(
         merged = notice
         if old is not None:
             before = load(old.notice)
-            if before.kind == "resolved" and notice.kind == "resolved":
-                # Two resolves of one incident are both owed: keep every series, newest wins.
+            if before.has_ended and notice.has_ended:
+                # Two notices of ended series of one incident are both owed: keep every series.
                 kept = {tuple(sorted(i.labels.items())): i for i in before.instances}
                 kept.update({tuple(sorted(i.labels.items())): i for i in notice.instances})
                 merged = replace(

@@ -126,10 +126,15 @@ async def plan_draft(body: dict, request: Request) -> dict:
                     ) from None
                 raise
             except mail.Unreadable:
-                pass
+                return original, mail.Unreadable  # said below, outside the provider's session
         return original, old
 
     original, old = await state.sync.use(fields.account_id, read)
+    if old is mail.Unreadable:
+        return _blocked(
+            "That draft can't be read here, so what it holds can't be shown. "
+            "Change it yourself in Email."
+        )
     if old is not None and any(mail.attachment_name(p) for p in mail.parts_of(old)):
         return _blocked(
             "That draft has files, and saving it from here would drop them. Change it yourself in Email."
@@ -167,15 +172,35 @@ async def plan_draft(body: dict, request: Request) -> dict:
         "text": text,
     }
     kind = {"new": "new draft", "reply": "reply", "reply_all": "reply to all", "forward": "forward"}
+    title = f"Save a {kind[fields.mode]} as a draft: {fields.subject or '(no subject)'}"
+    before = replaced = None
+    if old is not None:  # saving replaces it: show what is lost and have it confirmed
+        before = {
+            "from": ", ".join(mail.addresses(old, "From")),
+            "to": ", ".join(mail.addresses(old, "To")),
+            "cc": ", ".join(mail.addresses(old, "Cc")),
+            **({"bcc": ", ".join(b)} if (b := mail.addresses(old, "Bcc")) else {}),
+            "subject": str(old["Subject"] or ""),
+            "text": mail.text_of(old.get_body(("plain", "html"))),
+        }
+        # one space between words: the window shows it so, and it is typed to confirm
+        replaced = " ".join(before["subject"].split()) or "(no subject)"
+        title = f"Replace the draft: {replaced}"
+        warnings.insert(
+            0, "This replaces the draft you have now. Its old text can't be brought back."
+        )
+    else:
+        warnings.insert(0, "It is only saved in Drafts. You send it yourself.")
     return answer(
         "draft_save",
-        f"Save a {kind[fields.mode]} as a draft: {fields.subject or '(no subject)'}",
+        title,
         {"app": "email", "account": address, "name": fields.subject or "(no subject)"},
-        None,
+        before,
         after,
         affects={"sent": False},
         apply=fields.model_dump(exclude_none=True),
-        warnings=["It is only saved in Drafts. You send it yourself.", *warnings],
+        warnings=warnings,
+        confirm_text=replaced,
     )
 
 

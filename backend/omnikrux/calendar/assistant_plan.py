@@ -581,6 +581,7 @@ async def plan_event_delete(body: DeleteIn, request: Request) -> dict:
         {k: out[k] for k in _EVENT} | {"start": stamp(now.start), "end": stamp(now.end)},
         None,
         affects={"scope": body.scope},
+        apply=body.model_dump() | {"etag": now.etag},
         warnings=[
             "It is removed from the calendar at its provider and cannot be brought back here.",
             *_series(body.scope, "removes"),

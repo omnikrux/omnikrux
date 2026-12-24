@@ -273,3 +273,16 @@ async def test_event_save_sends_a_rule_only_when_one_is_asked(cal_two):  # noqa:
     assert {c["path"] for c in ends["changes"]} == {"until", "count"}
     sent = ends["apply"]["event"]
     assert sent["until"] == "2027-03-01" and "count" not in sent
+
+
+async def test_a_delete_is_refused_once_the_event_changed(cal_two):  # noqa: F811
+    cal = cal_two
+    key = {"account_id": "acc_g", "calendar_id": "ops", "event_id": "standup_20261202T093000Z"}
+    stored = cal.google.events[key["event_id"]]
+    stored["etag"] = '"1"'
+    gone = await _plan(cal, "/events/delete/plan", key)
+    assert gone["apply"]["etag"] == '"1"'
+    stored["etag"] = '"2"'  # changed somewhere else after the review
+    late = await cal.client.post(f"{API}/events/delete", json=gone["apply"])
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "event_changed"
+    assert key["event_id"] in cal.google.events
