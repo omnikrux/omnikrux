@@ -101,30 +101,46 @@ def _tags(value: str | None) -> dict[str, str]:
     return out
 
 
+_SERVICES = {"ssh": "22", "ms-wbt-server": "3389", "mysql": "3306", "postgresql": "5432",
+             "ms-sql-s": "1433", "mongodb": "27017"}  # fmt: skip
+
+
 def _spans(dport: str) -> list[tuple[int, int]]:
     if not dport:
         return [(1, 65535)]
     spans = []
     for part in str(dport).split(","):
-        low, _, high = part.partition(":")
+        low, high = (_SERVICES.get(x.strip().lower(), x.strip()) for x in part.partition(":")[::2])
         if low.isdigit() and (not high or high.isdigit()):
             spans.append((int(low), int(high or low)))
     return spans
 
 
-def open_ports(rules: list[dict]) -> list[int]:
-    """The admin ports an inbound rule accepts from anywhere. Macros ("SSH") count too."""
-    spans = []
+def open_ports(rules: list[dict], policy_in: str | None = None) -> list[int]:
+    """The admin ports open to anywhere. Macros ("SSH") count too. When the firewall accepts by
+    default, a port is open unless the first rule for everybody that names it drops or rejects.
+    shortcut: a security group's drop is not weighed, so its port still shows as open."""
+    said: dict[int, list[bool]] = {p: [] for p in ADMIN_PORTS}
     for r in rules:
-        if r.get("type") != "in" or r.get("action") != "ACCEPT" or not r.get("enable", 0):
+        if r.get("type") != "in" or not r.get("enable", 0):
             continue
         if (r.get("source") or "") not in _ANYWHERE:
             continue
+        accept = r.get("action") == "ACCEPT"
+        if not accept and (r.get("dest") or r.get("iface") or r.get("sport")):
+            continue  # it closes only part of the way in
         if macro := r.get("macro"):
-            spans += [(p, p) for p in {"SSH": [22], "RDP": [3389]}.get(macro, [])]
+            spans = [(p, p) for p in {"SSH": [22], "RDP": [3389]}.get(macro, [])]
         elif r.get("proto") in (None, "tcp"):
-            spans += _spans(r.get("dport") or "")
-    return [p for p in ADMIN_PORTS if any(low <= p <= high for low, high in spans)]
+            spans = _spans(r.get("dport") or "")
+        else:
+            continue
+        for port in ADMIN_PORTS:
+            if any(low <= port <= high for low, high in spans):
+                said[port].append(accept)
+    if policy_in == "ACCEPT":
+        return [p for p in ADMIN_PORTS if said[p][:1] != [False]]
+    return [p for p in ADMIN_PORTS if True in said[p]]
 
 
 def rows(rules: list[dict]) -> list[list[str]]:
@@ -273,14 +289,15 @@ async def _guest(scan: _Scan, listed: dict, backed_up, firewall_on, bridges: dic
             r["action"] for r in rules if r.get("type") == "group" and r.get("enable", 0)
         ) or ("own rules" if rules else None)
         uses += [f"groups/{r['action']}" for r in rules if r.get("type") == "group"]
-        if rules:
+        policy = dict(firewall or {}).get("policy_in")
+        if rules or (walled and cards and policy == "ACCEPT"):
             wall = scan.add(
                 f"{found.native_id}/firewall", f"{name} firewall", "pve:vm_firewall",
                 "firewall", {"rules": rules, "options": firewall,
                              "uses": [found.native_id]}, node,
                 parent=found.native_id, ownership=found.ownership, reason=found.reason,
             )  # fmt: skip
-            wall.facts["open_ports"] = open_ports(rules) if walled else []
+            wall.facts["open_ports"] = open_ports(rules, policy) if walled else []
             wall.cells = _wall_cells(rules, wall.facts["open_ports"], name) | {"node": node}
     if backed_up is not None and not listed.get("template"):
         found.facts["backed_up"] = backed_up(vmid, listed.get("pool"), node)
@@ -374,7 +391,8 @@ async def _cluster_firewall(scan: _Scan) -> bool | None:
             path, "Cluster firewall", "pve:cluster_firewall", "firewall",
             {"rules": rules, "options": settings}, state="on" if on else "off",
         )  # fmt: skip
-        found.facts["open_ports"] = open_ports(rules) if on else []
+        policy = dict(settings).get("policy_in")
+        found.facts["open_ports"] = open_ports(rules, policy) if on else []
         found.cells = _wall_cells(rules, found.facts["open_ports"], "the whole cluster")
     groups = await scan.optional("pve:security_group", f"{path}/groups", "read security groups")
     for group in groups or []:

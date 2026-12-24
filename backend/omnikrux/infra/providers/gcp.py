@@ -253,7 +253,7 @@ def _open_ports(doc: dict) -> list[int]:
         port
         for port in ADMIN_PORTS
         if any(
-            str(r.get("IPProtocol")).lower() in ("tcp", "all")
+            str(r.get("IPProtocol")).lower() in ("tcp", "6", "all")
             and (not r.get("ports") or any(_covers(s, port) for s in r["ports"]))
             for r in doc.get("allowed") or []
         )
@@ -293,6 +293,10 @@ async def _direct(ctx, p, out: list[Found]) -> None:
                 facts = {"disks": len(i["disks"])} if t == C + "Instance" and "disks" in i else {}
                 if t == C + "SslCertificate" and i.get("expireTime"):
                     facts["expires"] = i["expireTime"]
+                try:
+                    typed, cells = _typed(t, i)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    typed, cells = {}, {}  # an odd shape stays a plain row, the scan goes on
                 name = f"//{host}.googleapis.com/" + template.format(p=p, scope=scope, **i)
                 out.append(Found(
                     name, i["name"], t, KIND[t], p,
@@ -302,7 +306,7 @@ async def _direct(ctx, p, out: list[Found]) -> None:
                     i.get("labels") or i.get("resourceLabels") or {},
                     parse_time(i.get("creationTimestamp") or i.get("createTime")
                                or i.get("timeCreated") or i.get("creationTime")),
-                    [ip for ip in ips if ip], facts, cells={"project": p},
+                    [ip for ip in ips if ip], typed | facts, cells=cells | {"project": p},
                 ))  # fmt: skip
     if denied is not None:
         raise denied

@@ -127,7 +127,8 @@ def audit(rid, name, when, status="200"):
             "data": {"resourceId": rid, "eventName": name,
                      "identity": {"principalName": "ana", "ipAddress": "203.0.113.9",
                                   "credentials": "secret-id"},
-                     "request": {"headers": {"Authorization": ["Signature x"]}, "action": "POST"},
+                     "request": {"headers": {"Authorization": ["Signature x"]}, "action": "POST",
+                                 "url": "postgres://u:hunter2@db"},
                      "response": {"status": status}}}  # fmt: skip
 
 
@@ -143,7 +144,7 @@ async def test_audit_events_are_filtered_newest_first_scrubbed_with_a_cursor(mon
     older = got.events[1]
     assert older.who == "ana" and older.source_ip == "203.0.113.9" and older.failed
     assert "credentials" not in older.raw["data"]["identity"]
-    assert older.raw["data"]["request"] == {"action": "POST"}
+    assert older.raw["data"]["request"] == {"action": "POST", "url": "postgres://u:(hidden)@db"}
     assert got.window == "90 days" and got.next.endswith(":p3")
 
     http.routes[f"{AUDIT}&page=p3"] = ([], None)

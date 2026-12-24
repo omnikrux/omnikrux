@@ -4,8 +4,11 @@ server over HTTPS whose certificate only the account's CA vouches for."""
 import json
 from contextlib import asynccontextmanager
 
+import pytest
+
 from omnikrux.infra import rules
 from omnikrux.infra.codegen import imported as m
+from omnikrux.infra.providers import proxmox
 from tests.infra.pve_estate import SECRET, TOKEN_SECRET, authority, lend, serve
 
 
@@ -135,3 +138,26 @@ async def test_a_removed_guest_takes_its_disks_even_when_another_cannot_be_read(
         await it.synced(seconds=20)
         disks = await rows(it, "pve:disk")
     assert "web scsi0" not in disks and "cache rootfs" in disks
+
+
+async def test_a_firewall_that_accepts_by_default_opens_every_port_no_rule_closes(tmp_path):
+    drop = {"type": "in", "action": "DROP", "enable": 1, "proto": "tcp", "dport": "ms-wbt-server"}
+    async with serve(tmp_path) as pve:
+        base = next(p for p in pve.answers if p.endswith("/lxc/101/config"))[: -len("/config")]
+        pve.answers[f"{base}/config"]["net0"] += ",firewall=1"
+        pve.answers[f"{base}/firewall/options"] = {"enable": 1, "policy_in": "ACCEPT"}
+        async with pve_app(tmp_path, pve) as it:
+            bare = (await rows(it, "pve:vm_firewall"))["cache firewall"]
+            assert bare["cells"]["open_to_internet"] == "22, 3389, 3306, 5432, 1433, 27017"
+            pve.answers[f"{base}/firewall/rules"] = [{"pos": 0} | drop]
+            await it.synced(seconds=20)
+            closed = (await rows(it, "pve:vm_firewall"))["cache firewall"]
+    assert closed["cells"]["open_to_internet"] == "22, 3306, 5432, 1433, 27017"
+
+
+@pytest.mark.parametrize(
+    ("name", "port"), [("ssh", 22), ("ms-wbt-server", 3389), ("postgresql", 5432)]
+)
+def test_a_port_written_as_a_name_is_read(name, port):
+    rule = {"type": "in", "action": "ACCEPT", "enable": 1, "proto": "tcp", "dport": name}
+    assert proxmox.open_ports([rule]) == [port]

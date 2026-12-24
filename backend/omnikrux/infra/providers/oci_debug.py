@@ -30,7 +30,7 @@ from omnikrux.infra.providers.base import (
     parse_time,
     pick,
     plain_action,
-    scrub,
+    redact,
 )
 from omnikrux.infra.providers.oci import _CLOUD, _DENIED, _send
 
@@ -262,7 +262,7 @@ async def endpoint(ctx: Ctx, found: Stored) -> list[End]:
 
 
 def _event(e: dict) -> Event:
-    raw = scrub(e)
+    raw = redact(e)
     for side in ("request", "response"):  # headers carry the signed Authorization header
         (pick(raw, f"data.{side}") or {}).pop("headers", None)
     status = str(pick(e, "data.response.status") or "")
