@@ -426,12 +426,15 @@ def _workload(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
         )
         owners = {_uid(rs) for rs in sets} - {""}
     pods = [p for p in ctx.items(PODS) if _owned_by(p, owners)]
+    empty = ctx.note(PODS, "No pods.")
+    if ctx.resource == ("apps", "deployments"):  # without its replica sets, no pod can be told
+        empty = ctx.errors.get(REPLICASETS) or empty
     sections.append(
         Section(
             title="Pods",
             columns=["Name", "Status", "Ready", "Restarts", "Node"],
             rows=_pod_rows(pods, namespace_column=False),
-            note=_pods_note(pods, ctx.note(PODS, "No pods.")),
+            note=_pods_note(pods, empty),
         )
     )
     return fields, sections
@@ -1001,8 +1004,11 @@ def _port_text(port: object) -> str:
     if not isinstance(port, dict):
         return "All ports"
     number, end = port.get("port"), port.get("endPort")
+    if number is None:
+        protocol = port.get("protocol")
+        return f"All {protocol} ports" if protocol else "All ports"
     where = f"{number}-{end}" if end is not None else f"{number}"
-    return f"{where}/{port.get('protocol') or 'TCP'}" if number is not None else "All ports"
+    return f"{where}/{port.get('protocol') or 'TCP'}"
 
 
 def _network_policy(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:

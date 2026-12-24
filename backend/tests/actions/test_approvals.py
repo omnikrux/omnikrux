@@ -1,6 +1,7 @@
 """Compliance mode's second approver: a change to a production cluster by one signed-in person
 waits until another person with Operator there approves it."""
 
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -8,7 +9,9 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
+from omnikrux.actions import approvals
 from omnikrux.actions.approvals import REQUEST_TTL_SECONDS
+from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.security.identity import SCOPE_KEY, Grant, Identity
 from tests.actions.clusters import records, target
 
@@ -453,3 +456,45 @@ async def test_waiting_approval_refused_when_the_environment_changed(env, switch
     r = await decide(env, sam, request_id, "approve", "Looks right")
     assert r.status_code == 409 and "environment changed" in r.json()["detail"]
     assert replicas(env) == 2
+
+
+async def test_a_lookup_that_fails_leaves_the_request_waiting(env, switch, monkeypatch):
+    pat, sam = operator(env, "pat"), operator(env, "sam")
+    _, r = await ask(env, pat)
+    request_id = r.json()["request_id"]
+    registry = env.app.state.registry
+    real, check = registry.get, approvals._requester_may
+
+    async def down(cluster_id):
+        monkeypatch.setattr(registry, "get", real)
+        raise ClusterUnavailable("down")
+
+    async def then_down(state, req):
+        allowed = await check(state, req)
+        monkeypatch.setattr(registry, "get", down)
+        return allowed
+
+    monkeypatch.setattr(approvals, "_requester_may", then_down)
+    with suppress(ClusterUnavailable):
+        assert (await decide(env, sam, request_id, "approve")).status_code >= 500
+    monkeypatch.setattr(approvals, "_requester_may", check)
+
+    [shown] = await listed(env, sam)
+    assert shown["status"] == "waiting"
+    assert (await decide(env, sam, request_id, "approve")).status_code == 200
+    assert replicas(env) == 3
+
+
+async def test_an_expiry_that_breaks_leaves_the_request_waiting(env, switch, monkeypatch):
+    await ask(env, operator(env, "pat"))
+    store = env.app.state.approvals
+    [req] = store.all()
+    store.clock = lambda: req.expires_at
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(approvals, "_review", broken)
+    with pytest.raises(RuntimeError):
+        await store.sweep(env.app.state.audit)
+    assert req.status == "waiting"

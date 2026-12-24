@@ -418,7 +418,7 @@ async def test_an_unanswered_write_still_records_the_object(
 
     monkeypatch.setattr(prometheus_rule, "call_json", lost)
     out = await apply(http, plan)
-    assert out.status_code == 502, out.text
+    assert out.status_code == 504, out.text
     [stored_target] = await app.state.monitoring.alerts.targets(rule_id=tool_rule.rule_id)
     # Not a known failure: the outcome is unknown, so the target is marked for a check.
     assert (stored_target.tool_state, stored_target.tool_message) == (

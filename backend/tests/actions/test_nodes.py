@@ -656,7 +656,7 @@ async def test_drain_stops_on_timeout_while_pods_terminate(env):
 async def test_drain_stops_when_an_eviction_fails(env):
     fake = env.fakes["dev-a"]
     seed(env, pod("web-1"))
-    fake.evictions[("demo", "web-1")] = [500]
+    fake.evictions[("demo", "web-1")] = [400]
 
     started = await start_drain(env)
     current = await wait_job(env, started["job_id"], finished)
@@ -718,3 +718,38 @@ def test_counts_read_properly_for_one_and_for_many():
     assert _pods(1) == "1 pod" and _pods(0) == "0 pods" and _pods(11) == "11 pods"
     one = DRAIN.format(pods=_pods(1), daemon=_pods(1, "DaemonSet pod"), stay="stays")
     assert one == "Cordons this node, then evicts 1 pod. 1 DaemonSet pod stays."
+
+
+@pytest.mark.parametrize("status", [500, 503])
+async def test_drain_asks_again_after_a_passing_eviction_error(env, status):
+    fake = env.fakes["dev-a"]
+    seed(env, pod("web-1"))
+    fake.evictions[("demo", "web-1")] = [status, 201]
+
+    started = await start_drain(env)
+    current = await wait_job(env, started["job_id"], finished)
+
+    assert current["state"] == "succeeded", current["message"]
+    assert len(fake.eviction_requests) == 2
+
+
+async def test_drain_quotes_no_answer_older_than_the_last(env):
+    env.fakes["dev-a"].evictions[("demo", "web-1")] = [500, 429]
+    seed(env, pod("web-1"))
+
+    started = await start_drain(env, {"timeout_s": 1})
+    current = await wait_job(env, started["job_id"], finished)
+
+    assert current["state"] == "failed"
+    assert "eviction of web-1 failed" not in current["message"]
+
+
+async def test_drain_that_keeps_failing_says_what_the_cluster_answered(env):
+    env.fakes["dev-a"].evictions[("demo", "web-1")] = [500]
+    seed(env, pod("web-1"))
+
+    started = await start_drain(env, {"timeout_s": 1})
+    current = await wait_job(env, started["job_id"], finished)
+
+    assert current["state"] == "failed"
+    assert "eviction of web-1 failed" in current["message"]

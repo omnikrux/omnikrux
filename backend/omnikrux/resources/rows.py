@@ -58,18 +58,32 @@ def _finished_clean(cs: dict) -> bool:
     return terminated is not None and terminated.get("exitCode", 0) == 0
 
 
+def _sidecars(pod: dict) -> set[str]:
+    """Init containers that restart always: they run beside the pod's own containers."""
+    init = (pod.get("spec") or {}).get("initContainers") or []
+    return {c.get("name") for c in init if c.get("restartPolicy") == "Always"}
+
+
+def _sidecar_statuses(pod: dict) -> list[dict]:
+    names = _sidecars(pod)
+    init = (pod.get("status") or {}).get("initContainerStatuses") or []
+    return [cs for cs in init if cs.get("name") in names]
+
+
 def pod_status(pod: dict) -> tuple[str, StatusClass]:
     if (pod.get("metadata") or {}).get("deletionTimestamp"):
         return "Terminating", "warn"
     status = pod.get("status") or {}
 
+    # A finished pod stops its sidecars with a signal: their exit code says nothing then.
+    stopped = _sidecars(pod) if status.get("phase") == "Succeeded" else set()
     for cs in status.get("initContainerStatuses") or []:
         state = cs.get("state") or {}
         reason = (state.get("waiting") or {}).get("reason")
         if reason and reason != "PodInitializing":
             return f"Init:{reason}", "bad"
         terminated = state.get("terminated")
-        if terminated and terminated.get("exitCode", 0) != 0:
+        if terminated and terminated.get("exitCode", 0) != 0 and cs.get("name") not in stopped:
             return "Init:Error", "bad"
 
     containers = status.get("containerStatuses") or []
@@ -95,7 +109,8 @@ def pod_status(pod: dict) -> tuple[str, StatusClass]:
         return status.get("reason") or "Pending", "warn"
     if phase == "Running":
         # a container that finished cleanly beside a running one is not "not ready"
-        if all(cs.get("ready") or (running and _finished_clean(cs)) for cs in containers):
+        every = containers + _sidecar_statuses(pod)
+        if all(cs.get("ready") or (running and _finished_clean(cs)) for cs in every):
             return "Running", "ok"
         return "Not ready", "warn"
     return "Unknown", "warn"
@@ -198,6 +213,9 @@ def pod_row(pod: dict, cluster_id: str) -> ResourceRow:
     status = pod.get("status") or {}
     containers = status.get("containerStatuses") or []
     label, status_class = pod_status(pod)
+    # The total is the pod's own containers: before the kubelet reports any, "0/0" would lie.
+    total = len((pod.get("spec") or {}).get("containers") or containers) + len(_sidecars(pod))
+    containers = containers + _sidecar_statuses(pod)
     finished = [
         f
         for cs in containers
@@ -209,8 +227,7 @@ def pod_row(pod: dict, cluster_id: str) -> ResourceRow:
         {
             "status": label,
             "status_class": status_class,
-            # The total is the pod's own containers: before the kubelet reports any, "0/0" would lie.
-            "ready": f"{sum(1 for cs in containers if cs.get('ready'))}/{len((pod.get('spec') or {}).get('containers') or containers)}",
+            "ready": f"{sum(1 for cs in containers if cs.get('ready'))}/{total}",
             "restarts": sum((cs.get("restartCount") or 0) for cs in containers),
             "node": (pod.get("spec") or {}).get("nodeName"),
             "last_restart_at": last_restart,

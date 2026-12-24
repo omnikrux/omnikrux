@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
+import aiohttp
 from fastapi import APIRouter, HTTPException, Request
 from kubernetes_asyncio.client import ApiClient
 from kubernetes_asyncio.client.exceptions import ApiException
@@ -44,6 +45,7 @@ from omnikrux.clusters.models import Environment
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS, call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
+from omnikrux.kube.tokens import CloudAnswerLost
 from omnikrux.resources.catalog import KindNotServed
 from omnikrux.resources.kinds import (
     HELM_RELEASES,
@@ -534,6 +536,21 @@ def _where(target: Target) -> str:
     return f"{target.namespace}/{target.name}" if target.namespace else target.name
 
 
+UNANSWERED = (
+    "The cluster didn't answer in time; the change may or may not have been made. "
+    "Refresh and look before you try again."
+)
+
+
+def _unanswered(exc: Exception) -> bool:
+    """The request may have reached the cluster and only its answer got lost: no answer, or a
+    gateway's. A connection that never opened sent nothing."""
+    if isinstance(exc, ApiException):
+        return exc.status in (502, 504)  # not 500: a failing webhook refuses with it
+    lost = isinstance(exc, (TimeoutError, aiohttp.ClientError, CloudAnswerLost))
+    return lost and not isinstance(exc, aiohttp.ClientConnectorError)
+
+
 def _failure(exc: Exception, action: str, spec: KindSpec, target: Target) -> HTTPException:
     """A handler's failure as a plain HTTP answer."""
     if isinstance(exc, HTTPException):
@@ -885,6 +902,7 @@ async def run_plan(
     audit_id = begun[0]
 
     applied = None
+    closed = False  # the record already says how it ended
     try:
         async with AsyncExitStack() as stack:
             api = await _open_api(stack, state.connections, target.cluster_id)
@@ -899,12 +917,18 @@ async def run_plan(
             try:
                 applied = await stored.handler.apply(ctx, target, spec, planned)
             except Exception as exc:
+                if _unanswered(exc):
+                    closed = True
+                    await finish_even_if_cancelled(audit.finish(audit_id, "unknown", UNANSWERED))
+                    raise HTTPException(status_code=504, detail=UNANSWERED) from exc
                 raise _failure(exc, stored.action, spec, target) from exc
     except HTTPException as exc:
-        await audit.finish(audit_id, "failed", str(exc.detail))
+        if not closed:
+            await finish_even_if_cancelled(audit.finish(audit_id, "failed", str(exc.detail)))
         raise
     except asyncio.CancelledError:  # cancelled mid-apply: whether the change landed isn't known
-        if applied is None or applied.job_id is None:  # a started job finishes the record itself
+        # a started job finishes the record itself
+        if not closed and (applied is None or applied.job_id is None):
             await finish_even_if_cancelled(audit.finish(audit_id, "unknown", CANCELLED))
         raise
     except Exception as exc:  # a bug or a client error nobody mapped: not "may or may not"
