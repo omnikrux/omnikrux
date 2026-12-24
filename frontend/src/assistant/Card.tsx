@@ -11,7 +11,9 @@ const str = (v: unknown) => typeof v === "string" ? v : "";
 export const wherein = (d: Draft): { on: string; what: string } => {
   const t = d.target ?? {}, ns = str(t.namespace), name = str(t.name);
   if (d.cluster?.name) return { on: d.cluster.name, what: name ? `${d.object_kind || str(t.kind_key)} ${name}${ns ? `, namespace ${ns}` : ""}`.trim() : "" };
-  return { on: d.target ? Object.values(d.target).filter(v => typeof v === "string" && v).join(" / ") : d.ref?.name ?? "", what: "" };
+  // A named target reads as words ("project Payments"); its id is never shown. Without a name every text field is listed.
+  const named = !!name;
+  return { on: d.target ? Object.entries(d.target).filter(([k, v]) => typeof v === "string" && v && !(named && k === "id")).map(([, v]) => v).join(named ? " " : " / ") : d.ref?.name ?? "", what: "" };
 };
 /** A tool's internal name, said in words. */
 const READS: Record<string, string> = { list_clusters: "the cluster list", list_resources: "a list of objects", describe_resource: "an object", describe_pod: "a pod", resource_yaml: "an object's YAML", deployment_revisions: "the revision history" };
@@ -57,7 +59,7 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
     <article className={s.card} aria-label={draft.title}>
       <header>
         <div className={s.head}><strong>{draft.title}</strong>
-          <p className={s.sub}>{appName(draft.app)}{at && <>, <span className={s.mono}>{at}</span></>}. Nothing changes until you apply it.</p></div>
+          <p className={s.sub}>{appName(draft.app)}{at && <>, {at}</>}. Nothing changes until you apply it.</p></div>
         {draft.production && <span className={s.prod}>Production</span>}{draft.destructive && <span className={s.bad}>Deletes or removes</span>}
         {canReview(draft) && <button type="button" className={s.go} disabled={!canApply || busy} onClick={() => void run()}>{busy ? "Planning again…" : "Review change"}</button>}
       </header>

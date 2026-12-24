@@ -39,8 +39,8 @@ function ModelSearch({ options, model, onClose }: { options: Opt[]; model?: Opt;
   return (
     <>
       <input className={s.psearch} type="search" aria-label="Search models" placeholder="Search models" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && shown.length) { e.preventDefault(); pick(shown[0]); } }} />
-      <div className={s.plist} role="radiogroup" aria-label="Models">
-        {shown.map(o => <button key={o.v} type="button" role="radio" aria-checked={o.v === model?.v} className={s.popt} onClick={() => pick(o)}><span>{o.name}</span><small>{o.p.name}{o.p.local ? ", stays on this machine" : ""}</small>{o.v === model?.v && <Ic n="check" size={16} />}</button>)}
+      <div className={s.plist} role="group" aria-label="Models">
+        {shown.map(o => <button key={o.v} type="button" aria-pressed={o.v === model?.v} className={s.popt} onClick={() => pick(o)}><span>{o.name}</span><small>{o.p.name}{o.p.local ? ", stays on this machine" : ""}</small>{o.v === model?.v && <Ic n="check" size={16} />}</button>)}
         {!shown.length && <p className={s.hint}>No model has "{q}" in its name.</p>}
       </div>
     </>
@@ -89,9 +89,9 @@ function Meter({ model, qc }: { model?: Opt; qc: Parameters<typeof shorten>[1] }
 
 export interface ComposerProps {
   options: Opt[]; model?: Opt; missing: boolean; can: boolean; hasPage: boolean; editing: Editing | null; boxRef: RefObject<HTMLTextAreaElement | null>;
-  qc: Parameters<typeof shorten>[1]; onSubmit(): void; onEditLast(): void; onCancelEdit(): void; onDropKept(id: string): void; kept: Stored[];
+  qc: Parameters<typeof shorten>[1]; onSubmit(): void; onEditLast(): void; onCancelEdit(): void; onDropKept(id: string): void; kept: Stored[]; extra?: MenuItem[];
 }
-export function Composer({ options, model, missing, can, hasPage, editing, boxRef, qc, onSubmit, onEditLast, onCancelEdit, onDropKept, kept }: ComposerProps) {
+export function Composer({ options, model, missing, can, hasPage, editing, boxRef, qc, onSubmit, onEditLast, onCancelEdit, onDropKept, kept, extra = [] }: ComposerProps) {
   const text = useChat("text"), files = useChat("files"), busy = useChat("busy"), queued = useChat("queued"), usesApps = useChat("usesApps"), priv = useChat("priv"), withPage = useChat("withPage");
   const [plus, setPlus] = useState<MenuAnchor | null>(null), [problem, setProblem] = useState(""), [instr, setInstr] = useState(false), input = useRef<HTMLInputElement>(null), [over, setOver] = useState(false);
   const add = async (list: File[]) => {
@@ -128,6 +128,7 @@ export function Composer({ options, model, missing, can, hasPage, editing, boxRe
             {plus && <ContextMenu roomy anchor={plus} label="Add to the message" onClose={() => setPlus(null)} items={[
               { id: "files", label: "Add files or pictures", detail: "You can also drop or paste them", icon: <Ic n="clip" size={16} />, onSelect: () => input.current?.click() },
               { id: "instr", label: "Saved instructions", detail: "Your own words for every chat", icon: <Ic n="text" size={16} />, restoreFocus: false, onSelect: () => setInstr(true) },
+              ...extra,
               ...(hasPage && !priv ? [{ id: "page", label: "The page I came from", detail: withPage ? "On: it can see the page you had open" : "What you had open before the chat", icon: <Ic n="eye" size={16} />, checked: withPage, onSelect: () => set({ withPage: !withPage }) }] : []),
             ]} />}
             <input ref={input} type="file" multiple hidden aria-hidden="true" tabIndex={-1} onChange={e => { void add([...(e.target.files ?? [])]); e.target.value = ""; }} />

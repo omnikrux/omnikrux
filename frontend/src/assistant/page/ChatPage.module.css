@@ -145,6 +145,8 @@
   .head { padding-left: 10px; }
   .col, .colin { padding: 0 14px; }
   .cb[data-model] .mname { display: none; }
+  .cb.sel span { display: none; }
+  .cb.sel, .cb.sel:hover { padding: 0; }
   .tools button .w { display: none; }
   .hey { font-size: 24px; }
 }
@@ -160,5 +162,16 @@
 .popt { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; font: inherit; font-size: 14.5px; color: var(--ink); text-align: left; background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
 .popt span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .popt small { color: var(--ink-3); font-size: 12.5px; }
-.popt:hover, .popt[aria-checked="true"] { background: var(--okx-hover); }
+.popt:hover, .popt[aria-pressed="true"] { background: var(--okx-hover); }
 .popt:focus-visible, .psearch:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* A new chat: the greeting, the box and the suggestions are one block in the middle. The box is still the one Composer, so its text, files and focus stay when it moves down after the first question. */
+.chat[data-empty] { overflow-y: auto; }
+.chat[data-empty] > .head, .chat[data-empty] > .banner { order: -1; }
+.chat[data-empty]::before, .chat[data-empty]::after { content: ""; flex: 1; }
+.chat[data-empty]::after { order: 4; }
+.chat[data-empty] .threadwrap, .chat[data-empty] .thread, .chat[data-empty] .col, .chat[data-empty] .hello { display: contents; }
+.chat[data-empty] .hey { order: 1; align-self: center; text-align: center; padding: 0 24px; margin: 0 0 22px; }
+.chat[data-empty] .compw { order: 2; flex: none; width: 100%; box-sizing: border-box; padding-bottom: 0; }
+.chat[data-empty] .sug { order: 3; align-self: center; width: calc(100% - 48px); box-sizing: border-box; margin-top: 12px; }
+@media (max-width: 900px) { .chat[data-empty] .hey { padding: 0 14px; } .chat[data-empty] .sug { width: calc(100% - 28px); } }

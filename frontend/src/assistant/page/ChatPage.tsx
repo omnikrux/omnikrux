@@ -114,7 +114,7 @@ export default function ChatPage() {
         <ChatList ask={ask} tell={setNote} onPick={go} onNew={fresh} />
       </aside>
       {drawer && <button type="button" className={s.scrim2} aria-label="Close the list of chats" onClick={() => setDrawer(false)} />}
-      <section className={s.chat} aria-label="Chat">
+      <section className={s.chat} aria-label="Chat" data-empty={empty || undefined}>
         <header className={s.head}>
           <button type="button" className={`${s.ico} ${s.listbtn}`} aria-label="Your chats" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Ic n="list" size={20} /></button>
           {renaming && current ? <input autoFocus className={s.rename} aria-label="Chat name" defaultValue={current.title} maxLength={80} onBlur={async e => { setRenaming(false); const t = e.target.value.trim(); if (t && t !== current.title) { try { await (await import("../chat")).change(current.id, { title: t }); } catch { /* the old name stays */ } void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] }); } }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setRenaming(false); } }} />

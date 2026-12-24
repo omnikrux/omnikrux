@@ -26,7 +26,7 @@ export function sections(list: Conversation[], now = Date.now()): Section[] {
 }
 
 /** The chat's menu: the same in the list and in the header. Opens through the house ContextMenu, so nothing clips it. */
-export function ChatMenu({ c, folders, ask, tell, onRename, label }: { c: Conversation; folders: string[]; ask: Ask; tell(text: string): void; onRename(): void; label?: string }) {
+export function ChatMenu({ c, folders, ask, tell, onRename, onDeleted, label }: { c: Conversation; folders: string[]; ask: Ask; tell(text: string): void; onRename(): void; onDeleted?(): void; label?: string }) {
   const qc = useQueryClient(), [menu, setMenu] = useState<MenuAnchor | null>(null), [pick, setPick] = useState<MenuAnchor | null>(null), [naming, setNaming] = useState(false);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] });
   const said = (e: unknown) => tell(`The chat could not be changed. ${failure(e)}`);
@@ -36,7 +36,7 @@ export function ChatMenu({ c, folders, ask, tell, onRename, label }: { c: Conver
   };
   const del = async () => {
     if (!await ask({ title: `Delete "${c.title}"?`, text: "The chat is removed for good. Prepared changes stay.", confirmLabel: "Delete", danger: true })) return;
-    try { await drop(c.id); refresh(); if (location.hash === `#/assistant/${c.id}`) location.hash = "#/assistant"; } catch (e) { said(e); }
+    try { await drop(c.id); refresh(); onDeleted?.(); if (location.hash === `#/assistant/${c.id}`) location.hash = "#/assistant"; } catch (e) { said(e); }
   };
   const trigger = useRef<HTMLButtonElement>(null);
   const folderMenu: MenuItem[] = [

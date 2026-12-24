@@ -25,7 +25,8 @@ vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()),
 const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ id, title: id, created_at: "2026-12-24T08:00:00Z", updated_at: "2026-12-24T08:00:00Z", ...extra } as Conversation);
 beforeEach(() => { list = []; turns = []; localStorage.clear(); location.hash = "#/assistant"; put({ base: { app: "assistant" }, proposals: [] }); });
-afterEach(() => { cleanup(); reset(); put({ base: null, proposals: [] }); });
+const models = provider.models;
+afterEach(() => { provider.models = models; cleanup(); reset(); put({ base: null, proposals: [] }); });
 
 it("groups chats: favourites, folders, by day, then a closed Archived group", () => {
   const now = Date.parse("2026-12-24T12:00:00Z");
@@ -92,7 +93,6 @@ it.skip("pressing the menu button again closes its menu instead of reopening it"
 });
 
 it("a long model list gets a search box in a panel, and Enter picks the first match", async () => {
-  const models = provider.models;
   provider.models = Array.from({ length: 10 }, (_, i) => ({ ...models[0], id: `model-${i}` }));
   render(<ChatPage />, { wrapper: wrap });
   const user = userEvent.setup();
@@ -101,11 +101,10 @@ it("a long model list gets a search box in a panel, and Enter picks the first ma
   expect(screen.queryByRole("menu")).toBeNull();
   const search = await screen.findByRole("searchbox", { name: "Search models" });
   expect(document.activeElement).toBe(search);
-  expect(screen.getAllByRole("radio").length).toBe(10);
+  expect(screen.getByRole("group", { name: "Models" }).querySelectorAll("button").length).toBe(10);
   await user.type(search, "model-7{Enter}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Models" })).toBeNull());
   expect(screen.getByRole("button", { name: /^Model: .*model-7/ })).toBeTruthy();
-  provider.models = models;
 });
 
 it("a failed menu action is told in a line with Dismiss, not in a dialog with Cancel", async () => {

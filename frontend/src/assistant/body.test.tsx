@@ -10,13 +10,14 @@ import { fill, query } from "./review";
 let operator = true;
 let served: unknown[] = [];
 let history: unknown[] = [];
+let convList: unknown[] = [];
 let stream: (signal?: AbortSignal) => AsyncGenerator<TurnEvent | { event: "id"; data: string }> = async function* () {};
 const post = vi.fn(), write = vi.fn(), marked = vi.fn();
 let turns: { text: string; conversation_id?: string }[] = [];
 const provider = { id: "p1", kind: "openai_compatible", name: "Fake", base_url: "http://fake:1/v1", scope: "team", owner: null, roles: null, has_key: false, key_last4: "", local: true, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [{ id: "m", tools: "native", context: 8000, found_tools: "native", found_context: 8000, overridden: false }], usage: { used: 1200, cap: null, level: "ok" } };
 let shownProvider: typeof provider = provider;
 vi.mock("../api/http", () => ({
-  getJson: vi.fn(async (url: string) => url.endsWith("/providers") ? { personal_keys: false, providers: [shownProvider] } : url.endsWith("/conversations") ? [] : url.includes("/conversations/") ? { messages: history } : { proposals: served }),
+  getJson: vi.fn(async (url: string) => url.endsWith("/providers") ? { personal_keys: false, providers: [shownProvider] } : url.endsWith("/conversations") ? convList : url.includes("/conversations/") ? { messages: history } : { proposals: served }),
   postJson: (...a: unknown[]) => post(...a), putJson: vi.fn(), patchJson: vi.fn(), deleteEmpty: vi.fn(async () => {}),
   writeJson: (...a: unknown[]) => write(...a), postEmpty: async (...a: unknown[]) => marked(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
@@ -30,7 +31,7 @@ vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), s
 const draft = (id: string, extra: Partial<Draft> = {}): Draft => ({ id, app: "monitoring", kind: "dashboard_save", title: `Change ${id}`, args: { id: "d1", title: "x" }, destructive: false, production: false, confirm: null, prepared_after: [{ source: "monitoring__dashboards", at: new Date().toISOString() }], conversation_id: "c1", created_at: `2026-12-20T10:0${id}:00Z`, expires_at: "2026-12-21T10:00:00Z", changes: [{ path: "title", before: "a", after: "b" }], route: { plan: "/api/monitoring/dashboards/{id}/plan", method: "PUT", path: "/api/monitoring/dashboards/{id}" }, ...extra });
 const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
 const body = () => render(<Body />, { wrapper: wrap });
-beforeEach(() => { shownProvider = provider; operator = true; served = []; history = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); write.mockReset(); marked.mockReset(); turns = []; put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
+beforeEach(() => { convList = []; shownProvider = provider; operator = true; served = []; history = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); write.mockReset(); marked.mockReset(); turns = []; put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
 afterEach(() => { cleanup(); reset(); put({ base: null, proposals: [] }); });
 
 it("starts with the cursor in the message box", async () => {
@@ -489,4 +490,34 @@ it("sends a refused follow-up again from its error line", async () => {
   await waitFor(() => expect(lines()).toContain("On it."));
   expect(lines()).toEqual(["Prepared.", "Applied: Make the board", "Planned next: Add a panel.", "On it."]);
   expect(turns.length).toBe(2);
+});
+
+it("sends only the app, not the page, after Ask without this page is chosen", async () => {
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "Add to the message" }));
+  fireEvent.click(await screen.findByText("Ask without this page"));
+  fireEvent.change(await screen.findByLabelText("Message the OmniKrux assistant"), { target: { value: "hello" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(turns.length).toBe(1));
+  expect((turns[0] as { context?: unknown }).context).toEqual({ app: "monitoring" });
+});
+
+const mine = { id: "c1", title: "Pods", updated_at: "2026-12-24T10:00:00Z", created_at: "2026-12-24T10:00:00Z", answered: true };
+it("renames the open chat from its menu", async () => {
+  convList = [mine];
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "More for Pods" }));
+  fireEvent.click(await screen.findByText("Rename"));
+  expect(await screen.findByLabelText("Conversation name")).toBeTruthy();
+});
+
+it("deletes the open chat from its menu and starts a new one with the cursor in the box", async () => {
+  convList = [mine];
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "More for Pods" }));
+  fireEvent.click(await screen.findByText("Delete"));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  const box = await screen.findByLabelText("Message the OmniKrux assistant");
+  await waitFor(() => expect(document.activeElement).toBe(box));
+  expect((screen.getByRole("combobox", { name: "Conversation" }) as HTMLSelectElement).value).toBe("");
 });
