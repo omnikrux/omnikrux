@@ -12,7 +12,7 @@ from omnikrux.secops.rules import (
     scan,
     wanted,
 )
-from omnikrux.secops.rules.base import mask
+from omnikrux.secops.rules.base import mask, repl
 
 from .samples import BAD, FACTS, GOOD
 
@@ -240,3 +240,11 @@ def test_a_gitlab_spec_header_does_not_get_the_default_block():
     e = hits[0].edits[0]
     fixed = text.replace(e.old, e.new, 1)
     assert "default:" not in fixed.split("\n---\n")[0] and "default:" in fixed
+
+
+def test_an_edit_is_made_where_a_window_of_lines_is_unique_and_not_otherwise():
+    same = "- job: a\n" * 200
+    assert repl("p.yml", same, 100, "x") is None
+    one = same + "- job: b\n" + same
+    edit = repl("p.yml", one, 210, "x")
+    assert edit is not None and one.count(edit.old) == 1

@@ -156,6 +156,11 @@ def repl(path: str, text: str, idx: int, new: str) -> Edit | None:
     lines = _split(text)
     cr = "\r" if lines[idx].endswith("\r") else ""
     new_lines = [x + cr for x in new.split("\n")]
+    # no window can be unique when the widest one is not: asked once, not 50 times
+    lo = max(0, idx - 49)
+    wide = "\n".join(lines[lo : lo + 50])
+    if text.find(wide, text.find(wide) + 1) >= 0:
+        return None
     a = b = idx
     while b - a < 50:  # a wider window costs too much in a file of equal blocks: no edit then
         old = "\n".join(lines[a : b + 1])
