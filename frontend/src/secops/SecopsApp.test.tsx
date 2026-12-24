@@ -79,6 +79,18 @@ describe("SecopsApp", () => {
     show();
     expect(await screen.findByText(/^Last scan .*2026/)).toBeTruthy();
   });
+  it("reads the lists again when a background scan ended between two polls", async () => {
+    const live = { ...conn.scan, connection_id: "images" };
+    connections = []; scans = { can_scan: true, live };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><SecopsApp /></QueryClientProvider>);
+    await screen.findByText(/^Last scan /);
+    const read = () => calls.filter(c => c === "GET /api/secops/findings").length;
+    const before = read();
+    scans = { can_scan: true, live: { ...live, finished_at: "2026-12-15T06:02:00Z" } };
+    await client.refetchQueries({ queryKey: ["secops", "scans"] });
+    await waitFor(() => expect(read()).toBeGreaterThan(before));
+  });
   it("says why Scan now is off beside it, readable, and offers no Connect button to a Viewer", async () => {
     connections = [];
     grantsFixture.current = [{ app: "secops", role: "viewer", scope: {} }];

@@ -22,7 +22,7 @@ export const KEY = ["secops"];
 
 export const useConnections = () => useQuery({ queryKey: [...KEY, "connections"], queryFn: () => getJson<{ connections: ConnApi[] }>("/api/secops/connections"), select: d => d.connections, refetchInterval: 4000 });
 // Whether Scan now has something to read, and the scan of clusters, images and clouds, which belongs to no connection.
-export const useScanState = () => useQuery({ queryKey: [...KEY, "scans"], queryFn: () => getJson<{ can_scan: boolean; live: ScanApi | null }>("/api/secops/scans"), refetchInterval: q => (q.state.data?.live?.state === "running" ? 4000 : 15000) });
+export const useScanState = () => useQuery({ queryKey: [...KEY, "scans"], queryFn: () => getJson<{ can_scan: boolean; live: ScanApi | null }>("/api/secops/scans"), refetchInterval: q => (q.state.data?.live?.state === "running" ? 4000 : 60000) });
 // Only Chosen connections need their repo list, to tick from.
 export const useConnectionRepos = (conns: ConnApi[]) => useQueries({ queries: conns.map(c => ({ queryKey: [...KEY, "conn-repos", c.id], enabled: c.mode === "chosen", queryFn: () => getJson<{ repos: RepoApi[] }>(`/api/secops/connections/${encodeURIComponent(c.id)}/repos`), select: (d: { repos: RepoApi[] }) => d.repos, refetchInterval: 4000 })) });
 // A page that failed to load asks again by itself, so it never sticks on the error.

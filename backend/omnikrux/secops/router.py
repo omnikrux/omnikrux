@@ -332,7 +332,7 @@ async def scans(request: Request) -> dict:
             .order_by(Scan.started_at.desc())
             .limit(1)
         )
-    return {"can_scan": await something_to_scan(state), "live": live and scan_out(live)}
+    return {"can_scan": await something_to_scan(state), "live": scan_out(live)}
 
 
 @router.post("/scans", status_code=202)

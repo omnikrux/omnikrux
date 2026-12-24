@@ -74,6 +74,10 @@ export default function SecopsApp() {
   const qc = useQueryClient();
   const was = useRef(false);
   useEffect(() => { if (was.current && !running) void qc.invalidateQueries({ queryKey: ["secops"] }); was.current = running; }, [running, qc]);
+  // A background try can start and end between two polls, so a new finish time reads everything again too.
+  const ended = state ? state.live?.finished_at ?? null : undefined;
+  const seen = useRef(ended);
+  useEffect(() => { if (seen.current !== undefined && seen.current !== ended) void qc.invalidateQueries({ queryKey: ["secops"] }); seen.current = ended; }, [ended, qc]);
   const repoRows = (repos.data ?? []).map(r => toRepo(r, connections));
   const now = Date.now();
   const cl = useClusters(), clf = useClusterFindings();
