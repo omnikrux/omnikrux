@@ -34,7 +34,25 @@ from omnikrux.infra.codify import leaked
 from omnikrux.infra.engine.creds import NO_STATE_KEY, cloud_env, oci_state_env, same_cloud
 from omnikrux.infra.engine.git import GitFailed, git, git_env
 from omnikrux.infra.engine.runs import Busy, accounts_of
-from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend, compat_url, strip_comments
+from omnikrux.infra.engine.tofu import (
+    BACKEND,
+    ESCAPED_LABEL,
+    FILE_ARGS,
+    FILE_TYPES,
+    GLUED,
+    PROVIDER_FUNCTION,
+    PUSHED_FILE_TYPES,
+    READS,
+    SETTINGS,
+    Run,
+    TofuFailed,
+    backend,
+    compat_url,
+    file_blocks,
+    found_lines,
+    settings,
+    strip_comments,
+)
 from omnikrux.infra.environments import (
     RUN_GOING,
     begin,
@@ -510,28 +528,19 @@ async def pull(state, account_id: str) -> None:
 
 # Pushed code is planned with the read login, the secrets and the state key at hand, so it may
 # not run programs, read the server's files or change where providers, state and modules come from.
-_SETTINGS = re.compile(r'(?<![\w."])(terraform|provider)\s*("[^"]*"|[\w-]+)?\s*\{')
 _TYPED = re.compile(r'(?<![\w."])(resource|data|ephemeral)(?:\s+|\s*(?="))"?([\w-]+)')
 _REFUSED = [
-    (re.compile(r'(?<![\w."])(module|provisioner)\s*("[^"]*"|[\w-]+)?\s*\{'),
+    (re.compile(r'(?<![\w."-])(module|provisioner)\s*(?:(?:"[^"]*"|[\w-]+)\s*)?\{'),
      "modules and provisioners"),
-    (re.compile(r"\b(file\w*|templatefile|abspath|pathexpand)\s*\("), "functions that read files"),
-    (re.compile(r"provider::"), "provider functions"),
+    (re.compile(rf"\b(?:{READS})\s*\("), "functions that read files"),
+    (PROVIDER_FUNCTION, "provider functions"),
+    (ESCAPED_LABEL, "escaped type names"),
 ]  # fmt: skip
-
-
-def _settings(files: dict[str, str]) -> set[str]:
-    """Every terraform and provider block, spaces squeezed."""
-    found = set()
-    for text in files.values():
-        for match in _SETTINGS.finditer(text):
-            depth, end = 0, match.end() - 1
-            for end in range(match.end() - 1, len(text)):
-                depth += {"{": 1, "}": -1}.get(text[end], 0)
-                if depth == 0:
-                    break
-            found.add(" ".join(text[match.start() : end + 1].split()))
-    return found
+# refused only where the code OmniKrux wrote doesn't have the same line
+_REFUSED_LINES = [
+    (GLUED, "a comment inside a block's or function's head"),
+    (re.compile(rf"(?:^|\{{|\*/)[ \t]*(?:{FILE_ARGS})\s*=", re.MULTILINE), "files to upload"),
+]
 
 
 def unsafe(files: dict[str, str], now: dict[str, str]) -> str | None:
@@ -555,12 +564,22 @@ def _unsafe(files: dict[str, str], now: dict[str, str]) -> str | None:
     for pattern, what in _REFUSED:
         if any(pattern.search(text) for text in files.values()):
             return f"The push uses {what}, which OmniKrux never plans on its own."
-    if not _settings(files) <= _settings(now):
+    for pattern, what in _REFUSED_LINES:
+        if found_lines(files, pattern) - found_lines(now, pattern):
+            return f"The push uses {what}, which OmniKrux never plans on its own."
+    # the same for a whole block: OmniKrux writes some of these itself (an imported Lambda)
+    # a `data` of a pushed file type only looks something up in the cloud
+    added = file_blocks(files, FILE_TYPES) - file_blocks(now, FILE_TYPES)
+    if added or file_blocks(files, PUSHED_FILE_TYPES, "resource") - file_blocks(
+        now, PUSHED_FILE_TYPES, "resource"
+    ):
+        return "The push adds or changes a resource that reads a file, so it is not planned."
+    if not settings(files) <= settings(now):
         return "The push changes the terraform or provider settings, so it is not planned."
     names = {
         m.group(2).strip('"')
         for text in now.values()
-        for m in _SETTINGS.finditer(text)
+        for m in SETTINGS.finditer(text)
         if m.group(1) == "provider" and m.group(2)
     }
     for text in files.values():

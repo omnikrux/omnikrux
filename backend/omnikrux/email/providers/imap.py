@@ -12,18 +12,24 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
-from email.utils import getaddresses, make_msgid, parseaddr, parsedate_to_datetime
+from email.utils import make_msgid, parsedate_to_datetime
+from functools import partial
 from typing import Literal as Lit
 
 from omnikrux import blocked_hosts, tlspin
 from omnikrux.email.providers import (
+    HEADER_CHARS,
     MESSAGES,
     Changes,
     Endpoints,
     Folder,
+    Found,
     Header,
     ProviderError,
     Query,
+    address_of,
+    addresses_of,
+    recipient_count,
 )
 from omnikrux.email.providers.imapclient import (
     AuthError,
@@ -75,6 +81,7 @@ WATCH = 5.0
 PUSH_WAIT = 300.0  # a server that pushed may still skip some news: look every 5 minutes
 FLAG_WINDOW = 5000  # newest mails whose flags are compared on every pass
 FLAG_FULL_EVERY = 20  # a pass in which all of a big folder is compared
+SEARCH_BUDGET = 15.0  # seconds; the router waits 20, so the folder under way has 5 more
 SEARCHED = ("inbox", "sent", "archive", "other")  # "other" is every folder the user made
 BUSY_NAMES = {"yahoo": "Yahoo", "aol": "AOL"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -130,57 +137,72 @@ def decoded(value) -> str:
         return ""
 
 
+def raw_header(message, name: str) -> str:
+    return next((str(v) for k, v in message.raw_items() if k.lower() == name.lower()), "")
+
+
+def header_text(message, name: str) -> str:
+    """One header as text. Reading it parses it, and a stranger's header can make that raise."""
+    raw = raw_header(message, name)
+    if not raw:
+        return ""
+    try:
+        return str(email.policy.default.header_fetch_parse(name, raw[:HEADER_CHARS]))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def first_id(text) -> str | None:
     found = re.search(r"<[^<>\s]+>", decoded(text))
     return found.group(0) if found else None
 
 
 def moment(message, internal: str | None) -> datetime:
-    try:
-        when = message["Date"].datetime
-    except Exception:  # noqa: BLE001
-        when = None
-    if when is None and internal:
+    # the header's date, else the server's; one that can't be converted to UTC is passed over
+    for text in (header_text(message, "Date"), internal):
         try:
-            when = parsedate_to_datetime(internal)
-        except (TypeError, ValueError):
-            when = None
-    when = when or datetime.now(UTC)
-    return (when.replace(tzinfo=UTC) if when.tzinfo is None else when).astimezone(UTC)
+            when = parsedate_to_datetime(text)
+            return (when.replace(tzinfo=UTC) if when.tzinfo is None else when).astimezone(UTC)
+        except Exception:  # noqa: BLE001, S112  # a stranger's date: nothing to log
+            continue
+    return datetime.now(UTC)
 
 
 def first_recipient(value: str) -> str:
-    name, address = next(iter(getaddresses([value], strict=False)), ("", ""))
+    name, address = next(iter(addresses_of([value], strict=False)), ("", ""))
     return name or address
 
 
 def header_from(folder: str, item: dict) -> Header:
     uid = int(item["UID"])
     raw = next((v for k, v in item.items() if k.startswith("BODY[HEADER")), b"") or b""
-    message = email.message_from_bytes(raw, policy=email.policy.default)
-    name, address = parseaddr(decoded(message["From"]))
+    # the old policy reads no header while it parses; `header_text` reads each one safely
+    message = email.message_from_bytes(raw, policy=email.policy.compat32)
+    name, address = address_of(header_text(message, "From"))
     flags = {f.lower() for f in (item.get("FLAGS") or [])}
     kinds = list(leaves(item["BODYSTRUCTURE"])) if item.get("BODYSTRUCTURE") else []
     invite = any(t == "text" and s == "calendar" for t, s, _ in kinds)
     attached = any(
         (d == "ATTACHMENT" or t == "application") and s != "calendar" for t, s, d in kinds
     )
-    refs = first_id(message["References"]) or first_id(message["In-Reply-To"])
-    thread = refs or first_id(message["Message-ID"]) or f"uid-{uid}"
-    recipients = decoded(message["To"]) + "," + decoded(message["Cc"])
+    refs = first_id(header_text(message, "References")) or first_id(
+        header_text(message, "In-Reply-To")
+    )
+    thread = refs or first_id(header_text(message, "Message-ID")) or f"uid-{uid}"
+    to = header_text(message, "To")
     return Header(
         message_id=f"{folder}|{uid}",
         thread_id=thread,
         from_name=name or address,
         from_addr=address,
-        to_count=len([a for a in recipients.split(",") if "@" in a]),
-        subject=decoded(message["Subject"]),
+        to_count=recipient_count(raw_header(message, "To"), raw_header(message, "Cc")),
+        subject=header_text(message, "Subject"),
         sent_at=moment(message, item.get("INTERNALDATE")),
         unread="\\seen" not in flags,
         flagged="\\flagged" in flags,
         has_attachment=attached,
         invite=invite,
-        to_name=first_recipient(decoded(message["To"])),
+        to_name=first_recipient(to),
         folder_id=folder,
     )
 
@@ -353,7 +375,9 @@ class ImapProvider:
         out: list[Header] = []
         for start in range(0, len(uids), CHUNK):
             answers, _ = await conn.run("UID", "FETCH", uid_set(uids[start : start + CHUNK]), FETCH)
-            out.extend(header_from(folder, item) for item in fetch_items(answers) if "UID" in item)
+            rows = [item for item in fetch_items(answers) if "UID" in item]
+            # reading a hostile header is slow: other requests go on meanwhile
+            out.extend(await asyncio.to_thread(list, map(partial(header_from, folder), rows)))
         return out
 
     async def folders(self) -> list[Folder]:
@@ -468,14 +492,19 @@ class ImapProvider:
             criteria.append("FLAGGED")
         if any(isinstance(c, Literal) for c in criteria):
             criteria = ["CHARSET", "UTF-8", *criteria]
-        found: list[Header] = []
+        found = Found()
+        deadline = time.monotonic() + SEARCH_BUDGET
         # Flagged keeps every folder's flags in the cache; a text search looks where mail usually is
         scope = [
             f
             for f in await self.folders()
             if (f.role not in ("trash", "junk") if query.flagged else f.role in SEARCHED)
         ]
+        scope.sort(key=lambda f: f.role not in ("inbox", "sent", "archive"))  # stable: these first
         for folder in scope:  # one folder per lock, so a pass is never held for the whole scan
+            if time.monotonic() > deadline:
+                found.complete = False
+                break
             async with self._locked() as conn:
                 await self._select(conn, folder.folder_id)
                 uids = await self._search(conn, *(criteria or ["ALL"]))
@@ -491,8 +520,11 @@ class ImapProvider:
                         for h in await self._headers(conn, folder.folder_id, chunk)
                         if h.has_attachment
                     ]
-                    found, hits = found + more, hits + len(more)
-        return sorted(found, key=lambda h: h.sent_at, reverse=True)[:limit]
+                    found.extend(more)
+                    hits += len(more)
+        hits = Found(sorted(found, key=lambda h: h.sent_at, reverse=True)[:limit])
+        hits.complete = found.complete
+        return hits
 
     async def set_flags(
         self, ids: list[str], *, unread: bool | None = None, flagged: bool | None = None

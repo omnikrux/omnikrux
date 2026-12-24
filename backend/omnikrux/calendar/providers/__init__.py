@@ -415,10 +415,11 @@ def rule_never_matches(rule, start: datetime | date) -> bool:
 
 def oversized_zone(ics: str) -> bool:
     """A VTIMEZONE with more than 50 rule parts: building it takes seconds, so the event is not read."""
-    return any(
-        part.count("BEGIN:STANDARD") + part.count("BEGIN:DAYLIGHT") > 50
-        for part in ics.split("BEGIN:VTIMEZONE")[1:]
-    )
+    # as the library reads it: folded lines joined, any case, parameters allowed on BEGIN
+    ics = re.sub(r"(?:\r?\n)+[ \t]", "", ics).upper()
+    zones = re.split(r"^BEGIN(?:;[^\r\n]*)?:VTIMEZONE[ \t]*\r?$", ics, flags=re.MULTILINE)[1:]
+    part_line = r"^BEGIN(?:;[^\r\n]*)?:(?:STANDARD|DAYLIGHT)[ \t]*\r?$"
+    return any(len(re.findall(part_line, zone, re.MULTILINE)) > 50 for zone in zones)
 
 
 async def undo_split(

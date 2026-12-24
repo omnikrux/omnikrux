@@ -125,7 +125,12 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => { if (!changeRef.current) save().catch(() => setSaveFailed(true)); }, latest.current.files.length || latest.current.kept.length ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
   };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const ended = useRef(false);  // sent, scheduled or discarded: nothing is left to save
+  // closed with typed text still waiting for the timer: it is saved, not thrown away
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    if (!ended.current && edits.current !== savedEdits.current && !changeRef.current) save().catch(() => {});
+  }, []);  // eslint-disable-line react-hooks/exhaustive-deps
   // leaving the page with text that is not saved yet asks first
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (edits.current !== savedEdits.current) e.preventDefault(); };
@@ -165,13 +170,13 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   // the box hands the mail over at once and the draft saves meanwhile; if that save fails, nothing
   // went out and `reopen` brings the box back with everything that was in it
   const send = () => {
-    setBusy(true); setError(null);
+    ended.current = true; setBusy(true); setError(null);
     const v = latest.current;
     const reopen: ComposeInit = { ...init, account_id: v.account, to: v.to, cc: v.cc, bcc: v.bcc, subject: v.subject, body: v.body, files: v.files, kept: v.kept, draft_id: draft.current };
     onSending(save().then(
       (id) => api.send(v.account, id, init.thread_id).then(
         (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
-        (e) => { throw Object.assign(new Error(`Not sent. ${words(e)} Your mail and its files are kept, and it is saved in Drafts.`), { reopen: { ...reopen, draft_id: id } }); },
+        (e) => { throw Object.assign(new Error(`${e instanceof EmailError && e.code === "unsure" ? "" : "Not sent. "}${words(e)} Your mail and its files are kept, and it is saved in Drafts.`), { reopen: { ...reopen, draft_id: id } }); },
       ),
       (e) => { throw Object.assign(new Error(`Not sent. ${words(e)} Your mail and its files are kept in this box.`), { reopen }); },
     ), { account_id: v.account, thread_id: init.thread_id, to: v.to, subject: v.subject, text: v.body });
@@ -180,7 +185,11 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
     setAsking(false);
     window.clearTimeout(timer.current);
     await chain.current.catch(() => {});  // a running save would otherwise create the draft after the delete
-    if (draft.current) await api.deleteDraft(account, draft.current).catch(() => {});
+    if (draft.current) {
+      try { await api.deleteDraft(account, draft.current); }
+      catch (e) { if (e instanceof EmailError && e.code === "not_found") { /* already gone */ } else { setError(`The draft was not deleted: ${words(e, "Something went wrong.")} Try again.`); return; } }  // it stays in Drafts, so the box stays
+    }
+    ended.current = true;
     onSaved?.();
     onClose();
   };
@@ -304,6 +313,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
       {later && <WhenPicker kind="later" address={address} onCancel={() => { setLater(false); window.setTimeout(() => laterBtn.current?.focus(), 0); }} onPick={async (at) => {
         try { await api.schedule(account, await save(), at, localZone()); }
         catch (e) { throw new Error(words(e)); }
+        ended.current = true;
         onDone(`Scheduled for ${whenText(at)}`, { scheduled: true });
       }} />}
     </Dialog>

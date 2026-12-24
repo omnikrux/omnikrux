@@ -33,6 +33,7 @@ from pydantic import (
     model_validator,
 )
 
+from omnikrux.monitoring.alerts.silences import pattern_problem
 from omnikrux.monitoring.projects.types import Matcher, UnknownProject
 from omnikrux.monitoring.query.filters import FilterError, parse_matchers
 from omnikrux.monitoring.query.promql_text import has_comparison, has_or
@@ -368,10 +369,10 @@ def _needs_label(m: Matcher) -> bool:
         return m.value != ""
     if m.op != "=~":
         return False  # `!=` and `!~` select streams without the label too
-    try:
-        return re.fullmatch(m.value, "") is None
-    except re.error:  # a pattern Python can't read: don't claim the label is needed
+    # A pattern that is slow or that Python can't read is not run: no claim about the label.
+    if pattern_problem("", m.value) is not None:
         return False
+    return re.fullmatch(m.value, "") is None
 
 
 async def _loki(

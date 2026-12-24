@@ -25,7 +25,7 @@ SCHEDULED_LINK = "/#/email/scheduled"
 MOVED = "moved"  # a snooze job whose mail is already back in the Inbox
 GIVE_UP = ("sign_in_expired", "need_not_granted", "account_not_found")
 TRIES = 5  # unexpected failures in a row before a job is given up
-# sending: may be out already; unsure: it was at a restart
+# sending: may be out already; unsure: a restart or a send the server did not confirm
 BUSY = ("running", "sending", "unsure")
 
 
@@ -189,8 +189,13 @@ class Jobs:
         except Exception:
             await self._undo_snooze(account_id, moved)
             raise
-        await update_cache(self.sessions, account_id, ids)
+        await update_cache(self.sessions, account_id, getattr(moved, "old", ids))
         self.state.sync.refresh(account_id)
+        if getattr(moved, "left", 0):
+            raise ProviderError(
+                "partly_moved",
+                f"{moved.left} of {len(ids)} mails could not be snoozed. Try again.",
+            )
         return jobs
 
     async def _undo_snooze(self, account_id: str, moved: list[str]) -> None:
@@ -292,7 +297,7 @@ class Jobs:
             pass
         return await self._add("send_later", account_id, draft_id, None, due, tz, note)
 
-    async def send_now(self, job_id: int) -> str:
+    async def send_now(self, job_id: int, *, actor) -> str:
         """`sent`, `gone` (no such job) or `running` (it is being sent already)."""
         async with self.sessions() as session:
             before = await session.get(JobRow, job_id)
@@ -312,13 +317,16 @@ class Jobs:
             return "gone"
         await self._set(job_id, "sending")
         try:
-            await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)
+            await send_draft(self.state, job.account_id, job.message_id, actor=actor)
         except SendBusy:
             await self._set(job_id, was)
             return "running"
         except asyncio.CancelledError:
             raise  # the mail may be out already: it stays `sending`
-        except BaseException:
+        except BaseException as error:
+            if getattr(error, "code", "") == "unsure":  # the server may have it: never resend
+                await self._set(job_id, "unsure")
+                raise
             late = self._late(job) > LATE_LIMIT
             await self._set(
                 job_id, "failed" if was == "failed" else "missed" if late else "pending"
@@ -360,11 +368,31 @@ class Jobs:
         # `unsure` may be cleared: discarding sends nothing
         if job.state in ("running", "sending"):
             return "running"
+        was = job.state
+        # only a pending or missed job can be sent by a tick: claim it first so the tick and this
+        # never both win; a failed or unsure one is never sent, so a crash must not revive it
+        claimed = was in ("pending", "missed")
+        if claimed and await self._claim(job_id, ("pending", "missed")) is None:
+            return "running"
+
+        async def put_back() -> None:
+            if claimed:
+                async with self.sessions() as session, session.begin():
+                    await session.execute(
+                        update(JobRow)
+                        .where(JobRow.id == job_id, JobRow.state == "running")
+                        .values(state=was)
+                    )
+
         try:
             await self.state.sync.use(job.account_id, lambda p: p.delete_draft(job.message_id))
         except ProviderError as error:
             if error.code != "not_found":
+                await put_back()
                 raise
+        except BaseException:
+            await put_back()
+            raise
         await self._drop(job_id)
         return "discarded"
 
@@ -404,6 +432,8 @@ class Jobs:
                 await (self._run_send if kind == "send_later" else self._run_snooze)(job)
             except Exception:
                 log.exception("A scheduled job failed")
+                if kind == "send_later" and await self._maybe_out(job_id):
+                    continue  # the mail may be out: never put it back to be sent again
                 self._fails[job_id] = self._fails.get(job_id, 0) + 1
                 if self._fails[job_id] < TRIES:
                     await self._set(job_id, "pending")
@@ -419,6 +449,14 @@ class Jobs:
                 )
                 continue
             self._fails.pop(job_id, None)
+
+    async def _maybe_out(self, job_id: int) -> bool:
+        async with self.sessions() as session:
+            row = await session.get(JobRow, job_id)
+        if row is None or row.state not in ("sending", "unsure"):
+            return False
+        await self._set(job_id, "unsure")
+        return True
 
     async def _run_send(self, job: JobRow) -> None:
         late = self._late(job)
@@ -462,6 +500,14 @@ class Jobs:
                 )
                 await self._say(
                     f"Not sent: it was due at {at}",
+                    level="warning",
+                    link=SCHEDULED_LINK,
+                    account=job.account_id,
+                )
+            elif getattr(error, "code", "") == "unsure":  # it may be out: the person checks Sent
+                await self._set(job.id, "unsure")
+                await self._say(
+                    f"Not sent for sure: the mail due at {at} may have gone out",
                     level="warning",
                     link=SCHEDULED_LINK,
                     account=job.account_id,
