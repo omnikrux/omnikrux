@@ -7,7 +7,7 @@ import { useConfirm } from "../../features/shell/ReviewSheet";
 import { settingsHash } from "../../route";
 import { modelId, useConversations, useProviders, type Stored } from "../api";
 import { Card } from "../Card";
-import { branchFrom, chat, entry, newChat, openChat, queue, remembered, send, set, useChat, type Entry } from "../chat";
+import { branchFrom, chat, entry, newChat, openChat, remembered, send, set, submit as submitBox, useChat, type Entry } from "../chat";
 import { useChanges } from "../useChanges";
 import { ChatList, ChatMenu } from "./ChatList";
 import { Composer, type Editing, type Opt } from "./Composer";
@@ -77,14 +77,12 @@ export default function ChatPage() {
   const go = (id: string) => { setDrawer(false); setNote(""); if (location.hash === addressOf(id)) openChat(id); else location.hash = addressOf(id); };
   const fresh = () => { setDrawer(false); setNote(""); newChat(); if (location.hash !== "#/assistant") location.hash = "#/assistant"; box.current?.focus(); };
   const submit = async () => {
-    const { text, files, queued } = chat();
-    if (!model || !text.trim()) return;
-    if (chat().busy) { if (!queued) { queue({ text, files, model: model.v }); set({ text: "", files: [] }); } return; }
+    if (!model || !chat().text.trim()) return;
     nearRef.current = true;
     const e = editing; setEditing(null); setKept([]);
     const k = kept;
     // Refused before the server's first word: the log stays whole and the box keeps editing the same message.
-    if (await send(text, { model: model.v, files, qc, ...(e ? { replaceFrom: e.mid, keepFiles: k.map(f => f.id) } : {}) }) && e) { setEditing(e); setKept(k); }
+    if (await submitBox(model.v, qc, e ? { replaceFrom: e.mid, keepFiles: k.map(f => f.id) } : {}) && e) { setEditing(e); setKept(k); }
   };
   const edit = (e: Entry) => {
     if (e.mid === undefined) return;

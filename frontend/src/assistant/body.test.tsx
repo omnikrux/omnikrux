@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { put } from "../features/shell/assistant";
 import type { Draft, TurnEvent } from "./api";
 import Body from "./Body";
-import { reset } from "./chat";
+import { chat, reset, send as sendTurn, set as setChat } from "./chat";
 import { fill, query } from "./review";
 
 let operator = true;
@@ -105,7 +105,9 @@ it("does not say it changed when the plan is the same", async () => {
   expect(screen.queryByText(/This changed since it was prepared/)).toBeNull();
 });
 
-it("keeps the typed text when Enter is pressed while an answer streams", async () => {
+const file = { name: "a.txt", type: "text/plain", size: 3, data: "YWJj" };
+
+it("queues what is typed when Enter is pressed while an answer streams, files with it", async () => {
   let release: () => void = () => {};
   stream = async function* () { await new Promise<void>(r => { release = r; }); yield { event: "done", data: { conversation_id: null, tools: 0 } }; };
   body();
@@ -113,10 +115,35 @@ it("keeps the typed text when Enter is pressed while an answer streams", async (
   fireEvent.change(box, { target: { value: "first" } });
   fireEvent.keyDown(box, { key: "Enter" });
   await screen.findByRole("button", { name: "Stop" });
+  setChat({ files: [file] });
   fireEvent.change(box, { target: { value: "second" } });
   fireEvent.keyDown(box, { key: "Enter" });
-  expect((box as HTMLTextAreaElement).value).toBe("second");
+  expect(await screen.findByText("second")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove the waiting message" })).toBeTruthy();
+  expect((box as HTMLTextAreaElement).value).toBe("");
+  expect(chat().queued?.files).toEqual([file]);
   await act(async () => { release(); });
+});
+
+it("sends a file attached in the window with the question", async () => {
+  stream = async function* () { yield { event: "text", data: { text: "ok" } }; yield { event: "done", data: { conversation_id: null, tools: 0 } }; };
+  body();
+  const box = await screen.findByLabelText("Message the OmniKrux assistant");
+  setChat({ files: [file] });
+  fireEvent.change(box, { target: { value: "read this" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(turns.length).toBe(1));
+  expect((turns[0] as { files?: { name: string }[] }).files?.map(f => f.name)).toEqual(["a.txt"]);
+  await waitFor(() => expect(chat().files).toEqual([]));
+});
+
+it("a planned next step that starts by itself leaves the files just attached in the box", async () => {
+  stream = async function* () { yield { event: "done", data: { conversation_id: null, tools: 0 } }; };
+  body();
+  await screen.findByLabelText("Message the OmniKrux assistant");
+  setChat({ files: [file] });
+  await act(async () => { await sendTurn("go on", { step: "Open the alert", model: "m1" }); });
+  expect(chat().files).toEqual([file]);
 });
 
 it("marks a stream that ends without done as incomplete", async () => {
@@ -166,6 +193,7 @@ it("keeps the typed question when the turn fails, and puts tool lines above the 
   body();
   const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
   fireEvent.change(box, { target: { value: "How are the dashboards?" } });
+  await waitFor(() => expect(box.disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText("Fake is busy.")).toBeTruthy();
   await waitFor(() => expect(box.value).toBe("How are the dashboards?"));
@@ -183,6 +211,7 @@ it("says a failed read could not be read, and a good one was read", async () => 
   body();
   const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
   fireEvent.change(box, { target: { value: "Anything unusual?" } });
+  await waitFor(() => expect(box.disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText("Couldn't read Kubernetes")).toBeTruthy();
   expect(screen.getByText("Read Monitoring")).toBeTruthy();
@@ -219,6 +248,7 @@ it("says so when the model ends without any answer, and keeps the question", asy
   body();
   const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
   fireEvent.change(box, { target: { value: "Hello?" } });
+  await waitFor(() => expect(box.disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText("The model sent no answer. Ask again, or pick another model.")).toBeTruthy();
   await waitFor(() => expect(box.value).toBe("Hello?"));

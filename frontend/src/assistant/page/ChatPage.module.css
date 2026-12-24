@@ -8,6 +8,7 @@
 .r { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .rename { flex: 1; min-width: 0; font: inherit; font-weight: 600; color: var(--ink); background: var(--surf); border: 1px solid var(--okx-border-strong); border-radius: 8px; padding: 6px 8px; }
 .ico, .quiet, .btn { font: inherit; color: var(--ink-2); background: transparent; border: 1px solid transparent; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.ico, .cb { flex: none; }
 .ico { width: 32px; height: 32px; justify-content: center; padding: 0; }
 .quiet { padding: 6px 10px; font-size: 14px; white-space: nowrap; }
 .btn { padding: 6px 14px; border-color: var(--okx-border-strong); font-size: 14px; font-weight: 600; justify-content: center; }
@@ -100,7 +101,7 @@
 
 /* The box: the same column as the messages */
 .compw { flex: none; padding: 2px 0 18px; overflow: hidden; scrollbar-gutter: stable both-edges; }
-.colin { display: flex; flex-direction: column; gap: 6px; }
+.colin { display: flex; flex-direction: column; gap: 6px; container-type: inline-size; }
 .queue { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--ink-2); background: var(--surf-2); border: 1px solid var(--rule); border-radius: 12px; padding: 6px 10px; }
 .editing { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--ink-2); }
 .warn { font-size: 14px; color: var(--ink-2); background: var(--okx-info-bg); border-radius: 10px; padding: 6px 10px; margin: 0; }
@@ -144,10 +145,6 @@
   .listbtn { display: inline-flex; }
   .head { padding-left: 10px; }
   .col, .colin { padding: 0 14px; }
-  .cb[data-model] .mname { display: none; }
-  .cb.sel span { display: none; }
-  .cb.sel, .cb.sel:hover { padding: 0; }
-  .tools button .w { display: none; }
   .hey { font-size: 24px; }
 }
 @media (max-width: 640px), (pointer: coarse) {
@@ -155,6 +152,13 @@
   .quiet, .btn { min-height: 44px; }
   .row { height: 44px; }
   .row .ico { min-height: 44px; }
+}
+/* The box is narrow, whatever the browser's width: the page at 375 px and the small window alike. */
+@container (max-width: 420px) {
+  .cb[data-model] .mname { display: none; }
+  .cb.sel span { display: none; }
+  .cb.sel, .cb.sel:hover { padding: 0; }
+  .tools button .w { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .listcol { transition: none; } }
 .psearch { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; font-size: 14.5px; color: var(--ink); background: var(--surf); border: 1px solid var(--okx-border-strong); border-radius: 10px; }

@@ -47,6 +47,22 @@ it("sends a message from the page and shows the answer", async () => {
   expect(await screen.findByText("Hello there")).toBeTruthy();
 });
 
+it("Enter on an empty box keeps editing the last message", async () => {
+  stream = async function* () { yield { event: "text", data: { text: "Hello there" } } as unknown as TurnEvent; yield { event: "done", data: { conversation_id: null, tools: 0, message_id: "m2", user_message_id: "m1" } } as unknown as TurnEvent; };
+  render(<ChatPage />, { wrapper: wrap });
+  const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
+  await waitFor(() => expect(box.disabled).toBe(false));
+  fireEvent.change(box, { target: { value: "hi" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await screen.findByText("Hello there");
+  fireEvent.keyDown(box, { key: "ArrowUp" });
+  expect(await screen.findByText(/Editing a message/)).toBeTruthy();
+  fireEvent.change(box, { target: { value: "" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(screen.getByText(/Editing a message/)).toBeTruthy();
+  expect(turns.length).toBe(1);
+});
+
 it("a private chat says it is gone when closed and shows no menu", async () => {
   render(<ChatPage />, { wrapper: wrap });
   fireEvent.click(await screen.findByRole("button", { name: /Private/ }));

@@ -13,7 +13,7 @@ import { Card } from "./Card";
 import { appName } from "../features/shell/apps";
 import { useContext_ } from "./ctx";
 import { useChanges } from "./useChanges";
-import { chat, remembered, entry, newChat, openChat, send as sendTurn, set as setChat, useChat, type Entry } from "./chat";
+import { chat, remembered, entry, newChat, openChat, send as sendTurn, set as setChat, submit as submitBox, useChat, type Entry } from "./chat";
 import { Composer, type Opt } from "./page/Composer";
 import { ChatMenu } from "./page/ChatList";
 import { Ic } from "./page/ic";
@@ -61,7 +61,7 @@ export default function Body() {
   const proposals = useAssistant("proposals") as Draft[];
   const [mode, setMode] = useState<Mode>("chat");
   // The chat itself lives in the store, so the page and this window show one chat and one running answer.
-  const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), announce = useChat("announce"), text = useChat("text"), busy = useChat("busy"), alone = useChat("alone"), chosen = useChat("chosen");
+  const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), announce = useChat("announce"), busy = useChat("busy"), alone = useChat("alone"), chosen = useChat("chosen");
   const lastAnswer = log.reduce<Entry | undefined>((at, e) => e.k === "assistant" ? e : at, undefined);
   const [renaming, setRenaming] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -84,16 +84,16 @@ export default function Body() {
   useEffect(() => { const c = remembered(); if (c && !chat().conv && !chat().busy) openChat(c); }, []);
 
   // `step`: the window sends this turn by itself; the person sees the step, not the words, and gets none of them back.
-  const send = useCallback(async (words: string, step?: string) => {
+  const run = useCallback(async (go: (model: string) => Promise<unknown>) => {
     if (!model) return;
     near.current = true;
-    await sendTurn(words, { step, model: model.v, qc });
+    await go(model.v);
     // Focus returns to the box only when nothing else (a sheet, settings) holds it.
     const at = document.activeElement;
     if (!at || at === document.body || at === box.current) box.current?.focus({ preventScroll: true });
-  }, [model, qc]);
-
-  const submit = () => { if (busy || !model || !text.trim()) return; void send(text); };
+  }, [model]);
+  const send = (words: string, step?: string) => run(m => sendTurn(words, { step, model: m, qc }));
+  const submit = () => void run(m => submitBox(m, qc));
   const diffs = ordered.filter(p => p.kind.startsWith("dashboard") && p.after != null);
   const tabs: [Mode, string][] = [["chat", "Chat"], ...(ordered.length >= 2 ? [["changes", `Changes (${ordered.length})`] as [Mode, string]] : []), ...(diffs.length ? [["diff", "Before and after"] as [Mode, string]] : [])];
   const shown = tabs.some(t => t[0] === mode) ? mode : "chat";

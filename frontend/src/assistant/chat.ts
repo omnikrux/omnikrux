@@ -130,7 +130,7 @@ export async function send(words: string, o: SendOpts): Promise<boolean> {
     if (begun) return; begun = true;
     const at = replacing ? S.log.findIndex(e => e.mid === o.replaceFrom) : -1;
     const keep = replacing ? (at < 0 ? S.log : S.log.slice(0, at)).concat(S.log.slice(at < 0 ? S.log.length : at).filter(e => e.k === "applied")) : S.log;
-    set({ log: [...keep, line, mine], text: S.text === words ? "" : S.text, files: [], upto: replacing && S.upto !== null && at >= 0 && S.log[at].mid !== undefined && S.log[at].mid! <= S.upto ? null : S.upto });
+    set({ log: [...keep, line, mine], text: S.text === words ? "" : S.text, files: S.files.filter(f => !o.files?.includes(f)), upto: replacing && S.upto !== null && at >= 0 && S.log[at].mid !== undefined && S.log[at].mid! <= S.upto ? null : S.upto });
   };
   if (!replacing) begin();
   answering = mine.id;
@@ -193,6 +193,14 @@ export async function refresh(qc?: SendOpts["qc"]) {
 
 /** One message waits its turn; Stop or an error gives it back to the box. */
 export const queue = (q: Queued | null) => set({ queued: q });
+
+/** The box is sent with its files, or queued while an answer runs. True when a replaced message was refused (see `send`). */
+export async function submit(model: string, qc?: SendOpts["qc"], more: Pick<SendOpts, "replaceFrom" | "keepFiles"> = {}): Promise<boolean> {
+  const { text, files, queued, busy } = S;
+  if (!text.trim()) return false;
+  if (busy) { if (!queued) { queue({ text, files, model }); set({ text: "", files: [] }); } return false; }
+  return send(text, { model, files, qc, ...more });
+}
 
 export async function shorten(model: string, qc?: SendOpts["qc"]): Promise<string | null> {
   if (!S.conv || S.shortening) return null;

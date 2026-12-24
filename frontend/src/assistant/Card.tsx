@@ -13,7 +13,9 @@ export const wherein = (d: Draft): { on: string; what: string } => {
   if (d.cluster?.name) return { on: d.cluster.name, what: name ? `${d.object_kind || str(t.kind_key)} ${name}${ns ? `, namespace ${ns}` : ""}`.trim() : "" };
   // A named target reads as words ("project Payments"); its id is never shown. Without a name every text field is listed.
   const named = !!name;
-  return { on: d.target ? Object.entries(d.target).filter(([k, v]) => typeof v === "string" && v && !(named && k === "id")).map(([, v]) => v).join(named ? " " : " / ") : d.ref?.name ?? "", what: "" };
+  const words = Object.entries(d.target ?? {}).filter(([k, v]) => typeof v === "string" && v && !(named && k === "id")).map(([, v]) => v as string);
+  // "dashboard Failed Pods, Payments": the kind and the name read as one, what owns it follows a comma.
+  return { on: d.target ? (named ? [words.slice(0, 2).join(" "), ...words.slice(2)].join(", ") : words.join(" / ")) : d.ref?.name ?? "", what: "" };
 };
 /** A tool's internal name, said in words. */
 const READS: Record<string, string> = { list_clusters: "the cluster list", list_resources: "a list of objects", describe_resource: "an object", describe_pod: "a pod", resource_yaml: "an object's YAML", deployment_revisions: "the revision history" };
