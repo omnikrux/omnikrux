@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import approvals, catalog, history, rules
+from omnikrux.infra.codegen import aws, disks
 from omnikrux.infra.engine.runs import EDIT, ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.models import (
@@ -182,7 +183,7 @@ def version_of(code: dict | None) -> str:
 
 def definitions_version(definitions: list[dict] | None) -> str:
     """The stamp of the stored definitions, from the same normal form a save compares with."""
-    return version_of({"definitions": _comparable(definitions)})
+    return version_of({"definitions": comparable(definitions)})
 
 
 CHANGED = "Someone else saved this environment since you opened it. Your last change is not saved."
@@ -235,6 +236,36 @@ def managed_ids(state: dict) -> dict[str, set[str]]:
                 if isinstance(attributes.get(field), str) and attributes[field]:
                     found.setdefault(key, set()).add(attributes[field].lower())
     return found
+
+
+def attached_places(state: dict) -> dict[str, int]:
+    """Key to place of the disks an AWS or Azure state holds attached to their machine."""
+    found = {}
+    for resource in state.get("resources") or []:
+        for instance in resource.get("instances") or []:
+            attributes = instance.get("attributes") or {}
+            place = 0
+            if resource.get("type") == "aws_volume_attachment":
+                place = aws.DEVICES.find((attributes.get("device_name") or " ")[-1]) + 1
+            elif resource.get("type") == "azurerm_virtual_machine_data_disk_attachment":
+                lun = attributes.get("lun")
+                place = 0 if lun is None else int(lun) + 1
+            if place:
+                found[key_of(f"{resource['type']}.{resource['name']}")] = place
+    return found
+
+
+async def placed(request: Request, session, environment: Environment, definitions) -> list[dict]:
+    """The definitions with each data disk where the cloud has it (`disks.place`)."""
+    query = select(Plan).where(Plan.environment_id == environment.id, Plan.status == "failed")
+    if environment.last_apply_at:
+        query = query.where(Plan.created_at > environment.last_apply_at)
+    failed = [
+        (p.definitions, (p.error or {}).get("done") or [])
+        for p in await session.scalars(query.order_by(Plan.created_at))
+    ]
+    attached = attached_places(state_of(request, environment))
+    return disks.place(definitions, environment.applied, environment.definitions, failed, attached)
 
 
 def environment_dict(environment: Environment) -> dict:
@@ -306,6 +337,7 @@ async def environment_out(
         .order_by(Snapshot.taken_at.desc())
     )
     return environment_dict(environment) | {
+        "definitions": disks.without(environment.definitions),
         "version": definitions_version(environment.definitions),
         "snapshots": [snapshot_out(row) for row in snapshots],
         "status": status,
@@ -367,9 +399,9 @@ def plan_out(plan: Plan, environment: Environment, request: Request | None = Non
     }
 
 
-def _comparable(definitions: list[dict] | None) -> list[dict]:
+def comparable(definitions: list[dict] | None) -> list[dict]:
     """A starter or a copy stores no `adopted_from`, the editor saves it as None: the same."""
-    return [{"adopted_from": None, **d} for d in definitions or []]
+    return [{"adopted_from": None, **d} for d in disks.without(definitions)]
 
 
 async def status_of(
@@ -407,8 +439,7 @@ async def status_of(
     if await drift_items(request, session, environment):
         return "drift", plan_id
     saved, done = (
-        {d["key"]: d for d in _comparable(x)}
-        for x in (environment.definitions, environment.applied)
+        {d["key"]: d for d in comparable(x)} for x in (environment.definitions, environment.applied)
     )
     return ("in_sync" if saved == done else "changed"), plan_id
 
@@ -592,8 +623,11 @@ async def make_plan(
                 row = await session.get(Resource, adopted)
                 if row is not None:
                     imports[definition["key"]] = row.native_id
+        # the plan keeps each disk's place, so applying it keeps them too
+        definitions = await placed(request, session, environment, environment.definitions)
         try:
             source = render_input(environment, imports, request.app.state.endpoints)
+            source["definitions"] = definitions
             # code written from the cloud (Write the code) is the source; definitions are empty
             code = code or environment.code or codegen(request).render(source)
         except ValueError as exc:  # a definition the translator can't write yet
@@ -616,7 +650,7 @@ async def make_plan(
             id=uuid.uuid4().hex,
             environment_id=environment.id,
             status="planning",
-            definitions=environment.definitions,
+            definitions=definitions,
             code=code,
             changes=[],
             output=[],
@@ -879,7 +913,7 @@ async def put_definitions(
     if environment.code:
         raise fail(409, "in_code", "This environment's code was written from the cloud, so it "
                    "has no definitions to change here.")  # fmt: skip
-    definitions = [d.model_dump() for d in body.definitions]
+    definitions = disks.without([d.model_dump() for d in body.definitions])
     if not scopes(identity_of(request), "infra", "operator").all:
         # the id names a resource the caller may not hold: adopting is for the whole app
         held = [*(environment.definitions or []), *(environment.applied or [])]
@@ -891,7 +925,7 @@ async def put_definitions(
             require(request, "infra", "operator")
     async with saving(environment.id):
         await session.refresh(environment)  # what another request stored while this one waited
-        stored = _comparable(environment.definitions)
+        stored = comparable(environment.definitions)
         changed = definitions != stored
         if (
             changed
@@ -899,7 +933,7 @@ async def put_definitions(
             and body.version != definitions_version(environment.definitions)
         ):
             raise fail(409, "changed", CHANGED)
-        environment.definitions = definitions
+        environment.definitions = await placed(request, session, environment, definitions)
         code, problems = await draft_of(request, session, environment)
         if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it
             await session.execute(
