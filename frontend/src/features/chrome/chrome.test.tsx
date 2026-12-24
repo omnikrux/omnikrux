@@ -653,3 +653,28 @@ describe("ContextMenu", () => {
   expect(document.activeElement).toBe(m); fireEvent.keyDown(m, { key: "Escape" }); expect(screen.queryByRole("menu")).toBeNull();
  });
 });
+
+describe("ContextMenu toggle and focus (real focus)", () => {
+ function Host({ items }: { items: MenuItem[] }) {
+  const [a, setA] = useState<ReturnType<typeof menuAnchor> | null>(null);
+  return <><button aria-haspopup="menu" onClick={(e) => (a ? setA(null) : setA(menuAnchor(e.currentTarget)))}>open</button>
+   <button>elsewhere</button>
+   {a && <ContextMenu anchor={a} label="Things" items={items} onClose={() => setA(null)} />}</>;
+ }
+ const on: MenuItem[] = [{ id: "a", label: "A", onSelect: () => {} }];
+ it("a second press on the trigger closes the menu", async () => {
+  const u = userEvent.setup(); render(<Host items={on} />);
+  await u.click(screen.getByText("open")); expect(screen.getByRole("menu")).toBeTruthy();
+  await u.click(screen.getByText("open")); expect(screen.queryByRole("menu")).toBeNull();
+  await u.click(screen.getByText("open")); expect(screen.getByRole("menu")).toBeTruthy();
+ });
+ it("a press elsewhere still closes it", async () => {
+  const u = userEvent.setup(); render(<Host items={on} />);
+  await u.click(screen.getByText("open")); await u.click(screen.getByText("elsewhere")); expect(screen.queryByRole("menu")).toBeNull();
+ });
+ it("a scroll close gives focus back to the trigger when it was in the menu", async () => {
+  const u = userEvent.setup(); render(<Host items={on} />);
+  await u.click(screen.getByText("open")); expect(document.activeElement).toBe(screen.getByRole("menuitem"));
+  fireEvent.scroll(document); expect(screen.queryByRole("menu")).toBeNull(); expect(document.activeElement).toBe(screen.getByText("open"));
+ });
+});

@@ -44,7 +44,6 @@ export function PinnedKindsSection({ kinds }: { kinds: readonly KindInfo[] | und
   const rowEls = useRef(new Map<string, HTMLLIElement>());
   const moreButtons = useRef(new Map<string, HTMLButtonElement>());
   const refocus = useRef<HTMLElement | null>(null);
-  const menuWasOpen = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const byKey = new Map((kinds ?? []).map(k => [k.key, k]));
@@ -270,12 +269,7 @@ export function PinnedKindsSection({ kinds }: { kinds: readonly KindInfo[] | und
                 <button type="button" className={s.more} tabIndex={-1} aria-label={`Actions for ${title}`}
                   aria-haspopup="menu" aria-expanded={menu?.key === key}
                   ref={button => { if (button) moreButtons.current.set(key, button); else moreButtons.current.delete(key); }}
-                  onPointerDown={() => { menuWasOpen.current = menu?.key === key; }}
-                  onClick={e => {
-                    // A click on the open menu's own "⋯" closes it (the press already did); it must not reopen.
-                    if (menuWasOpen.current) { menuWasOpen.current = false; return; }
-                    openMenu(key, menuAnchor(e.currentTarget));
-                  }}>⋯</button>
+                  onClick={e => (menu?.key === key ? setMenu(null) : openMenu(key, menuAnchor(e.currentTarget)))}>⋯</button>
               </li>;
             })}</ul>
             <div ref={gap} className={s.gap} aria-hidden="true" />

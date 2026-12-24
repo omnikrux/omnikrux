@@ -36,6 +36,8 @@ export interface MenuItem {
   radio?: boolean;
 }
 
+const OPEN_TOGGLE = '[aria-haspopup="menu"][aria-expanded="true"]';
+
 export function menuAnchor(trigger: HTMLElement, point?: { clientX: number; clientY: number }, place?: { above?: boolean; end?: boolean }): MenuAnchor {
   const bounds = trigger.getBoundingClientRect();
   return { trigger, x: point?.clientX ?? bounds.left, y: point?.clientY ?? bounds.bottom, ...place };
@@ -64,6 +66,12 @@ export function ContextMenu({ anchor, label, items, onClose, returnTo, roomy }: 
     else if (anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
   };
 
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  // True from the press on the trigger to its release: the press blurs the menu, which must not close it
+  // before the click gets to toggle it.
+  const pressing = useRef(false);
+
   useLayoutEffect(() => {
     const menu = ref.current!;
     // Beside the pointer (4px below and right of it); at an edge the menu flips to the other side of it.
@@ -81,20 +89,42 @@ export function ContextMenu({ anchor, label, items, onClose, returnTo, roomy }: 
   }, [anchor]);
 
   useEffect(() => {
-    const outside = (e: PointerEvent) => {
-      // The trigger toggles the menu itself: closing here would let its click reopen it.
-      if (e.target instanceof Node && !ref.current?.contains(e.target)
-        && !(anchor.trigger.hasAttribute("aria-haspopup") && anchor.trigger.contains(e.target))) onClose();
+    // The button of this menu: the one showing it open, or the anchor itself when it has aria-haspopup.
+    const toggleOf = (target: EventTarget | null) => {
+      if (!(target instanceof Element)) return null;
+      return target.closest(OPEN_TOGGLE) ?? (anchor.trigger.hasAttribute("aria-haspopup") && anchor.trigger.contains(target) ? anchor.trigger : null);
     };
+    const outside = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || ref.current?.contains(e.target)) return;
+      // The trigger toggles the menu itself: closing here would let its click reopen it.
+      // (A tab is no toggle: pressing it selects it, so it closes the menu as before.)
+      // Any open menu button counts, not only the anchor: a key can open the menu from a row whose "⋯" shows it open.
+      const toggle = toggleOf(e.target);
+      if (toggle && toggle.getAttribute("role") !== "tab" && e.button === 0) pressing.current = true;
+      else onClose();
+    };
+    const released = (e: Event) => {
+      // Pressed on the button but let go elsewhere: no click comes to toggle it, so close here.
+      const toggle = toggleOf(e.target);
+      if (pressing.current && e.type === "pointerup" && !toggle && !ref.current?.contains(e.target as Node)) onClose();
+      pressing.current = false;
+    };
+    window.addEventListener("pointerup", released, true);
+    window.addEventListener("pointercancel", released, true);
     window.addEventListener("pointerdown", outside, true);
     // The menu sits where it opened, so a scroll elsewhere or a resize would leave it floating: close it.
-    const moved = (e: Event) => { if (e.target instanceof Node && e.target.contains(anchor.trigger)) onClose(); };
+    const moved = (e: Event) => {
+      if (e.target instanceof Node && e.target.contains(anchor.trigger)) closeRef.current(!!ref.current?.contains(document.activeElement));
+    };
+    const resized = () => closeRef.current(!!ref.current?.contains(document.activeElement));
     window.addEventListener("scroll", moved, true);
-    window.addEventListener("resize", onClose);
+    window.addEventListener("resize", resized);
     return () => {
       window.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("scroll", moved, true);
-      window.removeEventListener("resize", onClose);
+      window.removeEventListener("resize", resized);
+      window.removeEventListener("pointerup", released, true);
+      window.removeEventListener("pointercancel", released, true);
     };
   }, [onClose, anchor]);
 
@@ -124,7 +154,7 @@ export function ContextMenu({ anchor, label, items, onClose, returnTo, roomy }: 
   return createPortal(
     <div ref={ref} role="menu" aria-label={label} tabIndex={-1} className={s.menu} data-roomy={roomy || undefined} onKeyDown={onKeyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
-      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onClose(); }}>
+      onBlur={(e) => { if (!pressing.current && !e.currentTarget.contains(e.relatedTarget)) onClose(); }}>
       {items.map((item) => (
         <Fragment key={item.id}>
           {item.heading && <div className={s.heading} data-divider={item.divider || undefined}>{item.heading}</div>}
