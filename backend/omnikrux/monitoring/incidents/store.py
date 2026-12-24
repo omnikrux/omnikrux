@@ -1,0 +1,250 @@
+"""Incidents in the database: the rows, their timeline and the settings (X196).
+
+Every write the watch makes is one conditional UPDATE of the columns it changes, so it never
+undoes a person's take or close, and two loops never both write the same step or line."""
+
+import uuid
+from datetime import datetime, timedelta
+from typing import Literal
+
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, or_, select, tuple_, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from omnikrux.monitoring.models import (
+    IncidentEventRow,
+    IncidentRow,
+    IncidentSettingsRow,
+    utc,
+)
+
+Severity = Literal["critical", "warning", "info"]
+EventKind = Literal[
+    "fired",
+    "opened",
+    "told",
+    "not_told",
+    "took",
+    "note",
+    "silenced",
+    "silence_ended",
+    "ok",
+    "firing_again",
+    "cant_check",
+    "severity",
+    "rule_deleted",
+    "closed",
+]
+PAGE = 50
+KEEP = timedelta(days=365)
+KEEP_MOST = 5_000
+
+
+class IncidentSettings(BaseModel):
+    open_for: Literal["critical", "warning", "none"] = "critical"
+    channel_id: str | None = Field(default=None, min_length=1, max_length=40)
+    wait_minutes: int = Field(default=5, ge=1, le=60)
+    everybody: bool = True
+
+
+class Incident(BaseModel):
+    id: str
+    title: str
+    state: Literal["nobody", "taken", "fixed"]
+    severity: Severity
+    opened_at: datetime
+    taken_by: str | None
+    taken_at: datetime | None
+    ok_since: datetime | None
+    closed_at: datetime | None
+    closed_by: str | None
+    what: str | None
+    rule_id: str | None
+    target_id: str | None
+    project_name: str | None
+    by_hand: bool
+    firing: bool | None
+
+
+class Event(BaseModel):
+    id: int
+    at: datetime
+    kind: EventKind
+    who: str | None
+    text: str
+
+
+def state_of(row: IncidentRow) -> Literal["nobody", "taken", "fixed"]:
+    if row.closed_at is not None:
+        return "fixed"
+    return "taken" if row.taken_by else "nobody"
+
+
+def incident_out(row: IncidentRow) -> Incident:
+    seen = row.seen
+    return Incident(
+        id=row.id,
+        title=row.title,
+        state=state_of(row),
+        severity=row.severity,  # type: ignore[arg-type]
+        opened_at=utc(row.opened_at),  # type: ignore[arg-type]
+        taken_by=row.taken_by,
+        taken_at=utc(row.taken_at),
+        ok_since=utc(row.seen_since) if seen == "ok" else None,
+        closed_at=utc(row.closed_at),
+        closed_by=row.closed_by,
+        what=row.what,
+        rule_id=row.rule_id,
+        target_id=row.target_id,
+        project_name=row.project_name,
+        by_hand=row.by_hand,
+        # still firing while silenced; unknown when it can't be checked, is gone or by hand
+        firing=True if seen in ("firing", "silenced") else False if seen == "ok" else None,
+    )
+
+
+def event_out(row: IncidentEventRow) -> Event:
+    return Event(
+        id=row.id,
+        at=utc(row.at),
+        kind=row.kind,
+        who=row.who,
+        text=row.text,  # type: ignore[arg-type]
+    )
+
+
+def line(incident_id: str, at: datetime, kind: EventKind, text: str, who: str | None = None):
+    return IncidentEventRow(incident_id=incident_id, at=at, kind=kind, who=who, text=text[:2000])
+
+
+class IncidentStore:
+    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]):
+        self._sessionmaker = sessionmaker
+
+    async def settings(self) -> IncidentSettings:
+        async with self._sessionmaker() as session:
+            row = await session.get(IncidentSettingsRow, 1)
+        if row is None:
+            return IncidentSettings()
+        return IncidentSettings(
+            open_for=row.open_for,  # type: ignore[arg-type]
+            channel_id=row.channel_id,
+            wait_minutes=row.wait_minutes,
+            everybody=row.everybody,
+        )
+
+    async def put_settings(self, body: IncidentSettings) -> None:
+        async with self._sessionmaker.begin() as session:
+            await session.merge(IncidentSettingsRow(id=1, **body.model_dump()))
+
+    async def open(self, row: IncidentRow, lines: list[IncidentEventRow]) -> bool:
+        """Store a new incident with its first lines; False when its target is already held
+        (another loop, or a close while it still fired)."""
+        row.id = row.id or uuid.uuid4().hex
+        try:
+            async with self._sessionmaker.begin() as session:
+                session.add(row)
+                await session.flush()
+                for each in lines:
+                    each.incident_id = row.id
+                    session.add(each)
+        except IntegrityError:
+            return False
+        return True
+
+    async def get(self, id: str) -> IncidentRow | None:
+        async with self._sessionmaker() as session:
+            return await session.get(IncidentRow, id)
+
+    async def events(self, id: str) -> list[IncidentEventRow]:
+        async with self._sessionmaker() as session:
+            found = await session.scalars(
+                select(IncidentEventRow)
+                .where(IncidentEventRow.incident_id == id)
+                .order_by(IncidentEventRow.at, IncidentEventRow.id)
+            )
+            return list(found)
+
+    async def page(
+        self, closed: bool, before: IncidentRow | None, limit: int = PAGE
+    ) -> tuple[list[IncidentRow], str | None]:
+        """Open ones by when they opened, or closed ones by when they closed, newest first;
+        `before` is the last row of the page before."""
+        when = IncidentRow.closed_at if closed else IncidentRow.opened_at
+        query = select(IncidentRow).where(
+            IncidentRow.closed_at.is_not(None) if closed else IncidentRow.closed_at.is_(None)
+        )
+        if before is not None:
+            mark = before.closed_at if closed else before.opened_at
+            query = query.where(tuple_(when, IncidentRow.id) < tuple_(mark, before.id))
+        async with self._sessionmaker() as session:
+            rows = list(
+                await session.scalars(
+                    query.order_by(when.desc(), IncidentRow.id.desc()).limit(limit + 1)
+                )
+            )
+        return rows[:limit], rows[limit - 1].id if len(rows) > limit else None
+
+    async def watched(self) -> list[IncidentRow]:
+        """The open ones, and the closed ones still holding their target."""
+        async with self._sessionmaker() as session:
+            found = await session.scalars(
+                select(IncidentRow).where(
+                    or_(IncidentRow.closed_at.is_(None), IncidentRow.holds.is_not(None))
+                )
+            )
+            return list(found)
+
+    async def lately(self, since: datetime, most: int) -> list[IncidentRow]:
+        """Open ones and those closed since `since`, newest first."""
+        async with self._sessionmaker() as session:
+            found = await session.scalars(
+                select(IncidentRow)
+                .where(or_(IncidentRow.closed_at.is_(None), IncidentRow.closed_at >= since))
+                .order_by(IncidentRow.opened_at.desc())
+                .limit(most)
+            )
+            return list(found)
+
+    async def change(self, id: str, values: dict, *lines: IncidentEventRow, **where) -> bool:
+        """Set `values` on the incident when every `where` column still holds its value (None
+        means NULL); add `lines` only then. False when it changed in between or is gone."""
+        query = update(IncidentRow).where(IncidentRow.id == id)
+        for name, value in where.items():
+            column = getattr(IncidentRow, name)
+            query = query.where(column.is_(None) if value is None else column == value)
+        async with self._sessionmaker.begin() as session:
+            done = (await session.execute(query.values(**values))).rowcount == 1
+            if done:
+                session.add_all(lines)
+        return done
+
+    async def add(self, *lines: IncidentEventRow) -> bool:
+        async with self._sessionmaker.begin() as session:
+            session.add_all(lines)
+        return True
+
+    async def prune(self, now: datetime) -> None:
+        """Closed ones older than a year go, and the oldest beyond 5,000; open ones never."""
+        async with self._sessionmaker.begin() as session:
+            closed = IncidentRow.closed_at.is_not(None)
+            old = select(IncidentRow.id).where(closed, IncidentRow.closed_at < now - KEEP)
+            count = await session.scalar(
+                select(func.count()).select_from(IncidentRow).where(closed)
+            )
+            if count and count > KEEP_MOST:
+                extra = (
+                    select(IncidentRow.id)
+                    .where(closed)
+                    .order_by(IncidentRow.closed_at)
+                    .limit(count - KEEP_MOST)
+                )
+                old = old.union(extra)
+            ids = list(await session.scalars(old))
+            for start in range(0, len(ids), 500):
+                chunk = ids[start : start + 500]
+                await session.execute(
+                    delete(IncidentEventRow).where(IncidentEventRow.incident_id.in_(chunk))
+                )
+                await session.execute(delete(IncidentRow).where(IncidentRow.id.in_(chunk)))

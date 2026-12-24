@@ -464,3 +464,68 @@ class MadeRow(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     made_by: Mapped[str] = mapped_column(String)
     made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class IncidentRow(Base):
+    """One incident (X196): opened for a firing target or by hand, told to who is on call."""
+
+    __tablename__ = "monitoring_incidents"
+    __table_args__ = (
+        # The target it holds: one open incident per target, kept after a close while firing
+        # until the target was OK once.
+        UniqueConstraint("holds", name="uq_monitoring_incidents_holds"),
+        Index("ix_monitoring_incidents_closed_at", "closed_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
+    severity: Mapped[str] = mapped_column(String)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    taken_by: Mapped[str | None] = mapped_column(String)
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by: Mapped[str | None] = mapped_column(String)
+    what: Mapped[str | None] = mapped_column(Text)
+    rule_id: Mapped[str | None] = mapped_column(String)
+    target_id: Mapped[str | None] = mapped_column(String)
+    project_name: Mapped[str | None] = mapped_column(String)
+    by_hand: Mapped[bool] = mapped_column(Boolean)
+    holds: Mapped[str | None] = mapped_column(String)
+    # What the watch last saw of the target (firing, silenced, ok, cant_check, gone), and since
+    seen: Mapped[str | None] = mapped_column(String)
+    seen_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Telling: the steps done (3: no more), when the next is due, the step being sent and its
+    # tries (stored before the message goes out), and who step 1 told.
+    step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sending: Mapped[int | None] = mapped_column(Integer)
+    tries: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    first_id: Mapped[str | None] = mapped_column(String)
+    first_name: Mapped[str | None] = mapped_column(String)
+    first_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class IncidentEventRow(Base):
+    """One line of an incident's timeline."""
+
+    __tablename__ = "monitoring_incident_events"
+    __table_args__ = (Index("ix_monitoring_incident_events_incident_id", "incident_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    incident_id: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    kind: Mapped[str] = mapped_column(String)
+    who: Mapped[str | None] = mapped_column(String)
+    text: Mapped[str] = mapped_column(Text)
+
+
+class IncidentSettingsRow(Base):
+    """The one row of incident settings (id 1); none yet means the defaults."""
+
+    __tablename__ = "monitoring_incident_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    open_for: Mapped[str] = mapped_column(String)
+    channel_id: Mapped[str | None] = mapped_column(String)
+    wait_minutes: Mapped[int] = mapped_column(Integer)
+    everybody: Mapped[bool] = mapped_column(Boolean)

@@ -3,7 +3,7 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 
@@ -51,8 +51,11 @@ class Notifier:
         self.channels, self.notices = channels, notices
         self._accounts, self._audit, self._http = accounts, audit, http
 
-    async def notify(self, req: NotifyRequest, *, base: str, actor: str) -> dict:
-        """`base` is the public address links are made absolute with; `actor` goes in the log."""
+    async def notify(
+        self, req: NotifyRequest, *, base: str, actor: str, to: str | None = None
+    ) -> dict:
+        """`base` is the public address links are made absolute with; `actor` goes in the log;
+        `to` is the address an email channel mails instead of its own (the person on call)."""
         title = f"{req.title} (late)" if req.late else req.title
         notice_id = await self.notices.add(
             req.app,
@@ -77,7 +80,7 @@ class Notifier:
             late=req.late,
             sent_at=datetime.now(UTC),
         )
-        results = await asyncio.gather(*(self._one(cid, out, actor) for cid in ids))
+        results = await asyncio.gather(*(self._one(cid, out, actor, to) for cid in ids))
         return {"notice_id": notice_id, "results": results}
 
     async def send(self, channel: Channel, secret: dict, out: Outgoing, actor: str) -> str | None:
@@ -122,9 +125,9 @@ class Notifier:
                 raise DeliveryFailed(NOT_SHARED) from None
             raise DeliveryFailed(exc.message) from None
 
-    async def _one(self, channel_id: str, out: Outgoing, actor: str) -> dict:
+    async def _one(self, channel_id: str, out: Outgoing, actor: str, to: str | None) -> dict:
         try:
-            return await self._deliver_one(channel_id, out, actor)
+            return await self._deliver_one(channel_id, out, actor, to)
         except Exception as exc:  # noqa: BLE001 (one channel never fails the others or the call)
             log.warning("Channel %s failed: %s", channel_id, type(exc).__name__)
             return {
@@ -134,7 +137,9 @@ class Notifier:
                 "message": "Something went wrong.",
             }
 
-    async def _deliver_one(self, channel_id: str, out: Outgoing, actor: str) -> dict:
+    async def _deliver_one(
+        self, channel_id: str, out: Outgoing, actor: str, to: str | None = None
+    ) -> dict:
         found = await self.channels.get(channel_id)
         if found is None:
             return {
@@ -144,6 +149,8 @@ class Notifier:
                 "message": "Channel was removed",
             }
         channel, secret = found
+        if to is not None and channel.kind == "email":
+            channel = replace(channel, settings={**channel.settings, "to": to})
         reason = await self.send(channel, secret, out, actor)
         failing_before = False
         if channel.id != BUILTIN:

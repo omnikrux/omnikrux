@@ -1,0 +1,420 @@
+"""IncidentWatch (X196): about every 15 seconds, compare what fires with the open incidents.
+
+It opens one incident per firing target (the database holds the target, so two loops never open
+two), writes on the timeline what the target does, closes the ones back to OK for 30 minutes
+that nobody took, and tells who is on call, one step at a time: Primary, then Secondary, then a
+critical bell notice. Each step is stored before its message goes out, so a restart neither
+forgets a step nor starts over (a crash while sending may repeat one message). The engine is
+not changed: this reads the stored states, as the alerts overview does."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+from omnikrux.appkit import HubAnswered, HubUnreachable
+from omnikrux.monitoring.alerts.api import read_overview, shown_state
+from omnikrux.monitoring.alerts.silences import matches
+from omnikrux.monitoring.incidents.store import IncidentSettings, IncidentStore, line
+from omnikrux.monitoring.models import IncidentRow, now, utc
+
+if TYPE_CHECKING:
+    from omnikrux.monitoring.services import MonitoringServices
+
+log = logging.getLogger(__name__)
+
+EVERY_SECONDS = 15.0
+SETTLE = timedelta(minutes=30)  # back to OK (or the rule gone) this long with nobody on it
+RETRY = timedelta(seconds=30)  # a failed message is tried once more after this
+PRUNE_EVERY = timedelta(hours=1)
+TRIES = 2
+STOPPED = ("ok", "silenced", "gone")  # the steps wait while the target is in one of these
+NOT_TOLD = "Nobody was told: it was opened without telling the person on call"
+NO_CHANNEL = "Nobody is told yet: choose a channel in the incident settings"
+AUTO_OK = "Closed by itself: back to OK and nobody had taken it"
+AUTO_GONE = "Closed by itself: the alert rule was deleted and nobody had taken it"
+ROLE = {1: "Primary", 2: "Secondary"}
+
+
+def first_step(settings: IncidentSettings, at: datetime, tell: bool = True) -> tuple[dict, list]:
+    """The telling columns of a new incident, and the line that says why nobody is told."""
+    if not tell:
+        return {"step": 3}, [line("", at, "not_told", NOT_TOLD)]
+    if settings.channel_id is None:
+        return {"step": 3}, [line("", at, "not_told", NO_CHANNEL)]
+    return {"step": 0, "next_at": at}, []
+
+
+class IncidentWatch:
+    def __init__(
+        self,
+        services: MonitoringServices,
+        store: IncidentStore,
+        *,
+        enabled: bool = True,
+        clock: Callable[[], datetime] = now,
+    ):
+        self._services = services
+        self._store = store
+        self.enabled = enabled
+        self._clock = clock
+        self._task: asyncio.Task | None = None
+        self._pruned_at: datetime | None = None
+        self._on_call: tuple[dict | None, str | None] | None = None
+        self._channels: dict[str, dict] | None = None
+
+    def start(self) -> None:
+        if self.enabled and (self._task is None or self._task.done()):
+            self._task = asyncio.create_task(self._loop(), name="omnikrux-incident-watch")
+
+    async def stop(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                await self.tick(self._clock())
+            except Exception:
+                log.exception("The incident watch failed this round; it tries again")
+            await asyncio.sleep(EVERY_SECONDS)
+
+    async def tick(self, at: datetime) -> None:
+        self._on_call = self._channels = None  # read at most once a round, when needed
+        settings = await self._store.settings()
+        states, overview, rules = await self._look()
+        watched = await self._store.watched()
+        await self._open_new(at, settings, states, overview, rules, {r.holds for r in watched})
+        for row in watched:
+            await self._follow(row, at, states)
+        for row in await self._store.watched():
+            await self._tell(row, at, settings)
+        if self._pruned_at is None or at - self._pruned_at >= PRUNE_EVERY:
+            self._pruned_at = at
+            await self._store.prune(at)
+
+    # -- what the targets do -------------------------------------------------------------------
+
+    async def _look(self):
+        """Each target's state for incidents: firing, silenced (every firing series muted), ok,
+        cant_check, gone (its rule deleted or leaving), or None (pending: no change)."""
+        alerts = self._services.alerts
+        overview = await read_overview(self._services)
+        firing = {f.target_id: f for f in overview.firing}
+        rules = {r.id: r for r in await alerts.list_rules()}
+        states: dict[str, str | None] = {}
+        for target in await alerts.targets():
+            rule = rules.get(target.rule_id)
+            if rule is None or target.leaving:
+                states[target.id] = "gone"
+                continue
+            shown = shown_state(target, rule)
+            if shown == "firing":
+                f = firing.get(target.id)
+                muted = f is not None and f.instances and f.silenced >= f.instances
+                states[target.id] = "silenced" if muted else "firing"
+            elif shown in ("ok", "pending"):
+                states[target.id] = "ok" if shown == "ok" else None
+            else:  # paused, unreachable, error, no data, waiting, not applied: never read as OK
+                states[target.id] = "cant_check"
+        return states, overview, rules
+
+    async def _open_new(self, at, settings, states, overview, rules, held) -> None:
+        if settings.open_for == "none":
+            return
+        allowed = ("critical",) if settings.open_for == "critical" else ("critical", "warning")
+        for f in overview.firing:
+            rule = rules.get(f.rule_id)
+            if (
+                f.severity not in allowed
+                or states.get(f.target_id) != "firing"
+                or rule is None
+                or rule.paused
+                or f.target_id in held
+            ):
+                continue
+            telling, lines = first_step(settings, at)
+            row = IncidentRow(
+                id="",
+                title=f.rule_name[:200],
+                severity=f.severity,
+                opened_at=at,
+                rule_id=f.rule_id,
+                target_id=f.target_id,
+                project_name=f.project_name,
+                by_hand=False,
+                holds=f.target_id,
+                seen="firing",
+                seen_since=at,
+                tries=0,
+                **telling,
+            )
+            fired = line(
+                "", at, "fired", f"The alert fired: {f.summary}" if f.summary else "The alert fired"
+            )
+            await self._store.open(row, [fired, *lines])
+
+    async def _follow(self, row: IncidentRow, at: datetime, states: dict) -> None:
+        if row.target_id is None:
+            return
+        seen = states.get(row.target_id, "gone")
+        if seen is None:
+            return
+        if row.closed_at is not None:
+            if seen in ("ok", "gone"):  # OK once (or gone): a new incident may open for it
+                await self._store.change(row.id, {"holds": None}, holds=row.holds)
+            return
+        if seen != row.seen:
+            kind, text = await self._words(row, seen)
+            if await self._store.change(
+                row.id,
+                {"seen": seen, "seen_since": at},
+                line(row.id, at, kind, text),
+                seen=row.seen,
+                closed_at=None,
+            ):
+                row.seen, row.seen_since = seen, at
+        if (
+            row.seen in ("ok", "gone") and not row.taken_by and at - utc(row.seen_since) >= SETTLE  # type: ignore[operator]
+        ):
+            text = AUTO_OK if row.seen == "ok" else AUTO_GONE
+            await self._store.change(
+                row.id,
+                {"closed_at": at, "holds": None, "next_at": None},
+                line(row.id, at, "closed", text),
+                taken_by=None,
+                closed_at=None,
+            )
+
+    async def _words(self, row: IncidentRow, seen: str) -> tuple[str, str]:
+        if seen == "ok":
+            return "ok", "Back to OK"
+        if seen == "cant_check":
+            return "cant_check", "Can't check the alert now, so it may still be firing"
+        if seen == "gone":
+            return "rule_deleted", "The alert rule was deleted, or no longer checks here"
+        if seen == "firing":
+            if row.seen == "silenced":
+                return "silence_ended", "The silence ended and it still fires"
+            return "firing_again", "Firing again"
+        names = await self._silenced_by(row.target_id or "")
+        return "silenced", f"Silenced by {', '.join(names)}" if names else "Silenced"
+
+    async def _silenced_by(self, target_id: str) -> list[str]:
+        """Who made the silences that mute its firing series (names, never an address)."""
+        active = await self._services.silences.active(now())
+        series = [
+            i for i in await self._services.alerts.instances(target_id) if i.state == "firing"
+        ]
+        return sorted(
+            {s.created_by.split("@")[0] for s in active for i in series if matches(s, i.labels)}
+            - {""}
+        )
+
+    # -- telling who is on call ----------------------------------------------------------------
+
+    async def _tell(self, row: IncidentRow, at: datetime, settings: IncidentSettings) -> None:
+        while (
+            row.step < 3
+            and row.closed_at is None
+            and not row.taken_by
+            and row.seen not in STOPPED
+            and row.next_at is not None
+            and utc(row.next_at) <= at  # type: ignore[operator]
+        ):
+            if not await self._step(row, at, settings):
+                return
+
+    async def _step(self, row: IncidentRow, at: datetime, settings: IncidentSettings) -> bool:
+        """Do the next step; True when the one after it is due at once."""
+        step = row.step + 1
+        was = {"step": row.step, "sending": row.sending, "tries": row.tries}
+        if step == 3:
+            return await self._bell(row, at, was)
+        person, problem = await self._who_is_on_call()
+        if problem is not None:  # straight to the bell notice
+            return await self._done(row, at, was, 2, line(row.id, at, "not_told", problem))
+        who = (person or {}).get(ROLE[step].lower())
+        if not isinstance(who, dict) or not who.get("id") or not isinstance(who.get("name"), str):
+            text = f"Nobody is {ROLE[step]} on call now, so the next step goes on"
+            return await self._done(row, at, was, step, line(row.id, at, "not_told", text))
+        name = who["name"][:200]
+        if step == 2 and who["id"] == row.first_id:
+            text = f"Secondary is {name}, who was already told, so the next step goes on"
+            return await self._done(row, at, was, step, line(row.id, at, "not_told", text))
+        claim = {"sending": step, "tries": row.tries + 1}
+        if step == 1:
+            claim |= {"first_id": who["id"], "first_name": name}
+        if not await self._store.change(row.id, claim, **was):
+            return False  # another loop has it, or it changed
+        for key, value in claim.items():
+            setattr(row, key, value)
+        was = {"step": row.step, "sending": step, "tries": row.tries}
+        told, why = await self._send(row, settings, step, who["id"])
+        if told is not None:
+            extra = {"first_at": at} if step == 1 else {}
+            return await self._done(
+                row,
+                at,
+                was,
+                step,
+                line(row.id, at, "told", await self._told_words(told, name, settings)),
+                wait=settings.wait_minutes,
+                extra=extra,
+            )
+        if row.tries < TRIES:
+            await self._store.change(row.id, {"next_at": at + RETRY}, **was)
+            row.next_at = at + RETRY
+            return False
+        text = f"Could not tell {name}: {why}"
+        return await self._done(row, at, was, step, line(row.id, at, "not_told", text))
+
+    async def _bell(self, row: IncidentRow, at: datetime, was: dict) -> bool:
+        hub = self._services.hub
+        if hub is None:
+            text = "No notice in the bell: this Monitoring runs without the hub"
+            return await self._done(row, at, was, 3, line(row.id, at, "not_told", text))
+        if not await self._store.change(row.id, {"sending": 3, "tries": row.tries + 1}, **was):
+            return False
+        row.sending, row.tries = 3, row.tries + 1
+        was = {"step": row.step, "sending": 3, "tries": row.tries}
+        body = {
+            "app": "monitoring",
+            "title": f"Nobody has answered: {row.title}"[:200],
+            "when": at.isoformat(),
+            "link": self._link(row),
+            "level": "critical",
+            "bell_only": True,
+        }
+        try:
+            await hub.call("POST", "/internal/notify", body)
+        except (HubUnreachable, HubAnswered) as exc:
+            if row.tries < TRIES:
+                await self._store.change(row.id, {"next_at": at + RETRY}, **was)
+                row.next_at = at + RETRY
+                return False
+            text = f"Could not post the notice in the bell: {_reason(exc)}"
+            return await self._done(row, at, was, 3, line(row.id, at, "not_told", text))
+        text = "Nobody has answered: a notice is in the bell"
+        return await self._done(row, at, was, 3, line(row.id, at, "told", text))
+
+    async def _done(
+        self,
+        row: IncidentRow,
+        at: datetime,
+        was: dict,
+        step: int,
+        written,
+        *,
+        wait: int | None = None,
+        extra: dict | None = None,
+    ) -> bool:
+        """The step is finished: the next is due after `wait` minutes, or at once."""
+        due = None if step >= 3 else at + timedelta(minutes=wait or 0)
+        values = {"step": step, "sending": None, "tries": 0, "next_at": due, **(extra or {})}
+        if not await self._store.change(row.id, values, written, **was):
+            return False
+        for key, value in values.items():
+            setattr(row, key, value)
+        return wait is None
+
+    def _link(self, row: IncidentRow) -> str:
+        return f"/#/monitoring/incidents/{row.id}"
+
+    async def _send(
+        self, row: IncidentRow, settings: IncidentSettings, step: int, person_id: str
+    ) -> tuple[str | None, str]:
+        """Tell the person through the chosen channel: ("person" | "channel", "") when it
+        went, (None, why) when not. The hub finds the address; Monitoring never sees one."""
+        hub = self._services.hub
+        if hub is None or settings.channel_id is None:
+            return None, "this Monitoring runs without the hub"
+        title = f"Incident: {row.title}"
+        if step == 2:
+            if row.first_at is not None and row.first_name:
+                told_at = f"{utc(row.first_at):%H:%M} UTC"  # type: ignore[str-format]
+                first = f"{row.first_name.split()[0]} was told at {told_at} and has not answered"
+            else:
+                first = "Primary could not be told"
+            title = f"You are Secondary. {first}. {title}"
+        body = {
+            "app": "monitoring",
+            "title": title[:200],
+            "link": self._link(row),
+            "level": row.severity,
+            "channels": [settings.channel_id],
+            "on_call_person": person_id,
+        }
+        try:
+            answer = await hub.call("POST", "/internal/notify", body)
+        except (HubUnreachable, HubAnswered) as exc:
+            return None, _reason(exc)
+        results = answer.get("results") if isinstance(answer, dict) else None
+        if not isinstance(results, list) or not any(
+            isinstance(r, dict) and r.get("ok") for r in results
+        ):
+            said = [r.get("message") for r in results or [] if isinstance(r, dict)]
+            why = next((m for m in said if isinstance(m, str) and m), "the channel did not take it")
+            return None, why[:300]
+        # an older hub says nothing: it posted to the channel
+        return ("person" if answer.get("told") == "person" else "channel"), ""
+
+    async def _told_words(self, told: str, name: str, settings: IncidentSettings) -> str:
+        if told == "person":
+            return f"Mailed {name}"
+        channel = (await self._channel_list()).get(settings.channel_id or "", {})
+        where = channel.get("name") or "the channel"
+        text = f"Posted in {where} for {name}"
+        return f"{text}: no mail address in Calendar" if channel.get("kind") == "email" else text
+
+    async def _channel_list(self) -> dict[str, dict]:
+        if self._channels is None:
+            self._channels = {}
+            try:
+                body = await self._services.hub.call("GET", "/internal/channels")
+                for c in body.get("channels") or []:
+                    if isinstance(c, dict) and isinstance(c.get("id"), str):
+                        self._channels[c["id"]] = c
+            except (HubUnreachable, HubAnswered, AttributeError):
+                pass
+        return self._channels
+
+    async def _who_is_on_call(self) -> tuple[dict | None, str | None]:
+        """Calendar's Primary and Secondary now, or why they could not be read."""
+        if self._on_call is None:
+            self._on_call = await self._read_on_call()
+        return self._on_call
+
+    async def _read_on_call(self) -> tuple[dict | None, str | None]:
+        hub = self._services.hub
+        why = "this Monitoring runs without the hub"
+        if hub is not None:
+            try:
+                body: Any = await hub.call("GET", "/internal/relay/calendar/oncall")
+                if isinstance(body, dict):
+                    return body, None
+                why = "Calendar's answer could not be read"
+            except HubUnreachable:
+                why = "the hub is not answering"
+            except HubAnswered as exc:
+                code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
+                if code == "app_not_installed":
+                    why = "Calendar is not installed"
+                elif exc.status == 503:
+                    why = "Calendar is not answering"
+                else:  # the relay refuses the path, or Calendar has no such route
+                    why = "the hub or Calendar is too old to say who is on call"
+        return None, f"Nobody on call could be told: {why}"
+
+
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, HubUnreachable):
+        return "the hub is not answering"
+    detail = getattr(exc, "detail", None)
+    message = detail.get("message") if isinstance(detail, dict) else None
+    return (message if isinstance(message, str) and message else str(exc))[:300]

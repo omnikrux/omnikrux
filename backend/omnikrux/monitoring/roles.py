@@ -51,6 +51,12 @@ OPERATOR = frozenset(
         ("DELETE", "/alerts/silences/{kind}/{id}"),
         ("POST", "/import/preview"),  # a Grafana as entered also needs Admin (importing.py)
         ("POST", "/import/commit"),
+        # Incidents (X196): open by hand, take, note, how bad, close. Settings stay Admin.
+        ("POST", "/incidents"),
+        ("POST", "/incidents/{id}/take"),
+        ("POST", "/incidents/{id}/notes"),
+        ("PUT", "/incidents/{id}/severity"),
+        ("POST", "/incidents/{id}/close"),
     )
 )
 # Reads that probe a cluster for tools: part of setup.

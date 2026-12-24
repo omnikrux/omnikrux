@@ -408,7 +408,8 @@ RELAY_MAX_BODY = 1_500_000
 # callers, so a relay never reaches an app's hub-only routes (forget, removed streams).
 RELAY_ALLOWED = {
     # Read only, for Compliance: the on-call rota and alerting summaries (G6a)
-    "calendar": {"invites": ("email",), "evidence": ("compliance",)},
+    # X196: who is on call now, for Monitoring's incidents (names only, never an address)
+    "calendar": {"invites": ("email",), "evidence": ("compliance",), "oncall": ("monitoring",)},
     "monitoring": {"evidence": ("compliance",)},
     "secops": {"evidence": ("compliance",)},  # S8: Security's counts as evidence
     # Read only, for Compliance: cluster security summaries, RBAC bindings (G3, G4) and each

@@ -260,6 +260,18 @@ PACK = {
             coverage="gaps",
         ),
         _tool(
+            "list_incidents",
+            "Incidents: open ones by default, or closed ones (state=closed), newest first. "
+            "`next` is the id to pass as `before` for the next page.",
+            "/incidents",
+            {
+                "state": _str("open or closed", enum=["open", "closed"]),
+                "before": _str("Id of the last incident of the previous page"),
+            },
+            keep=["items", "next"],
+            items="items",
+        ),
+        _tool(
             "query",
             "Run one PromQL or LogQL query through a project's filter. Instant or range; "
             "times are Unix seconds.",

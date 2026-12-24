@@ -11,6 +11,7 @@ from omnikrux.monitoring.assistant_plan_setup import router as assistant_setup_r
 from omnikrux.monitoring.assistant_reads import router as assistant_reads_router
 from omnikrux.monitoring.dashboards.api import router as dashboards_router
 from omnikrux.monitoring.explore.api import router as explore_router
+from omnikrux.monitoring.incidents.api import router as incidents_router
 from omnikrux.monitoring.install.api import router as install_router
 from omnikrux.monitoring.made import router as made_router
 from omnikrux.monitoring.projects.api import router as projects_router
@@ -51,6 +52,7 @@ adopt(query_router)
 adopt(dashboards_router)
 adopt(explore_router)
 adopt(alerts_router)
+adopt(incidents_router)
 adopt(install_router)
 adopt(transfer_router)
 adopt(import_router)

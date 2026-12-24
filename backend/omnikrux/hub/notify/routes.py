@@ -4,6 +4,7 @@ internal port."""
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
+import aiohttp
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -265,6 +266,31 @@ class NotifyIn(BaseModel):
     cluster: str | None = Field(default=None, max_length=253)
     namespace: str | None = Field(default=None, max_length=253)
     environment: str | None = Field(default=None, max_length=100)
+    # X196: the Calendar person on call, for Monitoring's incidents. The hub reads their address
+    # itself, so no app sends to an address it names and Monitoring never sees one.
+    on_call_person: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
+ADDRESS_SECONDS = 4.0
+
+
+async def _oncall_address(request: Request, person_id: str) -> str | None:
+    """The mail address Calendar holds for that person; None when there is none or Calendar is
+    not there to answer (the message then goes to the channel and names the person)."""
+    directory = request.app.state.directory
+    app = directory.get("calendar")
+    if app is None or app.state(directory.now()) != "running":
+        return None
+    try:
+        status, body = await directory.relay(
+            app, "GET", f"/internal/hub/oncall-address/{person_id}", None, ADDRESS_SECONDS
+        )
+    except (aiohttp.ClientError, TimeoutError, ValueError):
+        return None
+    email = body.get("email") if status == 200 and isinstance(body, dict) else None
+    if not isinstance(email, str) or "@" not in email or len(email) > 320:
+        return None
+    return None if any(c in email for c in "\r\n,;") else email.strip()
 
 
 @internal.get("/channels")
@@ -287,6 +313,17 @@ async def notify(body: NotifyIn, request: Request) -> dict[str, Any]:
             status_code=403,
             detail={"code": "not_your_app", "message": "An app notifies only as itself."},
         )
+    to = None
+    if body.on_call_person is not None:
+        if app != "monitoring":
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "not_your_app",
+                    "message": "Only Monitoring tells the person on call.",
+                },
+            )
+        to = await _oncall_address(request, body.on_call_person)
     when = body.when if body.when is None or body.when.tzinfo else body.when.replace(tzinfo=UTC)
     req = NotifyRequest(
         app,
@@ -302,9 +339,16 @@ async def notify(body: NotifyIn, request: Request) -> dict[str, Any]:
         body.namespace,
         body.environment,
     )
-    return await _notifier(request).notify(
-        req, base=await public_address(request.app.state), actor=app
+    out = await _notifier(request).notify(
+        req, base=await public_address(request.app.state), actor=app, to=to
     )
+    if body.on_call_person is not None:
+        mailed = to is not None and any(r["kind"] == "email" for r in out["results"])
+        out["told"] = "person" if mailed else "channel"
+        for r in out["results"]:  # a mail server's reason may quote the address
+            if to and r["message"]:
+                r["message"] = r["message"].replace(to, "the person's address")
+    return out
 
 
 __all__ = ["BUILTIN", "internal", "router"]
