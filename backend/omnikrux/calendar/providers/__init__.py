@@ -415,6 +415,8 @@ def rule_never_matches(rule, start: datetime | date) -> bool:
 
 def oversized_zone(ics: str) -> bool:
     """A VTIMEZONE with more than 50 rule parts: building it takes seconds, so the event is not read."""
+    # names are read in any case and a long line may be folded, so count them as read
+    ics = re.sub(r"\r?\n[ \t]", "", ics).upper()
     return any(
         part.count("BEGIN:STANDARD") + part.count("BEGIN:DAYLIGHT") > 50
         for part in ics.split("BEGIN:VTIMEZONE")[1:]

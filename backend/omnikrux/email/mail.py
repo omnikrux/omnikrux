@@ -40,7 +40,7 @@ def parse(raw: bytes) -> EmailMessage:
         raise Unreadable(TOO_COMPLEX)
     try:
         return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[return-value]
-    except RecursionError:
+    except Exception:  # noqa: BLE001  # the library raises more than one kind on a broken mail
         raise Unreadable(TOO_COMPLEX) from None
 
 
@@ -91,7 +91,7 @@ def read_message(
     """One message to show; a mail Email can't read safely comes back with only `error` set."""
     try:
         return shown(raw, account_id, message_id, allow_images, own_addr)
-    except (Unreadable, RecursionError):
+    except Exception:  # noqa: BLE001
         return {
             "message_id": message_id,
             "from_name": "",
@@ -184,7 +184,7 @@ def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_
 def part_of(raw: bytes, number: int) -> EmailMessage | None:
     try:
         parts = parts_of(parse(raw))
-    except (Unreadable, RecursionError):
+    except Exception:  # noqa: BLE001
         return None
     return parts[number - 1] if 1 <= number <= len(parts) else None
 

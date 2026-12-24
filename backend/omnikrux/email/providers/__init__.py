@@ -4,12 +4,31 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from email.message import EmailMessage
+from email.utils import getaddresses, parseaddr
 from typing import Literal, Protocol
 
 import aiohttp
 
 Role = Literal["inbox", "sent", "drafts", "archive", "trash", "snoozed", "junk", "label", "other"]
 TIMEOUT = aiohttp.ClientTimeout(total=30)
+# shortcut: a longer header is cut (a huge one takes seconds to read), raise it if real mail
+# is ever listed with too few recipients
+HEADER_CHARS = 10_000
+
+
+def address_of(value: str) -> tuple[str, str]:
+    """`parseaddr` for a stranger's header, which must never stop a sync."""
+    try:
+        return parseaddr(value[:HEADER_CHARS])
+    except Exception:  # noqa: BLE001  # the library raises more than one kind on broken text
+        return "", ""
+
+
+def addresses_of(values: list[str], **options) -> list[tuple[str, str]]:
+    try:
+        return getaddresses([v[:HEADER_CHARS] for v in values], **options)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 @dataclass(frozen=True)

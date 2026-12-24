@@ -1405,7 +1405,7 @@ async def send_now(job_id: int, request: Request) -> dict:
     """`{"result": "sent" | "gone" | "running"}`: what really happened to the job."""
     await job_in_reach(request, job_id)
     try:
-        result = await request.app.state.jobs.send_now(job_id)
+        result = await request.app.state.jobs.send_now(job_id, actor=actor_of(request))
     except NoRecipient:
         raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
     except AuditUnavailable:

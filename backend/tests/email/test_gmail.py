@@ -128,3 +128,11 @@ async def test_a_long_history_is_read_in_steps_that_save_progress(gmail, monkeyp
         if seen == set(ids):
             break
     assert seen == set(ids)
+
+
+@pytest.mark.parametrize("value", ['"', "(" * 3000, "<" * 3000, "x:" * 3000])
+async def test_a_broken_address_header_still_lists(gmail, value):
+    broken = gmail.add(sender=value, to=value)
+    good = gmail.add()
+    first = await gmail.provider.changes(gmail.folders["INBOX"], None)
+    assert {h.message_id for h in first.upserts} == {broken, good}

@@ -12,11 +12,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
-from email.utils import getaddresses, make_msgid, parseaddr, parsedate_to_datetime
+from email.utils import make_msgid, parsedate_to_datetime
 from typing import Literal as Lit
 
 from omnikrux import blocked_hosts, tlspin
 from omnikrux.email.providers import (
+    HEADER_CHARS,
     MESSAGES,
     Changes,
     Endpoints,
@@ -24,6 +25,8 @@ from omnikrux.email.providers import (
     Header,
     ProviderError,
     Query,
+    address_of,
+    addresses_of,
 )
 from omnikrux.email.providers.imapclient import (
     AuthError,
@@ -130,6 +133,17 @@ def decoded(value) -> str:
         return ""
 
 
+def header_text(message, name: str) -> str:
+    """One header as text. Reading it parses it, and a stranger's header can make that raise."""
+    raw = next((v for k, v in message.raw_items() if k.lower() == name.lower()), None)
+    if raw is None:
+        return ""
+    try:
+        return str(email.policy.default.header_fetch_parse(name, raw[:HEADER_CHARS]))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def first_id(text) -> str | None:
     found = re.search(r"<[^<>\s]+>", decoded(text))
     return found.group(0) if found else None
@@ -137,7 +151,7 @@ def first_id(text) -> str | None:
 
 def moment(message, internal: str | None) -> datetime:
     try:
-        when = message["Date"].datetime
+        when = parsedate_to_datetime(header_text(message, "Date"))
     except Exception:  # noqa: BLE001
         when = None
     if when is None and internal:
@@ -150,37 +164,41 @@ def moment(message, internal: str | None) -> datetime:
 
 
 def first_recipient(value: str) -> str:
-    name, address = next(iter(getaddresses([value], strict=False)), ("", ""))
+    name, address = next(iter(addresses_of([value], strict=False)), ("", ""))
     return name or address
 
 
 def header_from(folder: str, item: dict) -> Header:
     uid = int(item["UID"])
     raw = next((v for k, v in item.items() if k.startswith("BODY[HEADER")), b"") or b""
-    message = email.message_from_bytes(raw, policy=email.policy.default)
-    name, address = parseaddr(decoded(message["From"]))
+    # the old policy reads no header while it parses; `header_text` reads each one safely
+    message = email.message_from_bytes(raw, policy=email.policy.compat32)
+    name, address = address_of(header_text(message, "From"))
     flags = {f.lower() for f in (item.get("FLAGS") or [])}
     kinds = list(leaves(item["BODYSTRUCTURE"])) if item.get("BODYSTRUCTURE") else []
     invite = any(t == "text" and s == "calendar" for t, s, _ in kinds)
     attached = any(
         (d == "ATTACHMENT" or t == "application") and s != "calendar" for t, s, d in kinds
     )
-    refs = first_id(message["References"]) or first_id(message["In-Reply-To"])
-    thread = refs or first_id(message["Message-ID"]) or f"uid-{uid}"
-    recipients = decoded(message["To"]) + "," + decoded(message["Cc"])
+    refs = first_id(header_text(message, "References")) or first_id(
+        header_text(message, "In-Reply-To")
+    )
+    thread = refs or first_id(header_text(message, "Message-ID")) or f"uid-{uid}"
+    to = header_text(message, "To")
+    recipients = to + "," + header_text(message, "Cc")
     return Header(
         message_id=f"{folder}|{uid}",
         thread_id=thread,
         from_name=name or address,
         from_addr=address,
         to_count=len([a for a in recipients.split(",") if "@" in a]),
-        subject=decoded(message["Subject"]),
+        subject=header_text(message, "Subject"),
         sent_at=moment(message, item.get("INTERNALDATE")),
         unread="\\seen" not in flags,
         flagged="\\flagged" in flags,
         has_attachment=attached,
         invite=invite,
-        to_name=first_recipient(decoded(message["To"])),
+        to_name=first_recipient(to),
         folder_id=folder,
     )
 

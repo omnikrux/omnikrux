@@ -4,7 +4,6 @@ import asyncio
 import base64
 from datetime import UTC, datetime
 from email.message import EmailMessage
-from email.utils import getaddresses, parseaddr
 from typing import Literal
 from urllib.parse import quote
 
@@ -17,6 +16,8 @@ from omnikrux.email.providers import (
     Header,
     ProviderError,
     Query,
+    address_of,
+    addresses_of,
     api,
     term,
 )
@@ -87,8 +88,8 @@ class GmailProvider:
                     return None
                 raise
         headers = {h["name"].lower(): h["value"] for h in item["payload"]["headers"]}
-        name, address = parseaddr(headers.get("from", ""))
-        recipients = getaddresses([headers.get("to", ""), headers.get("cc", "")])
+        name, address = address_of(headers.get("from", ""))
+        recipients = addresses_of([headers.get("to", ""), headers.get("cc", "")])
         label_ids = item.get("labelIds", [])
         return Header(
             message_id=item["id"],
