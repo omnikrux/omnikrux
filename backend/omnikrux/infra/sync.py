@@ -298,6 +298,7 @@ class Syncer:
                 elif before.state != found.state:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
             listed = {rules.resource_id(account_id, native) for native in seen}
+            regions_read = {None, *(x["region"] for x in collected.regions)}
             kept = [r.id for r in old.values() if r.native_id not in seen
                     # vCenter lists every VM, so a disk whose VM is not listed is gone
                     and (r.type != "vsphere:disk" or r.parent_id in listed)
@@ -309,7 +310,11 @@ class Syncer:
                          or (r.type == "r2:bucket"
                              and ("r2", r.native_id.rsplit("/", 1)[-1]) in collected.unread)
                          or r.region in collected.unread_regions
-                         or (collected.only_read is not None and r.type not in collected.only_read)
+                         # global rows (compartments, policies) may have come from that region
+                         or (r.region is None and bool(collected.unread_regions))
+                         or (collected.only_read is not None
+                             and (r.type not in collected.only_read
+                                  or r.region not in regions_read))
                          or r.scope in collected.unread_scopes)]  # fmt: skip
             for r in old.values():  # a read that failed this time keeps what it saw before
                 if r.id in kept:

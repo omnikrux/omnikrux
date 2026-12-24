@@ -53,13 +53,22 @@ _RE_OFF = Notice(
     "https://console.aws.amazon.com/resource-explorer/home",
 )
 _DENIED = (401, 403)
-# the types the reads below add; Resource Explorer finds others too
-_READ_TYPES = frozenset(
-    [f"ec2:{t}" for t in ("instance", "volume", "vpc", "subnet", "internet-gateway", "route-table",
-     "security-group", "network-interface", "natgateway", "elastic-ip", "vpc-endpoint",
-     "transit-gateway", "transit-gateway-attachment", "launch-template", "snapshot", "image")]
-    + ["autoscaling:autoScalingGroup", "rds:db", "rds:cluster", "elasticloadbalancing:loadbalancer", "acm:certificate", "eks:cluster", "eks:nodegroup", "lambda:function", "ecs:cluster", "ecs:service", "ecs:task-definition", "ecr:repository", "dynamodb:table", "elasticache:cluster", "sqs:queue", "sns:topic", "events:rule", "states:stateMachine", "apigateway:restapis", "apigateway:apis", "wafv2:webacl", "kms:key", "secretsmanager:secret", "cloudwatch:alarm", "logs:log-group", "elasticfilesystem:file-system", "backup:backup-plan", "backup:backup-vault", "iam:role", "iam:user", "iam:policy", "iam:root", "route53:hostedzone", "cloudfront:distribution", "s3:bucket"]
-)  # fmt: skip
+# the types the reads below list in full; Resource Explorer finds others too. Left out, as their
+# read sees only some: task definitions (latest revision), rules (default bus), web ACLs
+# (regional), load balancers (not classic)
+_READ_TYPES = frozenset({
+    "ec2:instance", "ec2:volume", "ec2:vpc", "ec2:subnet", "ec2:internet-gateway",
+    "ec2:route-table", "ec2:security-group", "ec2:network-interface", "ec2:natgateway",
+    "ec2:elastic-ip", "ec2:vpc-endpoint", "ec2:transit-gateway", "ec2:transit-gateway-attachment",
+    "ec2:launch-template", "ec2:snapshot", "ec2:image", "autoscaling:autoScalingGroup", "rds:db",
+    "rds:cluster", "acm:certificate", "eks:cluster", "eks:nodegroup", "lambda:function",
+    "ecs:cluster", "ecs:service", "ecr:repository", "dynamodb:table", "elasticache:cluster",
+    "sqs:queue", "sns:topic", "states:stateMachine", "apigateway:restapis", "apigateway:apis",
+    "kms:key", "secretsmanager:secret", "cloudwatch:alarm", "logs:log-group",
+    "elasticfilesystem:file-system", "backup:backup-plan", "backup:backup-vault", "iam:role",
+    "iam:user", "iam:policy", "iam:root", "route53:hostedzone", "cloudfront:distribution",
+    "s3:bucket",
+})  # fmt: skip
 _DENIED_CODES = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"}
 ADMIN_PORTS = (22, 3389, 3306, 5432, 1433, 27017)
 _ANYWHERE = ("0.0.0.0/0", "::/0")

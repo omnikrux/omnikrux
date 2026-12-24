@@ -360,7 +360,9 @@ async def test_only_a_missing_index_says_search_is_off(status, off):
 def test_every_type_a_read_adds_is_listed_as_read():
     source = Path(aws.__file__).read_text()
     added = re.findall(r'"([a-z0-9-]+:[A-Za-z-]+)", (?:state|tags|props|created)=', source)
-    assert len(set(added)) > 25 and set(added) <= aws._READ_TYPES
+    partly = {"ecs:task-definition", "events:rule", "elasticloadbalancing:loadbalancer",
+              "wafv2:webacl"}  # fmt: skip
+    assert len(set(added)) > 25 and set(added) - aws._READ_TYPES <= partly
 
 
 async def test_every_queue_and_every_certificate_key_type_is_asked_for():

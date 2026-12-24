@@ -233,11 +233,16 @@ async def test_a_region_filter_counts_what_it_leaves_out_for_having_no_region(in
     assert (await infra.client.get("/api/infra/inventory")).json()["left_out"] == {}
 
 
-@pytest.mark.parametrize("lost", [{"unread_regions": {"eu-west-1"}},
-                                  {"only_read": frozenset({"ec2:instance"})}])  # fmt: skip
-async def test_a_lost_region_or_search_keeps_its_rows(infra, lost):
+@pytest.mark.parametrize("lost,region", [
+    ({"unread_regions": {"eu-west-1"}}, "eu-west-1"),
+    ({"unread_regions": {"eu-west-1"}}, None),
+    ({"only_read": frozenset({"ec2:instance"}), "regions": [{"region": "eu-west-1"}]}, "eu-west-1"),
+    ({"only_read": frozenset({"glue:job"}), "regions": [{"region": "eu-west-1"}]}, "ap-south-1"),
+])  # fmt: skip
+async def test_a_lost_region_or_search_keeps_its_rows(infra, lost, region):
     reader = infra.readers["azure"]
     job = aws("arn:glue:job/nightly", "glue:job", "nightly")
+    job.region = region
     reader.resources = [*ESTATE, job]
     await infra.synced()
     reader.resources = ESTATE

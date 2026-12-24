@@ -157,6 +157,7 @@ class FakeReader:
     unread: set = field(default_factory=set)
     unread_regions: set = field(default_factory=set)
     only_read: frozenset | None = None
+    regions: list = field(default_factory=list)
 
     async def collect(self, ctx) -> Collected:
         self.collects += 1
@@ -177,6 +178,7 @@ class FakeReader:
             unread=set(self.unread),
             unread_regions=set(self.unread_regions),
             only_read=self.only_read,
+            regions=list(self.regions),
         )
 
     async def detail(self, ctx, stored) -> Detail:
