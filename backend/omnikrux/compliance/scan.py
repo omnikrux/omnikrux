@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 DAILY = "compliance (daily scan)"
 EVERY = timedelta(days=1)
 LOOK_EVERY_SECONDS = 3600.0
+AFTER_START_SECONDS = 300.0  # the other apps start with us: a scan now would read them as down
 TASK_DAYS = 14  # a task the daily scan makes is due in two weeks
 
 
@@ -311,6 +312,7 @@ async def due(state: Any) -> bool:
 
 
 async def daily(state: Any) -> None:
+    await asyncio.sleep(AFTER_START_SECONDS)
     while True:
         try:
             if await due(state):
