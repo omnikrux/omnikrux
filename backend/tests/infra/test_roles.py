@@ -6,7 +6,7 @@ import pytest_asyncio
 from fastapi.routing import APIRoute
 from sqlalchemy import select, update
 
-from omnikrux.infra import api_v1, code_edit, debug, roles
+from omnikrux.infra import api_v1, assistant_plan, code_edit, debug, roles
 from omnikrux.infra.models import Account, Drift, Environment, Plan, Resource
 from omnikrux.infra.routes import router
 
@@ -28,7 +28,16 @@ def all_routes() -> set[tuple[str, str]]:
             else:
                 yield from walk(route.original_router.routes, prefix)
 
-    return set(walk([*router.routes, *debug.router.routes, *api_v1.router.routes]))
+    return set(
+        walk(
+            [
+                *router.routes,
+                *debug.router.routes,
+                *api_v1.router.routes,
+                *assistant_plan.router.routes,
+            ]
+        )
+    )
 
 
 def test_the_tables_name_only_real_routes():

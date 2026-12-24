@@ -42,3 +42,8 @@ async def test_every_list_names_what_it_could_not_read(sec, app_for):
     clusters = (await client.get("/api/secops/clusters")).json()
     assert clusters["partial"] == [{"name": "prod-eu", "why": "cluster unreachable"}]
     assert (await client.get("/api/secops/exposure")).json()["partial"] == []
+
+
+def test_dismissing_a_detection_is_marked_destructive():
+    change = next(c for c in validate_pack(PACK).changes if c.kind == "detection_state")
+    assert change.destructive

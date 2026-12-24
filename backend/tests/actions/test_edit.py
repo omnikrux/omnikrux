@@ -345,3 +345,13 @@ def test_annotations_that_are_not_a_mapping_are_left_for_the_dry_run_to_refuse()
     mine = {"annotations": "oops"}
     _keep_live_last_applied(mine, {"metadata": {"annotations": {"a": "b"}}})
     assert mine == {"annotations": "oops"}
+
+
+async def test_an_edit_that_adds_host_access_needs_the_person_and_a_plain_one_does_not(env):
+    obj = await opened(env)
+    plain = (await plan_edit(env, edited(obj, replicas=3))).json()
+    assert plain["needs_person"] is False
+    pod = {"hostNetwork": True, "containers": [{"name": "web", "image": "web:1"}]}
+    template = {"spec": pod}
+    risky = (await plan_edit(env, edited(obj, template=template))).json()
+    assert risky["needs_person"] is True

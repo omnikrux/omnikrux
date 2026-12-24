@@ -31,6 +31,7 @@ from omnikrux.actions.pipeline import (
     Planned,
     Target,
     make_plan,
+    register,
     router,
 )
 from omnikrux.audit.store import actor_of
@@ -63,6 +64,9 @@ NOT_CHECKED = (
     "The cluster can check this only after namespace {namespace}, also in this paste, is created."
 )
 SECRET_REFUSED = "The cluster would not accept this Secret. Review it again to see why."
+ONE_OBJECT = "One change creates one object. Send one document, then the next in a later step."
+NO_SECRETS = "A Secret can't be created from the assistant: its values must not pass through it. Use kubectl or the Secrets page."
+NOT_THE_TARGET = "The YAML describes {found}, but the target is {wanted}. Make them the same."
 
 CRDS = "customresourcedefinitions.apiextensions.k8s.io"
 _VERSION = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?")
@@ -79,7 +83,8 @@ def _path(spec: KindSpec, body: dict, namespace: str | None) -> str:
 
 
 class CreateAction:
-    """Not in `ACTIONS`: only the review route below plans it."""
+    """The review route below plans it; the assistant's `create` (CreateFromYaml) is the one
+    single-object form in `ACTIONS`."""
 
     kinds = None
 
@@ -335,3 +340,52 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
     # sorted() keeps the paste order among equals.
     rows.sort(key=lambda r: r.kind_key not in ("namespaces", CRDS))
     return ReviewOut(cluster=cluster, rows=rows)
+
+
+class CreateFromYaml(CreateAction):
+    """The assistant's one-object create, `POST /api/actions/plan` with `params.yaml`: the same
+    dry run and apply as the paste above, for the object the target names. A Secret is refused
+    whatever its spelling or place in a `List`, before anything is read from the cluster."""
+
+    async def plan(
+        self, api: ApiClient, spec: KindSpec, target: Target, params: dict, *, cluster: ClusterRef
+    ) -> Planned:
+        text = params.get("yaml")
+        if not isinstance(text, str):
+            raise ActionError(422, "Send the object as params.yaml.")
+        try:
+            documents = await asyncio.to_thread(_documents, text)
+        except HTTPException as exc:
+            raise ActionError(exc.status_code, exc.detail["message"]) from None
+        for doc in documents:  # every document first: a Secret hidden in a List is still refused
+            if not isinstance(doc, dict) or "secret" in _text(doc.get("kind")).lower():
+                raise ActionError(422, NO_SECRETS if isinstance(doc, dict) else NOT_AN_OBJECT)
+        if is_secret_resource(spec):
+            raise ActionError(422, NO_SECRETS)
+        if len(documents) != 1:
+            raise ActionError(422, ONE_OBJECT)
+        doc = documents[0]
+        metadata = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+        group, _, version = _text(doc.get("apiVersion")).rpartition("/")
+        namespace = metadata.get("namespace") or target.namespace
+        if (
+            (group, _text(doc.get("kind"))) != (spec.group, spec.kind)
+            or not _VERSION.fullmatch(version)
+            or _text(metadata.get("name")) != target.name
+            or (namespace or None) != (target.namespace if spec.namespaced else None)
+        ):
+            found = f"{_text(doc.get('kind'))} {_where(_text(namespace) or None, _text(metadata.get('name')))}"
+            wanted = f"{spec.kind} {_where(target.namespace, target.name)}"
+            raise ActionError(422, NOT_THE_TARGET.format(found=found, wanted=wanted))
+        metadata = {k: v for k, v in metadata.items() if k != "namespace"}
+        if target.namespace:
+            metadata["namespace"] = target.namespace
+        body = doc | {"metadata": metadata}
+        try:
+            json.dumps(body)
+        except (TypeError, ValueError, RecursionError):
+            raise ActionError(422, NOT_JSON) from None
+        return await super().plan(api, spec, target, {"body": body}, cluster=cluster)
+
+
+register("create", CreateFromYaml())

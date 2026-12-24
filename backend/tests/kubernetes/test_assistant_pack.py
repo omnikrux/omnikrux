@@ -13,6 +13,7 @@ from omnikrux.main import create_app
 from omnikrux.security.identity import Grant, Identity
 from tests.actions.clusters import env, records, target  # noqa: F401
 from tests.actions.test_authorize import as_caller
+from tests.actions.test_delete import pod
 
 pack = validate_pack(PACK)
 
@@ -44,7 +45,16 @@ def test_every_change_kind_has_a_handler_and_its_plan_route():
         assert change.kind in ACTIONS, change.kind
         assert change.args_schema.properties["action"] == {"const": change.kind}
         assert change.plan.path == "/api/actions/plan"
-    assert [c.kind for c in pack.changes if c.destructive] == ["delete"]
+    assert {c.kind for c in pack.changes if c.destructive} == {
+        "scale",
+        "restart",
+        "rollback",
+        "suspend",
+        "cordon",
+        "delete",
+        "drain",
+        "evict",
+    }
 
 
 BODIES = {
@@ -58,7 +68,13 @@ BODIES = {
 @pytest.mark.parametrize("kind", [c.kind for c in pack.changes])
 async def test_planning_a_change_applies_nothing(env, kind):  # noqa: F811
     fake = env.fakes["dev-a"]
-    if kind in ("cordon", "uncordon"):
+    if kind == "create":
+        key, name, namespace = "namespaces", "fresh", None
+        params = {"yaml": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: fresh\n"}
+    elif kind == "evict":
+        fake.pods[("demo", "p1")] = pod("p1", owner=("ReplicaSet", "web-rs"))
+        key, params, name = "pods", {}, "p1"
+    elif kind in ("cordon", "uncordon", "drain"):
         fake.objects["nodes"][("", "n1")] = {"metadata": {"name": "n1", "uid": "u-n"}}
         key, params, name = "nodes", {}, "n1"
     elif kind in ("suspend", "resume", "run_now"):
@@ -100,13 +116,15 @@ async def test_planning_a_change_applies_nothing(env, kind):  # noqa: F811
         }
     else:
         (key, params), name = BODIES[kind], "web"
-    t = target(env, kind_key=key, name=name, namespace=None if key == "nodes" else "demo")
+    namespace = None if key in ("nodes", "namespaces") else "demo"
+    t = target(env, kind_key=key, name=name, namespace=namespace)
     r = await env.client.post(
         "/api/actions/plan", json={"action": kind, "target": t, "params": params}
     )
     assert r.status_code == (422 if kind == "rollback" else 200), r.text  # rollback: no revision 1
     # An edit asks the API server to check it with dryRun; nothing else is sent at all.
     assert [w["query"] for w in fake.writes] == ([{"dryRun": "All"}] if kind == "edit" else [])
+    assert fake.created_objects == []
     assert fake.deletes == []
     assert await records(env) == []
 

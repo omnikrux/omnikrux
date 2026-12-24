@@ -132,6 +132,7 @@ CHANGES = [
             },
         },
         ["detection_id", "state"],
+        destructive=True,
     ),
     _change(
         "detection_rule",
