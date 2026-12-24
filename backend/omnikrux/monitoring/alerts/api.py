@@ -1763,7 +1763,11 @@ def firing_summary(
 async def overview(request: Request) -> OverviewOut:
     """Counts of rules by state, every firing target (critical first, then the longest firing),
     firing targets per project and per group rule, and how the engine is doing."""
-    services = _services(request)
+    return await read_overview(_services(request))
+
+
+async def read_overview(services: MonitoringServices) -> OverviewOut:
+    """The overview's read, without a request (the incident watch reads it too)."""
     alerts = services.alerts
     moment = now_utc()
     rules = await alerts.list_rules()

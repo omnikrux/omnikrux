@@ -37,3 +37,57 @@ async def test_gaps_count_days_off_and_overrides(cal):
     assert out["people"] == ["Ana", "Dan"] and len(out["gaps"]) == 1
     assert out["gaps"][0]["start"][:10] >= "2026-12-04"
     assert "555" not in str(out) and "ana@x.io" not in str(out)
+
+
+async def test_oncall_now_names_primary_and_secondary_without_an_address(cal):
+    assert (await cal.client.get("/internal/oncall")).json() == {
+        "primary": None,
+        "secondary": None,
+        "configured": False,
+    }
+    fay = await person(cal, "Fay Ono", email="fay@x.io")
+    gus = await person(cal, "Gus Hale")
+    day = {"starts_at": "2026-12-02T08:00:00Z", "ends_at": "2026-12-03T08:00:00Z"}
+    assert (await shifts(cal, person_ids=[fay], **day)).status_code == 200
+    assert (await shifts(cal, person_ids=[gus], role="secondary", **day)).status_code == 200
+    out = (await cal.client.get("/internal/oncall")).json()
+    assert out["configured"] is True
+    assert out["primary"] == {"id": fay, "name": "Fay Ono", "until": "2026-12-03T08:00:00+00:00"}
+    assert out["secondary"]["name"] == "Gus Hale"
+    assert "fay@x.io" not in str(out)
+    # the address is read by the hub alone, on its own path
+    assert (await cal.client.get(f"/internal/hub/oncall-address/{fay}")).json() == {
+        "email": "fay@x.io"
+    }
+    assert (await cal.client.get(f"/internal/hub/oncall-address/{gus}")).json() == {"email": None}
+    assert (await cal.client.get("/internal/hub/oncall-address/nobody")).json() == {"email": None}
+
+
+async def test_oncall_now_an_override_wins_and_a_day_off_is_away(cal):
+    me = await person(cal, "Ana", is_me=True)
+    dan = await person(cal, "Dan")
+    week = (
+        await shifts(
+            cal, person_ids=[me], starts_at="2026-12-01T00:00:00Z", ends_at="2026-12-08T00:00:00Z"
+        )
+    ).json()[0]
+    out = (await cal.client.get("/internal/oncall")).json()
+    assert out["primary"]["name"] == "Ana" and out["primary"]["until"].startswith("2026-12-08")
+    over = await shifts(
+        cal,
+        person_ids=[dan],
+        override_of=week["id"],
+        starts_at="2026-12-02T09:00:00Z",
+        ends_at="2026-12-02T12:00:00Z",
+    )
+    assert over.status_code == 200, over.text
+    out = (await cal.client.get("/internal/oncall")).json()
+    assert out["primary"] == {"id": dan, "name": "Dan", "until": "2026-12-02T12:00:00+00:00"}
+    # with the override gone, a day off makes Ana away: nobody is Primary
+    gone = await cal.client.post(
+        f"{API}/pto",
+        json={"kind": "vacation", "start_date": "2026-12-01", "end_date": "2026-12-03"},
+    )
+    assert gone.status_code == 200, gone.text
+    assert (await cal.client.delete(f"{API}/oncall/{over.json()[0]['id']}")).status_code == 204
+    assert (await cal.client.get("/internal/oncall")).json()["primary"] is None

@@ -406,3 +406,95 @@ def test_a_long_title_stays_one_header_line():
     [(raw, charset)] = decode_header(header)
     assert raw.decode(charset) == title.strip()
     assert _header("Caf\u00e9\nx") == _header("Caf\u00e9 x") and "\n" not in _header("a\nb")
+
+
+def _tell(hub, app="monitoring", **body):
+    payload = {"title": "Incident for Fay Ono (Primary): Disk full", "link": "/#/monitoring/x"}
+    return hub.internal("POST", "/internal/notify", app=app, json=payload | body)
+
+
+def test_on_call_person_is_for_monitoring_alone(hub):
+    answer = _tell(hub, app="calendar", on_call_person="p_1")
+    assert answer.status_code == 403 and answer.json()["detail"]["code"] == "not_your_app"
+    assert _bell(hub) == []
+    assert _tell(hub, on_call_person="../x").status_code == 422
+
+
+def test_on_call_person_is_mailed_at_the_calendar_address_never_shown(hub, monkeypatch):
+    store = hub.app.state.accounts.store
+    hub.register("calendar")
+    asked = []
+
+    async def relay(app, method, path, body, timeout, extra=None, limit=None):
+        asked.append((app.id, method, path))
+        return 200, {"email": "fay@example.com" if path.endswith("/p_fay") else None}
+
+    monkeypatch.setattr(hub.app.state.directory, "relay", relay)
+    with hub.portal.wrap_async_context_manager(serve_fake_smtp()) as smtp:
+        server = {
+            "username": "user",
+            "imap": {"host": "127.0.0.1", "port": 1, "security": "none"},
+            "smtp": {"host": "127.0.0.1", "port": smtp.port, "security": "none"},
+        }
+        account = hub.run(
+            store.upsert_password(
+                "imap", "ops@example.com", ["mail.send"], "password", server, None
+            )
+        )
+        cid = _channel(
+            hub, kind="email", name="Ops", settings={"account_id": account.id, "to": "ops@ex.io"}
+        )
+        answer = _tell(hub, channels=[cid], on_call_person="p_fay")
+        assert answer.status_code == 200, answer.text
+        out = answer.json()
+        assert out["told"] == "person" and out["results"][0]["ok"] is True, out
+        assert "fay@example.com" not in answer.text
+        assert asked == [("calendar", "GET", "/internal/hub/oncall-address/p_fay")]
+        # nobody in Calendar has an address: the channel's own address gets it
+        assert _tell(hub, channels=[cid], on_call_person="p_gus").json()["told"] == "channel"
+        assert [m.recipients for m in smtp.messages] == [["fay@example.com"], ["ops@ex.io"]]
+        assert b"Disk full" in smtp.messages[0].data
+    audit = hub.get("/api/audit?app=hub").text
+    assert "fay@example.com" not in audit
+
+
+def test_on_call_person_on_a_chat_channel_or_without_calendar_posts_to_the_channel(hub):
+    hub.outside.on("POST", SLACK, _ok)
+    cid = _channel(hub, kind="slack", name="S", secrets={"webhook_url": SLACK})
+    out = _tell(hub, channels=[cid], on_call_person="p_fay").json()
+    assert out["told"] == "channel" and out["results"][0]["ok"] is True
+    # without the field the answer is as before
+    assert "told" not in _tell(hub, channels=[cid]).json()
+
+
+def test_a_reason_quoting_the_address_never_shows_it(hub, monkeypatch):
+    hub.register("calendar")
+
+    async def relay(app, method, path, body, timeout, extra=None, limit=None):
+        return 200, {"email": "fay@example.com"}
+
+    async def deliver(kind, settings, secret, out, http, lend):
+        assert settings["to"] == "fay@example.com"
+        raise senders.DeliveryFailed("550 mailbox FAY@Example.com is full")
+
+    monkeypatch.setattr(hub.app.state.directory, "relay", relay)
+    monkeypatch.setattr("omnikrux.hub.notify.notifier.deliver", deliver)
+    server = {
+        "username": "user",
+        "imap": {"host": "127.0.0.1", "port": 1, "security": "none"},
+        "smtp": {"host": "127.0.0.1", "port": 1, "security": "none"},
+    }
+    account = hub.run(
+        hub.app.state.accounts.store.upsert_password(
+            "imap", "ops@example.org", ["mail.send"], "password", server, None
+        )
+    )
+    cid = _channel(
+        hub, kind="email", name="Ops", settings={"account_id": account.id, "to": "o@ex.io"}
+    )
+    answer = _tell(hub, channels=[cid], on_call_person="p_fay")
+    assert answer.json()["results"][0]["message"] == "550 mailbox the person's address is full"
+    audit = hub.get("/api/audit?app=hub").text
+    assert "the person's address" in audit
+    for seen in (answer.text, hub.get("/api/hub/channels").text, str(_bell(hub)), audit):
+        assert "example.com" not in seen.lower()
