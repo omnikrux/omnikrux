@@ -20,7 +20,7 @@ interface DetailApi extends ImageApi {
   finding_full: { id: string; title: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { status: string; number: string | null; url: string | null } | null } | null;
   rows: { id: string; tag: string | null; digest: string | null; current: boolean; workloads: { cluster?: string; namespace?: string; workload?: string; more?: number }[]; signature: SigApi; vulns: VulnApi[] }[];
 }
-interface CodeApi { findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; fixable: boolean; target: { rule?: string; package?: string } }[]; not_checked: { repo: { full_name: string }; need: string }[] }
+interface CodeApi { total?: number; findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; fixable: boolean; target: { rule?: string; package?: string } }[]; not_checked: { repo: { full_name: string }; need: string }[] }
 interface SearchApi { query: string; matches: { package: string; version: string; purl: string; in: { kind: "image" | "repo"; id: string; tag?: string | null; digest?: string | null; running?: boolean; full_name?: string; workloads?: { cluster?: string; namespace?: string; workload?: string; more?: number }[] } }[]; truncated: boolean }
 export interface RegistryApi { id: string; kind: RegistryKind; name: string; base_url: string | null; username: string | null; mode: "all" | "chosen" }
 interface SigningApi { version?: string; keys: { name: string; pem: string }[]; identities: { name: string; issuer: string; identity: string }[]; defaults: { issuer: string; identity: string }[] }
@@ -81,6 +81,9 @@ export function toImageDetail(d: DetailApi): ImageDetail {
 }
 const FIXES: Record<CodeKind, string> = { dependency: "Version bump in the lockfile", secret: "Revoke the secret, then remove it", config: "Change the setting" };
 export const codeGaps = (d: CodeApi): string[] => d.not_checked.map(g => `${g.repo.full_name}: ${g.need}`);
+/** A cut list is not a gap: the page counts gaps against repos, so this line travels apart. */
+export const codeCut = (d: CodeApi): string | null =>
+  d.total !== undefined && d.total > d.findings.length ? `Showing the first ${d.findings.length.toLocaleString("en-US")} of ${d.total.toLocaleString("en-US")} findings.` : null;
 export const toCode = (d: CodeApi): CodeRow[] => d.findings.filter(f => f.check.replace("code.", "") in FIXES).map(f => {
   const kind = f.check.replace("code.", "") as CodeKind;
   return { id: f.id, kind, severity: f.severity, title: f.title, repo: f.repo?.full_name ?? "(repo gone)", path: f.path, line: f.line, check: f.target.rule ?? f.target.package ?? f.check, fix: f.fixable ? FIXES.dependency : kind === "dependency" ? "No fixed version yet" : FIXES[kind], fixable: f.fixable };

@@ -206,8 +206,8 @@ async def code_findings(
                 for g in await session.scalars(select(Gap).where(Gap.field == "code"))
                 if g.repo_id in repos]  # fmt: skip
     found.sort(key=lambda f: (scanner.SEVERITY_ORDER.get(f.severity, 9), f.first_seen))
-    return {"findings": [finding_out(f, repos.get(f.repo_id)) for f in found[:2000]],
-            "not_checked": gaps}  # fmt: skip
+    return {"findings": [finding_out(f, repos.get(f.repo_id)) for f in found[:CODE_LIST_LIMIT]],
+            "total": len(found), "not_checked": gaps}  # fmt: skip
 
 
 @router.get("/code/sbom")
@@ -239,6 +239,11 @@ def matches(version: str, op: str, wanted: str) -> bool:
     return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b, "=": a == b}[op]
 
 
+CODE_LIST_LIMIT = 2000
+SEARCH_ROW_LIMIT = 20000  # package rows read before the version compare
+SEARCH_HIT_LIMIT = 1000
+
+
 @router.get("/search")
 async def search(request: Request, q: Annotated[str, Query(min_length=1, max_length=200)]) -> dict:
     m = _OP.match(q)
@@ -248,7 +253,7 @@ async def search(request: Request, q: Annotated[str, Query(min_length=1, max_len
         raise fail(422, "search_empty", "Name a package, like log4j or openssl < 3.0.8.")
     async with request.app.state.sessionmaker() as session:
         rows = list(await session.scalars(select(PackageRow).where(
-            PackageRow.name_lower.contains(name, autoescape=True)).limit(20000)))  # fmt: skip
+            PackageRow.name_lower.contains(name, autoescape=True)).limit(SEARCH_ROW_LIMIT)))  # fmt: skip
         imgs = {i.id: i for i in await session.scalars(select(Image).where(
             Image.id.in_([r.source_id for r in rows if r.source_kind == "image"])))}  # fmt: skip
         repos = {r.id: r for r in await session.scalars(select(Repo).where(
@@ -282,7 +287,11 @@ async def search(request: Request, q: Annotated[str, Query(min_length=1, max_len
             {"package": r.name, "version": r.version, "purl": r.purl, "kind": r.kind, "in": where}
         )
     hits.sort(key=lambda h: (h["package"], version_key(h["version"]), h["in"]["id"]))
-    return {"query": q, "matches": hits[:1000], "truncated": len(hits) > 1000}
+    return {
+        "query": q,
+        "matches": hits[:SEARCH_HIT_LIMIT],
+        "truncated": len(hits) > SEARCH_HIT_LIMIT or len(rows) >= SEARCH_ROW_LIMIT,
+    }
 
 
 # ---------------------------------------------------------------- registries

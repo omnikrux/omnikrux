@@ -77,6 +77,7 @@ class GitHub(Client):
         )
 
     async def repos(self) -> list[Repo]:
+        self.skipped = []
         rows = await self.pages("user/repos", params={"per_page": 100})
 
         async def one(row: dict) -> Repo | None:
@@ -86,6 +87,7 @@ class GitHub(Client):
             except PlatformError as e:
                 if e.code != "forbidden":
                     raise
+                self.skipped.append(row["full_name"])
                 return (
                     None  # one locked repo (blocked, or SSO not authorized) must not hide the rest
                 )

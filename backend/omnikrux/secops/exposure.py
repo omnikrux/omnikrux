@@ -501,9 +501,13 @@ async def run(state: Any, scan_id: str) -> int:
         hits = hits_of(built)
         # no exploit data ever loaded: nothing can be said either way, so nothing closes
         never = status["loaded_at"] is None and status["kev_date"] is None
+        # a running image whose report is not there yet (a fresh digest) is not judged: no close
+        waiting = {im.key for im in await session.scalars(select(Image))
+                   if im.workloads and im.scanned_at is None}  # fmt: skip
 
         def hold(f: Finding) -> bool:
-            return never or any(p in unread for p in f.target.get("places", []))
+            return (never or f.target.get("image") in waiting
+                    or any(p in unread for p in f.target.get("places", [])))  # fmt: skip
 
         critical = await scanner.keep(state, session, scan_id, PSEUDO_REPO, hits, {}, frozenset(),
                                       complete=True, areas=frozenset({"exposure"}), hold=hold)  # fmt: skip

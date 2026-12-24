@@ -5,7 +5,15 @@ import base64
 from datetime import UTC, datetime
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
-from omnikrux.secops.siem.senders import Dest, Rejected, SendError, bulk_check, jsonl, post
+from omnikrux.secops.siem.senders import (
+    Dest,
+    Rejected,
+    SendError,
+    bulk_check,
+    doc_id,
+    jsonl,
+    post,
+)
 
 
 def index(e: dict) -> str:
@@ -35,7 +43,7 @@ async def send(dest: Dest, events: list[dict]) -> None:
             )
             raise Rejected("The Wazuh indexer refused some events.", n)
         return
-    rows = [r for e in events for r in ({"index": {"_index": index(e)}}, e)]
+    rows = [r for e in events for r in ({"create": {"_index": index(e), "_id": doc_id(e)}}, e)]
     auth = base64.b64encode(f"{link['indexer_user']}:{link['indexer_password']}".encode()).decode()
     answer = await post(link["indexer_url"].rstrip("/") + "/_bulk",
                         headers={"Authorization": f"Basic {auth}", "Content-Type": "application/x-ndjson"},

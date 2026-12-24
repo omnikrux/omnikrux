@@ -5,10 +5,10 @@ import s from "../Secops.module.css";
 import i from "../images/Images.module.css";
 import { CODE_KINDS, type CodeKind, type CodeRow } from "../images/model";
 
-type Props = { rows: CodeRow[]; gaps?: string[]; reposRead: number; canFix: boolean; busy: boolean; onOpen: (id: string) => void; onOpenFix: (id: string) => void };
+type Props = { rows: CodeRow[]; gaps?: string[]; cut?: string | null; reposRead: number; canFix: boolean; busy: boolean; onOpen: (id: string) => void; onOpenFix: (id: string) => void };
 
 /** Code findings from the connected repos: one table, a kind switch and a repo filter. */
-export function CodePage({ rows, gaps = [], reposRead, canFix, busy, onOpen, onOpenFix }: Props) {
+export function CodePage({ rows, gaps = [], cut = null, reposRead, canFix, busy, onOpen, onOpenFix }: Props) {
   const [kind, setKind] = useState<CodeKind | "all">("all");
   const [repo, setRepo] = useState("all");
   const kinds = Object.keys(CODE_KINDS) as CodeKind[];
@@ -25,6 +25,7 @@ export function CodePage({ rows, gaps = [], reposRead, canFix, busy, onOpen, onO
             {kinds.map(k => <div key={k}><b>{unchecked ? "Not checked" : rows.filter(r => r.kind === k).length}</b>{CODE_KINDS[k][0]}</div>)}
             <div><b>{reposRead}</b>Repos read</div>
           </div>
+          {cut && <p className={s.tiny} role="status">{cut}</p>}
           {gaps.length > 0 && <div className={s.warnnote} role="status"><b>Not checked</b>{gaps.map(g => <span key={g}>{g}</span>)}</div>}
           <div className={i.tools}>
             <div className={s.seg} role="group" aria-label="Kind">
