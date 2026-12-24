@@ -378,6 +378,7 @@ BODY_LIMITS = (
     ("/api/email/drafts", 30 * MB),
     ("/api/monitoring/import/", 80 * MB),
     ("/api/compliance/evidence", 27 * MB),
+    ("/api/assistant/turns", 16 * MB),  # files and pictures go with the question (X201)
 )
 
 

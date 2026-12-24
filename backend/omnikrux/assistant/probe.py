@@ -21,6 +21,7 @@ class Found:
     id: str
     tools: str  # native, prompted, none
     context: int | None
+    pictures: bool | None = None  # can it look at pictures; None: not known
 
 
 def root_of(base_url: str) -> str:
@@ -60,7 +61,7 @@ async def probe(egress: Egress, kind: str, base_url: str, key: str | None, on_ne
                                        headers=auth(kind, key))  # fmt: skip
         if not (found := slugs(listed)[:MODEL_LIMIT]):
             raise EgressRefused("ChatGPT lists no models for your plan.")
-        return [Found(i, "native", None) for i in found]
+        return [Found(i, "native", None) for i in found]  # pictures: the list does not say
     root, headers = root_of(base_url), auth(kind, key)
     listed = await egress.get_json(f"{root}/v1/models", on_network=on_network, headers=headers)
     ids = _ids(listed)
@@ -69,12 +70,13 @@ async def probe(egress: Egress, kind: str, base_url: str, key: str | None, on_ne
     extra = await _extra(egress, kind, root, ids, headers, on_network)
     # A plain OpenAI-style server takes tools in the request; an engine we can't ask is prompted.
     guess = "native" if kind in ("openai_compatible", "anthropic") else "prompted"
-    return [Found(i, *extra.get(i, (guess, None))) for i in ids]
+    # Anthropic's models all see pictures; others only when the engine says so
+    return [Found(i, *extra.get(i, (guess, None, kind == "anthropic" or None))) for i in ids]
 
 
-async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tuple[str, int | None]]:
+async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tuple]:
     """What the engine says per model; a failed question leaves the guess (never an error)."""
-    out: dict[str, tuple[str, int | None]] = {}
+    out: dict[str, tuple] = {}
     try:
         if kind == "ollama":
             for model in ids[:ASK_LIMIT]:
@@ -93,7 +95,11 @@ async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tupl
                     None,
                 )
                 tools = "native" if isinstance(caps, list) and "tools" in caps else "prompted"
-                out[model] = (tools, context)
+                out[model] = (
+                    tools,
+                    context,
+                    ("vision" in caps) if isinstance(caps, list) else None,
+                )
         elif kind == "lmstudio":
             listed = await egress.get_json(
                 f"{root}/api/v1/models", on_network=on_network, headers=headers
@@ -109,7 +115,9 @@ async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tupl
                 )
                 for name in (row.get("key"), *(i.get("id") for i in loaded)):
                     if isinstance(name, str):
-                        out[name] = ("native" if trained else "prompted", context)
+                        vision = (row.get("capabilities") or {}).get("vision")
+                        out[name] = ("native" if trained else "prompted", context,
+                                     vision if isinstance(vision, bool) else None)  # fmt: skip
         elif kind == "llamacpp":
             props = await egress.get_json(f"{root}/props", on_network=on_network, headers=headers)
             if isinstance(props, dict):
@@ -117,7 +125,9 @@ async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tupl
                 caps = props.get("chat_template_caps") or {}
                 tools = "native" if caps.get("supports_tools") else "prompted"
                 context = _int(settings.get("n_ctx"))
-                out.update({i: (tools, context) for i in ids})
+                vision = (props.get("modalities") or {}).get("vision")
+                out.update({i: (tools, context, vision if isinstance(vision, bool) else None)
+                            for i in ids})  # fmt: skip
     except EgressRefused:
         return {}
     return out
