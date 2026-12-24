@@ -379,6 +379,11 @@ async def scan_repo(
         f"{rules.MAX_LINE} characters (first: line {at[0]}), left out."
         for path, at in sorted(cut.items())
     ]
+    odd = await asyncio.to_thread(rules.odd_yaml, {**files, **code_files})
+    notes += [
+        f"Partly checked: {path} repeats too much (YAML aliases or depth) to be read in full."
+        for path in odd
+    ]
     if len(want) > MAX_FILES:
         notes.append(
             f"Checked the first {MAX_FILES} of {len(want)} pipeline files and Dockerfiles."
@@ -390,7 +395,7 @@ async def scan_repo(
                                    complete=not notes)  # fmt: skip
     async with state.sessionmaker() as session:
         # a file with a line left out was not wholly read: its findings are not closed
-        read_whole = {p: t for p, t in files.items() if p not in cut}
+        read_whole = {p: t for p, t in files.items() if p not in cut and p not in odd}
         new_critical += await keep(state, session, scan_id, row.id, hits, read_whole,
                                    frozenset(paths), complete=not notes,
                                    areas=FILE_AREAS)  # fmt: skip
@@ -400,7 +405,7 @@ async def scan_repo(
     )
     new_critical += found
     new_critical += await clusters.scan_repo(
-        state, row, code_files, frozenset(paths), scan_id, complete=not code_notes
+        state, row, code_files, frozenset(paths), scan_id, complete=not (code_notes or odd)
     )
     notes += code_notes
     if code_gap:

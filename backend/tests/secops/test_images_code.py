@@ -838,3 +838,11 @@ async def test_images_that_cannot_be_checked_do_not_take_every_turn(sec):
             budget = {"verify": images.MAX_VERIFY, "proofs": 0, "scans": 0}
             await images.findings(sec.state, session, "s", now, False, set(), {}, budget, None)
     assert "acme/40" in asked[images.MAX_VERIFY :]
+
+
+def test_a_file_of_equal_image_lines_is_not_searched_without_end():
+    from omnikrux.secops import code
+
+    assert code.refs_in("k8s/a.yaml", "image: nginx:1.0\n" * 300) == []
+    many = "".join(f"image: nginx:1.{i}\n" for i in range(code.MAX_REFS + 50))
+    assert len(code.refs_in("k8s/a.yaml", many)) == code.MAX_REFS

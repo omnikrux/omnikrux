@@ -158,29 +158,38 @@ _REPO = re.compile(r"^(\s*)repository:\s*[\"']?([^\s\"'#]+)")
 _TAG = re.compile(r"^(\s*)tag:\s*[\"']?([^\s\"'#]+)")
 
 
+MAX_REFS = 200  # image lines of one file that can get a tag fix
+
+
 def _window(text: str, idx: int) -> tuple[str, int] | None:
     """The smallest run of lines around line `idx` that occurs once in the file, and where that
     run's text starts inside the file's line `idx` offset."""
     lines = text.split("\n")
     a = b = idx
-    while True:
+    while b - a < 50:  # a wider window costs too much in a file of equal blocks: no ref then
         old = "\n".join(lines[a : b + 1])
-        if text.count(old) == 1:
+        if text.find(old, text.find(old) + 1) < 0:  # stops at a second copy
             return old, sum(len(x) + 1 for x in lines[a:idx])
         if a > 0:
             a -= 1
         elif b < len(lines) - 1:
             b += 1
         else:
-            return None
+            break
+    return None
 
 
 def refs_in(path: str, text: str) -> list[dict]:
     """[{key, tag, old, start, length}] for each image with a tag these lines name."""
     out = []
     lines = text.split("\n")
+    tried = 0
 
     def add(idx: int, name: str, col: int, tag: str) -> None:
+        nonlocal tried
+        tried += 1
+        if tried > MAX_REFS:  # each one searches the whole file
+            return
         win = _window(text, idx)
         if win is None or not tag:
             return

@@ -6,6 +6,8 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
+from omnikrux.secops import yamlread
+
 from . import azure, docker, github, gitlab, jenkins
 from . import clusters as clusters  # registers the cluster checks
 from . import exposure as exposure  # registers the exposure checks
@@ -39,6 +41,7 @@ __all__ = [
     "check_org",
     "check_repo_settings",
     "long_lines",
+    "odd_yaml",
     "scan",
     "stats",
     "wanted",
@@ -91,6 +94,13 @@ def long_lines(files: Mapping[str, str]) -> dict[str, list[int]]:
         if _rule(path)
     }
     return {path: lines for path, lines in found.items() if lines}
+
+
+def odd_yaml(files: Mapping[str, str]) -> list[str]:
+    """The YAML files that are not loaded: they grow too much once their aliases are written out."""
+    return sorted(
+        p for p, t in files.items() if p.endswith((".yml", ".yaml")) and yamlread.too_much(t)
+    )
 
 
 _KEEP_OP = re.compile(r"(?i)\s*(?:RUN|ENV|ARG|FROM|COPY|ADD)\s")

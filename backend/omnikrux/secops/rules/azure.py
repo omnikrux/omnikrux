@@ -6,6 +6,8 @@ import re
 
 import yaml
 
+from omnikrux.secops import yamlread
+
 from .base import Hit, RepoFacts, body_lines, find, hit, register, repl, script_hits, untagged_image
 
 register(
@@ -41,7 +43,7 @@ def scan_file(path: str, text: str, facts: RepoFacts) -> list[Hit]:
     lines = text.split("\n")
     out: list[Hit] = []
     try:
-        doc = yaml.safe_load(text)
+        doc = yamlread.load(text)
     except (yaml.YAMLError, ValueError):  # ValueError: an impossible date such as 2024-02-30
         doc = None
     doc = doc if isinstance(doc, dict) else {}
