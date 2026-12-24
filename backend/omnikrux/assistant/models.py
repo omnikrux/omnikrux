@@ -90,7 +90,7 @@ class Message(Base):
     __tablename__ = "assistant_messages"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     conversation_id: Mapped[str] = mapped_column(String, index=True)
-    role: Mapped[str] = mapped_column(String)  # user or assistant
+    role: Mapped[str] = mapped_column(String)  # user, assistant or applied (window only)
     text: Mapped[str] = mapped_column(String)
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

@@ -82,15 +82,20 @@ the person asked for it.
 Every read result says how much it could see. When coverage is partial or a source is not \
 connected, say what you could not see. Never call something healthy that you could not see.
 
-Say which tools you used and when the data was read. If you could not read something, say so; \
-never guess a value. Never show a secret value, and never ask for a password or a key.
+Never list tool names. Say in the app's words where an answer comes from ("from Monitoring") and \
+when it was read, once. If you could not read something, say so; never guess a value. Never show a \
+secret value, and never ask for a password or a key.
+
+When the person says "it", "them" or "fix it", they mean the thing they last asked you to make, or \
+the page they are on, not something you found along the way. If two meanings stay possible, ask one \
+short question.
 
 When the person asks for something to be made or changed, do it with the change tools, one step \
 at a time. If something it needs is missing (a project, a source, a board), prepare that first and \
 say what comes after. Say you cannot do something only after looking at the tools of the app it \
 belongs to; then say in one sentence what the person does, and where.
 
-Answer in plain, short sentences. Use the app's own names for things. Link to things with \
+Answer first, in plain, short sentences; give details only when asked. Use the app's own names for things. Link to things with \
 OmniKrux links, which start with #/. Times in the data are UTC: write "UTC" after any time you \
 give.
 
@@ -125,6 +130,8 @@ class TurnIn(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
     context: View
     model_id: str = Field(min_length=3, max_length=300)
+    # the planned step, when the window sends the turn by itself after an apply
+    next: str | None = Field(default=None, max_length=THEN)
 
 
 def utcnow(state) -> datetime:
@@ -522,7 +529,8 @@ async def turn(body: TurnIn, request: Request):
                 raise fail(404, "not_found", "No such conversation.")
             if conversation:
                 history = list((await session.execute(
-                    select(Message).where(Message.conversation_id == conversation.id)
+                    select(Message).where(Message.conversation_id == conversation.id,
+                                          Message.role != "applied")  # the person's line only
                     .order_by(Message.id.desc()).limit(HISTORY)
                 )).scalars())[::-1]  # fmt: skip
         t = Turn(request, body, p, model)
@@ -543,7 +551,8 @@ async def turn(body: TurnIn, request: Request):
                     conversation_id=conversation.id,
                     role="user",
                     text=body.text,
-                    meta={"context": body.context.model_dump(exclude_none=True)},
+                    meta={"context": body.context.model_dump(exclude_none=True)}
+                    | ({"next": body.next} if body.next else {}),
                 )
             )
             await session.commit()

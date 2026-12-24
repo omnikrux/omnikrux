@@ -8,13 +8,14 @@ import { fill, query } from "./review";
 
 let operator = true;
 let served: unknown[] = [];
+let history: unknown[] = [];
 let stream: (signal?: AbortSignal) => AsyncGenerator<TurnEvent | { event: "id"; data: string }> = async function* () {};
 const post = vi.fn(), write = vi.fn(), marked = vi.fn();
 let turns: { text: string; conversation_id?: string }[] = [];
 const provider = { id: "p1", kind: "openai_compatible", name: "Fake", base_url: "http://fake:1/v1", scope: "team", owner: null, roles: null, has_key: false, key_last4: "", local: true, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [{ id: "m", tools: "native", context: 8000, found_tools: "native", found_context: 8000, overridden: false }], usage: { used: 1200, cap: null, level: "ok" } };
 let shownProvider: typeof provider = provider;
 vi.mock("../api/http", () => ({
-  getJson: vi.fn(async (url: string) => url.endsWith("/providers") ? { personal_keys: false, providers: [shownProvider] } : url.endsWith("/conversations") ? [] : url.includes("/conversations/") ? { messages: [] } : { proposals: served }),
+  getJson: vi.fn(async (url: string) => url.endsWith("/providers") ? { personal_keys: false, providers: [shownProvider] } : url.endsWith("/conversations") ? [] : url.includes("/conversations/") ? { messages: history } : { proposals: served }),
   postJson: (...a: unknown[]) => post(...a), putJson: vi.fn(), patchJson: vi.fn(), deleteEmpty: vi.fn(async () => {}),
   writeJson: (...a: unknown[]) => write(...a), postEmpty: async (...a: unknown[]) => marked(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
@@ -28,7 +29,7 @@ vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), s
 const draft = (id: string, extra: Partial<Draft> = {}): Draft => ({ id, app: "monitoring", kind: "dashboard_save", title: `Change ${id}`, args: { id: "d1", title: "x" }, destructive: false, production: false, confirm: null, prepared_after: [{ source: "monitoring__dashboards", at: new Date().toISOString() }], conversation_id: "c1", created_at: `2026-12-20T10:0${id}:00Z`, expires_at: "2026-12-21T10:00:00Z", changes: [{ path: "title", before: "a", after: "b" }], route: { plan: "/api/monitoring/dashboards/{id}/plan", method: "PUT", path: "/api/monitoring/dashboards/{id}" }, ...extra });
 const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
 const body = () => render(<Body />, { wrapper: wrap });
-beforeEach(() => { shownProvider = provider; operator = true; served = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); write.mockReset(); marked.mockReset(); turns = []; put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
+beforeEach(() => { shownProvider = provider; operator = true; served = []; history = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); write.mockReset(); marked.mockReset(); turns = []; put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
 afterEach(() => { cleanup(); put({ base: null, proposals: [] }); });
 
 it("starts with the cursor in the message box", async () => {
@@ -361,7 +362,7 @@ it("applies a Monitoring dashboard save as before, through PUT", async () => {
   expect(await screen.findByText("2 firing alerts, 1 rules")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(write).toHaveBeenCalledWith("PUT", "/api/monitoring/dashboards/d1", { title: "x" }));
-  expect(await screen.findByText("Applied: Change 1.")).toBeTruthy();
+  await waitFor(() => expect(lines()).toContain("Applied: Change 1"));
 });
 
 const reviewed = async (plan: Record<string, unknown>) => {
@@ -395,19 +396,96 @@ it("shows a dashboard's panels by title and query, and keeps both sides of an ed
   expect(screen.getByText("Show the whole dashboard")).toBeTruthy();
 });
 
-it("offers the reverse change only when a model is set up", async () => {
+const lines = () => [...screen.getByRole("list", { name: "Conversation" }).children].map(li => li.querySelector("[data-line]")?.textContent ?? li.textContent);
+
+it("offers Undo on an applied line only when a model is set up", async () => {
+  stream = async function* () { yield { event: "text", data: { text: "On it." } }; yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
   planned();
   write.mockResolvedValue({ id: "d1" });
   put({ proposals: [draft("1")] });
   body();
   await screen.findByLabelText("Message the OmniKrux assistant");
   await apply();
-  expect(await screen.findByRole("button", { name: "Prepare the reverse change" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Undo Change 1" }));
+  await waitFor(() => expect(turns[0]?.text).toBe("Prepare the reverse of the applied change: Change 1."));
   cleanup();
   shownProvider = { ...provider, models: [] };
   put({ proposals: [draft("2")] });
   body();
   await apply();
-  expect(await screen.findByText("Applied: Plan.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Prepare the reverse change" })).toBeNull();
+  await waitFor(() => expect(lines()).toContain("Applied: Change 2"));
+  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+});
+
+it("puts the applied line where it happened, before what comes next, and keeps a waiting card at the bottom", async () => {
+  history = [{ role: "user", text: "make a board" }, { role: "assistant", text: "Prepared." }];
+  stream = async function* () { yield { event: "text", data: { text: "On it." } }; yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
+  planned({ changes: [] });
+  write.mockResolvedValue({ id: "d7" });
+  served = [draft("1", { kind: "dashboard_create", title: "Make the board", then: "Add a panel.", ...via("POST", "/api/monitoring/dashboards") }), draft("2")];
+  put({ proposals: served as ReturnType<typeof draft>[] });
+  body();
+  await waitFor(() => expect(lines()).toContain("Prepared."));
+  fireEvent.click(within(await screen.findByRole("article", { name: "Make the board" })).getByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(lines()).toContain("On it."));
+  expect(lines()).toEqual(["make a board", "Prepared.", "Applied: Make the board", "Next: Add a panel.", "On it."]);
+  expect(screen.getByRole("link", { name: "Make the board" }).getAttribute("href")).toBe("#/monitoring/dashboard/d7");
+  expect(screen.getByRole("article", { name: "Change 2" })).toBeTruthy();
+  expect(screen.queryByRole("article", { name: /Make the board/ })).toBeNull();
+});
+
+it("shows a reopened conversation with its applied line and the follow-up as one quiet line", async () => {
+  history = [
+    { role: "user", text: "make a board" }, { role: "assistant", text: "Prepared." },
+    { role: "applied", text: "Make the board", meta: { app: "monitoring", kind: "dashboard_create", made: { id: "d7" } }, at: "2026-12-20T10:00:00Z" },
+    { role: "user", text: 'The change "Make the board" was applied. LONG', meta: { next: "Add a panel." } },
+    { role: "user", text: 'The change "Old" was applied.' }, // saved before the mark: its text stays
+  ];
+  body();
+  expect(await screen.findByText("Next: Add a panel.")).toBeTruthy();
+  expect(screen.queryByText(/LONG/)).toBeNull();
+  expect(screen.getByRole("link", { name: "Make the board" })).toBeTruthy();
+  expect(lines().slice(2)).toEqual(["Applied: Make the board", "Next: Add a panel.", 'The change "Old" was applied.']);
+});
+
+it("groups an answer's reads into one line that opens to the list, and keeps a failed one on its own", async () => {
+  localStorage.removeItem("omnikrux.assistant.conversation");
+  const read = (name: string, read_from: string, failed?: boolean) => ({ event: "tool" as const, data: { name, read_from, at: "", failed } });
+  stream = async function* () {
+    yield read("monitoring__list_dashboards", "Monitoring");
+    yield read("monitoring__query", "Monitoring");
+    yield read("kubernetes__describe_pod", "Kubernetes", true);
+    yield read("kubernetes__list_clusters", "Kubernetes");
+    yield { event: "text", data: { text: "Fine." } };
+    yield { event: "done", data: { conversation_id: "c1", tools: 4 } };
+  };
+  body();
+  fireEvent.change(await screen.findByLabelText("Message the OmniKrux assistant"), { target: { value: "ok?" } });
+  await waitFor(() => expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(lines()).toContain("Fine."));
+  expect(screen.getByText("Read Monitoring 2 times, Kubernetes once")).toBeTruthy();
+  expect(screen.getByText("list dashboards (Monitoring)")).toBeTruthy();
+  expect(screen.getByText("Couldn't read Kubernetes")).toBeTruthy();
+  expect(screen.getByText("Read Monitoring 2 times, Kubernetes once").closest("details")!.open).toBe(false);
+});
+
+it("sends a refused follow-up again from its error line", async () => {
+  history = [{ role: "assistant", text: "Prepared." }];
+  let tries = 0;
+  stream = async function* () {
+    if (++tries === 1) { yield { event: "error", data: { message: "Two answers are running." } }; yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; return; }
+    yield { event: "text", data: { text: "On it." } }; yield { event: "done", data: { conversation_id: "c1", tools: 0 } };
+  };
+  planned({ changes: [] });
+  write.mockResolvedValue({ id: "d7" });
+  served = [draft("1", { kind: "dashboard_create", title: "Make the board", then: "Add a panel.", ...via("POST", "/api/monitoring/dashboards") })];
+  put({ proposals: served as ReturnType<typeof draft>[] });
+  body();
+  await apply();
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(lines()).toContain("On it."));
+  expect(lines()).toEqual(["Prepared.", "Applied: Make the board", "Next: Add a panel.", "On it."]);
+  expect(turns.length).toBe(2);
 });
