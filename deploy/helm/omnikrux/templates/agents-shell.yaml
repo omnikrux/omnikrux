@@ -1,7 +1,4 @@
 {{- if .Values.agents.enabled }}
-{{- if ne (int .Values.hub.service.port) 8080 }}
-{{- fail "the agent terminal reaches the hub's web port at 8080: leave hub.service.port at 8080, or turn agents.enabled off." }}
-{{- end }}
 {{- $name := printf "%s-agents-shell" (include "omnikrux.name" .) }}
 {{- $shell := .Values.agents.shell }}
 # The agent terminal's shell: the person's home and the internet, nothing of OmniKrux's. No join
@@ -39,7 +36,7 @@ spec:
           imagePullPolicy: {{ $shell.image.pullPolicy }}
           {{- include "omnikrux.containerSecurity" . | nindent 10 }}
           env:
-            - {name: AGENTS_HUB_HOST, value: "{{ include "omnikrux.name" . }}-hub"}
+            - {name: AGENTS_HUB_HOST, value: "{{ include "omnikrux.name" . }}-hub-direct"}
           ports: [{name: shell, containerPort: 7681}]
           readinessProbe:
             tcpSocket: {port: shell}
@@ -66,6 +63,19 @@ spec:
   type: ClusterIP
   selector: {app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: agents-shell}
   ports: [{name: shell, port: 7681, targetPort: shell}]
+---
+# The shell reaches the hub's web port through this headless Service, which answers with the hub
+# pod's own address: a network plugin that checks rules before it translates a Service address
+# (kindnet does) would block the hub's ClusterIP, which sits in a private range.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "omnikrux.name" . }}-hub-direct
+  labels: {{- include "omnikrux.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: hub}
+  ports: [{name: http, port: 8080, targetPort: http}]
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

@@ -105,8 +105,8 @@ assistant:
 # Agent terminal: an OmniKrux admin runs Codex, OpenCode or a plain shell in the browser. Off
 # unless you turn it on. The app checks the person, audits and relays; the shell is a pod of its
 # own that holds the person's home and nothing of OmniKrux's (no join key, no token, none of
-# the global extraEnv). It needs the hub's web port at 8080 (hub.service.port), to reach the
-# assistant's MCP address.
+# the global extraEnv). It reaches the hub's web port (through a headless Service of its own),
+# for the assistant's MCP address.
 # WARNING: the shell runs the person's own programs. Its network rules are in
 # networkPolicy: with networkPolicy.enabled=false, or on a cluster whose network plugin does not
 # enforce NetworkPolicy, a program in the shell can reach the whole cluster (the Kubernetes API,

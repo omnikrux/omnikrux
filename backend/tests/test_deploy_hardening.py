@@ -329,7 +329,6 @@ def test_agents_on_renders_the_app_and_a_closed_in_shell():
     [container] = pod["containers"]
     # no join key, no OmniKrux data, no token and none of the global extraEnv (it may hold secrets)
     assert [e["name"] for e in container["env"]] == ["AGENTS_HUB_HOST"]
-    assert container["env"][0]["value"] == "x-omnikrux-hub"
     assert pod["automountServiceAccountToken"] is False and pod["enableServiceLinks"] is False
     assert shell["spec"]["strategy"] == {"type": "Recreate"}
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
@@ -422,9 +421,13 @@ def test_agents_with_network_rules_off_renders_none_and_values_say_so():
 
 
 @pytest.mark.helm
-def test_agents_hub_port_must_be_8080():
-    done = helm_template(KEY, "agents.enabled=true", "hub.service.port=9000")
-    assert done.returncode != 0 and "8080" in done.stderr
+def test_agents_shell_reaches_the_hub_through_a_headless_service():
+    docs = _render("agents.enabled=true", "hub.service.port=9000")
+    direct = _by(docs, "Service", "-hub-direct")
+    assert direct["spec"]["clusterIP"] == "None"
+    assert direct["spec"]["ports"][0]["port"] == 8080
+    env = _env(_by(docs, "Deployment", "-agents-shell"))
+    assert env["AGENTS_HUB_HOST"]["value"] == "x-omnikrux-hub-direct"
 
 
 @pytest.mark.helm
