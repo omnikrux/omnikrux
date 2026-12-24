@@ -1,0 +1,205 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { SignedIn } from "../../api/session";
+import { grantsFixture } from "../../test/grants";
+import { bothRunning, hubApp, hubFixture } from "../../test/hubApps";
+import { IncidentsTab } from "./IncidentsTab";
+import { stateWords, takeAction, timeWords } from "./words";
+import type { IncidentDetail } from "./api";
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const NOW = Date.now();
+const mins = (n: number) => new Date(NOW - n * 60_000).toISOString();
+const inc = (over: Partial<IncidentDetail> = {}): IncidentDetail => ({
+  id: "i1", title: "Pods crash looping", state: "nobody", severity: "critical", opened_at: mins(28), taken_by: null, taken_at: null,
+  ok_since: null, closed_at: null, closed_by: null, what: null, rule_id: "r1", target_id: null, project_name: "kind-dev", by_hand: false, firing: true,
+  events: [{ id: 1, at: mins(28), kind: "told", who: null, text: "Posted in <b>X</b> for Y: Calendar gave no mail address" }], ...over,
+});
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+function setup(role: "viewer" | "operator" | "admin", routes: Record<string, (init?: RequestInit) => Response> = {}, one = inc()) {
+  const calls: { method: string; url: string; body: unknown }[] = [];
+  grantsFixture.current = [{ app: "monitoring", role, scope: null }];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const hit = routes[`${method} ${url}`];
+    if (hit) return Promise.resolve(hit(init));
+    if (url === "/api/hub/me") return Promise.resolve(json({ setup: "done", user: null, grants: [{ app: "monitoring", role, scope: null }], sso: { configured: false, provider: null, label: null } }));
+    if (url.startsWith("/api/monitoring/incidents?state=open")) return Promise.resolve(json({ items: [one], next: null, told: "on" }));
+    if (url.startsWith("/api/monitoring/incidents?state=closed")) return Promise.resolve(json({ items: [], next: null, told: "on" }));
+    if (url === "/api/monitoring/incidents/i1") return Promise.resolve(json(one));
+    if (url === "/api/hub/across/agenda" || url.startsWith("/api/hub/across/agenda")) return Promise.resolve(json({ read_at: mins(0), apps: [] }));
+    return Promise.resolve(json({ detail: { code: "not_found", message: "no" } }, 404));
+  });
+  const write = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const user = { id: "u1", kind: "user" as const, name: "Gus Hale", email: null, method: "password" as const, actor: "u1" };
+  render(<QueryClientProvider client={client}><SignedIn.Provider value={user}><IncidentsTab view={{ page: "alerts", tab: "incidents", incident: "i1" }} write={write} /></SignedIn.Provider></QueryClientProvider>);
+  return { calls, write };
+}
+
+describe("incident words", () => {
+  it("says who has it, how long it lasted and who may press what", () => {
+    expect(stateWords({ state: "nobody", taken_by: null })).toBe("Nobody has it yet");
+    expect(stateWords({ state: "taken", taken_by: "Gus Hale" })).toBe("Gus Hale is on it");
+    expect(stateWords({ state: "fixed", taken_by: "Gus Hale" })).toBe("Fixed");
+    expect(timeWords({ opened_at: mins(30), closed_at: mins(0) }, NOW)).toBe("Lasted 30 min");
+    expect(timeWords({ opened_at: mins(28), closed_at: null }, NOW)).toBe("Open for 28 min");
+    expect(takeAction({ state: "nobody", taken_by: null }, "Gus Hale", true)).toBe("take");
+    expect(takeAction({ state: "taken", taken_by: "Ann" }, "Gus Hale", true)).toBe("over");
+    expect(takeAction({ state: "taken", taken_by: "Gus Hale" }, "Gus Hale", true)).toBeNull();
+    expect(takeAction({ state: "nobody", taken_by: null }, "Gus Hale", false)).toBeNull();
+    expect(takeAction({ state: "fixed", taken_by: null }, "Gus Hale", true)).toBeNull();
+  });
+});
+
+describe("the incident page", () => {
+  it("shows the timeline as text, never as HTML", async () => {
+    setup("viewer");
+    expect(await screen.findByText(/Posted in <b>X<\/b> for Y/)).toBeTruthy();
+    expect(document.querySelector("b")).toBeNull();
+  });
+
+  it("a Viewer sees no buttons and one line why", async () => {
+    setup("viewer");
+    await screen.findByText("Pods crash looping");
+    expect(screen.queryByRole("button", { name: "I am on it" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Close incident/ })).toBeNull();
+    expect(screen.getByText(/needs the Operator role/)).toBeTruthy();
+  });
+
+  it("an Operator takes it, and a 409 names who has it and does not retry", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup("operator", {
+      "POST /api/monitoring/incidents/i1/take": () => json({ detail: { code: "taken", message: "Ann Lee has it now.", by: "Ann Lee" } }, 409),
+    });
+    await user.click(await screen.findByRole("button", { name: "I am on it" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Ann Lee has it now.");
+    expect(calls.filter((c) => c.url.endsWith("/take"))).toHaveLength(1);
+    expect(calls.find((c) => c.url.endsWith("/take"))?.body).toEqual({ over: null });
+  });
+
+  it("taking it over from someone sends who had it", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup("operator", {}, inc({ state: "taken", taken_by: "Ann Lee" }));
+    await user.click(await screen.findByRole("button", { name: "Take it over" }));
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith("/take"))?.body).toEqual({ over: "Ann Lee" }));
+  });
+
+  it("closing while it still fires says so, and the line is optional", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup("operator");
+    await user.click(await screen.findByRole("button", { name: "Close incident…" }));
+    expect(screen.getByText(/still firing/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close incident" }));
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith("/close"))?.body).toEqual({ what: null }));
+  });
+});
+
+describe("the incident settings", () => {
+  it("only an Admin sees them, and the wait must be 1 to 60", async () => {
+    const user = userEvent.setup();
+    // The list view (no incident open) carries the settings.
+    grantsFixture.current = [{ app: "monitoring", role: "admin", scope: null }];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/hub/me") return Promise.resolve(json({ setup: "done", user: null, grants: [{ app: "monitoring", role: "admin", scope: null }], sso: { configured: false, provider: null, label: null } }));
+      if (url.startsWith("/api/monitoring/incidents?")) return Promise.resolve(json({ items: [], next: null, told: "off" }));
+      if (url === "/api/monitoring/incidents/settings" && (init?.method ?? "GET") === "GET") return Promise.resolve(json({ open_for: "critical", channel_id: null, wait_minutes: 5, everybody: true }));
+      if (url === "/api/monitoring/incidents/channels") return Promise.resolve(json({ channels: [{ id: "c1", kind: "email", name: "Ops mail" }] }));
+      return Promise.resolve(json({}, 404));
+    });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IncidentsTab view={{ page: "alerts", tab: "incidents" }} write={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByText("No incidents. One opens when a critical alert fires, or open one yourself.")).toBeTruthy();
+    await user.click(screen.getByText("Settings"));
+    expect(await screen.findByText("Nobody is told yet. Choose how.")).toBeTruthy();
+    const wait = screen.getByLabelText("Minutes before the next person is told");
+    await user.clear(wait);
+    await user.type(wait, "90");
+    expect(screen.getByText("Use a whole number from 1 to 60.")).toBeTruthy();
+  });
+});
+
+function listSetup(role: "viewer" | "operator" | "admin", told: "on" | "off") {
+  grantsFixture.current = [{ app: "monitoring", role, scope: null }];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (url.startsWith("/api/monitoring/incidents?state=open")) return Promise.resolve(json({ items: [inc()], next: null, told }));
+    if (url.startsWith("/api/monitoring/incidents?state=closed")) return Promise.resolve(json({ items: [], next: null, told }));
+    if (url === "/api/monitoring/incidents/i1") return Promise.resolve(json(inc()));
+    if (url === "/api/monitoring/incidents/settings" && method === "GET") return Promise.resolve(json({ open_for: "critical", channel_id: null, wait_minutes: 5, everybody: true }));
+    if (url === "/api/monitoring/incidents/channels") return Promise.resolve(json({ channels: [] }));
+    return Promise.resolve(json({ detail: { code: "not_found", message: "no" } }, 404));
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (incident?: string) => <QueryClientProvider client={client}><IncidentsTab view={{ page: "alerts", tab: "incidents", incident }} write={vi.fn()} /></QueryClientProvider>;
+  return { ...render(tree()), tree };
+}
+
+describe("nobody is told yet", () => {
+  it("shows at the top of the tab, and Choose how opens the settings for an Admin", async () => {
+    const user = userEvent.setup();
+    listSetup("admin", "off");
+    await user.click(await screen.findByRole("button", { name: "Choose how" }));
+    expect((document.querySelector("details") as HTMLDetailsElement).open).toBe(true);
+  });
+
+  it("tells everybody else that an admin can choose how", async () => {
+    listSetup("viewer", "off");
+    expect(await screen.findByText("Nobody is told yet. An admin can choose how.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Choose how" })).toBeNull();
+  });
+
+  it("says nothing when somebody is told", async () => {
+    listSetup("admin", "on");
+    await screen.findByText("Pods crash looping");
+    expect(screen.queryByRole("button", { name: "Choose how" })).toBeNull();
+  });
+});
+
+describe("keyboard focus", () => {
+  it("moves to the title on open and back to that incident's row on return", async () => {
+    const { rerender, tree } = listSetup("viewer", "on");
+    const row = await screen.findByRole("button", { name: "Pods crash looping" });
+    rerender(tree("i1"));
+    const title = await screen.findByRole("heading", { name: "Pods crash looping" });
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    rerender(tree());
+    await waitFor(() => expect((document.activeElement as HTMLElement).dataset.incident).toBe("i1"));
+    expect(row.isConnected || document.activeElement?.textContent === "Pods crash looping").toBe(true);
+  });
+
+  it("falls back to the list heading when the incident is gone", async () => {
+    const { rerender, tree } = listSetup("viewer", "on");
+    await screen.findByRole("button", { name: "Pods crash looping" });
+    rerender(tree("gone"));
+    await screen.findByText(/not there/);
+    rerender(tree());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Incidents" })));
+  });
+});
+
+describe("the On call link", () => {
+  it("opens the on-call page of Calendar, not the calendar", async () => {
+    const user = userEvent.setup();
+    hubFixture.current = { ...bothRunning(), apps: [...bothRunning().apps, hubApp("calendar")] };
+    grantsFixture.current = [{ app: "monitoring", role: "admin", scope: null }];
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === "/api/hub/me") return Promise.resolve(json({ setup: "done", user: null, grants: [{ app: "monitoring", role: "admin", scope: null }], sso: { configured: false, provider: null, label: null } }));
+      if (url.startsWith("/api/monitoring/incidents?")) return Promise.resolve(json({ items: [], next: null, told: "on" }));
+      if (url === "/api/monitoring/incidents/settings") return Promise.resolve(json({ open_for: "critical", channel_id: "c1", wait_minutes: 5, everybody: true }));
+      if (url === "/api/monitoring/incidents/channels") return Promise.resolve(json({ channels: [{ id: "c1", kind: "email", name: "Ops mail" }] }));
+      if (url.startsWith("/api/hub/across/agenda")) return Promise.resolve(json({ read_at: new Date().toISOString(), apps: [{ id: "calendar", title: "Calendar", state: "answered", why: null, partial: [], items: [] }] }));
+      return Promise.resolve(json({}, 404));
+    });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IncidentsTab view={{ page: "alerts", tab: "incidents" }} write={vi.fn()} /></QueryClientProvider>);
+    await screen.findByText(/No incidents/);
+    await user.click(screen.getByText("Settings"));
+    const link = await screen.findByRole("link", { name: "On call" });
+    expect(link.getAttribute("href")).toBe("#/calendar/on-call");
+    expect(screen.getByRole("link", { name: "Open the page" }).getAttribute("href")).toBe("#/incidents");
+  }, 15000);
+});

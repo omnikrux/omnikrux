@@ -416,6 +416,10 @@ async def test_settings_need_a_known_channel(monitoring_app, linked_project):
     assert (await http.put(f"{API}/settings", json=good)).json() == good
     assert (await http.get(f"{API}/settings")).json() == good
     assert (await http.put(f"{API}/settings", json={"wait_minutes": 61})).status_code == 422
+    # the settings page picks from the channels: names and kinds only
+    assert (await http.get(f"{API}/channels")).json() == {
+        "channels": [{"id": "c1", "kind": "email", "name": "Ops mail"}]
+    }
 
 
 async def test_no_channel_says_nobody_is_told(monitoring_app, linked_project):

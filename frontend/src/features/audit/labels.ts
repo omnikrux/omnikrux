@@ -65,6 +65,12 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["contact_point_test", "Sent a test message"],
   ["silence_add", "Added a silence"],
   ["silence_remove", "Expired a silence"],
+  ["incident_open", "Opened an incident"],
+  ["incident_take", "Took an incident"],
+  ["incident_note", "Added a note to an incident"],
+  ["incident_severity", "Changed how bad an incident is"],
+  ["incident_close", "Closed an incident"],
+  ["incident_settings", "Changed the incident settings"],
   ["loki_rule_write", "Wrote a Loki rule"],
   ["loki_rule_remove", "Removed a Loki rule"],
   ["mail_send", "Sent mail"],
@@ -283,7 +289,7 @@ export function recordActionLabel(r: Pick<AuditRecord, "app" | "action" | "detai
 /** What Monitoring's records act on, in words (the record's kind key is the object in the singular). */
 export const MONITORING_KINDS: Record<string, string> = {
   source: "Source", project: "Project", group: "Group", dashboard: "Dashboard", alert_rule: "Alert rule",
-  contact_point: "Contact point", silence: "Silence", loki_rule: "Loki rule", grafana: "Grafana connection",
+  contact_point: "Contact point", silence: "Silence", incident: "Incident", loki_rule: "Loki rule", grafana: "Grafana connection",
 };
 
 /** The kind key as one thing: "deployments.apps" -> "deployment". */
@@ -386,7 +392,7 @@ export const VERBS: Record<string, string> = {
   "Removed": "remove", "Connected": "connect", "Replaced": "replace", "Restored": "restore", "Imported": "import", "Updated": "update", "Exported": "export", "Renamed": "rename", "Answered": "answer",
   "Granted": "grant", "Revoked": "revoke", "Ended": "end", "Invited": "invite", "Cancelled": "cancel", "Joined": "join", "Turned": "turn", "Planned": "plan", "Applied": "apply", "Adopted": "adopt",
   "Dismissed": "dismiss", "Reopened": "reopen", "Committed": "commit", "Disconnected": "disconnect", "Tested": "test", "Pulled": "pull", "Linked": "link", "Unlinked": "unlink", "Uploaded": "upload",
-  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign", "Scheduled": "schedule", "Discarded": "discard", "Unlocked": "unlock",
+  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign", "Scheduled": "schedule", "Discarded": "discard", "Unlocked": "unlock", "Closed": "close",
 };
 
 /** The same sentence when the action failed ("Could not remove ...") or its end is not known ("Tried to remove ..."). */

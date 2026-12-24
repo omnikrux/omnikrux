@@ -97,6 +97,11 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       const mode = tabs.find((t) => t.id === id)?.view.page === "alerts" ? "replace" : "push";
       move({ type: "navigate", id, view: { page: "alerts", tab: "rules", rule: target.rule }, mode });
     }
+    if (target.app === "monitoring" && target.incident) {
+      const { tabs, active: id } = current.current.monitoring;
+      const mode = tabs.find((t) => t.id === id)?.view.page === "alerts" ? "replace" : "push";
+      move({ type: "navigate", id, view: { page: "alerts", tab: "incidents", incident: target.incident }, mode });
+    }
     if (target.app === "monitoring" && target.dashboard) {
       const { id, ...link } = target.dashboard;
       const { tabs, active } = current.current.monitoring;
@@ -113,6 +118,10 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       const page = target.tab;
       if (state.monitoring.tabs.some((t) => t.id === page)) move({ type: "activateTab", id: page });
       // A typed page address ("#/monitoring/sources") names a page, not a tab.
+      else if (page === "incidents") {
+        const { tabs, active: id } = current.current.monitoring;
+        move({ type: "navigate", id, view: { page: "alerts", tab: "incidents" }, mode: tabs.find((t) => t.id === id)?.view.page === "alerts" ? "replace" : "push" });
+      }
       else if (page === "sources" || page === "alerts" || page === "explore") {
         const { tabs, active } = current.current.monitoring;
         // The query is view state, so a push onto Explore would be ignored: a new query on an open Explore replaces.

@@ -11,7 +11,7 @@ export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar", "
 /** Every page of Settings, in menu order; the app pages are SETTINGS_TABS. */
 export type SettingsTab = "account" | "look" | "people" | "tokens" | "sessions" | "clusters" | "cloud-accounts" | "mail-accounts" | "channels"
   | "address" | "sign-in" | "encryption" | "audit" | "compliance" | "apps" | (typeof SETTINGS_TABS)[number];
-export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; missing?: string; rule?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string; select?: KindSelect } | null;
+export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; missing?: string; rule?: string; incident?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string; select?: KindSelect } | null;
 /** One object in a kind's list (#kind=<kind>?cluster=&namespace=&name=&uid=): filtered to it, opened by uid. */
 export interface KindSelect { cluster: string; namespace?: string; name?: string; uid?: string }
 /** What a dashboard address carries over the saved dashboard: only the parts that read. */
@@ -86,6 +86,7 @@ export function exploreHash(view: { expr?: string; project?: string; source?: st
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
   if (hash === "#/today") return { app: "today" };
+  if (hash === "#/incidents") return { app: "incidents" };
   if (hash === "#/settings") return { app: "settings" };
   // Addresses from before the section menu still open: General was the first page, Accounts held mail.
   if (hash === "#/settings/general") return { app: "settings" };
@@ -102,6 +103,9 @@ export function parseHash(hash: string): HashTarget {
   // A firing alert's notice: #/monitoring/alerts/<rule id> opens that rule in Alerts.
   const rule = /^#\/monitoring\/alerts\/([^/?]+)$/.exec(hash);
   if (rule) { try { return { app: "monitoring", rule: decodeURIComponent(rule[1]) }; } catch { return null; } }
+  // An incident's notice or Today row: #/monitoring/incidents/<id> opens it in Alerts, Incidents.
+  const incident = /^#\/monitoring\/incidents\/([^/?]+)$/.exec(hash);
+  if (incident) { try { return { app: "monitoring", incident: decodeURIComponent(incident[1]) }; } catch { return null; } }
   const dashboard = /^#\/monitoring\/dashboard\/([^/?]+)(?:\?(.*))?$/.exec(hash);
   if (dashboard) { try { return { app: "monitoring", dashboard: dashboardLink(decodeURIComponent(dashboard[1]), dashboard[2] ?? "") }; } catch { return null; } }
   // Email, Calendar, Cloud, Compliance and Security read their own part of the address (#/email/folder/<path>); the shell accepts any of them.

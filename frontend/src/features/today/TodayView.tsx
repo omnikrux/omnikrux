@@ -13,7 +13,7 @@ import { useInvites, usePeople } from "../settings/access/data";
 import { appName } from "../shell/apps";
 import { READERS, useInstalled } from "../shell/installedApps";
 import { ago } from "../shell/NoticeBell";
-import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, setupOf, startOfDay, useAgenda, useAttention, type Severity } from "./today";
+import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, incidentWords, setupOf, startOfDay, useAgenda, useAttention, useIncidentLines, useTakeIncident, type Severity } from "./today";
 import s from "./TodayView.module.css";
 import { madeBy } from "../people/OwnerPicker";
 
@@ -51,6 +51,7 @@ export function TodayView() {
     <div className={s.grid}>
       <div className={s.main}>
         <Attention q={attention} admin={admin} />
+        <Incidents seen={attention.data ? attentionRows(attention.data.apps).map((r) => r.id) : []} />
         <Changes auditor={canDo(grants, "omnikrux", "auditor")} />
       </div>
       <aside className={s.side}>
@@ -67,6 +68,9 @@ function Attention({ q, admin }: { q: ReturnType<typeof useAttention>; admin: bo
   // Roles only on apps that report no problems (Email, Calendar): say so instead of asking for a role they already have.
   const useApps = [...new Set((useMe().data?.grants ?? []).filter((g) => g.app === "email" || g.app === "calendar").map((g) => appName(g.app)))];
   const [all, setAll] = useState(false);
+  // A refused take must stay readable after the refresh turns the row into "X is on it".
+  const [lost, setLost] = useState<Record<string, string>>({});
+  const take = useTakeIncident((id, message) => setLost((m) => ({ ...m, [id]: message })));
   const reply = q.data;
   const rows = reply ? attentionRows(reply.apps) : [];
   const gaps = reply ? gapsOf(reply.apps) : [];
@@ -82,15 +86,40 @@ function Attention({ q, admin }: { q: ReturnType<typeof useAttention>; admin: bo
           : <>{groupByApp(rows, all ? Infinity : FEW).map((g) => <section key={g.app} className={s.group} aria-label={g.appTitle}>
             <h3 className={s.groupHead}>{g.appTitle}<span>{g.rows.length === g.total ? `${g.total}` : `${g.rows.length} of ${g.total}`}</span></h3>
             <ul className={s.rows}>{g.rows.map((r) => <li key={`${r.app}:${r.id}`} className={s.row} data-severity={r.severity}>
-            <span className={s.what}><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}</span>
+            <span className={s.what}><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}{lost[r.id.slice("incident:".length)] && r.id.startsWith("incident:") && <span className={s.problem} role="alert">{lost[r.id.slice("incident:".length)]}</span>}</span>
             <span className={s.end}>
               <span className={`okx-badge okx-badge--${SEVERITY[r.severity][1]}`}>{SEVERITY[r.severity][0]}</span>
               {r.at ? <time dateTime={r.at}>{ago(r.at)}</time> : <span className={s.noTime} />}
+              {r.app === "monitoring" && r.id.startsWith("incident:") && r.detail?.startsWith("Nobody has it") && <IAmOnIt id={r.id.slice("incident:".length)} take={take} />}
               <a href={r.link} aria-label={`Open ${r.title}`}>Open</a>
             </span>
           </li>)}</ul></section>)}
             {rows.length > FEW && <button type="button" className="okx-btn okx-btn--sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}</>}
       </>}
+  </Card>;
+}
+
+/** "I am on it" for an incident nobody has, shown only to someone who may press it; a 409 says who has it. */
+function IAmOnIt({ id, take }: { id: string; take: ReturnType<typeof useTakeIncident> }) {
+  const operator = useCan("monitoring", "operator");
+  if (!operator) return null;
+  const mine = take.isPending && take.variables === id;
+  return (
+    <button type="button" className="okx-btn okx-btn--sm" aria-disabled={mine || undefined} onClick={() => { if (!mine) take.mutate(id); }}>{mine ? "Saving…" : "I am on it"}</button>
+  );
+}
+
+/** Open incidents for everybody, one sentence each. Nothing when none, off, or Monitoring is not there; the ones Needs attention shows are left out. */
+function Incidents({ seen }: { seen: string[] }) {
+  const q = useIncidentLines();
+  const viewer = useCan("monitoring", "viewer");
+  const items = (q.data?.state === "answered" ? q.data.items : []).filter((i) => i.state !== "fixed" && !seen.includes(`incident:${i.id}`));
+  if (items.length === 0) return null;
+  return <Card title="Incidents" wide extra={<a href="#/incidents" className={s.more}>See all</a>}>
+    <ul className={s.feed}>{items.map((i) => <li key={i.id}>
+      <time dateTime={i.since}>{ago(i.since)}</time>
+      <span>{viewer ? <a href={`#/monitoring/incidents/${encodeURIComponent(i.id)}`}><b>{i.title}</b></a> : <b>{i.title}</b>}. {incidentWords(i, ago)}.</span>
+    </li>)}</ul>
   </Card>;
 }
 

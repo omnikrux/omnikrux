@@ -8,6 +8,7 @@ import CalendarApp from "../CalendarApp";
 import { instant } from "./bits";
 import { readable } from "./WindowPanel";
 import { grantsFixture } from "../../test/grants";
+import { hubApp, hubFixture } from "../../test/hubApps";
 
 const typeDate = (el: HTMLElement, text: string) => { fireEvent.change(el, { target: { value: text } }); fireEvent.blur(el); };
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -99,6 +100,19 @@ describe("On call", () => {
     const add = await screen.findByRole("button", { name: "Add shift" });
     expect(screen.getByRole("button", { name: "People and PTO" }).parentElement).toBe(add.parentElement);
     expect(screen.getAllByText(/^Handover /).map(e => e.parentElement)).toContain(add.parentElement);
+  });
+
+  it("says told first and told next only when Monitoring is installed", async () => {
+    await open();
+    await screen.findByText("On call now, Primary");
+    expect(screen.getByText("told first")).toBeTruthy();
+    expect(screen.getByText("told next")).toBeTruthy();
+    cleanup();
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("kubernetes")], available: [] };
+    await open();
+    await screen.findByText("On call now, Primary");
+    expect(screen.queryByText("told first")).toBeNull();
+    expect(screen.queryByText("told next")).toBeNull();
   });
 
   it("shows the override as on call now and keeps the original shift", async () => {

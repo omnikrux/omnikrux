@@ -572,7 +572,7 @@ describe("the rule form, fix round 1", () => {
     screen.getByRole("tab", { name: /^Rules/ }).focus();
     await user.keyboard("{ArrowRight}");
     await user.click(within(await screen.findByRole("alertdialog", { name: "Discard this rule?" })).getByRole("button", { name: "Discard" }));
-    await waitFor(() => expect(app.current().tabs[0].view).toEqual({ page: "alerts", tab: "silences", rule: "rA" }));
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Silences" }));
+    await waitFor(() => expect(app.current().tabs[0].view).toEqual({ page: "alerts", tab: "incidents", rule: "rA" }));
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Incidents" }));
   });
 });

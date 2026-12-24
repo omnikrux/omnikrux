@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TodayView } from "./TodayView";
 import { hubApp, hubFixture } from "../../test/hubApps";
+import { grantsFixture } from "../../test/grants";
 import { agendaParts, attentionRows, groupByApp, gapsOf, localIso, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem } from "./today";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({ id, severity: "warning", label: "Alert", title: `Item ${id}`, detail: null, link: `#/monitoring/alerts/${id}`, at: null, ...over });
@@ -127,6 +128,56 @@ describe("the Today page", () => {
     show();
     expect(await screen.findByText("Nothing planned in the apps that answered.")).toBeTruthy();
     expect(screen.queryByText("Nothing planned for the next 7 days.")).toBeNull();
+  });
+
+  const line = (id: string, over = {}) => ({ id, title: `Incident ${id}`, severity: "critical", state: "nobody", since: new Date(Date.now() - 600_000).toISOString(), until: null, who: null, what: null, ...over });
+
+  it("tells everybody the open incidents in one sentence each, with a link only for those who may open them", async () => {
+    grantsFixture.current = [];
+    serve({ ...quiet, "/api/hub/me": me([]),
+      "/api/hub/incidents": { read_at: new Date().toISOString(), state: "answered", items: [line("i1"), line("i2", { state: "taken", who: "Gus Hale" }), line("i3", { state: "fixed", until: new Date().toISOString() })] } });
+    show();
+    const card = await screen.findByRole("region", { name: "Incidents" });
+    expect(within(card).getByText(/Nobody has it yet, critical, open since/)).toBeTruthy();
+    expect(within(card).getByText(/Gus Hale is on it/)).toBeTruthy();
+    expect(within(card).queryByText(/Incident i3/)).toBeNull();
+    expect(within(card).queryByRole("link", { name: /Incident|Nobody|Gus/ })).toBeNull();
+    expect(within(card).getByRole("link", { name: "See all" }).getAttribute("href")).toBe("#/incidents");
+  });
+
+  it("shows no Incidents card when none is open, when it is off, or when Monitoring does not answer", async () => {
+    for (const body of [{ state: "answered", items: [] }, { state: "off", items: [] }, { state: "not_answered", items: [] }, { state: "not_installed", items: [] }]) {
+      serve({ ...quiet, "/api/hub/me": me([]), "/api/hub/incidents": { read_at: new Date().toISOString(), ...body } });
+      show();
+      await screen.findByRole("region", { name: "Needs attention" });
+      expect(screen.queryByRole("region", { name: "Incidents" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("offers I am on it on an incident nobody has, for an Operator only, and shows who has it after a 409", async () => {
+    const attention = { "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [
+      answer("monitoring", [item("incident:i1", { label: "Incident", title: "Pods crash looping", detail: "Nobody has it yet, kind-dev", link: "#/monitoring/incidents/i1" })]),
+    ] } };
+    grantsFixture.current = [{ app: "monitoring", role: "viewer", scope: {} }];
+    serve({ ...quiet, ...attention, "/api/hub/me": me([{ role: "viewer", app: "monitoring" }]) });
+    show();
+    await screen.findByText("Pods crash looping");
+    expect(screen.queryByRole("button", { name: "I am on it" })).toBeNull();
+    cleanup();
+
+    grantsFixture.current = [{ app: "monitoring", role: "operator", scope: {} }];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/monitoring/incidents/i1/take")) return new Response(JSON.stringify({ detail: { code: "taken", message: "Ann Lee has it now.", by: "Ann Lee" } }), { status: 409, headers: { "content-type": "application/json" } });
+      const hit = Object.entries({ ...quiet, ...attention, "/api/hub/me": me([{ role: "operator", app: "monitoring" }]) }).find(([prefix]) => url.startsWith(prefix));
+      void init;
+      return hit ? new Response(JSON.stringify(hit[1]), { status: 200, headers: { "content-type": "application/json" } }) : new Response("{}", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "I am on it" }));
+    expect(await screen.findByText("Ann Lee has it now.")).toBeTruthy();
+    expect(fetch.mock.calls.filter((c) => String(c[0]).endsWith("/take"))).toHaveLength(1);
   });
 
   it("with no app installed an administrator is told so, and the only step is to install one", async () => {

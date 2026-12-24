@@ -102,7 +102,7 @@ const LABELS: Record<ShortcutId, string> = {
   calendarToday: "Go to today",
   calendarStep: "Previous or next period",
   calendarNew: "New event",
-  alertsViews: "Rules, Silences or Contact points",
+  alertsViews: "Rules, Incidents, Silences or Contact points",
   alertsMove: "In the rule list: move and show the rule",
   alertSilence: "Silence the selected alert",
   alertsDetails: "In the rule list: go to the rule's details",
@@ -124,7 +124,7 @@ const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs"
 export function allGroups(kindKey?: string, app?: AppId, installed?: readonly string[]): ShortcutGroup[] {
   const monitoring = app === "monitoring";
   // Email, Calendar, Audit and Settings have no table keys: the app switch and "?" work everywhere, plus the app's own.
-  const plain = ["today", "email", "calendar", "infra", "compliance", "secops", "agents", "audit", "settings"].includes(app!);
+  const plain = ["today", "email", "calendar", "infra", "compliance", "secops", "agents", "audit", "settings", "incidents"].includes(app!);
   const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : app === "agents" ? ["shell", "agents", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
   // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
   const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (s.id !== "terminal" || !installed || installed.includes("agents")) && (plain

@@ -181,6 +181,8 @@ describe("monitoring tab state", () => {
     const parse = (v: unknown) => parseMonitoringTabs({ tabs: [{ id: "a", view: v }], active: "a" }).tabs.tabs[0].view;
     // Each bad part is dropped on its own; the view stays.
     expect(parse({ page: "alerts", tab: "history", rule: "r1" })).toEqual({ page: "alerts", rule: "r1" });
+    expect(parse({ page: "alerts", tab: "incidents", incident: "i1" })).toEqual({ page: "alerts", tab: "incidents", incident: "i1" });
+    expect(parse({ page: "alerts", tab: "incidents", incident: 5 })).toEqual({ page: "alerts", tab: "incidents" });
     expect(parse({ page: "alerts", tab: "rules", rule: 5 })).toEqual({ page: "alerts", tab: "rules" });
     expect(parse({ page: "alerts", rule: "r".repeat(201) })).toEqual({ page: "alerts" });
     expect(parse({ page: "alerts" })).toEqual({ page: "alerts" });

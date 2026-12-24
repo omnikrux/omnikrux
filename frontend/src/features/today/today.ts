@@ -1,6 +1,6 @@
 // Today reads other apps only through the hub (`/api/hub/across/<topic>`, the X71 contract): an app
 // that did not answer is a gap on the coverage line, never "nothing needs you".
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import type { Gap } from "../../design/Coverage";
 
@@ -86,3 +86,38 @@ export function localIso(d: Date): string {
 }
 export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+/** The page for everybody (`/api/hub/incidents`): only these fields reach it. `state` is the hub's word for Monitoring. */
+export interface IncidentLine { id: string; title: string; severity: Severity; state: "nobody" | "taken" | "fixed"; since: string; until: string | null; who: string | null; what: string | null }
+export interface IncidentsAnswer { read_at: string; state: "answered" | "not_answered" | "off" | "not_installed"; items: IncidentLine[] }
+export const useIncidentLines = () => useQuery({
+  queryKey: ["hub", "incidents"], queryFn: ({ signal }) => getJson<IncidentsAnswer>("/api/hub/incidents", signal), refetchInterval: REFRESH_MS, retry: false,
+});
+
+/** One sentence for an incident: who has it, how bad, since when, and how it ended. */
+export function incidentWords(i: IncidentLine, ago: (iso: string) => string): string {
+  if (i.state === "fixed") return `Fixed${i.until ? ` ${ago(i.until)}` : ""}${i.what ? `: ${i.what}` : ""}`;
+  return `${i.who && i.state === "taken" ? `${i.who} is on it` : "Nobody has it yet"}, ${i.severity}, open since ${ago(i.since)}`;
+}
+
+/** "I am on it" from Today: the same route Monitoring uses. A 409 says who has it now and is never retried. */
+export function useTakeIncident(onFail?: (id: string, message: string) => void) {
+  const client = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: async (id) => {
+      let res: Response;
+      try {
+        res = await fetch(`/api/monitoring/incidents/${encodeURIComponent(id)}/take`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ over: null }) });
+      } catch { throw new Error("OmniKrux didn't answer. Check that it's running, then try again."); }
+      if (res.ok) return;
+      const body = await res.json().catch(() => null) as { detail?: { message?: unknown } } | null;
+      throw new Error(typeof body?.detail?.message === "string" ? body.detail.message : "The incident couldn't be taken. Try again.");
+    },
+    onSuccess: (_v, id) => onFail?.(id, ""),
+    onError: (err, id) => onFail?.(id, err.message),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: ["hub", "across"] }), client.invalidateQueries({ queryKey: ["hub", "incidents"] }),
+      client.invalidateQueries({ queryKey: ["monitoring", "incidents"] }), client.invalidateQueries({ queryKey: ["audit"] }),
+    ]),
+  });
+}
