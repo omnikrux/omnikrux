@@ -207,7 +207,9 @@ async def test_activity_log_newest_first_scrubbed_and_paged(monkeypatch):
     stop = {"eventTimestamp": "2026-12-06T09:00:00.1234567Z", "caller": "ana@example.com",
             "operationName": {"value": "Microsoft.Compute/virtualMachines/deallocate/action"},
             "status": {"value": "Failed"}, "httpRequest": {"clientIpAddress": "203.0.113.9"},
-            "properties": {"clientSecret": "x", "ok": 1}}  # fmt: skip
+            "properties": {"clientSecret": "x", "ok": 1, "requestbody": '{"adminPassword": "hunter2"}',
+                           "responseBody": '{"adminPassword": "hunter2"}'},
+            "claims": {"url": "https://a?sig=hunter4", "environmentVariables": [{"name": "A", "value": "hunter3"}]}}  # fmt: skip
     start = {"eventTimestamp": "2026-12-06T10:00:00Z", "caller": "bob",
              "operationName": {"value": "x", "localizedValue": "Start Virtual Machine"},
              "status": {"value": "Succeeded"}}  # fmt: skip
@@ -225,6 +227,7 @@ async def test_activity_log_newest_first_scrubbed_and_paged(monkeypatch):
     first = got.events[1]
     assert first.who == "ana@example.com" and first.source_ip == "203.0.113.9" and first.failed
     assert first.raw["properties"] == {"ok": 1} and first.at.year == 2026
+    assert "hunter" not in str(first.raw)
     assert len(got.events) == 50 and got.window == "90 days" and got.next == f"50 {log_url()}"
     more = await azure_debug.history(ctx, stored(WEB, "x"), got.next)
     assert len(more.events) == 10 and more.next == f"0 {nxt}"

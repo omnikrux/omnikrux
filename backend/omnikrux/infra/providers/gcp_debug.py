@@ -30,7 +30,7 @@ from omnikrux.infra.providers.base import (
     parse_time,
     pick,
     plain_action,
-    scrub,
+    redact,
 )
 
 WINDOW = "400 days"  # Admin Activity audit logs are kept 400 days
@@ -336,7 +336,7 @@ def _event(e: dict) -> Event:
     pp = e.get("protoPayload") or {}
     return Event(parse_time(e.get("timestamp")) or datetime.now(UTC),
                  pick(pp, "authenticationInfo.principalEmail"), plain_action(pp.get("methodName") or ""),
-                 pick(pp, "requestMetadata.callerIp"), scrub(e), bool(pick(pp, "status.code")))  # fmt: skip
+                 pick(pp, "requestMetadata.callerIp"), redact(gcp._hide(e)), bool(pick(pp, "status.code")))  # fmt: skip
 
 
 async def history(ctx: Ctx, found: Stored, cursor: str | None) -> History:

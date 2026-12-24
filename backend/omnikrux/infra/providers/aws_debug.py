@@ -33,7 +33,7 @@ from omnikrux.infra.providers.base import (
     parse_time,
     pick,
     plain_action,
-    scrub,
+    redact,
     verb_of,
 )
 
@@ -349,7 +349,7 @@ def _event(e: dict) -> Event:
         raw = {}
     who = e.get("Username") or pick(raw, "userIdentity.arn") or pick(raw, "userIdentity.invokedBy")
     return Event(parse_time(e.get("EventTime")) or datetime.now(UTC), who,
-                 plain_action(e.get("EventName") or ""), raw.get("sourceIPAddress"), scrub(raw),
+                 plain_action(e.get("EventName") or ""), raw.get("sourceIPAddress"), redact(raw),
                  bool(raw.get("errorCode")))  # fmt: skip
 
 
