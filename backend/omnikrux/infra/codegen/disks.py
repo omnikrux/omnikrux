@@ -47,18 +47,27 @@ def without(definitions) -> list[dict]:
     ]
 
 
-def place(definitions, applied, before=None, first=()) -> list[dict]:
-    """The definitions with each data disk's place. A disk keeps the one it has in `applied` (what
-    exists), else the one in `before`; a new one takes the lowest that is free. A place `applied`
-    holds is not given away until a plan without its disk is applied. `first`: keys whose disk is
-    attached now, for AWS and Azure where two stored without a place both claim the first."""
-    existing, drafted = slots(applied), slots(before)
+def place(definitions, applied, before=None, failed=(), attached=None) -> list[dict]:
+    """The definitions with each data disk's place. A disk keeps the one it has in the cloud, else
+    the one in `before`; a new one takes the lowest that is free. A place held in the cloud is not
+    given away until an apply without its disk succeeds.
+
+    The cloud is `applied`, then what each apply that `failed` since (definitions, keys it
+    finished), then `attached` (key to place, read from the state of AWS and Azure). A failed
+    plan made before places were kept counts only for the machines its apply finished."""
+    existing, drafted, attached = slots(applied), slots(before), attached or {}
+    for planned, done in failed:
+        old = unplaced(planned)
+        existing |= {at: n for at, n in slots(planned).items() if not old or at[0] in done}
+    for machine, d in _attached(definitions):
+        if d["key"] in attached:
+            existing[machine, d["key"]] = attached[d["key"]]
     held = {(machine, slot) for (machine, _), slot in existing.items()}
 
     def rank(item):
         machine, d = item
         known = 0 if (machine, d["key"]) in existing else 1 if (machine, d["key"]) in drafted else 2
-        return known, d["key"] not in first
+        return known, d["key"] not in attached
 
     used, given = set(), {}
     for machine, d in sorted(_attached(definitions), key=rank):

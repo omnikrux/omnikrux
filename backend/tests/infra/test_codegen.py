@@ -711,3 +711,29 @@ def test_a_twelfth_aws_disk_is_refused():
     environment["definitions"][-1]["extras"] = {"_slot": 12}
     main = codegen.render(environment)["main.tf"]
     assert "eleven data disks" in main and "var.fix_the_problems_of_data" in main
+
+
+def test_a_disk_a_failed_apply_left_keeps_its_place():
+    def disks(cloud, *names):
+        return _disk_env(cloud, list(names))["definitions"]
+
+    def at(definitions):
+        return {key: slot for (_, key), slot in disk_places.slots(definitions).items()}
+
+    one = disk_places.place(disks("proxmox", "data"), None)
+    # an apply added c and failed: c's place is not given to another disk
+    two = disk_places.place(disks("proxmox", "c", "data"), one)
+    now = disk_places.place(disks("proxmox", "data", "e"), one, one, [(two, [])])
+    assert at(now) == {"data": 1, "e": 3}
+    # the first apply failed, the disks were deleted and brought back
+    two = disk_places.place(disks("proxmox", "data"), None)
+    two = disk_places.place(disks("proxmox", "b", "data"), None, two)
+    assert at(disk_places.place(disks("proxmox", "b", "data"), [], [], [(two, [])])) == at(two)
+    # before the update: the failed apply numbered by name, if it got as far as the machine
+    applied, failed = disks("proxmox", "data"), disks("proxmox", "b", "data")
+    machine = next(m for m, _ in disk_places.slots(failed))
+    for done, expected in (([machine], {"b": 1, "data": 2}), ([], {"b": 2, "data": 1})):
+        assert at(disk_places.place(failed, applied, failed, [(failed, done)])) == expected
+    # AWS: the attached disk keeps the first place, saved or not
+    both = disk_places.place(disks("aws", "a", "data"), None)
+    assert at(disk_places.place(both, [], both, attached={"data": 1})) == {"a": 2, "data": 1}

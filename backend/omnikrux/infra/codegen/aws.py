@@ -92,7 +92,7 @@ def vm(o: One) -> None:
     }, extras=True)  # fmt: skip
 
 
-_DEVICES = "fghijklmnop"  # what AWS keeps for data disks
+DEVICES = "fghijklmnop"  # what AWS keeps for data disks
 
 
 def disk(o: One) -> None:
@@ -108,10 +108,10 @@ def disk(o: One) -> None:
     }, extras=True, keep=("encrypted",))  # fmt: skip
     if vm_:
         slot = (o.d.get("extras") or {}).get(SLOT) or 1
-        if slot > len(_DEVICES):
+        if slot > len(DEVICES):
             raise Broken(f"{o.key}: an AWS machine takes eleven data disks here")
         o.resource("aws_volume_attachment", {
-            "device_name": f"/dev/sd{_DEVICES[slot - 1]}",
+            "device_name": f"/dev/sd{DEVICES[slot - 1]}",
             "volume_id": Ref(f"{ref}.id"),
             "instance_id": Ref(f"aws_instance.{ident(vm_['key'])}.id"),
         })  # fmt: skip

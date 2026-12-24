@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import approvals, catalog, history, rules
-from omnikrux.infra.codegen import disks
+from omnikrux.infra.codegen import aws, disks
 from omnikrux.infra.engine.runs import EDIT, ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.models import (
@@ -238,14 +238,34 @@ def managed_ids(state: dict) -> dict[str, set[str]]:
     return found
 
 
-def attached_keys(state: dict) -> set[str]:
-    """Keys of the disks an AWS or Azure state holds attached to their machine."""
-    attachments = ("aws_volume_attachment", "azurerm_virtual_machine_data_disk_attachment")
-    return {
-        key_of(f"{r['type']}.{r['name']}")
-        for r in state.get("resources") or []
-        if r.get("type") in attachments
-    }
+def attached_places(state: dict) -> dict[str, int]:
+    """Key to place of the disks an AWS or Azure state holds attached to their machine."""
+    found = {}
+    for resource in state.get("resources") or []:
+        for instance in resource.get("instances") or []:
+            attributes = instance.get("attributes") or {}
+            place = 0
+            if resource.get("type") == "aws_volume_attachment":
+                place = aws.DEVICES.find((attributes.get("device_name") or " ")[-1]) + 1
+            elif resource.get("type") == "azurerm_virtual_machine_data_disk_attachment":
+                lun = attributes.get("lun")
+                place = 0 if lun is None else int(lun) + 1
+            if place:
+                found[key_of(f"{resource['type']}.{resource['name']}")] = place
+    return found
+
+
+async def placed(request: Request, session, environment: Environment, definitions) -> list[dict]:
+    """The definitions with each data disk where the cloud has it (`disks.place`)."""
+    query = select(Plan).where(Plan.environment_id == environment.id, Plan.status == "failed")
+    if environment.last_apply_at:
+        query = query.where(Plan.created_at > environment.last_apply_at)
+    failed = [
+        (p.definitions, (p.error or {}).get("done") or [])
+        for p in await session.scalars(query.order_by(Plan.created_at))
+    ]
+    attached = attached_places(state_of(request, environment))
+    return disks.place(definitions, environment.applied, environment.definitions, failed, attached)
 
 
 def environment_dict(environment: Environment) -> dict:
@@ -270,9 +290,6 @@ def render_input(environment: Environment, imports: dict[str, str], endpoints) -
     keys = {d["key"] for d in environment.definitions}
     removed = [d for d in environment.applied or [] if d["key"] not in keys]
     own = {"imports": imports, "removed": removed, "endpoints": endpoints}
-    own["definitions"] = disks.place(
-        environment.definitions, environment.applied, environment.definitions
-    )
     return environment_dict(environment) | own
 
 
@@ -607,12 +624,10 @@ async def make_plan(
                 if row is not None:
                     imports[definition["key"]] = row.native_id
         # the plan keeps each disk's place, so applying it keeps them too
-        environment.definitions = disks.place(
-            environment.definitions, environment.applied, environment.definitions,
-            first=attached_keys(state_of(request, environment)),
-        )  # fmt: skip
+        definitions = await placed(request, session, environment, environment.definitions)
         try:
             source = render_input(environment, imports, request.app.state.endpoints)
+            source["definitions"] = definitions
             # code written from the cloud (Write the code) is the source; definitions are empty
             code = code or environment.code or codegen(request).render(source)
         except ValueError as exc:  # a definition the translator can't write yet
@@ -635,7 +650,7 @@ async def make_plan(
             id=uuid.uuid4().hex,
             environment_id=environment.id,
             status="planning",
-            definitions=environment.definitions,
+            definitions=definitions,
             code=code,
             changes=[],
             output=[],
@@ -918,9 +933,7 @@ async def put_definitions(
             and body.version != definitions_version(environment.definitions)
         ):
             raise fail(409, "changed", CHANGED)
-        environment.definitions = disks.place(
-            definitions, environment.applied, environment.definitions
-        )
+        environment.definitions = await placed(request, session, environment, definitions)
         code, problems = await draft_of(request, session, environment)
         if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it
             await session.execute(

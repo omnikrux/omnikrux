@@ -366,7 +366,8 @@ class Runs:
                 (
                     (environment.drift or {}).get("status") == "drifted"
                     and not found
-                    and plan.definitions == (environment.applied or [])  # not an edit
+                    and disks.without(plan.definitions)
+                    == disks.without(environment.applied)  # not an edit
                     and EDIT not in (plan.live or {})
                 )
                 # code written from the cloud has nothing to apply: a change found is drift, seen

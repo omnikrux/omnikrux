@@ -16,7 +16,12 @@ from sqlalchemy import select
 
 from omnikrux.infra import codegen
 from omnikrux.infra.engine.runs import _forget_destroyed, scope_variables, sensitive_variables
-from omnikrux.infra.environments import definitions_version, live_definition, managed_ids
+from omnikrux.infra.environments import (
+    attached_places,
+    definitions_version,
+    live_definition,
+    managed_ids,
+)
 from omnikrux.infra.models import (
     Account,
     Environment,
@@ -858,3 +863,15 @@ async def test_a_plan_from_before_disks_kept_their_places_is_not_applied(build):
     assert answer.status_code == 200, answer.text
     done = await ended(client, plan["id"], ("applied", "failed"))
     assert done["status"] == "failed" and done["error"]["code"] == "old_plan", done
+
+
+def test_the_state_says_where_an_attached_disk_is():
+    def one(kind, name, **attributes):
+        return {"type": kind, "name": name, "instances": [{"attributes": attributes}]}
+
+    state = {"resources": [
+        one("aws_volume_attachment", "data", device_name="/dev/sdg"),
+        one("azurerm_virtual_machine_data_disk_attachment", "logs", lun=0),
+        one("aws_instance", "vm"),
+    ]}  # fmt: skip
+    assert attached_places(state) == {"data": 2, "logs": 1}
