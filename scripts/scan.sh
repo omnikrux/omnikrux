@@ -7,12 +7,11 @@
 # could not run. Needs Docker, Node and uv. The Trivy database is kept in one Docker volume.
 set -uo pipefail
 
-# Pinned, each at least two weeks old when chosen.
-TRIVY=aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+# Pinned, at least two weeks old when chosen (Trivy and its cache: scripts/lib-trivy.sh).
 PIP_AUDIT=pip-audit@2.10.1
-CACHE=omnikrux-scan-cache
 
 cd "$(dirname "$0")/.." || exit 2
+. scripts/lib-trivy.sh
 out=scan-out
 rm -rf "$out" && mkdir -p "$out" || exit 2
 # Findings with no release to move to yet, each with a reason and an expiry date.
@@ -80,11 +79,7 @@ if [ ${#images[@]} -eq 0 ]; then
 fi
 
 # Trivy reads a saved copy of each image, so it never gets the Docker socket.
-trivy() {
-  MSYS_NO_PATHCONV=1 docker run --rm -v "$CACHE:/root/.cache/trivy" -v "$host_out:/out" "$TRIVY" \
-    image --input /out/image.tar --scanners vuln --no-progress --timeout 30m \
-    --ignorefile /out/.trivyignore.yaml "$@"
-}
+trivy() { trivy_scan "$host_out" --scanners vuln "$@"; }
 
 for image in "${images[@]}"; do
   name="${image%:scan-$$}"

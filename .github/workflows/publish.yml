@@ -1,0 +1,136 @@
+name: Publish images
+
+# Runs when a GitHub release is published (a prerelease too): builds the image the tag names, checks
+# it, and pushes it to ghcr.io/omnikrux/omnikrux-<target>. Never on a push, a pull request or a
+# schedule. "Run workflow" is a rehearsal: it builds and checks and never logs in or pushes.
+# The tag is app-v<version>: scripts/publish-plan.sh says which images and which tags.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Rehearsal only (nothing is pushed). The app whose image to build and check.
+        required: true
+        type: choice
+        options: [kubernetes, monitoring, email, calendar, cloud, compliance, security, assistant, hub, agents]
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/omnikrux/omnikrux
+  # A rehearsal uses a made-up tag, so the same rules and the same code run.
+  TAG: ${{ github.event.release.tag_name || format('{0}-v0.0.0-alpha.0', inputs.app) }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      moving: ${{ steps.plan.outputs.moving }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        run: bash scripts/publish-plan.sh "$TAG" >> "$GITHUB_OUTPUT"
+      # A version is never replaced: stop before building when its tag is already in the registry.
+      - name: Version must be new
+        if: github.event_name == 'release'
+        env:
+          TARGETS: ${{ steps.plan.outputs.targets }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          for target in $(echo "$TARGETS" | tr ',' ' ' | tr -d '[]"'); do
+            if out="$(docker buildx imagetools inspect "$REGISTRY-$target:$VERSION" 2>&1)"; then
+              echo "::error::$REGISTRY-$target:$VERSION already exists; a version is never replaced"
+              exit 1
+            fi
+            echo "$out" | grep -qiE 'not found|manifest unknown|name unknown' || { echo "$out"; exit 1; }
+          done
+
+  build:
+    name: Build ${{ matrix.target }} ${{ matrix.arch }}
+    needs: plan
+    # Each type on GitHub's own runner of that type: no emulation.
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+        arch: [amd64, arm64]
+    env:
+      TARGET: ${{ matrix.target }}
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: docker build --no-cache --target "$TARGET" -t "omnikrux-$TARGET:check" .
+      - name: Check
+        run: bash scripts/check-image.sh "omnikrux-$TARGET:check"
+      - name: Start once
+        run: |
+          key="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+          # The hub wants the Kubernetes key, an app wants its own.
+          var=OMNIKRUX_JOIN_KEY; [ "$TARGET" != hub ] || var=OMNIKRUX_JOIN_KEY_KUBERNETES
+          cid="$(docker run -d --user 10001:10001 --read-only --tmpfs /tmp --tmpfs /data:uid=10001,gid=10001 \
+            --cap-drop ALL -e "$var=$key" "omnikrux-$TARGET:check")"
+          sleep 15
+          state="$(docker inspect -f '{{.State.Status}}' "$cid")"
+          docker logs --tail 20 "$cid" 2>&1 | sed "s/$key/<key>/g"
+          docker rm -f "$cid" >/dev/null
+          [ "$state" = running ] || { echo "::error::$TARGET did not stay running ($state)"; exit 1; }
+      # The same image that was checked, pushed under its processor type. Release only.
+      - name: Push ${{ matrix.arch }} image
+        if: github.event_name == 'release'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker tag "omnikrux-$TARGET:check" "$REGISTRY-$TARGET:$VERSION-$ARCH"
+          docker push "$REGISTRY-$TARGET:$VERSION-$ARCH"
+
+  join:
+    name: Publish ${{ matrix.target }}
+    needs: [plan, build]
+    # Only when every check on both types passed (needs), and only for a release.
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      MOVING: ${{ needs.plan.outputs.moving }}
+    steps:
+      - name: Join both types under the version and the moving tag
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker buildx imagetools create -t "$REGISTRY-$TARGET:$VERSION" -t "$REGISTRY-$TARGET:$MOVING" \
+            "$REGISTRY-$TARGET:$VERSION-amd64" "$REGISTRY-$TARGET:$VERSION-arm64"
