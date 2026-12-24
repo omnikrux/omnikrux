@@ -42,7 +42,13 @@ from omnikrux.monitoring.alerts.contact_points.types import (
     UnknownContactPoint,
 )
 from omnikrux.monitoring.alerts.evaluate import StepResult
-from omnikrux.monitoring.alerts.owed import OWED_KEEP, RESOLVED_SUMMARY, next_try
+from omnikrux.monitoring.alerts.owed import (
+    CHECKING_AGAIN_SUMMARY,
+    LINK_HINT,
+    OWED_KEEP,
+    RESOLVED_SUMMARY,
+    next_try,
+)
 from omnikrux.monitoring.alerts.rule_expr import render_message
 from omnikrux.monitoring.alerts.silences import Silence, silenced_by
 from omnikrux.monitoring.alerts.store import InstanceRecord, RuleRecord, TargetRecord
@@ -67,9 +73,7 @@ NoticeReason = Literal["evaluation", "cant_check", "checking_again"]
 
 FIRING_SUMMARY = "{count} firing ({op} {threshold})."
 CANT_CHECK_SUMMARY = "OmniKrux couldn't check this rule {count} times in a row. {message}"
-CHECKING_AGAIN_SUMMARY = "OmniKrux can check this rule again."
 BELL_TITLE = "{rule} is firing in {project}"
-LINK_HINT = "See it in OmniKrux under Monitoring › Alerts."
 
 
 def dedup_key(target_id: str, reason: NoticeReason) -> str:
@@ -407,7 +411,11 @@ class Notifier:
                     # A firing notice takes the owed resolve only when it carried those series.
                     if not marks or notice.has_ended:
                         await alerts.drop_owed(
-                            target_id, cp_id, notice.dedup_key, only_ended=bool(marks)
+                            target_id,
+                            cp_id,
+                            notice.dedup_key,
+                            only_ended=bool(marks),
+                            sent=notice.instances if notice.has_ended else None,
                         )
                     if marks:
                         await self._mark_told(target_id, cp_id, marks, now)
@@ -448,9 +456,9 @@ class Notifier:
         alerts = self._services.alerts
         try:
             async with self._keyed(("order", row.target_id, row.contact_point_id)):
-                if not await alerts.owed_exists(row.id):  # taken or replaced while we waited
+                notice = await alerts.owed_notice(row.id)  # as it is now, after any partial send
+                if notice is None:  # taken or replaced while we waited
                     return
-                notice = row.notice
                 if notice.has_ended and notice.kind in ("firing", "resolved"):
                     # What the target needs now, not what it needed when this was owed.
                     now_firing = any(

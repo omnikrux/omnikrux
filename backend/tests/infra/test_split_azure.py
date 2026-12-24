@@ -67,3 +67,10 @@ def test_a_state_never_mixes_providers_so_family_covers_both():
     assert split.family("microsoft.keyvault/vaults") == "identity"
     assert split.family("microsoft.network/dnszones") == "dns"
     assert split.family("microsoft.compute/virtualmachines") is None  # a service resource
+
+
+def test_a_link_is_found_whatever_the_capitals():
+    disk = "/subscriptions/s/resourceGroups/shop/providers/Microsoft.Compute/disks/web-os"
+    items = [az("vm", "microsoft.compute/virtualmachines"), az(disk, "microsoft.compute/disks")]
+    named = disk.replace("shop", "SHOP")
+    assert split.links(items, {"vm": {"osDisk": {"id": named}}})["vm"] == {disk}

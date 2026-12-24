@@ -190,3 +190,24 @@ async def test_one_answer_names_every_missing_dashboard_field(monitoring_app, li
     text = got.text
     for field in ("schemaVersion", "title", "panels[0].id", "panels[0].layout", "queries"):
         assert field in text, field
+
+
+async def test_an_alertmanager_silence_can_be_planned_to_end(
+    monitoring_app, linked_project, fake_alertmanager
+):
+    from tests.monitoring.test_silences_api import SILENCES, link_alertmanager, silence_body
+
+    http, _ = monitoring_app
+    am = await link_alertmanager(http, linked_project.project_id, fake_alertmanager.url)
+    held = await http.post(
+        SILENCES, json=silence_body({"kind": "alertmanager", "source_id": am["id"]})
+    )
+    assert held.status_code == 201, held.text
+    sid = held.json()["id"]
+    url = f"{API}/alerts/silences/alertmanager/{sid}/end/plan"
+    plan = await http.post(url, json={"source_id": am["id"]})
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["kind"] == "silence_end"
+    fake_alertmanager.silences[sid]["endsAt"] = "2020-01-01T00:00:00.000Z"
+    ended = await http.post(url, json={"source_id": am["id"]})
+    assert ended.status_code == 409, ended.text

@@ -198,7 +198,7 @@ async def collect(ctx: Ctx) -> Collected:
     problems: list[str] = []
     coverage: list[dict] = []
     denied: CloudError | None = None
-    refused_regions = 0
+    refused_regions: set[str] = set()
     for region in regions:
         ctx.phase(f"Reading resources in {region}")
         ctx.step("resource-search", region, "reading", None)
@@ -214,14 +214,15 @@ async def collect(ctx: Ctx) -> Collected:
         except CloudError as exc:
             if exc.status not in _DENIED:
                 raise
-            denied, refused_regions = exc, refused_regions + 1
+            denied = exc
+            refused_regions.add(region)
             message = f"Grant read access to this tenancy in {region}."
             row |= {"status": "denied", "action": "read all-resources", "message": message}
             problems.append(f"Region {region}: grant read access to this tenancy in {region}.")
         ctx.step("resource-search", region, "done" if row["status"] == "read" else "denied",
                  row["count"])  # fmt: skip
         coverage.append(row)
-    if denied and refused_regions == len(regions):
+    if denied and len(refused_regions) == len(regions):
         raise denied
     out = list(seen.values())
     names = {tenancy: "root"} | _compartments(out)
@@ -255,7 +256,13 @@ async def collect(ctx: Ctx) -> Collected:
         unread = {(t, None) for t, _ in _PRINCIPALS}
     coverage.append(iam)
     return Collected(
-        out, len({f.scope for f in out}), [], problems, coverage=coverage, unread=unread
+        out,
+        len({f.scope for f in out}),
+        [],
+        problems,
+        coverage=coverage,
+        unread=unread,
+        unread_regions=refused_regions,
     )
 
 

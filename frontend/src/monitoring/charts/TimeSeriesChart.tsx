@@ -301,20 +301,14 @@ export default function TimeSeriesChart({
 
   const visible = useMemo(() => series.filter((s) => !hidden.has(s.key)), [series, hidden]);
 
-  // The crosshair moves between the longest visible series' own samples; for bars, between every
-  // visible series' sample times, since each series holds only the steps where it has a bar.
+  // The crosshair moves between every visible series' sample times, since a series that is not the
+  // longest can hold samples the longest one lacks.
   const barStyle = opts.style === "bars";
   const samples = useMemo(() => {
-    if (barStyle) {
-      const times = new Set<number>();
-      for (const s of visible) for (const p of s.points) if (p[0] >= range.start && p[0] <= range.end) times.add(p[0]);
-      return [...times].sort((a, b) => a - b);
-    }
-    let best: ChartSeries | null = null;
-    for (const s of visible) if (!best || s.points.length > best.points.length) best = s;
-    if (!best) return [];
-    return best.points.map((p) => p[0]).filter((t) => t >= range.start && t <= range.end);
-  }, [visible, barStyle, range.start, range.end]);
+    const times = new Set<number>();
+    for (const s of visible) for (const p of s.points) if (p[0] >= range.start && p[0] <= range.end) times.add(p[0]);
+    return [...times].sort((a, b) => a - b);
+  }, [visible, range.start, range.end]);
   const at = cursor !== null && samples.length > 0 ? Math.min(cursor, samples.length - 1) : null;
   const span = range.end - range.start;
 
@@ -468,8 +462,10 @@ export default function TimeSeriesChart({
   let tip: { x: number; time: string; rows: TipRow[]; more: number } | null = null;
   if (at !== null && frame) {
     const t = samples[at];
-    const tolerance = barStyle ? step / 2 : samples.length > 1 ? ((samples[samples.length - 1] - samples[0]) / (samples.length - 1)) * 1.5 : Infinity;
-    const { shown, more } = tipRows(visible.map((s) => ({ s, value: valueAt(s.points, t, tolerance) })));
+    // Without a known step, each line is read against its own spacing (a lone sample matches exactly).
+    const toleranceOf = (pts: ChartSeries["points"]) =>
+      runStep !== undefined && runStep > 0 ? (barStyle ? runStep / 2 : runStep * 0.9) : pts.length > 1 ? sampleStep(pts.map((p) => p[0])) * 1.5 : 0;
+    const { shown, more } = tipRows(visible.map((s) => ({ s, value: valueAt(s.points, t, toleranceOf(s.points)) })));
     // One unit for the whole tooltip, from its largest value.
     const largest = Math.max(0, ...shown.map(({ value }) => (value === null || !Number.isFinite(value) ? 0 : Math.abs(value))));
     const rows = shown.map(({ s, value }): TipRow => ({
