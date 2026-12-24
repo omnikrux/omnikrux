@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from omnikrux.infra import codegen
 from omnikrux.infra.engine.creds import login_secrets
@@ -597,6 +597,43 @@ async def test_keep_writes_core_fields_in_place_so_the_next_save_passes(build):
     assert saved.status_code == 200, saved.text
 
 
+async def test_a_plan_made_before_a_save_is_refused(build):
+    env = await new_env(build.client, "old")
+    await define(build.client, env["id"], [vm("web-1", size="a")])
+    plan = await planned(build.client, env["id"])
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env["id"])
+        row.definitions = [vm("web-1", size="b")]  # saved while the plan was being made
+        await session.commit()
+    answer = await build.client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "changed"
+
+
+async def test_the_list_asks_no_more_for_more_resources(build):
+    async def queries(keys: list[str]) -> int:
+        env = await new_env(build.client, f"n{len(keys)}")
+        async with build.app.state.sessionmaker() as session:
+            row = await session.get(Environment, env["id"])
+            row.applied = row.definitions = [vm(k) | {"adopted_from": k} for k in keys]
+            row.last_apply_at = NOW
+            await session.commit()
+        seen = []
+        engine = build.app.state.sessionmaker.kw["bind"].sync_engine
+
+        def count(*args):
+            seen.append(1)
+
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            answer = await build.client.get(f"/api/infra/environments/{env['id']}")
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        assert answer.status_code == 200, answer.text
+        return len(seen)
+
+    assert await queries(["a"]) == await queries(["b", "c", "d", "e", "f"])
+
+
 async def test_stop_managing_forgets_an_adopted_environment_and_keeps_the_cloud(build):
     env = await adopted(build, {"service": "shop", "env": "dev"})
     assert env["stop_managing"] is True and env["removable"] is True
@@ -900,6 +937,8 @@ async def test_a_plan_from_before_disks_kept_their_places_is_not_applied(build):
     async with build.app.state.sessionmaker() as session:
         row = await session.get(Plan, plan["id"])
         row.definitions = [*row.definitions, old]
+        saved = await session.get(Environment, env["id"])
+        saved.definitions = [*saved.definitions, old]
         await session.commit()
     answer = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
     assert answer.status_code == 200, answer.text

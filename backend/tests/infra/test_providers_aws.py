@@ -1,4 +1,6 @@
+import re
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -339,6 +341,50 @@ async def test_network_detail_lists_its_peerings():
     got = await aws.detail(ctx, Stored("arn:aws:ec2:eu-west-1:1:vpc/vpc-1", "main", "ec2:vpc",
                                        "network", "1", "eu-west-1"))  # fmt: skip
     assert got.sections[0]["rows"] == [["pcx-1", "vpc-2", "10.2.0.0/16", "active"]]
+
+
+@pytest.mark.parametrize("status,said,off", [
+    (404, "not_enabled", True), (500, "failed", False), (None, "failed", False),
+    (403, "denied", True),
+])  # fmt: skip
+async def test_only_a_missing_or_refused_search_says_search_is_off(status, said, off):
+    ctx = make_ctx(CREDS, aws=reads({
+        ("resource-explorer-2", "list_resources"): CloudError("broken", status=status),
+    }))  # fmt: skip
+    got = await aws.collect(ctx)
+    cov = {c["service"]: c["status"] for c in got.coverage}
+    assert cov["resource-explorer-2"] == said
+    assert [n.code for n in got.notices] == (["search_off"] if off else [])
+    # rows that only the search found are kept unless there is no index at all
+    assert (got.only_read is None) is (status == 404)
+    if status != 404:
+        assert "ec2:instance" in got.only_read and "glue:job" not in got.only_read
+
+
+def test_every_type_a_read_adds_is_listed_as_read():
+    source = Path(aws.__file__).read_text()
+    added = re.findall(r'"([a-z0-9-]+:[A-Za-z-]+)", (?:state|tags|props|created)=', source)
+    partly = {"ecs:task-definition", "events:rule", "elasticloadbalancing:loadbalancer",
+              "wafv2:webacl"}  # fmt: skip
+    assert len(set(added)) > 25 and set(added) - aws._READ_TYPES <= partly
+
+
+async def test_every_queue_and_every_certificate_key_type_is_asked_for():
+    def queues(region, **params):
+        assert params["MaxResults"] == 1000
+        if params.get("NextToken") == "t2":
+            return {"QueueUrls": ["https://sqs/1/two"]}
+        return {"QueueUrls": ["https://sqs/1/one"], "NextToken": "t2"}
+
+    def certs(region, **params):
+        types = params.get("Includes", {}).get("keyTypes", [])
+        found = [{"CertificateArn": "arn:ec", "DomainName": "a.com"}]
+        return {"CertificateSummaryList": found if "EC_prime256v1" in types else []}
+
+    got = await aws.collect(make_ctx(CREDS, aws=reads(
+        {("sqs", "list_queues"): queues, ("acm", "list_certificates"): certs})))  # fmt: skip
+    assert sorted(r.name for r in got.resources if r.type == "sqs:queue") == ["one", "two"]
+    assert "arn:ec" in {r.native_id for r in got.resources}
 
 
 async def test_ecs_and_ecr_lists_are_read_past_the_first_page():

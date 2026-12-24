@@ -75,6 +75,8 @@ def upgrade_file(path: Path, chain: Path) -> None:
     engine = create_engine(f"sqlite:///{path}")
     try:
         with engine.begin() as connection:
+            # sqlite3 only opens one before INSERT/UPDATE/DELETE: a CREATE TABLE would be kept
+            connection.exec_driver_sql("BEGIN")
             upgrade_chain(connection, chain)
     finally:
         engine.dispose()
@@ -120,6 +122,8 @@ async def init_db(
     if url.get_backend_name() == "sqlite" and url.database and url.database != ":memory:":
         Path(url.database).parent.mkdir(parents=True, exist_ok=True)
     async with engine.begin() as conn:
+        if url.get_backend_name() == "sqlite":
+            await conn.exec_driver_sql("BEGIN")  # as upgrade_file: all of a step or none
         if MIGRATIONS_DIR not in chains and await conn.run_sync(_is_single_image_db):
             raise RuntimeError(
                 "This data folder holds a database from the single OmniKrux image. Move it to "
