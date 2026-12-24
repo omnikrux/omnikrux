@@ -691,7 +691,7 @@ async def assistant_logs(
             resp.close()
         await api.close()
     rows = raw.decode("utf-8", errors="replace").splitlines()
-    if cut:
+    if cut and len(rows) > 1:
         rows = rows[1:]  # the first line was cut in half
     rows = rows[-lines:]
     return {"container": container, "previous": previous, "lines": rows, "cut": cut}

@@ -83,7 +83,8 @@ def _path(spec: KindSpec, body: dict, namespace: str | None) -> str:
 
 
 class CreateAction:
-    """Not in `ACTIONS`: only the review route below plans it."""
+    """The review route below plans it; the assistant's `create` (CreateFromYaml) is the one
+    single-object form in `ACTIONS`."""
 
     kinds = None
 
@@ -353,7 +354,7 @@ class CreateFromYaml(CreateAction):
         if not isinstance(text, str):
             raise ActionError(422, "Send the object as params.yaml.")
         try:
-            documents = _documents(text)
+            documents = await asyncio.to_thread(_documents, text)
         except HTTPException as exc:
             raise ActionError(exc.status_code, exc.detail["message"]) from None
         for doc in documents:  # every document first: a Secret hidden in a List is still refused

@@ -185,7 +185,9 @@ PACK = {
         _change(
             "create",
             "Create one new object from one YAML document (a Namespace, Deployment, Service,"
-            " ConfigMap...), never a Secret. The target names the same object as the YAML.",
+            " ConfigMap...), never a Secret. The target names the same object as the YAML. One that can"
+            " give rights or open something (a ClusterRoleBinding, a privileged or host-mounted"
+            " workload, a LoadBalancer, any other kind) always waits for the person.",
             {
                 "properties": {"yaml": {"type": "string", "maxLength": 100000}},
                 "required": ["yaml"],
@@ -221,7 +223,8 @@ PACK = {
         ),
         _change(
             "edit",
-            "Replace an object with changed YAML (never a Secret). Read resource_yaml first.",
+            "Replace an object with changed YAML (never a Secret). Read resource_yaml first. One that"
+            " adds rights or opens something up always waits for the person.",
             {
                 "properties": {"yaml": {"type": "string", "maxLength": 1000000}},
                 "required": ["yaml"],

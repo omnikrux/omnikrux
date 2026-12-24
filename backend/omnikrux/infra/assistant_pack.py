@@ -376,6 +376,7 @@ PACK = {
             },
             ["decision_id", "choice"],
             "/drift/decisions/{decision_id}",
+            destructive=True,  # expecting hides this kind of change in every environment
         ),
         _change(
             "cloud_finding_dismiss",
@@ -396,6 +397,7 @@ PACK = {
             },
             ["finding_id", "reason"],
             "/grade/findings/{finding_id}/dismiss",
+            destructive=True,  # it hides a warning
         ),
         _change(
             "cloud_finding_reopen",

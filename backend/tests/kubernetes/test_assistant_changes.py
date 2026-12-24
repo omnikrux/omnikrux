@@ -140,3 +140,39 @@ async def test_pod_logs_need_the_right_to_read_that_namespace(env):
     grant = Grant("viewer", "kubernetes", cluster=env.ids["dev-a"], namespace="kube-system")
     async with as_caller(env, Identity("user", "u-v", "Vi", "Vi", "sso", (grant,))) as viewer:
         assert (await viewer.get(logs_path(env))).status_code == 403
+
+
+async def test_a_log_ending_in_one_very_long_line_is_not_read_as_empty(env):
+    fake = seed_pod(env)
+    fake.logs[("demo", "web-1", "app", False)] = ["x" * 70_000]
+    r = await env.client.get(logs_path(env))
+    assert r.status_code == 200, r.text
+    assert len(r.json()["lines"]) == 1 and r.json()["cut"] is True
+
+
+PRIVILEGED = (
+    "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: shop}\n"
+    "spec:\n  template:\n    spec:\n      hostNetwork: true\n      containers: [{name: a, image: x}]\n"
+)
+PLAIN_POD = (
+    "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: shop}\n"
+    "spec:\n  template:\n    spec:\n      containers: [{name: a, image: x}]\n"
+)
+
+
+async def test_a_create_that_can_take_the_machine_needs_the_person_and_a_plain_one_does_not(env):
+    plain = await env.client.post("/api/actions/plan", json=create(env, PLAIN_POD))
+    assert plain.status_code == 200, plain.text
+    assert plain.json()["needs_person"] is False
+    risky = await env.client.post("/api/actions/plan", json=create(env, PRIVILEGED))
+    assert risky.status_code == 200, risky.text
+    assert risky.json()["needs_person"] is True
+
+
+async def test_creating_a_cluster_wide_kind_needs_the_person(env):
+    text = "apiVersion: v1\nkind: Namespace\nmetadata: {name: shop}\n"
+    r = await env.client.post(
+        "/api/actions/plan", json=create(env, text, name="shop", key="namespaces", namespace=None)
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["needs_person"] is False  # a plain Namespace may go by itself

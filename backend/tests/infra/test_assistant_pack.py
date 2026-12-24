@@ -41,7 +41,9 @@ def test_every_change_is_a_plan_step_and_never_reaches_a_cloud_account(infra):
     for change in pack.changes:
         assert re.sub(r"\{[^}]+\}", "{}", change.plan.path) in posts, change.plan.path
         assert re.sub(r"\{[^}]+\}", "{}", change.apply.path) in posts, change.apply.path
-        assert not change.destructive
+        assert change.destructive == (
+            change.kind in {"cloud_finding_dismiss", "cloud_drift_decision"}
+        )
         # a plan is started, never applied, approved, rejected or cancelled
         assert not re.search(r"apply|approve|reject|cancel|reveal", change.apply.path)
     decision = next(c for c in pack.changes if c.kind == "cloud_drift_decision")
@@ -60,3 +62,8 @@ async def test_the_pack_is_served_and_cross_account_answers_carry_partial(infra)
     infra.app.state.clock = lambda: NOW.replace(year=NOW.year + 1)  # a year on: out of date
     for path in ("overview", "inventory", "search"):
         assert (await infra.client.get(f"/api/infra/{path}")).json()["partial"] == gap, path
+
+
+def test_the_changes_that_hide_a_warning_are_destructive():
+    destructive = {c.kind for c in validate_pack(PACK).changes if c.destructive}
+    assert destructive == {"cloud_finding_dismiss", "cloud_drift_decision"}

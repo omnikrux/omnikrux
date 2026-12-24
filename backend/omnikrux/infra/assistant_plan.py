@@ -35,7 +35,8 @@ from omnikrux.infra.environments import (
     label,
     problems_of,
 )
-from omnikrux.infra.models import Account, Drift, Environment, ExpectedRule, Plan
+from omnikrux.infra.models import Account, Drift, Environment, ExpectedRule, Plan, Repo
+from omnikrux.infra.places import accounts_in
 from omnikrux.infra.routes import GUARDS, RefreshIn, Session, fail, iso
 from omnikrux.security.identity import require
 
@@ -161,6 +162,11 @@ async def plan_decision(
             if not (o.missing or o.extra or o.sensitive)
         ]
         others, _ = await taken_along(session, environment, row, together)
+        linked = await session.scalar(
+            select(func.count())
+            .select_from(Repo)
+            .where(Repo.account_id.in_(accounts_in(environment)))
+        )
         return _answer(
             "cloud_drift_decision",
             f"Keep the cloud's value for {what}",
@@ -178,6 +184,7 @@ async def plan_decision(
                     [f"It takes {len(others)} other change(s) of the same resource along."]
                     * bool(others)
                 ),
+                *(["It is also committed to the linked repo of this account."] * bool(linked)),
             ],
         )
     if row.field is None:

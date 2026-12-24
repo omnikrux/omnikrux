@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
 from omnikrux.actions.jobs import JobOut, JobRunner
+from omnikrux.actions.needs_person import needs_person
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import (
     AuditEntry,
@@ -185,6 +186,8 @@ class PlanOut(BaseModel):
     apply_label: str
     expires_at: datetime
     needs_reason: bool = False  # compliance mode, on a production cluster
+    # a create or edit that can give rights or open something: an agent never applies it alone
+    needs_person: bool = False
     origin: Origin | None = None
 
 
@@ -746,6 +749,9 @@ async def make_plan(
         )
     return PlanOut(
         needs_reason=needs_reason,
+        needs_person=needs_person(
+            action, spec.group, spec.kind, target, planned.before, planned.after
+        ),
         plan_id=plan_id,
         action=action,
         target=target,

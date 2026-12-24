@@ -168,3 +168,25 @@ async def test_a_plan_is_prepared_for_an_environment_and_never_started(infra):
 async def test_every_step_is_for_a_person_who_may_write(infra, path):
     answer = await planned(infra, path, {"choice": "accept", "reason": "x"}, VIEWER)
     assert answer.status_code == 403, (path, answer.text)
+
+
+async def test_accepting_a_drift_says_it_is_committed_to_a_linked_repo(infra):
+    from datetime import datetime
+
+    from omnikrux.infra.models import Repo
+    from omnikrux.infra.places import accounts_in
+
+    t = await setup(infra)
+    await checked(t, [SIZE])
+    row = (await listed(t))["items"][0]
+    path = f"/drift/decisions/{row['id']}/plan"
+    said = "linked repo"
+    plain = (await planned(infra, path, {"choice": "accept"})).json()
+    assert not any(said in w for w in plain["warnings"])
+    async with infra.app.state.sessionmaker() as session:
+        account = min(accounts_in(await session.get(Environment, t.id)))
+        session.add(Repo(account_id=account, url="https://git.example/x.git", branch="main",
+                         folder="", connected_at=datetime(2026, 1, 1)))  # fmt: skip
+        await session.commit()
+    linked = (await planned(infra, path, {"choice": "accept"})).json()
+    assert any(said in w for w in linked["warnings"])

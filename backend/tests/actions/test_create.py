@@ -233,3 +233,25 @@ async def test_a_list_in_a_shape_that_is_not_expanded_shows_no_document(env):
     )
     response = await review(env, text)
     assert "hunter2" not in response.text
+
+
+async def test_the_text_is_read_off_the_main_thread(env, monkeypatch):
+    import threading
+
+    from omnikrux.actions import create as module
+    from tests.actions.clusters import target
+
+    seen = []
+    real = module._documents
+    monkeypatch.setattr(
+        module, "_documents", lambda t: seen.append(threading.current_thread()) or real(t)
+    )
+    text = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: shop}\nspec: {replicas: 1}\n"
+    body = {
+        "action": "create",
+        "target": target(env, kind_key="deployments.apps", name="shop", namespace="demo"),
+        "params": {"yaml": text},
+    }
+    r = await env.client.post("/api/actions/plan", json=body)
+    assert r.status_code == 200, r.text
+    assert seen and all(t is not threading.main_thread() for t in seen)
