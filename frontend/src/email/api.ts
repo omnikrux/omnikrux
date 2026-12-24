@@ -85,7 +85,7 @@ export const api = {
   conversations: (q: ListQuery, signal?: AbortSignal) => call<{ conversations: Conversation[]; next: string | null; syncing: boolean }>("GET", `/conversations${query({ ...q })}`, undefined, undefined, signal),
   search: (q: string, account?: string, signal?: AbortSignal) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`, undefined, undefined, signal),
   thread: (account: string, thread: string, o: { images?: string[]; ids?: string[] } = {}, signal?: AbortSignal) =>
-    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids?.join(",") })}`, undefined, undefined, signal),
+    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids })}`, undefined, undefined, signal),
   markRead: (account_id: string, thread_id: string) => call<{ done: number }>("POST", "/threads-read", { account_id, thread_id }),
   // keepalive lets a change started as the page closes still reach the server
   act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string, keepalive?: boolean) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }, undefined, undefined, keepalive),

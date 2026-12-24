@@ -15,3 +15,11 @@ it("words shows only EmailError messages", () => {
   expect(words(new Error("Unexpected token"), "Fallback.")).toBe("Fallback.");
   expect(words(new EmailError(500, "x", "Plain words."))).toBe("Plain words.");
 });
+
+it("a thread's message ids are sent one by one: a folder name may hold a comma", async () => {
+  const fetch = vi.fn(async () => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", fetch);
+  await api.thread("a", "t", { ids: ["Invoices, 2026|1", "INBOX|2"] });
+  const url = new URL((fetch.mock.calls[0] as unknown as [string])[0], "http://x");
+  expect(url.searchParams.getAll("ids")).toEqual(["Invoices, 2026|1", "INBOX|2"]);
+});
