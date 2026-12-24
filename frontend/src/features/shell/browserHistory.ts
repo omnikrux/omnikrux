@@ -25,16 +25,22 @@ export interface TabNav<V> {
  * leaves the in-app history as the only history rather than breaking navigation.
  */
 function write(kind: "pushState" | "replaceState", entry: number, hash: string, app?: string): void {
+  // `linked`: the address of this entry was typed or followed, not made by the shell; it stays so through rewrites.
+  const state = history.state;
+  const at = parseHash(location.hash);
+  const linked = !!at && ("legacyKind" in at ? "kubernetes" : at.app) === app && (state?.omnikrux === undefined || (!!state.linked && state.app === app));
   try {
-    history[kind]({ omnikrux: entry, app }, "", hash);
+    history[kind]({ omnikrux: entry, app, linked }, "", hash);
   } catch {
     // Throttled: the browser's Back and Forward lag behind until the next write lands.
   }
 }
 
-export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceAction) => void) {
-  const current = useRef(ws);
-  current.current = ws;
+/** `shown` is the app on screen: the saved one, or the one shown in its place while it is not installed. */
+export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceAction) => void, shown: AppId = ws.app) {
+  const view = shown === ws.app ? ws : { ...ws, app: shown };
+  const current = useRef(view);
+  current.current = view;
   const seq = useRef(Number.isFinite(history.state?.omnikrux) ? history.state.omnikrux as number : 0);
 
   // Only a changed address or entry number is written: a row move or filter keystroke that
@@ -166,6 +172,8 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     if (changed && typeof was === "string" && was !== ws.app) write("pushState", ++seq.current, addressNow(), ws.app);
     else replace();
   }, [ws.app, ws.kubernetes.active, ws.monitoring.active, replace, addressNow]);
+  // A stand-in app taking the screen rewrites the address in place: nobody switched apps.
+  useEffect(() => { replace(); }, [shown, replace]);
 
   const navigate = useCallback((id: string, view: Move<KubeView>, mode: Mode) => {
     const state = current.current;

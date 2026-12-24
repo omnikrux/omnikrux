@@ -112,7 +112,26 @@ export function Shell() {
   const { ws, dispatch, loadProblem, saveProblem, dismissLoadProblem } = useWorkspace();
   const { tabs, active: activeId, closed } = ws.kubernetes;
   const active = tabs.find((t) => t.id === activeId)!;
-  const history = useWorkspaceNav(ws, dispatch);
+  const hub = useHubApps();
+  // The rail follows the hub's list. The saved app stays saved: when it is not installed the shell shows
+  // another one, and the saved tabs come back if it is installed again.
+  // A Member of Compliance with no other role has only that app.
+  const grants = useMe().data?.grants;
+  const memberOnly = !!grants?.length && grants.every(g => g.role === "member");
+  const hubApps = memberOnly ? hub.data?.apps.filter(a => a.id === "compliance") : hub.data?.apps;
+  const appById = (id: string): HubApp | undefined => hubApps?.find(a => a.id === id);
+  // The rail, the phone bar and Ctrl K list only the apps the person has a role on (the server checks anyway).
+  const railApps = hubApps?.filter(a => !grants || anyGrant(grants, a.id));
+  const listedApp = (id: string) => railApps?.some(a => a.id === id) ?? false;
+  // The first running app, in rail order, that the person has a role on.
+  const fallback = APPS.find((a) => railApps?.some((h) => h.id === a.id && h.state === "running"))?.id;
+  const known = ["today", "audit", "settings"].includes(ws.app) || !hubApps || !!appById(ws.app);
+  // An address typed for an app that is not installed says so; a saved app that is gone still falls back quietly,
+  // and so does an address the shell wrote itself (its history entry carries no `linked`).
+  const typed = window.history.state?.omnikrux === undefined || window.history.state.linked;
+  const missingApp = !memberOnly && !known && typed && location.hash.startsWith(`#/${ws.app}`) ? ws.app : undefined;
+  const current: AppId = missingApp ?? (memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : known ? ws.app : fallback ?? "today");
+  const history = useWorkspaceNav(ws, dispatch, current);
   const nav = usePaneNav(history, active, false);
   const monitoringTab = ws.monitoring.tabs.find((t) => t.id === ws.monitoring.active)!;
   const monitoringNav = useMonitoringNav(history, monitoringTab);
@@ -120,7 +139,6 @@ export function Shell() {
   const clusters = useClusters(ws.app === "kubernetes" || palette !== null).data ?? [];
   const isAdmin = useCan("omnikrux", "admin");
   const termWin = useTermWin(), phoneTerm = usePhone();
-  const hub = useHubApps();
   const ids = hub.data?.apps.map(a => a.id);
   const kindsQuery = useKinds(ws.app === "kubernetes", !!ids?.includes("kubernetes"));
   const kinds = kindsQuery.data?.kinds;
@@ -136,9 +154,12 @@ export function Shell() {
     return t && "app" in t && t.section ? { section: t.section, mailReturn: { connected: t.query?.connected, error: t.query?.error } } : undefined;
   });
   const settingsSection = settingsTarget?.section;
+  const [, redraw] = useState(0);
   // A Settings address typed or followed from elsewhere (Back too) names its tab; the target read once above would be stale.
   useEffect(() => {
     const onLink = () => {
+      // The "not installed" page is read from the address, so a followed link redraws even when the saved app stays.
+      redraw((n) => n + 1);
       const t = parseHash(location.hash);
       if (!t || !("app" in t) || t.app !== "settings") return;
       setSettingsTarget(t.settingsTab ? { tab: t.settingsTab } : t.section ? { section: t.section, mailReturn: { connected: t.query?.connected, error: t.query?.error } } : undefined);
@@ -154,21 +175,6 @@ export function Shell() {
   const forwards = usePortForwards(ws.app === "kubernetes").query.data?.length ?? 0;
   const main = useRef<HTMLElement>(null);
   const dockRef = useRef<DockHandle>(null);
-  // The rail follows the hub's list. The saved app stays saved: when it is not installed the shell shows
-  // another one, and the saved tabs come back if it is installed again.
-  // A Member of Compliance with no other role has only that app.
-  const grants = useMe().data?.grants;
-  const memberOnly = !!grants?.length && grants.every(g => g.role === "member");
-  const hubApps = memberOnly ? hub.data?.apps.filter(a => a.id === "compliance") : hub.data?.apps;
-  const appById = (id: string): HubApp | undefined => hubApps?.find(a => a.id === id);
-  // The rail, the phone bar and Ctrl K list only the apps the person has a role on (the server checks anyway).
-  const railApps = hubApps?.filter(a => !grants || anyGrant(grants, a.id));
-  const listedApp = (id: string) => railApps?.some(a => a.id === id) ?? false;
-  const fallback = hubApps?.find(a => a.state === "running" && (a.id === "kubernetes" || a.id === "monitoring" || a.id === "calendar"))?.id as AppId | undefined;
-  const known = ["today", "audit", "settings"].includes(ws.app) || !hubApps || !!appById(ws.app);
-  // An address typed for an app that is not installed says so; a saved app that is gone still falls back quietly.
-  const missingApp = !memberOnly && !known && location.hash.startsWith(`#/${ws.app}`) ? ws.app : undefined;
-  const current: AppId = missingApp ?? (memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : known ? ws.app : fallback ?? "settings");
   // The tab says where you are, so several OmniKrux tabs can be told apart.
   const titleOf = (id: string) => APPS.find((a) => a.id === id)?.title;
   const pageTitle = titleOf(current);
