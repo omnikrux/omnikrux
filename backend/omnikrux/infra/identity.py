@@ -96,7 +96,7 @@ async def identity(session: Session) -> dict:
     for r in rows:
         by.setdefault(r.account_id, []).append(r)
     root_of = {r.account_id: r.facts.get("identity") or {} for r in roots}
-    left = CAP
+    left, over = CAP, False
     out = []
     for a in accounts:
         base = {"account_id": a.id, "provider": a.provider, "name": a.name,
@@ -135,7 +135,8 @@ async def identity(session: Session) -> dict:
             p for r in by.get(a.id, [])
             for p in (_owners(r) if r.type == OWNERS else [_principal(r, a.provider)])
         ]  # fmt: skip
-        principals, left = principals[:left], left - len(principals)
+        kept = principals[:left]
+        over, left = over or len(kept) < len(principals), left - len(kept)
         out.append(base | {"read": True, "reason": None, "not_checked": missing,
-                           "principals": principals})  # fmt: skip
-    return {"accounts": out, "truncated": left < 0}
+                           "principals": kept})  # fmt: skip
+    return {"accounts": out, "truncated": over}
