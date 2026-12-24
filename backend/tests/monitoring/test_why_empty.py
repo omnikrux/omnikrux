@@ -791,3 +791,8 @@ async def test_an_or_query_is_not_missing_while_one_side_exists(
     fake_prometheus.label_values["__name__"] = []
     reason, _ = answer(await http.post(WHY, json=body))
     assert reason == "missing_metric"
+
+
+def test_a_pattern_with_too_many_ways_is_never_run():
+    selector = '{team=~"' + "(a|a)" * 20 + 'b"}'
+    assert why_empty._needed_labels(selector) == []

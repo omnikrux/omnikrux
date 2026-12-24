@@ -57,6 +57,10 @@ MAX_MATCHED = 256
 # Unbounded quantifiers (`*`, `+`, `{n,}`) one pattern may hold: side by side they backtrack
 # polynomially (`.*.*.*.*x` on 1024 characters takes tens of seconds).
 MAX_UNBOUNDED = 2
+# Each group with alternatives and each optional part multiplies the ways one pattern can match.
+MAX_WAYS = (10_000, 100, 10)  # by the number of unbounded quantifiers, which each way repeats
+# Comments and verbose mode hide brackets from `_scan`; a backreference costs what it matched.
+_UNREAD = re.compile(r"\(\?(?:#|P=|[a-zA-Z-]*x)|\\[1-9]")
 
 
 class UnknownSilence(KeyError):
@@ -107,7 +111,7 @@ def _quantifier(text: str, i: int) -> tuple[bool, bool, int] | None:
         return True, True, i + 1
     if c == "?":
         return False, False, i + 1
-    if c == "{" and (m := _COUNT.match(text, i)) and (m.group(1) or m.group(3)):
+    if c == "{" and (m := _COUNT.match(text, i)) and any(m.groups()):
         low, comma, high = m.group(1), m.group(2), m.group(3)
         many = int(low) > 1 if comma is None else (not high or int(high) > 1)
         # `{n,}`, and `{n,m}` with m over 1, try a varying number of repeats like `*` and `+`
@@ -131,11 +135,11 @@ def unbounded_count(text: str) -> int:
     return _scan(text)[1]
 
 
-def _scan(text: str) -> tuple[bool, int]:
-    """(nested repetition found, unbounded quantifiers counted)."""
-    unbounded = 0
-    # [repeats inside, alternation inside] for the top level and each open group.
-    stack = [[False, False]]
+def _scan(text: str) -> tuple[bool, int, int]:
+    """(nested repetition found, unbounded quantifiers counted, ways it can match)."""
+    unbounded, ways = 0, 1
+    # [repeats inside, alternation inside, branches] for the top level and each open group.
+    stack = [[False, False, 1]]
     closed: list[bool] | None = None  # the group that just closed, which a quantifier may follow
     n, i = len(text), 0
     while i < n:
@@ -143,14 +147,16 @@ def _scan(text: str) -> tuple[bool, int]:
         if q is not None:
             at, (many, endless, i) = i, q
             unbounded += endless
+            if text[at] == "{" and "," not in text[at:i]:  # `{n}`: n times the work of one way
+                ways *= max(1, int(text[at + 1 : i - 1]))
             if many and closed is not None and (closed[0] or closed[1]):
-                return True, unbounded
+                return True, unbounded, ways
             if many:
                 stack[-1][0] = True
-            elif (
-                text[at] == "?"
-            ):  # `?`: the group may match in more than one way, so a count on it backtracks
+            elif text[at:i] not in ("{1}", "{1,1}"):
+                # Optional: more than one way to match, so a count on the group backtracks.
                 stack[-1][1] = True
+                ways *= 2
             if i < n and text[i] in "?+":  # lazy or possessive
                 i += 1
             closed = None
@@ -168,7 +174,7 @@ def _scan(text: str) -> tuple[bool, int]:
                 j += 2 if text[j] == "\\" else 1
             i = j + 1
         elif c == "(":
-            stack.append([False, False])
+            stack.append([False, False, 1])
             i += 2 if i + 1 < n and text[i + 1] == "?" else 1  # `(?` opens an extension
         elif c == ")":
             if len(stack) > 1:
@@ -176,12 +182,14 @@ def _scan(text: str) -> tuple[bool, int]:
                 stack[-1][0] = stack[-1][0] or group[0]
                 stack[-1][1] = stack[-1][1] or group[1]
                 closed = group
+                ways *= group[2]
             i += 1
         else:
             if c == "|":
                 stack[-1][1] = True
+                stack[-1][2] += 1
             i += 1
-    return False, unbounded
+    return False, unbounded, ways
 
 
 def pattern_problem(label: str, value: str) -> str | None:
@@ -192,7 +200,8 @@ def pattern_problem(label: str, value: str) -> str | None:
         re.compile(value)
     except re.error:
         return BAD_PATTERN.format(label=label)
-    if nested_repetition(value) or unbounded_count(value) > MAX_UNBOUNDED:
+    nested, unbounded, ways = _scan(value)
+    if nested or unbounded > MAX_UNBOUNDED or ways > MAX_WAYS[unbounded] or _UNREAD.search(value):
         return SLOW_PATTERN
     return None
 
