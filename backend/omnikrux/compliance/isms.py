@@ -677,7 +677,7 @@ async def gather(session, start: date, end: date, facts: bool = True) -> dict:
     rows = await session.scalars(select(Record).order_by(Record.created_at))
     asked = select(Scan).where(
         Scan.finished_at >= datetime.combine(start, time.min),
-        Scan.finished_at < datetime.combine(end + timedelta(days=1), time.min),
+        Scan.finished_at <= datetime.combine(end, time.max),
     )  # the period in SQL: a year of scans is never loaded to keep a month
     if not facts:  # coverage counts results only; the export reads the facts
         asked = asked.options(defer(Scan.facts))

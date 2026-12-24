@@ -260,13 +260,16 @@ async def test_coverage_reads_only_the_scans_of_the_period_and_no_facts(comp, ap
 
     admin = await app_for("admin")
     async with comp.app.state.sessionmaker() as session:
-        for i, day in enumerate(("2020-01-05", "2020-06-05", "2021-03-05")):
-            at = datetime.fromisoformat(f"{day}T10:00:00")
+        for i, day in enumerate(("2020-01-05", "2020-06-05", "2021-03-05", "2020-06-30")):
+            at = datetime.fromisoformat(f"{day}T23:59:59")
             session.add(Scan(id=f"s{i}", started_at=at, finished_at=at, started_by="x",
                              facts={"big": "x" * 50}, results=[]))  # fmt: skip
         await session.commit()
         got = await isms.gather(session, date(2020, 6, 1), date(2020, 6, 30), facts=False)
-    assert [s.id for s in got["scans"]] == ["s1"]
+    assert [s.id for s in got["scans"]] == ["s1", "s3"]  # the last day of the period counts
+    async with comp.app.state.sessionmaker() as session:  # an end of 9999-12-31 must not overflow
+        late = await isms.gather(session, date(2021, 1, 1), date(9999, 12, 31), facts=False)
+    assert [s.id for s in late["scans"]] == ["s2"]
     assert "facts" not in got["scans"][0].__dict__  # deferred: never loaded
     seen = []
     from sqlalchemy import event
