@@ -119,7 +119,7 @@ export const useEnvironmentCost = (id: string) => useQuery({ queryKey: ["infra",
 /** Once applied the server no longer knows what ran before, so what was read stays. */
 export const usePlanCost = (id: string, status: PlanStatus | undefined) => useQuery({
   queryKey: ["infra", "plan", id, "cost"], queryFn: () => getJson<{ cost: Cost | null }>(`${BASE}/plans/${enc(id)}/cost`), retry: false, staleTime: Infinity,
-  enabled: status === "ready" || status === "waiting" || status === "failed" || status === "cancelled",
+  enabled: status === "ready" || status === "approval" || status === "waiting" || status === "failed" || status === "cancelled",
 });
 /** Newest first; refreshed with the environment, so a finished run or check shows up. */
 export const useHistory = (id: string) => useQuery({

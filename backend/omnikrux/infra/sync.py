@@ -33,6 +33,7 @@ from omnikrux.infra.models import (
 from omnikrux.infra.providers.base import Collected, Ctx, Found, redact
 
 SYNC_EVERY = timedelta(minutes=15)
+PUBLIC_AGE = timedelta(hours=24)  # how long a bucket's read access is trusted
 TICK_SECONDS = 60.0
 COLLECT_SECONDS = 600.0
 KEEP_CHANGES = 500
@@ -234,6 +235,13 @@ class Syncer:
             rows, changes, seen, docs, unchanged = [], [], set(), [], []
             by_id = {f.native_id: f for f in collected.resources}
             ours = await _managed(session, self.state.box, account_id)
+            opened = dict(  # when each bucket was last opened: only that reads its access
+                (await session.execute(
+                    select(Detail.resource_id, Detail.fetched_at)
+                    .join(Resource, Resource.id == Detail.resource_id)
+                    .where(Resource.account_id == account_id, Resource.type == "s3:bucket")
+                )).all()
+            )  # fmt: skip
             for found in collected.resources:
                 if found.native_id in seen:
                     continue
@@ -241,6 +249,12 @@ class Syncer:
                 before = old.get(found.native_id)
                 facts = {**(before.facts if before else {}), **found.facts}
                 rid = rules.resource_id(account_id, found.native_id)
+                if found.type == "s3:bucket" and "public" not in found.facts:
+                    read = opened.get(rid)
+                    if (
+                        read is None or now - read.replace(tzinfo=now.tzinfo) > PUBLIC_AGE
+                    ):  # it may have changed since
+                        facts.pop("public", None)
                 tags = _inherited(found, by_id)
                 parent = by_id.get(found.parent) if found.parent else None
                 owner = rules.tag(tags, rules.OWNER_TAGS)
@@ -288,6 +302,7 @@ class Syncer:
                 elif before.state != found.state:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
             listed = {rules.resource_id(account_id, native) for native in seen}
+            regions_read = {None, *(x["region"] for x in collected.regions)}
             kept = [r.id for r in old.values() if r.native_id not in seen
                     # every guest is listed, so what belongs to one that is not listed is gone
                     and (r.type not in ("vsphere:disk", "pve:disk", "pve:vm_firewall")
@@ -299,6 +314,12 @@ class Syncer:
                          or (r.type == "spaces:bucket" and ("spaces", None) in collected.unread)
                          or (r.type == "r2:bucket"
                              and ("r2", r.native_id.rsplit("/", 1)[-1]) in collected.unread)
+                         or r.region in collected.unread_regions
+                         # global rows (compartments, policies) may have come from that region
+                         or (r.region is None and bool(collected.unread_regions))
+                         or (collected.only_read is not None
+                             and (r.type not in collected.only_read
+                                  or r.region not in regions_read))
                          or r.scope in collected.unread_scopes)]  # fmt: skip
             for r in old.values():  # a read that failed this time keeps what it saw before
                 if r.id in kept:

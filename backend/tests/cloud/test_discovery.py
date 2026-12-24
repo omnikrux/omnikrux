@@ -296,3 +296,22 @@ async def test_unreadable_stored_secret_records_a_failed_check(cloud_db, monkeyp
     assert checked.check_ok is False and checked.check_message
     assert checked.checked_at > NOW
     adapter.discover.assert_not_awaited()
+
+
+async def test_a_note_is_told_but_does_not_keep_a_gone_cluster(cloud_db):
+    store, _, _ = cloud_db
+    owner = await account(store)
+    await store.save_discovery(owner.id, [found("kept"), found("gone")], NOW)
+
+    async def discover(_config):
+        return DiscoveryResult([found("kept")], [], notes=["Node pools could not be read."])
+
+    discovery, _, _ = _discovery(cloud_db, discover)
+    try:
+        checked = await discovery.check(owner.id)
+    finally:
+        await discovery.close()
+
+    assert checked.problems == ["Node pools could not be read."]
+    rows = {r.cluster.resource_id: r for r in await store.discovered(owner.id)}
+    assert rows[found("gone").resource_id].missing_since is not None

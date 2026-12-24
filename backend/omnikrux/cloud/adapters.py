@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from omnikrux.cloud.dirs import CloudDirs
@@ -25,6 +25,8 @@ class AccountIdentity:
 class DiscoveryResult:
     clusters: list[DiscoveredCluster]
     problems: list[str]
+    # said to the person, but the list of clusters is still complete
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

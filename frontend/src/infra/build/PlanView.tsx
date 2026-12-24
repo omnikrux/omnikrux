@@ -156,6 +156,8 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
   const backLabel = code ? "Back to the environment" : "Back to canvas";
   // Code mode can change only comments or layout: there is nothing to do in the cloud, but the text still has to be saved.
   const saveOnly = !!plan?.edit && plan.status === "ready" && changes.length === 0 && !env.gone;
+  // whoever approves must see what the one who asked saw
+  const deciding = plan?.status === "ready" || plan?.status === "approval";
   const open = changes.filter(c => c.action !== "delete" && env.definitions.some(d => d.key === c.key && d.type === "bucket" && d.core.public === true)).map(c => c.key);
   const apply = () => act(async () => { pressed.current = true; take(await applyPlan(planId, needsName ? typed : undefined, reason?.trim())); });
   const summary = () => {
@@ -218,14 +220,14 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
         {can && adopting && plan?.status === "ready" && changes.some(c => c.fields.length > 0) && <p className={shared.alert} data-tone="warn">Some resources differ from what is live. Accept into code, or apply to put back what is written here.</p>}
 
         <div className={styles.confirm}>
-          {gone.length > 0 && plan?.status === "ready" && (
+          {gone.length > 0 && deciding && (
             <p className={styles.danger}>
               {gone.some(c => c.action === "delete") && <span><b>Destroy for good:</b> {gone.filter(c => c.action === "delete").map(c => c.key).join(", ")}. </span>}
               {gone.some(c => c.action === "replace") && <span><b>Destroy and make again:</b> {gone.filter(c => c.action === "replace").map(c => c.key).join(", ")}. </span>}
               Deletes wait 10 minutes and can be cancelled until then.
             </p>
           )}
-          {open.length > 0 && plan?.status === "ready" && (
+          {open.length > 0 && deciding && (
             <p className={styles.danger}><b>Public:</b> anyone on the internet can read the files in {open.join(", ")}.</p>
           )}
           {saveOnly && (

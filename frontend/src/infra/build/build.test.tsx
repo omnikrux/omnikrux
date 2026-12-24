@@ -509,6 +509,17 @@ describe("plan", () => {
     expect(await screen.findByText("Approved by Sam: Checked")).toBeTruthy();
     expect(sent("POST", "/api/infra/plans/p1/approve")[0].body).toEqual({ reason: "Checked" });
   });
+  it("shows the approver the price, the public warning and what is destroyed", async () => {
+    env = environment({ plan_id: "p1", status: "approval", definitions: [{ key: "files", type: "bucket", provider: "aws", account_id: "a1", region: "eu-west-1", core: { public: true }, extras: {}, links: [], adopted_from: null }] });
+    current = plan({ status: "approval", approval: approval(), changes: [
+      { key: "files", action: "create", note: null, fields: [] }, { key: "old-vm", action: "delete", note: null, fields: [] },
+    ] });
+    routes["GET /api/infra/plans/p1/cost"] = () => [200, { cost: { monthly_usd: 3, unpriced: 0, reason: null, link: null, usage_based: false, listed_at: null, lines: [] } }];
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/Monthly change: \+\$3\.00/)).toBeTruthy();
+    expect(screen.getByText("Public:").parentElement!.textContent).toContain("files");
+    expect(screen.getByText("Destroy for good:").parentElement!.textContent).toContain("old-vm");
+  });
   it("says a break-glass approval, and a request that ended because the requester lost access", async () => {
     current = plan({ status: "applying", approval: approval({ decision: "approved", decided_by: "Sam", break_glass: true }) });
     open("#/infra/build/e1");

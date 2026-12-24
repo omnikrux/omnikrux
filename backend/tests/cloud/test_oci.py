@@ -575,7 +575,8 @@ async def test_unreadable_node_pools_are_unknown_not_empty(fake_cloud, oci_setup
     result = await adapter.discover(account)
     (found,) = result.clusters
     assert found.node_pools is None and found.node_count is None
-    assert result.problems and "synthetic-upstream-marker" not in " ".join(result.problems)
+    assert result.notes and "synthetic-upstream-marker" not in " ".join(result.notes)
+    assert not result.problems  # the cluster list is complete, so a gone cluster is marked
 
 
 async def test_compartments_are_listed_concurrently(fake_cloud, oci_setup, monkeypatch):

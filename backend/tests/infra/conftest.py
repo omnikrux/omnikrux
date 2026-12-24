@@ -155,6 +155,9 @@ class FakeReader:
     collects: int = 0
     coverage: list[dict] = field(default_factory=list)  # each row also reported as a step
     unread: set = field(default_factory=set)
+    unread_regions: set = field(default_factory=set)
+    only_read: frozenset | None = None
+    regions: list = field(default_factory=list)
 
     async def collect(self, ctx) -> Collected:
         self.collects += 1
@@ -169,7 +172,13 @@ class FakeReader:
         for c in self.coverage:
             ctx.step(c["service"], c["region"], "done", c["count"])
         return Collected(
-            list(self.resources), scopes=1, coverage=list(self.coverage), unread=set(self.unread)
+            list(self.resources),
+            scopes=1,
+            coverage=list(self.coverage),
+            unread=set(self.unread),
+            unread_regions=set(self.unread_regions),
+            only_read=self.only_read,
+            regions=list(self.regions),
         )
 
     async def detail(self, ctx, stored) -> Detail:

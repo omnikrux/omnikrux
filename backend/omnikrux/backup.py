@@ -518,6 +518,20 @@ async def restore(
         return await _restore_hub(settings, backup, actor, database, staged, prepare, replace)
 
 
+def _readable(database: Path) -> bool:
+    """Whether what a restore keeps from the running database (revocations) can be trusted: both
+    tables are there and whole, their indexes too. An emptied file holds neither."""
+    wanted = ("hub_tokens", "hub_invites")
+    try:
+        with closing(sqlite3.connect(database, timeout=30)) as con:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master")}
+            return tables.issuperset(wanted) and all(
+                con.execute(f"PRAGMA integrity_check({t})").fetchone()[0] == "ok" for t in wanted
+            )
+    except sqlite3.DatabaseError:
+        return False
+
+
 async def _restore_hub(settings, backup, actor, database, staged, prepare, replace) -> str:
     """The hub's audit log is in the database being replaced: the record goes into the restored
     one before it takes its place, so it is never missing. A refusal goes into the current one."""
@@ -528,27 +542,32 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
             con.execute("DELETE FROM hub_sessions")  # nobody signed out since is signed back in
             # An agent asks again, unless the running database still says it may apply.
             con.execute("UPDATE hub_tokens SET applies_since = NULL, asks_delete = 1")
-            if database.is_file():
+            lost = database.is_file() and not _readable(database)
+            if lost:  # what was revoked can't be known: cancel everything that was open
+                con.execute(
+                    "UPDATE hub_tokens SET revoked_at = ? WHERE revoked_at IS NULL",
+                    (datetime.now(UTC).isoformat(sep=" "),),
+                )
+                con.execute("DELETE FROM hub_invites")
+            elif database.is_file():
                 # A revoked token or a used invite stays gone after a restore.
                 con.execute("ATTACH DATABASE ? AS now", (str(database),))
-                tables = {r[0] for r in con.execute("SELECT name FROM now.sqlite_master")}
-                if {"hub_tokens", "hub_invites"} <= tables:
+                con.execute(
+                    "UPDATE hub_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND id NOT IN "
+                    "(SELECT id FROM now.hub_tokens WHERE revoked_at IS NULL)",
+                    (datetime.now(UTC).isoformat(sep=" "),),
+                )
+                con.execute(
+                    "DELETE FROM hub_invites WHERE id NOT IN (SELECT id FROM now.hub_invites)"
+                )
+                columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
+                if {"applies_since", "asks_delete"} <= columns:
                     con.execute(
-                        "UPDATE hub_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND id NOT IN "
-                        "(SELECT id FROM now.hub_tokens WHERE revoked_at IS NULL)",
-                        (datetime.now(UTC).isoformat(sep=" "),),
+                        "UPDATE hub_tokens SET (applies_since, asks_delete) = "
+                        "(SELECT applies_since, asks_delete FROM now.hub_tokens n "
+                        "WHERE n.id = hub_tokens.id) "
+                        "WHERE id IN (SELECT id FROM now.hub_tokens)"
                     )
-                    con.execute(
-                        "DELETE FROM hub_invites WHERE id NOT IN (SELECT id FROM now.hub_invites)"
-                    )
-                    columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
-                    if {"applies_since", "asks_delete"} <= columns:
-                        con.execute(
-                            "UPDATE hub_tokens SET (applies_since, asks_delete) = "
-                            "(SELECT applies_since, asks_delete FROM now.hub_tokens n "
-                            "WHERE n.id = hub_tokens.id) "
-                            "WHERE id IN (SELECT id FROM now.hub_tokens)"
-                        )
                 con.commit()
                 con.execute("DETACH DATABASE now")
             con.commit()
@@ -556,6 +575,11 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
             record = await audit.begin_app(entry)
         _flush(staged)
         message = replace(staged, key)
+        if lost:
+            message += (
+                " The old database could not be read, so all access tokens and open invites"
+                " were cancelled. Make new ones."
+            )
     except Exception as exc:
         if database.is_file():
             try:

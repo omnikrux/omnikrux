@@ -174,6 +174,8 @@ def links(items: list[Item], docs: dict[str, Any]) -> dict[str, set[str]]:
     index: dict[str, str] = {}
     for item in items:
         index[item.native_id] = item.id
+        if item.native_id.startswith("/subscriptions/"):  # Azure ids ignore capitals
+            index[item.native_id.lower()] = item.id
         short = item.native_id.rsplit("/", 1)[-1]
         if _CLOUD_ID.fullmatch(short):
             index[short] = item.id
@@ -189,6 +191,8 @@ def links(items: list[Item], docs: dict[str, Any]) -> dict[str, set[str]]:
                 walk(v, found)
         elif isinstance(value, str):
             for part in value.split(","):  # VPCZoneIdentifier lists subnets in one string
+                if part[:15].lower() == "/subscriptions/":
+                    part = part.lower()
                 if part in index:
                     found.add(index[part])
                 elif (path := _gcp_path(part)) in index:
