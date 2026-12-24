@@ -1006,4 +1006,12 @@ async def _steps(
     job.done += 1
 
     kept = messages.UNINSTALLED_DELETED if delete_data else messages.UNINSTALLED_KEPT
+    # A release that stays keeps its own data, so "was deleted" would be wrong for it.
+    holding = [
+        r
+        for r in plan_state.get("keep", ())
+        if any(i.startswith(r) for c in DATA_INSTANCES.values() for i in c)
+    ]
+    if delete_data and holding:
+        kept = messages.UNINSTALLED_DELETED_NOT_KEPT.format(names=_and(holding))
     return messages.UNINSTALLED.format(namespace=namespace, kept=kept)

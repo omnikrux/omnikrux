@@ -414,6 +414,10 @@ async def test_the_data_of_a_kept_release_is_never_deleted(env):
     assert job["state"] == "succeeded", job
     left = {k[1] for k in fake_api.objects["persistentvolumeclaims"] if k[0] == NS}
     assert left == {loki, "someone-elses-data"}
+    assert job["message"] == (
+        "Uninstalled from monitoring. The stored data of the removed releases was deleted. "
+        "The data of omnikrux-loki stays."
+    )
 
 
 async def test_a_mark_lost_after_the_review_is_refused(env):

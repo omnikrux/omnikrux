@@ -182,6 +182,9 @@ STEP_REMOVE_SOURCES = "Removing the sources…"
 UNINSTALLED = "Uninstalled from {namespace}. {kept}"
 UNINSTALLED_KEPT = "The stored data stays."
 UNINSTALLED_DELETED = "The stored data was deleted."
+UNINSTALLED_DELETED_NOT_KEPT = (
+    "The stored data of the removed releases was deleted. The data of {names} stays."
+)
 UNINSTALL_HELM_FAILED = (
     "{helm_words} What Helm removed stays removed. Check {namespace}, then uninstall again."
 )
