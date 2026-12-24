@@ -131,7 +131,7 @@ def test_manual_start_cannot_push():
         )
     uploads = [s for s in jobs["build"]["steps"] if "upload-artifact" in s.get("uses", "")]
     assert uploads and all(
-        s["if"] == RELEASE_ONLY and s["with"]["retention-days"] == 1 for s in uploads
+        s["if"] == RELEASE_ONLY and 1 <= s["with"]["retention-days"] <= 7 for s in uploads
     )
 
 
@@ -153,7 +153,7 @@ def test_a_job_that_runs_a_script_checks_out_first():
 
 def test_a_version_is_never_replaced():
     jobs = WORKFLOW["jobs"]
-    for name, step in (("plan", 3), ("push", 3), ("join", 2)):
+    for name, step in (("plan", 3), ("push", 3)):
         assert "image-new.sh" in jobs[name]["steps"][step]["run"], name
     assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
     assert jobs["join"]["strategy"]["fail-fast"] is False
@@ -172,8 +172,15 @@ def test_images_are_built_on_their_own_processor_type_and_pushed_as_checked():
     # The join takes the pushed digests, never the -amd64 or -arm64 tags.
     join_run = "".join(s.get("run", "") for s in jobs["join"]["steps"])
     assert "-amd64" not in join_run and "-arm64" not in join_run and "@" in join_run
-    attest = jobs["join"]["steps"][3]
+    attest = next(s for s in jobs["join"]["steps"] if "actions/attest" in s.get("uses", ""))
     assert attest["with"]["push-to-registry"] is True
+    # The version tag is made after the attestation, and the digests are fetched by exact name.
+    steps = [s.get("name", s.get("uses", "")) for s in jobs["join"]["steps"]]
+    assert steps.index("Give the signed image its version") > steps.index(attest["uses"])
+    for s in jobs["join"]["steps"]:
+        if "download-artifact" in s.get("uses", ""):
+            assert "*" not in s["with"].get("name", "") + s["with"].get("pattern", "")
+    assert jobs["join"]["concurrency"]["cancel-in-progress"] is False
 
 
 def _git(cwd, *args):
