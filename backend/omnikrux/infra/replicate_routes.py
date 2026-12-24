@@ -282,6 +282,7 @@ async def rebuild(
                        "Wait for it or cancel it.") from None  # fmt: skip
         try:
             # checked again now that nothing else can run
+            session.info.pop("native_index", None)  # a sync may have brought a row back
             if set(await vanished(request, session, environment)) != set(
                 managed_ids(state_of(request, environment))
             ):
