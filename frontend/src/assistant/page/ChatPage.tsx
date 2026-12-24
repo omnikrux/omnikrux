@@ -87,8 +87,9 @@ export default function ChatPage() {
   const edit = (e: Entry) => {
     if (e.mid === undefined) return;
     const i = log.indexOf(e);
+    const draft = editing?.draft ?? { text: chat().text, files: chat().files };
     set({ text: e.text, files: [] });
-    setEditing({ mid: e.mid, keep: e.files ?? [], applied: log.slice(i + 1).some(x => x.k === "applied") }); setKept(e.files ?? []);
+    setEditing({ mid: e.mid, keep: e.files ?? [], applied: log.slice(i + 1).some(x => x.k === "applied"), draft }); setKept(e.files ?? []);
     box.current?.focus();
   };
   // Only ever the last question: one without an id yet (just stopped) is not swapped for an older one.
@@ -146,7 +147,7 @@ export default function ChatPage() {
         {providers.isError && <p role="alert" className={s.err}>The models could not be read. {failure(providers.error)}</p>}
         {!providers.isPending && options.length === 0 && !providers.isError && <p className={`${s.hint} ${s.under}`}>{admin ? <>No model is connected yet. <a href={settingsHash("assistant")}>Connect a model</a></> : "No model is connected yet. Ask an admin."}</p>}
         <Composer options={options} model={model} missing={missing} can={can} hasPage={!!last} editing={editing} boxRef={box} qc={qc} kept={kept}
-          onSubmit={() => void submit()} onEditLast={editLast} onCancelEdit={() => { setEditing(null); setKept([]); set({ text: "", files: [] }); }} onDropKept={id => setKept(k => k.filter(f => f.id !== id))} />
+          onSubmit={() => void submit()} onEditLast={editLast} onCancelEdit={() => { setEditing(null); setKept([]); set({ text: editing?.draft?.text ?? "", files: editing?.draft?.files ?? [] }); }} onDropKept={id => setKept(k => k.filter(f => f.id !== id))} />
       </section>
       {showPane && <aside className={s.side} aria-label="Change to review">
         <header className={s.head}><b>{sheet ? "Review the change" : "Changes waiting"}</b>{!sheet && <div className={s.r}><button type="button" className={s.ico} aria-label="Close" onClick={() => setPane(false)}><Ic n="x" size={18} /></button></div>}</header>

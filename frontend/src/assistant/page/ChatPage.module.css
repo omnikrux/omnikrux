@@ -103,6 +103,7 @@
 .compw { flex: none; padding: 2px 0 18px; overflow: hidden; scrollbar-gutter: stable both-edges; }
 .colin { display: flex; flex-direction: column; gap: 6px; container-type: inline-size; }
 .queue { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--ink-2); background: var(--surf-2); border: 1px solid var(--rule); border-radius: 12px; padding: 6px 10px; }
+.queue b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editing { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--ink-2); }
 .warn { font-size: 14px; color: var(--ink-2); background: var(--okx-info-bg); border-radius: 10px; padding: 6px 10px; margin: 0; }
 .comp { position: relative; display: flex; flex-direction: column; gap: 6px; background: var(--surf-2); border: 1px solid var(--okx-border-strong); border-radius: 18px; padding: 14px 12px 10px 16px; }
@@ -160,6 +161,8 @@
   .cb.sel, .cb.sel:hover { padding: 0; }
   .tools button .w { display: none; }
 }
+/* Too narrow for the bar: the percent stays, so send fits inside the box. */
+@container (max-width: 340px) { .cb .mbar { display: none; } .pct[data-hot] { color: var(--okx-warning); } }
 @media (prefers-reduced-motion: reduce) { .listcol { transition: none; } }
 .psearch { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; font-size: 14.5px; color: var(--ink); background: var(--surf); border: 1px solid var(--okx-border-strong); border-radius: 10px; }
 .plist { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; margin-top: 8px; }

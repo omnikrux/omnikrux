@@ -63,6 +63,37 @@ it("Enter on an empty box keeps editing the last message", async () => {
   expect(turns.length).toBe(1);
 });
 
+it("Cancel gives back what was in the box before Edit", async () => {
+  stream = async function* () { yield { event: "text", data: { text: "Hello there" } } as unknown as TurnEvent; yield { event: "done", data: { conversation_id: null, tools: 0, message_id: "m2", user_message_id: "m1" } } as unknown as TurnEvent; };
+  render(<ChatPage />, { wrapper: wrap });
+  const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
+  await waitFor(() => expect(box.disabled).toBe(false));
+  fireEvent.change(box, { target: { value: "hi" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await screen.findByText("Hello there");
+  fireEvent.change(box, { target: { value: "half written" } });
+  fireEvent.click(await screen.findByRole("button", { name: /Edit and ask again/ }));
+  expect(box.value).toBe("hi");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(box.value).toBe("half written");
+});
+
+it("Edit on a second message keeps the first draft for Cancel", async () => {
+  let n = 0;
+  stream = async function* () { n++; yield { event: "text", data: { text: `Answer ${n}` } } as unknown as TurnEvent; yield { event: "done", data: { conversation_id: null, tools: 0, message_id: `a${n}`, user_message_id: `q${n}` } } as unknown as TurnEvent; };
+  render(<ChatPage />, { wrapper: wrap });
+  const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
+  await waitFor(() => expect(box.disabled).toBe(false));
+  for (const q of ["one", "two"]) { fireEvent.change(box, { target: { value: q } }); fireEvent.keyDown(box, { key: "Enter" }); await screen.findByText(`Answer ${q === "one" ? 1 : 2}`); }
+  fireEvent.change(box, { target: { value: "draft" } });
+  fireEvent.click((await screen.findAllByRole("button", { name: /Edit and ask again/ }))[0]);
+  expect(box.value).toBe("one");
+  fireEvent.click(screen.getAllByRole("button", { name: /Edit and ask again/ })[1]);
+  expect(box.value).toBe("two");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(box.value).toBe("draft");
+});
+
 it("a private chat says it is gone when closed and shows no menu", async () => {
   render(<ChatPage />, { wrapper: wrap });
   fireEvent.click(await screen.findByRole("button", { name: /Private/ }));

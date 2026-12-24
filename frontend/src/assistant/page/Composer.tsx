@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { attach, choose, queue, set, setUsesApps, shorten, stopAnswer, useChat } from "../chat";
-import type { ModelInfo, Prov, Stored } from "../api";
+import type { Att, ModelInfo, Prov, Stored } from "../api";
 import { Ic } from "./ic";
 import { Instructions } from "./Instructions";
 import { createPortal } from "react-dom";
@@ -8,7 +8,8 @@ import { ContextMenu, menuAnchor, type MenuAnchor, type MenuItem } from "../../f
 import s from "./ChatPage.module.css";
 
 export interface Opt { p: Prov; m: ModelInfo; v: string; name: string }
-export interface Editing { mid: number; keep: Stored[]; applied: boolean }
+/** `draft`: what the box held before Edit, given back on Cancel. */
+export interface Editing { mid: number; keep: Stored[]; applied: boolean; draft?: { text: string; files: Att[] } }
 const kb = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 
 /** A panel in a portal, placed above its button like a menu so nothing clips it: Escape or a press outside closes it and the focus goes back to the button. */
@@ -75,7 +76,7 @@ function Meter({ model, qc }: { model?: Opt; qc: Parameters<typeof shorten>[1] }
   return (
     <>
       <button type="button" ref={btn} className={s.cb} aria-label={`Chat is ${pct}% full`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={s.mbar} data-hot={pct >= 85 || undefined}><i style={{ width: `${pct}%` }} /></span><span className={s.pct}>{pct}%</span></button>
+        <span className={s.mbar} data-hot={pct >= 85 || undefined}><i style={{ width: `${pct}%` }} /></span><span className={s.pct} data-hot={pct >= 85 || undefined}>{pct}%</span></button>
       {open && <Panel btn={btn} label="How full this chat is" onClose={close}>
         <b>This chat is {pct}% full</b>
         <div className={`${s.mbar} ${s.wide}`} role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="How full this chat is"><i style={{ width: `${pct}%` }} /></div>
@@ -112,7 +113,7 @@ export function Composer({ options, model, missing, can, hasPage, editing, boxRe
     return (
     <div className={s.compw}>
       <div className={s.colin}>
-        {queued && <div className={s.queue}><span>Next</span><b>{queued.text}</b><button type="button" className={s.ico} aria-label="Remove the waiting message" onClick={() => { set({ text: chatText(text, queued.text), files: files.length ? files : queued.files }); queue(null); }}><Ic n="x" size={15} /></button></div>}
+        {queued && <div className={s.queue}><span>Next</span><b title={queued.text}>{queued.text}</b><button type="button" className={s.ico} aria-label="Remove the waiting message" onClick={() => { set({ text: chatText(text, queued.text), files: files.length ? files : queued.files }); queue(null); }}><Ic n="x" size={15} /></button></div>}
         {editing && <div className={s.editing} role="status">Editing a message. {editing.applied && <b>The changes you applied stay applied. </b>}<button type="button" className={s.link} onClick={onCancelEdit}>Cancel</button></div>}
         {problem && <p role="alert" className={s.err}>{problem}</p>}
         {pictures && <p className={s.warn} role="status">This model may not be able to look at pictures.</p>}
