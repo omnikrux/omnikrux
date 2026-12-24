@@ -38,9 +38,11 @@ export function ActionsMenu({ actions, buttonRef, label = "More actions", classN
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const close = useCallback(() => setAnchor(null), []);
   // The house menu is drawn on the page, outside the tile and the scroll area, so nothing cuts or covers it.
-  const items: MenuItem[] = actions.map((a, i) => ({
+  const firstOff = actions.find((a) => !a.onSelect)?.label;
+  const items: MenuItem[] = actions.map((a) => ({
     id: a.label, label: a.label, danger: a.danger, disabled: !a.onSelect,
-    note: i === 0 ? note : undefined,
+    note: a.label === firstOff ? note : undefined,
+    describedBy: !a.onSelect && note && a.label !== firstOff ? firstOff : undefined,
     onSelect: () => a.onSelect?.(),
   }));
   return (

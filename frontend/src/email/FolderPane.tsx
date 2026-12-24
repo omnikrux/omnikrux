@@ -63,7 +63,7 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
     const key = `${a.id}|${f.folder_id}`;
     const v: View = { kind: "folder", account: a.id, folder: f.folder_id };
     return (
-      <div key={key} className={s.folderRow} data-folder-menu onContextMenu={isUserFolder(f) ? (e) => { e.preventDefault(); setMenu({ key, anchor: menuAnchor(e.currentTarget.querySelector<HTMLElement>("[data-opts]") ?? e.currentTarget, e) }); } : undefined}>
+      <div key={key} className={s.folderRow} onContextMenu={isUserFolder(f) ? (e) => { e.preventDefault(); setMenu({ key, anchor: menuAnchor(e.currentTarget.querySelector<HTMLElement>("[data-opts]") ?? e.currentTarget.querySelector<HTMLElement>("button") ?? e.currentTarget, e) }); } : undefined}>
         <button type="button" className={`${s.nav} ${cls}`} style={depth ? { paddingLeft: 20 + depth * 14 } : undefined} title={f.name} aria-current={sameView(view, v) ? "page" : undefined} onClick={() => onView(v)} {...target(a, f)}>
           <span className={s.name}>{f.name}</span>{f.unread ? <span className={s.count}>{f.unread}</span> : null}
         </button>

@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps } from "react";
 import { AllShortcuts } from "./AllShortcuts";
 import { ShortcutBar as Bar } from "./ShortcutBar";
+import { ContextMenu, menuAnchor, type MenuItem } from "./ContextMenu";
 import { FilterBar } from "./FilterBar";
 import { TopBar } from "./TopBar";
 import s from "./TopBar.module.css";
@@ -621,4 +622,34 @@ it("keeps the latest grid registration through stale cleanup and opts in only on
   expect(focusTableRow(screen.getByRole("main"), { revealSelected: true })).toBe(true);
   current();
   expect(requestSelectedRowFocus(grid)).toBe(false);
+});
+
+describe("ContextMenu", () => {
+ function Host({ items, returnTo }: { items: MenuItem[]; returnTo?(): void }) {
+  const [a, setA] = useState<ReturnType<typeof menuAnchor> | null>(null);
+  return <><button aria-haspopup="menu" onClick={(e) => (a ? setA(null) : setA(menuAnchor(e.currentTarget)))}>open</button>
+   {a && <ContextMenu anchor={a} label="Things" items={items} onClose={() => setA(null)} returnTo={returnTo} />}</>;
+ }
+ const on: MenuItem[] = [{ id: "a", label: "A", onSelect: () => {} }];
+ it("Esc goes to returnTo", () => {
+  const back = vi.fn(); render(<Host items={on} returnTo={back} />);
+  fireEvent.click(screen.getByText("open")); fireEvent.keyDown(screen.getByRole("menuitem"), { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull(); expect(back).toHaveBeenCalledOnce();
+ });
+ it("closes on a scroll of the page and on resize, not on a scroll inside the menu", () => {
+  render(<Host items={on} />);
+  fireEvent.click(screen.getByText("open")); fireEvent.scroll(screen.getByRole("menu")); expect(screen.getByRole("menu")).toBeTruthy();
+  fireEvent.scroll(document); expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.click(screen.getByText("open")); fireEvent.resize(window); expect(screen.queryByRole("menu")).toBeNull();
+ });
+ it("the trigger toggles it shut", () => {
+  render(<Host items={on} />); const b = screen.getByText("open");
+  fireEvent.click(b); expect(screen.getByRole("menu")).toBeTruthy();
+  fireEvent.pointerDown(b); fireEvent.click(b); expect(screen.queryByRole("menu")).toBeNull();
+ });
+ it("with every item off the menu takes focus and Esc closes it", () => {
+  render(<Host items={[{ id: "a", label: "A", disabled: true, onSelect: () => {} }]} />);
+  fireEvent.click(screen.getByText("open")); const m = screen.getByRole("menu");
+  expect(document.activeElement).toBe(m); fireEvent.keyDown(m, { key: "Escape" }); expect(screen.queryByRole("menu")).toBeNull();
+ });
 });
