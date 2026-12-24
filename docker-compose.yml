@@ -16,6 +16,10 @@
 # logs a setup code (docker compose logs hub) that creates the first administrator in the
 # browser. Keep it on 127.0.0.1, or use HTTPS in front of it for any other address.
 # Each app has its own network with the hub, so apps never reach each other.
+# Ready-made images instead of building: in .env set OMNIKRUX_IMAGES=ghcr.io/omnikrux/omnikrux and
+# OMNIKRUX_TAG=alpha (the newest prerelease; latest is the newest release; an exact version only
+# if every image you start has it), then `docker compose --profile all pull` and
+# `docker compose --profile all up -d --no-build`.
 
 # Every container: the image's non-root user, a read-only root filesystem (only /data and /tmp
 # are writable), no Linux capabilities and no privilege gain.
@@ -60,7 +64,7 @@ services:
   hub:
     <<: [*host, *app]
     build: {context: ., target: hub}
-    image: omnikrux-hub:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-hub:${OMNIKRUX_TAG:-dev}
     profiles: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant, agents, all]
     ports:
       - 127.0.0.1:8080:8080
@@ -93,7 +97,7 @@ services:
   kubernetes:
     <<: [*host, *app]
     build: {context: ., target: kubernetes}
-    image: omnikrux-kubernetes:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-kubernetes:${OMNIKRUX_TAG:-dev}
     profiles: [kubernetes, all]
     # 8 s for open streams to end, then up to 30 s of cleanup (node shell pods).
     stop_grace_period: 40s
@@ -116,7 +120,7 @@ services:
   monitoring:
     <<: [*host, *app]
     build: {context: ., target: monitoring}
-    image: omnikrux-monitoring:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-monitoring:${OMNIKRUX_TAG:-dev}
     profiles: [monitoring, all]
     networks: [monitoring]
     environment:
@@ -129,7 +133,7 @@ services:
   email:
     <<: [*host, *app]
     build: {context: ., target: email}
-    image: omnikrux-email:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-email:${OMNIKRUX_TAG:-dev}
     profiles: [email, all]
     networks: [email]
     environment:
@@ -142,7 +146,7 @@ services:
   calendar:
     <<: [*host, *app]
     build: {context: ., target: calendar}
-    image: omnikrux-calendar:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-calendar:${OMNIKRUX_TAG:-dev}
     profiles: [calendar, all]
     networks: [calendar]
     environment:
@@ -156,7 +160,7 @@ services:
   infra:
     <<: *app
     build: {context: ., target: infra}
-    image: omnikrux-infra:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-infra:${OMNIKRUX_TAG:-dev}
     profiles: [infra, all]
     stop_grace_period: 90s  # a running OpenTofu apply gets time to save its state
     networks: [infra]
@@ -171,7 +175,7 @@ services:
   compliance:
     <<: *app
     build: {context: ., target: compliance}
-    image: omnikrux-compliance:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-compliance:${OMNIKRUX_TAG:-dev}
     profiles: [compliance, all]
     networks: [compliance]
     environment:
@@ -186,7 +190,7 @@ services:
   secops:
     <<: *app
     build: {context: ., target: secops}
-    image: omnikrux-secops:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-secops:${OMNIKRUX_TAG:-dev}
     profiles: [secops, all]
     networks: [secops]
     environment:
@@ -201,7 +205,7 @@ services:
   assistant:
     <<: [*host, *app]
     build: {context: ., target: assistant}
-    image: omnikrux-assistant:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-assistant:${OMNIKRUX_TAG:-dev}
     profiles: [assistant, all]
     networks: [assistant]
     environment:
@@ -217,7 +221,7 @@ services:
   agents:
     <<: *app
     build: {context: ., target: agents}
-    image: omnikrux-agents:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-agents:${OMNIKRUX_TAG:-dev}
     profiles: [agents]
     networks: [agents, agents-shell]
     environment:
@@ -235,7 +239,7 @@ services:
   agents-shell:
     <<: *app
     build: {context: ., target: agents-shell}
-    image: omnikrux-agents-shell:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-agents-shell:${OMNIKRUX_TAG:-dev}
     profiles: [agents]
     networks: [agents-shell, agents-out]
     environment:
@@ -252,7 +256,7 @@ services:
   migrate:
     <<: *hardened
     build: {context: ., target: hub}
-    image: omnikrux-hub:dev
+    image: ${OMNIKRUX_IMAGES:-omnikrux}-hub:${OMNIKRUX_TAG:-dev}
     profiles: [migrate]
     command: [python, -m, omnikrux.hub.migrate, --from, /old, --hub, /migrate/hub, --monitoring, /migrate/monitoring]
     volumes:
