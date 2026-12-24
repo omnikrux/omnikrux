@@ -135,3 +135,16 @@ async def test_a_removed_guest_takes_its_disks_even_when_another_cannot_be_read(
         await it.synced(seconds=20)
         disks = await rows(it, "pve:disk")
     assert "web scsi0" not in disks and "cache rootfs" in disks
+
+
+async def test_a_refused_cluster_read_keeps_what_was_there(tmp_path):
+    async with serve(tmp_path) as pve, pve_app(tmp_path, pve) as it:
+        types = ("pve:cluster_firewall", "pve:security_group", "pve:backup_job", "pve:vnet",
+                 "pve:subnet")  # fmt: skip
+        before = {t: set(await rows(it, t)) for t in types}
+        assert all(before.values()), before
+        pve.refused |= {"cluster/firewall/rules", "cluster/firewall/groups", "cluster/backup",
+                        "cluster/sdn/vnets"}  # fmt: skip
+        await it.synced(seconds=20)
+        assert {t: set(await rows(it, t)) for t in types} == before
+        assert "disappeared" not in json.dumps((await get(it, "overview"))["changes"])

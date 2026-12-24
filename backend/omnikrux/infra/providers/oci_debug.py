@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule
+from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule, public_ipv6
 from omnikrux.infra.providers.base import (
     AUDIT_MAX_PAGES,
     Access,
@@ -224,9 +224,20 @@ async def endpoint(ctx: Ctx, found: Stored) -> list[End]:
                                        if a.get("lifecycleState") == "ATTACHED"))  # fmt: skip
         if not vnics:
             raise Unsupported("This instance has no attached network card (VNIC).")
-        why = f"{name} has no public address."
-        return [await v.end(name, "vm", rid, n["subnetId"], [f"{n['privateIp']}/32"],
-                            n.get("nsgIds") or [], bool(n.get("publicIp")), why) for n in vnics]  # fmt: skip
+        why, ends = f"{name} has no public address.", []
+        ids = [a["vnicId"] for a in atts if a.get("lifecycleState") == "ATTACHED"]
+        for vnic, n in zip(ids, vnics, strict=True):
+            addrs = [f"{n['privateIp']}/32"] if n.get("privateIp") else []
+            end = await v.end(name, "vm", rid, n["subnetId"], addrs, n.get("nsgIds") or [],
+                              bool(n.get("publicIp")), why)  # fmt: skip
+            subnet = await v.get(f"/20160918/subnets/{n['subnetId']}")
+            v6 = subnet.get("ipv6CidrBlocks") or subnet.get("ipv6CidrBlock")
+            if v6 and not n.get("publicIp"):
+                rows = await _all(ctx, f"{v.base}/20160918/ipv6?vnicId={vnic}",
+                                  _grant(NET, v.comp))  # fmt: skip
+                public_ipv6(end, [r.get("ipAddress") for r in rows])
+            ends.append(end)
+        return ends
     if t == "LoadBalancer":
         b = await v.get(f"/20170115/loadBalancers/{rid}", LBS)
         why = f"{name} is a private load balancer."
@@ -489,7 +500,7 @@ def _applies(where: str, chain: list, level: int) -> bool:
     # A path "A:B" walks down from the policy's compartment towards the resource's.
     down = [name for _, name in reversed(chain[:level])]
     path = target.split(":")
-    return path == down[: len(path)]
+    return path == down[: len(path)] or target == chain[level][1]  # its own name
 
 
 def _grants(statement: str, policy: dict, kind_types: set[str], chain, level) -> list[Grant]:

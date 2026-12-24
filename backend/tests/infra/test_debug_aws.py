@@ -236,6 +236,41 @@ async def test_access_reads_bucket_policy_and_attached_policies():
     assert any("Inline policies" in n for n in vm.notes)
 
 
+async def test_a_machine_with_only_a_public_ipv6_address_is_not_sure():
+    answers = world()
+    i = answers[("ec2", "describe_instances")]["Reservations"][0]["Instances"][0]
+    del i["PrivateIpAddress"]
+    i["NetworkInterfaces"] = [{"Ipv6Addresses": [{"Ipv6Address": "2600:1f18::5"}]}]
+    web = await aws_debug.endpoint(
+        make_ctx(CREDS, aws=answers, scope=ACCT), stored(WEB, "ec2:instance", "web")
+    )
+    got = net.check([net.THE_INTERNET], web, "tcp", 22)
+    assert got.verdict == "unsure" and "public IPv6 address" in got.reasons[0], got
+
+
+async def test_access_reads_a_folder_policy_and_every_page_of_entities():
+    policy = {"Statement": [{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::1:role/reports"},
+                             "Action": "s3:GetObject", "Resource": f"{BUCKET}/reports/*"}]}  # fmt: skip
+
+    def entities(region, PolicyArn, Marker=None):
+        if PolicyArn != "arn:p":
+            return {}
+        if Marker:
+            return {"PolicyRoles": [{"RoleName": "second"}]}
+        return {"PolicyRoles": [{"RoleName": "first"}], "IsTruncated": True, "Marker": "m"}
+
+    answers = iam({("s3", "get_bucket_policy"): {"Policy": json.dumps(policy)},
+                   ("iam", "list_entities_for_policy"): entities})  # fmt: skip
+    got = await aws_debug.access(
+        make_ctx(CREDS, aws=answers, scope=ACCT), stored(BUCKET, "s3:bucket")
+    )
+    assert "Role reports" in [g.who for g in got.grants]
+    vm = await aws_debug.access(
+        make_ctx(CREDS, aws=answers, scope=ACCT), stored(WEB, "ec2:instance")
+    )
+    assert {"Role first", "Role second"} <= {g.who for g in vm.grants}
+
+
 async def test_access_iam_refused_is_a_note_for_a_bucket_and_an_error_otherwise():
     answers = iam({("s3", "get_bucket_policy"): CloudError("none", status=404),
                    ("iam", "list_entities_for_policy"): DENIED})  # fmt: skip

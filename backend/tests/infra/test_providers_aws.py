@@ -356,8 +356,8 @@ async def test_only_a_missing_or_refused_search_says_search_is_off(status, said,
     assert cov["resource-explorer-2"] == said
     assert [n.code for n in got.notices] == (["search_off"] if off else [])
     # rows that only the search found are kept unless there is no index at all
-    assert (got.only_read is None) is (status == 404)
-    if status != 404:
+    assert (got.only_read is None) is (status in (403, 404))
+    if status not in (403, 404):
         assert "ec2:instance" in got.only_read and "glue:job" not in got.only_read
 
 

@@ -12,7 +12,7 @@ from fnmatch import fnmatchcase
 from urllib.parse import unquote
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule
+from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule, public_ipv6
 from omnikrux.infra.providers.aws import _call, _keys
 from omnikrux.infra.providers.base import (
     AUDIT_MAX_PAGES,
@@ -282,8 +282,13 @@ async def endpoint(ctx: Ctx, found: Stored) -> list[End]:
         vpc = await _vpc(ctx, keys, region, i["VpcId"])
         sgs = [g["GroupId"] for g in i.get("SecurityGroups") or []]
         why = f"{found.name} has no public address."
-        ends = [vpc.end(found.name, "vm", arn, i["SubnetId"], [f"{i['PrivateIpAddress']}/32"],
-                        sgs, bool(i.get("PublicIpAddress")), why)]  # fmt: skip
+        addrs = [f"{i['PrivateIpAddress']}/32"] if i.get("PrivateIpAddress") else []
+        ends = [vpc.end(found.name, "vm", arn, i["SubnetId"], addrs, sgs,
+                        bool(i.get("PublicIpAddress")), why)]  # fmt: skip
+        if not i.get("PublicIpAddress"):
+            v6 = [a.get("Ipv6Address") for n in i.get("NetworkInterfaces") or []
+                  for a in n.get("Ipv6Addresses") or []]  # fmt: skip
+            public_ipv6(ends[0], [i.get("Ipv6Address"), *v6])
     elif t in ("rds:db", "rds:cluster"):
         if t == "rds:db":
             d = (await _r(ctx, keys, "rds", "describe_db_instances", region,
@@ -567,7 +572,8 @@ def _covers(statement: dict, arn: str, service: str) -> set[str] | None:
     """The neutral verbs a statement gives on `arn`, or None when it doesn't name it."""
     resources = _list(statement.get("Resource"))
     if "NotResource" not in statement and not any(
-        fnmatchcase(arn, r) or fnmatchcase(f"{arn}/x", r) for r in resources
+        fnmatchcase(arn, r) or fnmatchcase(f"{arn}/x", r) or r.startswith(f"{arn}/")
+        for r in resources
     ):
         return None
     actions = [a for a in _list(statement.get("Action"))
@@ -621,10 +627,16 @@ async def _bucket_grants(ctx, keys, region, found: Stored) -> list[Grant]:
 
 
 async def _entities(ctx, keys, region, policy_arn: str) -> list[str]:
-    reply = await _r(ctx, keys, "iam", "list_entities_for_policy", region, PolicyArn=policy_arn)
-    return ([f"Role {r['RoleName']}" for r in reply.get("PolicyRoles") or []]
-            + [f"User {u['UserName']}" for u in reply.get("PolicyUsers") or []]
-            + [f"Group {g['GroupName']}" for g in reply.get("PolicyGroups") or []])  # fmt: skip
+    out, more = [], {}
+    while True:
+        reply = await _r(ctx, keys, "iam", "list_entities_for_policy", region, PolicyArn=policy_arn,
+                         **more)  # fmt: skip
+        out += ([f"Role {r['RoleName']}" for r in reply.get("PolicyRoles") or []]
+                + [f"User {u['UserName']}" for u in reply.get("PolicyUsers") or []]
+                + [f"Group {g['GroupName']}" for g in reply.get("PolicyGroups") or []])  # fmt: skip
+        if not reply.get("IsTruncated"):
+            return out
+        more = {"Marker": reply["Marker"]}  # fmt: skip
 
 
 async def _iam_grants(ctx, keys, region, found: Stored) -> tuple[list[Grant], list[str]]:

@@ -200,19 +200,21 @@ async def test_access_reads_policies_up_to_the_tenancy():
         ]}],
         f"{IDENT}/policies?compartmentId={COMP}": [{"id": "p2", "name": "local", "statements": [
             f"allow any-user to inspect instances in compartment id {COMP}",
+            "Allow group Own to read instances in compartment app",
         ]}],
     })  # fmt: skip
     got = await oci_debug.access(make_ctx(CREDS, http), stored(WEB, "Instance"))
     rows = [(g.who, g.can, g.via, bool(g.unsure)) for g in got.grants]
     assert rows == [  # the resource's own compartment first, then up to the tenancy
         ("Any user or service in the tenancy", "has some rights on it", "the policy local", False),
+        ("Group Own", "can read it", "the policy local", False),
         ("Group Admins", "can do anything with it", "the policy root", False),
         ("Group Ops", "can change and use and read it", "the policy root", True),
         ("Group Devs", "can change and use and read it", "the policy root", True),
         ("Someone OmniKrux can't name", "has some rights on it", "the policy root", True),
     ], rows
-    assert "INSTANCE_DELETE" in got.grants[2].unsure
-    assert "Endorse group Ops" in got.grants[4].unsure and got.grants[1].native_id == "p1"
+    assert "INSTANCE_DELETE" in got.grants[3].unsure
+    assert "Endorse group Ops" in got.grants[5].unsure and got.grants[2].native_id == "p1"
     assert any("tag-based" in n for n in got.notes)
 
 
@@ -251,3 +253,12 @@ async def test_canvas_draws_the_vcn_with_routes_targets_and_peering():
     assert (VCN, LPG, "peering", "10.9.0.0/16") in lines
     with pytest.raises(Unsupported):
         await oci_debug.canvas(make_ctx(CREDS, http), stored(WEB, "Instance"))
+
+
+async def test_a_machine_with_only_a_public_ipv6_address_is_not_sure():
+    answers = world()
+    answers[f"{IAAS}/20160918/subnets/{SN_B}"]["ipv6CidrBlocks"] = ["2603:c020::/64"]
+    answers[f"{IAAS}/20160918/ipv6?vnicId=ocid1.vnic.oc1..n1"] = [{"ipAddress": "2603:c020::5"}]
+    web = await ends(answers, WEB, "Instance")
+    got = net.check([net.THE_INTERNET], web, "tcp", 22)
+    assert got.verdict == "unsure" and "public IPv6 address" in got.reasons[0], got

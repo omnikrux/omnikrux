@@ -329,3 +329,12 @@ async def test_canvas_draws_the_network():
     assert ("main", "default-internet-gateway", "route", "0.0.0.0/0") in lines
     assert ("main", "servicenetworking", "peering", "servicenetworking-googleapis-com") in lines
     assert got.notes == []
+
+
+async def test_a_machine_with_only_a_public_ipv6_address_is_not_sure():
+    answers = world()
+    nic = answers[f"{API}/zones/z1/instances/web"]["networkInterfaces"][0]
+    nic["ipv6AccessConfigs"] = [{"externalIpv6": "2600:1900::5"}]
+    web = await ends(answers, WEB, "vm")
+    got = net.check([net.THE_INTERNET], web, "tcp", 22)
+    assert got.verdict == "unsure" and "public IPv6 address" in got.reasons[0], got

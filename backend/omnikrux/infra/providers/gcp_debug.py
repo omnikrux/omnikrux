@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule
+from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule, public_ipv6
 from omnikrux.infra.providers import gcp
 from omnikrux.infra.providers.base import (
     AUDIT_MAX_PAGES,
@@ -269,8 +269,13 @@ async def endpoint(ctx: Ctx, found: Stored) -> list[End]:
         for nic in i.get("networkInterfaces") or []:
             vpc = await _vpc(ctx, nic["network"])
             public = any(c.get("natIP") for c in nic.get("accessConfigs") or [])
-            ends.append(_end(found, "vm", vpc, [f"{nic['networkIP']}/32"], groups,
-                             [vpc.layer(groups)], public, f"{found.name} has no external IP address."))  # fmt: skip
+            addrs = [f"{nic['networkIP']}/32"] if nic.get("networkIP") else []
+            end = _end(found, "vm", vpc, addrs, groups, [vpc.layer(groups)], public,
+                       f"{found.name} has no external IP address.")  # fmt: skip
+            if not public:
+                v6 = [c.get("externalIpv6") for c in nic.get("ipv6AccessConfigs") or []]
+                public_ipv6(end, v6)
+            ends.append(end)
         return ends
     if found.kind == "database":
         d = await _read(ctx, _api(ctx, found.native_id), SQL, p)

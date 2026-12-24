@@ -70,6 +70,7 @@ class End:
     internet_why: str = ""
     unsure: list[str] = field(default_factory=list)  # what the reader knows it cannot check
     subnet: str | None = None  # its subnet's id, where the cloud has edge-only layers
+    ipv6_only: bool = False  # public over IPv6 alone, which no rule here is read for
 
 
 THE_INTERNET = End("the internet", "internet", addrs=["0.0.0.0/0"])
@@ -231,6 +232,13 @@ _THROUGH = {"appliance": "a network appliance", "gateway": "a VPN or transit gat
             "nat": "a NAT gateway", "other": "a hop", "internet": "an internet gateway"}  # fmt: skip
 
 
+def public_ipv6(end: End, addresses: list) -> None:
+    """For a network card with no public IPv4 address: a public IPv6 one makes the answer unsure."""
+    if any(a and ipaddress.ip_address(a.split("/")[0]).is_global for a in addresses):
+        end.internet, end.ipv6_only = UNSURE, True
+        end.internet_why = f"{end.name} has a public IPv6 address, which this check does not read."
+
+
 def _route(a: End, b: End, addr: str, src: str) -> tuple[Hop, str]:
     """The route hop, and the kind of route it matched ("" when none did)."""
     if a.kind == "internet":
@@ -279,6 +287,8 @@ def _route(a: End, b: End, addr: str, src: str) -> tuple[Hop, str]:
 def _pair(a: End, b: End, proto: str, port: int, src: str, dst: str) -> list[Hop]:
     ports = (port, port)
     net_in = a.kind == "internet"
+    if net_in and b.ipv6_only:  # IPv4 rules say nothing about who reaches it
+        return [_route(a, b, dst, src)[0]]
     hops: list[Hop] = []
     inside = a.subnet is not None and a.subnet == b.subnet  # edge layers never see this traffic
     for layer in a.egress:
@@ -344,7 +354,7 @@ def check(froms: list[End], tos: list[End], proto: str, port: int) -> Answer:
     results = []
     for a, b in product(froms, tos):
         for src, dst in product(a.addrs or ["?"], b.addrs or ["?"]):
-            hops = _pair(a, b, proto, port, src, dst) if "?" not in (src, dst) else [
+            hops = _pair(a, b, proto, port, src, dst) if "?" not in (src, dst) or (a.kind == "internet" and b.ipv6_only) else [
                 Hop("route", "Addresses", None, UNSURE, "OmniKrux doesn't know this end's address.")
             ]  # fmt: skip
             results.append((src, dst, hops, _verdict(hops)))
