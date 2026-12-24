@@ -480,7 +480,9 @@ _WORD_START = r"(?:(?<![\w./-])|(?<=\*/))"
 GLUED = re.compile(
     _WORD_START + r"(?:module|provisioner|terraform|provider|resource|data|ephemeral|dynamic)[ \t]*"
     r'(?:(?:"[^"\n]*"|[\w-]+)[ \t]*)?(?:/\*|//|#)'
-    rf"|\b(?:{READS}|nonsensitive|provider)\s*(?:/\*|//|#)"  # a function may follow - or /
+    rf"|\b(?:{READS}|nonsensitive)\s*(?:/\*|//|#)"  # a function may follow - or /
+    # `provider ::` cut by a comment. Looked for at the `::`, "provider" ends ordinary comments
+    r"|(?:^|\*/)[ \t\r]*::"
     # an argument that names a file: a comment before its `=` hides it once a string is misread
     r"|(?:^|\{|\*/)[ \t\r]*"
     rf"(?:source|source_dir|source_file|filename|{FILE_ARGS})[ \t]*(?:/\*|//|#)",
