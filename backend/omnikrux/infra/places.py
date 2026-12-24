@@ -711,9 +711,12 @@ async def applied(state, session, environment: Environment, plan: Plan) -> None:
         items = environment.incoming or []
         if any(i.get("plan_id") == plan.id for i in items):
             environment.code = dict(plan.code)
-        # another plan applied: a push whose plan failed is outdated and lets go of its folder
+        # a push whose plan failed lets go of its folder only once the code moved on since it:
+        # an apply of the same code (drift, rebuild) must not write it over the push
+        now = version_of(environment.code)
         failed = set(await session.scalars(select(Plan.id).where(
-            Plan.id.in_([i["plan_id"] for i in items if i.get("plan_id")]),
+            Plan.id.in_([i["plan_id"] for i in items
+                         if i.get("plan_id") and i.get("base", now) != now]),
             Plan.status == "failed",
         )))  # fmt: skip
         left = [i for i in items if i.get("plan_id") not in failed | {plan.id}]

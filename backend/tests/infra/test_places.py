@@ -439,6 +439,12 @@ async def test_a_commit_leaves_a_pushed_change_alone_until_it_is_applied_or_push
     async with state.sessionmaker() as session:
         (await session.get(Plan, items[0]["plan_id"])).status = "failed"
         environment = await session.get(Environment, env["id"])
+        # a drift fix or a rebuild applies the same code: the push is still the newer one
+        same = Plan(id="same", environment_id=env["id"], actor="tester", code=environment.code)
+        await places_module.applied(state, session, environment, same)
+        assert len(environment.incoming) == 1
+        await settled(places.app)
+        assert "# pushed again" in git(repo, "show", "main:shop/dev/main.tf")
         environment.code = {"main.tf": "# made here\n"}
         await session.commit()
         other = Plan(id="other", environment_id=env["id"], actor="tester", code=environment.code)
