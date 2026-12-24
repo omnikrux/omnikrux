@@ -41,11 +41,18 @@ livenessProbe:
   failureThreshold: 6
 {{- end -}}
 {{/* The apps that join the hub, each with its own join key. */}}
-{{- define "omnikrux.appPorts" -}}{"kubernetes": 8082, "monitoring": 8083, "email": 8084, "calendar": 8085, "infra": 8086, "compliance": 8087, "secops": 8088, "assistant": 8089}{{- end -}}
+{{- define "omnikrux.appPorts" -}}{"kubernetes": 8082, "monitoring": 8083, "email": 8084, "calendar": 8085, "infra": 8086, "compliance": 8087, "secops": 8088, "assistant": 8089, "agents": 8090}{{- end -}}
 {{- define "omnikrux.appIds" -}}{{ include "omnikrux.appPorts" . | fromJson | keys | sortAlpha | join " " }}{{- end -}}
+{{/* The apps whose join key must exist: every one, but the agent terminal only when it is on,
+so an install that does not use it needs nothing new in its own Secret. */}}
+{{- define "omnikrux.joinIds" -}}
+{{- $ids := splitList " " (include "omnikrux.appIds" .) -}}
+{{- if not .Values.agents.enabled }}{{ $ids = without $ids "agents" }}{{ end -}}
+{{ join " " $ids }}
+{{- end -}}
 {{/* The hub's environment: every app's join key (the key tells the hub which app calls). */}}
 {{- define "omnikrux.hubJoinKeys" -}}
-{{- range $id := splitList " " (include "omnikrux.appIds" .) }}
+{{- range $id := splitList " " (include "omnikrux.joinIds" .) }}
 - name: OMNIKRUX_JOIN_KEY_{{ upper $id }}
   valueFrom:
     secretKeyRef: {name: {{ include "omnikrux.secretName" $ }}, key: join-key-{{ $id }}}

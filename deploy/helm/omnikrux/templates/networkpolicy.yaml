@@ -16,8 +16,15 @@ spec:
         - podSelector:
             matchExpressions:
               - {key: app.kubernetes.io/instance, operator: In, values: [{{ $instance }}]}
-              - {key: omnikrux/component, operator: In, values: [{{ include "omnikrux.appIds" . | replace " " ", " }}]}
+              - {key: omnikrux/component, operator: In, values: [{{ include "omnikrux.joinIds" . | replace " " ", " }}]}
       ports: [{port: 8081}]
+    {{- if .Values.agents.enabled }}
+    # The terminal's shell relays the assistant's MCP address to the web port, never the internal one.
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: agents-shell}
+      ports: [{port: 8080}]
+    {{- end }}
     {{- with .Values.networkPolicy.hubIngressFrom }}
     - from: {{- toYaml . | nindent 8 }}
       ports: [{port: 8080}]
@@ -33,15 +40,17 @@ spec:
   podSelector:
     matchExpressions:
       - {key: app.kubernetes.io/instance, operator: In, values: [{{ $instance }}]}
-      - {key: omnikrux/component, operator: In, values: [{{ include "omnikrux.appIds" . | replace " " ", " }}]}
+      - {key: omnikrux/component, operator: In, values: [{{ include "omnikrux.joinIds" . | replace " " ", " }}]}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - podSelector:
             matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: hub}
       ports:
-        {{- range include "omnikrux.appPorts" . | fromJson }}
-        - port: {{ . }}
+        {{- range $id, $port := include "omnikrux.appPorts" . | fromJson }}
+        {{- if or (ne $id "agents") $.Values.agents.enabled }}
+        - port: {{ $port }}
+        {{- end }}
         {{- end }}
   # Egress: the hub, DNS and the outside world, but not the cloud metadata addresses or the
   # other pods of this release (an app has no business talking to another app).
@@ -50,6 +59,12 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: hub}
       ports: [{port: 8081, protocol: TCP}]
+    {{- if .Values.agents.enabled }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: agents-shell}
+      ports: [{port: 7681, protocol: TCP}]
+    {{- end }}
     # every pod of the cluster, on any port (DNS, Prometheus, Loki): Cilium does not apply the
     # ipBlock rule below to pod or node addresses. The apps' ingress policy still admits the hub only.
     - to: [{namespaceSelector: {}}]
@@ -60,4 +75,45 @@ spec:
         - ipBlock:
             cidr: ::/0
             except: [fe80::/10, fd00:ec2::254/128]
+{{- end }}
+{{- if and .Values.agents.enabled .Values.networkPolicy.enabled }}
+---
+# The agent terminal's shell runs the person's own programs: only the agents app reaches it, and
+# it reaches DNS, the hub's web port (8080, for MCP) and the internet, but no other pod, no private
+# range, no link-local or metadata address and never the hub's internal port. `agents.shell.egressAllow`
+# opens single ranges. shortcut: a cluster whose pod network uses public addresses lets the shell
+# reach them; list that range nowhere, or narrow `agents.shell.egressAllow`, when you meet one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "omnikrux.name" . }}-agents-shell
+  labels: {{- include "omnikrux.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: agents-shell}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: agents}
+      ports: [{port: 7681}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: hub}
+      ports: [{port: 8080, protocol: TCP}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+        - ipBlock:
+            cidr: ::/0
+            except: [fc00::/7, fe80::/10]
+    {{- range .Values.agents.shell.egressAllow }}
+    - to: [{ipBlock: {cidr: {{ . | quote }}}}]
+    {{- end }}
 {{- end }}
