@@ -215,8 +215,10 @@ class GraphProvider:
         moved = Moved(a["id"] for a in answers if isinstance(a, dict))
         if not moved and answers:
             raise next(a for a in answers if isinstance(a, ProviderError))
-        moved.old = [i for i, a in zip(ids, answers, strict=True) if isinstance(a, dict)]
-        moved.left = len(ids) - len(moved)
+        # a mail that is already gone counts as done: a retry could never move it
+        gone = lambda a: isinstance(a, ProviderError) and a.code == "not_found"
+        moved.old = [i for i, a in zip(ids, answers, strict=True) if isinstance(a, dict) or gone(a)]
+        moved.left = len(ids) - len(moved.old)
         return moved
 
     async def delete_forever(self, ids: list[str]) -> None:

@@ -292,11 +292,13 @@ async def test_an_old_search_hit_is_read_with_its_conversation(graph_app):
 async def test_a_partly_moved_batch_keeps_the_mails_that_stayed(graph_app):
     kept = graph_app.graph.add("inbox")
     moved = graph_app.graph.add("inbox")
+    stuck = graph_app.graph.add("inbox")
     await synced(graph_app)
+    graph_app.graph.fail_ids.add(stuck)
     answer = await graph_app.post(
         "/api/email/messages/actions",
-        json={"account_id": "acc_1", "message_ids": [moved, "ghost"], "action": "trash"},
+        json={"account_id": "acc_1", "message_ids": [moved, stuck], "action": "trash"},
     )
     assert answer.status_code == 502 and answer.json()["detail"]["code"] == "partly_moved"
     assert "1 of 2" in answer.json()["detail"]["message"]
-    assert {row.message_id for row in await cached(graph_app)} == {kept}
+    assert {row.message_id for row in await cached(graph_app)} == {kept, stuck}

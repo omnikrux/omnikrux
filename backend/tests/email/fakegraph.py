@@ -47,6 +47,7 @@ class FakeGraph:
         self.delay: float = 0.0
         self.send_fails: int | None = None
         self.unpaged_folders = False
+        self.fail_ids: set[str] = set()  # a $batch call on these answers 429
         self.batches: list[int] = []  # calls in each $batch
         self.gone_before: int | None = None  # delta answers 410 for a cursor older than this
         self.page_size: int | None = None  # delta items per page; None answers all at once
@@ -239,7 +240,9 @@ class FakeGraph:
         for call in sent:
             parts = call["url"].split("/")  # /me/messages/{id}[/action]
             mid, action = parts[3], parts[4] if len(parts) > 4 else ""
-            if mid not in self.messages:
+            if mid in self.fail_ids:
+                answers.append({"id": call["id"], "status": 429, "body": {}})
+            elif mid not in self.messages:
                 answers.append({"id": call["id"], "status": 404, "body": {}})
             elif call["method"] == "PATCH":
                 self._patch(mid, call["body"])

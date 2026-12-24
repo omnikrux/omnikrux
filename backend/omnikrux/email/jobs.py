@@ -191,6 +191,11 @@ class Jobs:
             raise
         await update_cache(self.sessions, account_id, getattr(moved, "old", ids))
         self.state.sync.refresh(account_id)
+        if getattr(moved, "left", 0):
+            raise ProviderError(
+                "partly_moved",
+                f"{moved.left} of {len(ids)} mails could not be snoozed. Try again.",
+            )
         return jobs
 
     async def _undo_snooze(self, account_id: str, moved: list[str]) -> None:
@@ -364,17 +369,29 @@ class Jobs:
         if job.state in ("running", "sending"):
             return "running"
         was = job.state
-        # claimed first, so a tick that is about to send it and this never both win
-        if await self._claim(job_id, ("pending", "missed", "failed", "unsure")) is None:
+        # only a pending or missed job can be sent by a tick: claim it first so the tick and this
+        # never both win; a failed or unsure one is never sent, so a crash must not revive it
+        claimed = was in ("pending", "missed")
+        if claimed and await self._claim(job_id, ("pending", "missed")) is None:
             return "running"
+
+        async def put_back() -> None:
+            if claimed:
+                async with self.sessions() as session, session.begin():
+                    await session.execute(
+                        update(JobRow)
+                        .where(JobRow.id == job_id, JobRow.state == "running")
+                        .values(state=was)
+                    )
+
         try:
             await self.state.sync.use(job.account_id, lambda p: p.delete_draft(job.message_id))
         except ProviderError as error:
             if error.code != "not_found":
-                await self._set(job_id, was)
+                await put_back()
                 raise
         except BaseException:
-            await self._set(job_id, was)
+            await put_back()
             raise
         await self._drop(job_id)
         return "discarded"

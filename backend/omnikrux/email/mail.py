@@ -131,7 +131,8 @@ def attachment_name(part: EmailMessage) -> str | None:
     if part.get_content_type() == "message/rfc822":
         inner = part.get_payload(0)
         subject = str(inner["Subject"] or "") if inner is not None else ""
-        return f"{subject[:80] or 'mail'}.eml"
+        subject = "".join(c for c in subject[:80] if c.isprintable())
+        return f"{subject or 'mail'}.eml"
     return "attachment" if part.get_content_disposition() == "attachment" else None
 
 

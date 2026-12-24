@@ -562,13 +562,15 @@ async def thread(
         )
     )
     # a search hit older than the cached mails of its conversation is read too
-    wanted = [i for i in dict.fromkeys((ids or "").split(",")) if i and i not in cached]
-    message_ids = [i for i in wanted if not i.startswith(PENDING)] + cached
-    if not message_ids:
+    wanted = [i for i in dict.fromkeys((ids or "").split(",")) if i and i not in cached][:20]
+    wanted = [i for i in wanted if not i.startswith(PENDING)]
+    total = len(wanted) + len(cached)
+    if not total:
         raise fail(404, "not_found", "That conversation is no longer here.")
-    omitted = max(0, len(message_ids) - last) if last else 0  # only the newest `last` are read
-    if last:
-        message_ids = message_ids[-last:]
+    omitted = max(0, total - last) if last else 0  # only the newest `last` are read
+    if last:  # the search hit asked for is kept, the cached mails give way
+        cached = cached[len(cached) - max(last - len(wanted), 0) :]
+    message_ids = wanted + cached
     subject = rows[-1].subject if rows else ""
 
     own = await address_of(request, account_id)
@@ -827,6 +829,7 @@ async def actions(body: ActionIn, request: Request) -> dict:
     except BaseException as error:
         if partial:
             await mail.update_cache(state.sessionmaker, body.account_id, partial)
+            await drop_wake_ups(state, body.account_id, partial)
             state.sync.refresh(body.account_id)
         if record is not None:
             await audit.finish(request, record, False, getattr(error, "message", None))
@@ -834,21 +837,25 @@ async def actions(body: ActionIn, request: Request) -> dict:
     if record is not None:
         await audit.finish(request, record, True)
     if body.action not in FLAGS:  # a snoozed mail that was removed or moved must not wake up
-        async with state.sessionmaker() as session, session.begin():
-            await session.execute(
-                delete(JobRow).where(
-                    JobRow.account_id == body.account_id,
-                    JobRow.kind == "snooze",
-                    JobRow.state == "pending",
-                    JobRow.message_id.in_(ids),
-                )
-            )
+        await drop_wake_ups(state, body.account_id, ids)
     await mail.update_cache(state.sessionmaker, body.account_id, ids, **FLAGS.get(body.action, {}))
     if body.action not in FLAGS:
         state.sync.refresh(
             body.account_id
         )  # the mail is listed in its new folder and the counts follow
     return {"done": len(ids)}
+
+
+async def drop_wake_ups(state, account_id: str, ids: list[str]) -> None:
+    async with state.sessionmaker() as session, session.begin():
+        await session.execute(
+            delete(JobRow).where(
+                JobRow.account_id == account_id,
+                JobRow.kind == "snooze",
+                JobRow.state == "pending",
+                JobRow.message_id.in_(ids),
+            )
+        )
 
 
 class FolderIn(BaseModel):
