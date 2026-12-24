@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 from sqlalchemy import insert
+from sqlalchemy.exc import OperationalError
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import rules
@@ -286,3 +287,13 @@ def test_placeholder_tags_protected_names_and_unattached_disks():
     free = rules.looks("disk", "available", {"owner": "x"}, {}, NOW, "ec2:volume")
     assert free == " unattached_disks "
     assert rules.looks("disk", "available", {"owner": "x"}, {}, NOW, "Volume") == " "
+
+
+async def test_a_scan_that_cannot_be_saved_says_so(infra, monkeypatch):
+    async def full(*_):
+        raise OperationalError("insert", {}, Exception("database or disk is full"))
+
+    monkeypatch.setattr(infra.app.state.syncer, "_store", full)
+    await infra.synced("az1")
+    account = (await infra.client.get("/api/infra/overview")).json()["accounts"][0]
+    assert account["state"] == "failed" and account["error"]["code"] == "not_saved"
