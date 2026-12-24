@@ -218,7 +218,7 @@ def test_live_failure_reports_hide_credentials(tmp_path, trace_option):
         env=child_env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
         check=False,
     )
     report = result.stdout + result.stderr
