@@ -75,7 +75,7 @@ async def test_lists_calendars_and_pages(graph):
     assert [e.id for e in got] == ["m1_8", "x", "y"]
     assert got[0].series_id == "m1"
     assert got[0].start == WEEK
-    assert fake.calls[-1][4]["prefer"] == 'outlook.timezone="UTC"'
+    assert fake.calls[-1][4]["prefer"] == 'outlook.timezone="UTC", outlook.body-content-type="text"'
 
 
 async def test_all_day_event_keeps_dates(graph):
@@ -331,3 +331,53 @@ async def test_split_copies_reminders_and_colour(graph):
     made = [c for c in fake.calls if c[0] == "POST"][-1][3]
     assert made["reminderMinutesBeforeStart"] == 15 and made["categories"] == ["Red category"]
     assert "attendees" not in made
+
+
+LONG = "Runbook line. " * 40  # well past the 255 characters of bodyPreview
+
+
+async def test_an_html_description_is_read_whole_and_a_title_change_leaves_it_alone(graph):
+    """CB-11: asked for text, Outlook gives the full description; an untouched one is not sent back."""
+    provider, fake, _ = graph
+    fake.events["h1"] = raw(
+        "h1",
+        9,
+        8,
+        body={"contentType": "html", "content": f"<html><body><p>{LONG}</p></body></html>"},
+        bodyPreview=LONG[:255],
+        _html=LONG,
+    )
+    event = await provider.get_event("a", "h1")
+    assert event.description == LONG
+    await provider.update(
+        "a",
+        "h1",
+        EventIn(
+            title="Renamed",
+            start=WEEK,
+            end=WEEK + timedelta(hours=1),
+            all_day=False,
+            description=LONG,
+        ),
+        "this",
+    )
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[3]["subject"] == "Renamed" and "body" not in patch[3]
+    assert fake.events["h1"]["body"]["content"].startswith("<html>")  # the HTML copy survived
+
+
+async def test_a_changed_description_is_sent(graph):
+    provider, fake, _ = graph
+    fake.events["h2"] = raw(
+        "h2", 9, 8, body={"contentType": "html", "content": f"<p>{LONG}</p>"}, _html=LONG
+    )
+    data = EventIn(
+        title="h2",
+        start=WEEK,
+        end=WEEK + timedelta(hours=1),
+        all_day=False,
+        description="New words",
+    )
+    await provider.update("a", "h2", data, "this")
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[3]["body"] == {"contentType": "text", "content": "New words"}

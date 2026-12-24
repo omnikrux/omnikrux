@@ -59,6 +59,12 @@ class FakeGraph:
             fake.foreign_hits += 1
             return {"value": []}
 
+        def shown(raw: dict, request: Request) -> dict:
+            """ "_html": the stored body is HTML; asked for text, Outlook answers the whole text."""
+            if "_html" in raw and "body-content-type" in request.headers.get("prefer", ""):
+                return {**raw, "body": {"contentType": "text", "content": raw["_html"]}}
+            return raw
+
         @api.get("/me/calendars")
         async def calendars(request: Request):
             if (refused := await enter(request)) is not None:
@@ -69,7 +75,9 @@ class FakeGraph:
         async def view(cid: str, request: Request):
             if (refused := await enter(request)) is not None:
                 return refused
-            return page([e for e in fake.events.values() if not e.get("_master")], request)
+            return page(
+                [shown(e, request) for e in fake.events.values() if not e.get("_master")], request
+            )
 
         @api.get("/me/events/{eid}")
         async def get_event(eid: str, request: Request):
@@ -77,7 +85,7 @@ class FakeGraph:
                 return refused
             if eid not in fake.events:
                 return JSONResponse({"error": "gone"}, status_code=404)
-            raw = fake.events[eid]
+            raw = shown(fake.events[eid], request)
             # "_views": the start and end as the event's own zone shows them (the Prefer header)
             for zone, view in (raw.get("_views") or {}).items():
                 if f'"{zone}"' in request.headers.get("prefer", ""):

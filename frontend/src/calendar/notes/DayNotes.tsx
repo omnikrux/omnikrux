@@ -24,22 +24,24 @@ function Box({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; n
   const [draft, setDraft] = useState<string | null>(() => held.get(id)?.text ?? null);
   // The stamp of the note when typing began: a refresh behind the typed words must not move it.
   const base = useRef<string | undefined>(held.get(id)?.version);
-  const [refused, setRefused] = useState<unknown>(() => held.get(id)?.error ?? null);
+  const [refused, setRefused] = useState<unknown>(() => { const e = held.get(id)?.error; return isChanged(e) ? e : null; });
   const text = draft ?? saved.data?.text ?? "";
-  const [state, setState] = useState<"idle" | "saving" | "saved" | string>("idle");
+  const [state, setState] = useState<"idle" | "saving" | "saved" | string>(() => { const e = held.get(id)?.error; return typeof e === "string" ? e : "idle"; });
   const save = async (version = base.current, words = text) => {
     setState("saving");
     setRefused(null);
-    held.delete(id);
+    held.set(id, { text: words, version, error: null }); // kept until the server has it, so a failed save never loses the words
     try {
       const out = await saveNote(kind, noteKey, words, version);
       client.setQueryData(["calendar", "note", kind, noteKey], out);
       // Words typed during the save stay.
       setDraft(d => (d === words ? null : d));
       base.current = out.version; // words typed during the save are still unsaved: they start from this stamp
+      const h = held.get(id);
+      if (h?.text === words) held.delete(id); else if (h) held.set(id, { ...h, version: out.version });
       setState("saved");
     } catch (err) {
-      if (isChanged(err)) { held.set(id, { text: words, version, error: err }); setRefused(err); setState("idle"); void client.invalidateQueries({ queryKey: ["calendar", "note", kind, noteKey] }); } else setState(failure(err));
+      if (isChanged(err)) { held.set(id, { text: words, version, error: err }); setRefused(err); setState("idle"); void client.invalidateQueries({ queryKey: ["calendar", "note", kind, noteKey] }); } else { const msg = failure(err); held.set(id, { text: held.get(id)?.text ?? words, version, error: msg }); setState(msg); }
     }
   };
   const dirty = saved.data !== undefined && text !== saved.data.text;

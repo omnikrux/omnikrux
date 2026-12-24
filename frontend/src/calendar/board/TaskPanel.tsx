@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { ChangedNotice } from "../../api/Changed";
 import { failure, HttpError } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
 import { checkTaskReminder, createTask, removeTask, setReminder, updateTask } from "../api/client";
@@ -10,6 +11,7 @@ import { fromZoned } from "../time";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import ReminderPicker, { reminderIn as asIn, reminderProblem } from "./ReminderPicker";
 import { useColumns } from "../api/hooks";
+import { useReread } from "../api/reread";
 
 const sameReminder = (a: ReminderIn | null, b: ReminderIn | null) => JSON.stringify(a) === JSON.stringify(b);
 const dayText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
@@ -56,18 +58,23 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const from = checklists.find(c => c.id === task?.checklist?.id);
   const last = task?.reminder;
 
-  const reload = async (message: string) => {
-    await client.invalidateQueries({ queryKey: ["calendar", "tasks"] });
-    const fresh = [["calendar", "tasks"], ["calendar", "tasks", "older"]].flatMap(k => client.getQueryData<TasksOut>(k)?.tasks ?? []).find(t => t.id === id);
-    if (fresh) { setTitle(fresh.title); setCol(fresh.column); setDue(fresh.due_date ?? ""); setLabel(fresh.label ?? ""); setNotes(fresh.notes); setSteps(fresh.steps); setVersion(fresh.version); }
-    setError({ text: fresh ? `${message} The newest version is shown below: check it, then save again.` : message });
+  // A refused save (409) keeps everything typed; the person chooses to load the stored task or save over it.
+  const [refused, setRefused] = useState<unknown>(null);
+  const reread = useReread();
+  const freshTask = () => [["calendar", "tasks"], ["calendar", "tasks", "older"]].flatMap(k => client.getQueryData<TasksOut>(k)?.tasks ?? []).find(t => t.id === id);
+  const load = () => {
+    const fresh = freshTask();
+    if (!fresh) return;
+    setTitle(fresh.title); setCol(fresh.column); setDue(fresh.due_date ?? ""); setLabel(fresh.label ?? ""); setNotes(fresh.notes); setSteps(fresh.steps); setVersion(fresh.version);
+    setRefused(null); setError(null);
   };
-  const save = async () => {
+  const save = async (over?: number) => {
     if (!title.trim()) { setError({ field: "tk-title", text: "Give the task a title." }); focusField("tk-title"); return; }
     const bad = sameReminder(shown, id ? asIn(task?.reminder ?? null) : null) ? null : reminderProblem(shown);
     if (bad) { setError(bad); focusField(bad.field!); return; }
     setBusy(true);
     setError(null);
+    setRefused(null);
     // An untouched default for a task due very soon would already be in the past: leave it out rather than refuse the save.
     const [y, m, d] = (due || "2000-01-01").split("-").map(Number);
     const stale = !touched && !task && shown?.when === "day_before" && fromZoned(y, m, d - 1, 9, 0, zone) <= new Date();
@@ -76,7 +83,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
     try {
       // The server says first whether the reminder would be refused, so a task is never saved without it.
       if (reminderChanged && shown && !stale) await checkTaskReminder(shown, due || null);
-      const saved = id ? await updateTask(id, { ...body, version }) : await createTask(body);
+      const saved = id ? await updateTask(id, { ...body, version: over ?? version }) : await createTask(body);
       setId(saved.id);
       setVersion(saved.version);
       // The task is saved before its reminder, so a refused reminder never loses the task.
@@ -84,7 +91,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
       onChanged();
       onClose();
     } catch (err) {
-      if (err instanceof HttpError && err.status === 409 && id) await reload(failure(err)); // changed elsewhere: show the newest copy, never overwrite it
+      if (err instanceof HttpError && err.status === 409 && id) setRefused({ status: 409, code: "changed" }); // changed elsewhere: keep what was typed, never overwrite the stored copy
       else { setError({ text: failure(err) }); onChanged(); }
     } finally { setBusy(false); }
   };
@@ -102,6 +109,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
           {id && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete task</button>}
         </>
       )}>
+        <ChangedNotice error={refused} busy={busy} reread={reread} ready={!!freshTask()} onLoad={load} onKeep={() => { const v = freshTask()?.version; if (v !== undefined) void save(v); }} />
         <div className={styles.field}><label htmlFor="tk-title">Title</label><input id="tk-title" maxLength={200} {...invalidProps(error, "tk-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>
         <div className={styles.field}>
           <span id="tk-col">Board column</span>

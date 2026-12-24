@@ -22,6 +22,7 @@ const task = { id: "t1", title: "Patch the gateway", column: "todo", done: false
 
 interface World { events: object; tasks: object }
 let calls: { url: string; method: string; body?: unknown }[];
+let failing: string[] = []; // url prefixes that answer 500
 function serve(world: World) {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -29,6 +30,7 @@ function serve(world: World) {
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value, text: async () => JSON.stringify(value) }) as Response;
     if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
+    if (failing.some(f => url.startsWith(f))) return answer({ detail: "The server could not read it." }, 500);
     if (url.startsWith("/api/calendar/events?")) return answer(world.events);
     if (url.startsWith("/api/calendar/events")) return answer(method === "PUT" ? { ...(world.events as { events: object[] }).events[0] } : {});
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
@@ -52,8 +54,25 @@ function show(onOpenSettings = vi.fn()) {
   return onOpenSettings;
 }
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => { localStorage.clear(); failing = []; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("a list that failed to load", () => {
+  it("is named on the board, the checklists and the on-call page, never drawn as empty", async () => {
+    failing = ["/api/calendar/tasks", "/api/calendar/checklists", "/api/calendar/windows"];
+    serve({ events: { calendars: [cal()], events: [] }, tasks: { tasks: [], labels: [] } });
+    show();
+    await userEvent.click(screen.getByRole("tab", { name: "Board" }));
+    expect((await screen.findAllByText("Tasks could not be loaded")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Nothing here.")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Checklists" }));
+    expect((await screen.findAllByText("Checklists could not be loaded")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No checklists yet/)).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "On call" }));
+    expect((await screen.findAllByText("Freezes and maintenance could not be loaded")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("No windows or freezes planned.")).toBeNull();
+  });
+});
 
 describe("Calendar tab", () => {
   it("shows the expired sign-in alert and opens Settings", async () => {

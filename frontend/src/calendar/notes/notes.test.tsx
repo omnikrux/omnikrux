@@ -30,3 +30,17 @@ it("a day note changed by someone else keeps the typed words, Save mine sends th
   await waitFor(() => expect(puts.length).toBe(2));
   expect(puts[1]).toMatchObject({ text: "Mine typed", version: "v2" });
 });
+
+it("a note that could not be saved is still there after the box is closed and opened again", async () => {
+  const json = (b: unknown, status = 200) => ({ ok: status < 400, status, statusText: "", json: async () => b, text: async () => JSON.stringify(b) }) as Response;
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "PUT" ? json({ detail: { code: "server_down", message: "The server is down." } }, 500) : json({ text: "Stored", version: "v1" }))));
+  const view = () => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><NoteBox kind="day" noteKey="2026-12-24" label="Note" hint="Private" /></QueryClientProvider>;
+  const first = render(view());
+  fireEvent.change(await screen.findByDisplayValue("Stored"), { target: { value: "Long words typed" } });
+  fireEvent.blur(screen.getByRole("textbox"));
+  await screen.findByText(/server is down/i);
+  first.unmount();
+  render(view());
+  expect(((await screen.findByRole("textbox")) as HTMLTextAreaElement).value).toBe("Long words typed");
+  await waitFor(() => expect((screen.getByRole("button", { name: "Save note" }) as HTMLButtonElement).disabled).toBe(false));
+});

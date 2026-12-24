@@ -42,7 +42,9 @@ from omnikrux.calendar.providers import (
 )
 from omnikrux.calendar.providers.http import Bearer
 
-UTC_HEADER = {"Prefer": 'outlook.timezone="UTC"'}
+# Text bodies: an HTML description would otherwise come back as the first 255 characters only.
+TEXT_BODY = 'outlook.body-content-type="text"'
+UTC_HEADER = {"Prefer": f'outlook.timezone="UTC", {TEXT_BODY}'}
 # What a split copies into the new series; guests and meeting links are never copied.
 PLAIN = (
     "isReminderOn",
@@ -185,6 +187,13 @@ def _attendees(old: dict | None, wanted: list[str]) -> list[dict]:
     kept = [a for k, a in have.items() if a.get("type") == "resource" or k in wanted]
     new = [{"emailAddress": {"address": a}, "type": "required"} for a in wanted if a not in have]
     return kept + new
+
+
+def _same_text(stored: dict | None, sent: str | None) -> bool:
+    if not stored or stored.get("contentType") != "text":
+        return False  # an HTML copy that was not converted is never compared: keep it unless told otherwise
+    clean = lambda t: (t or "").replace("\r\n", "\n").strip()
+    return clean(stored.get("content")) == clean(sent)
 
 
 def parse_event(raw: dict, me: str | None = None) -> Event:
@@ -333,7 +342,9 @@ class GraphCalendar:
     async def _raw(self, event_id: str, zone: str = "UTC") -> dict | None:
         try:
             return await self._api.call(
-                "GET", self._event_url(event_id), headers={"Prefer": f'outlook.timezone="{zone}"'}
+                "GET",
+                self._event_url(event_id),
+                headers={"Prefer": f'outlook.timezone="{zone}", {TEXT_BODY}'},
             )
         except ProviderError as exc:
             if exc.code == "not_found":
@@ -414,6 +425,12 @@ class GraphCalendar:
                 body["recurrence"] = _recurrence(data)
         if data.guests is not None:
             body["attendees"] = _attendees(await self._raw(target), data.guests)
+        if (
+            "body" in body
+        ):  # an untouched description is not sent back: Outlook keeps its own (HTML) copy
+            current = await self._raw(target)
+            if current and _same_text(current.get("body"), data.description):
+                del body["body"]
         raw = await self._api.call("PATCH", self._event_url(target), json=body, headers=UTC_HEADER)
         return parse_event(raw, self._me)
 
