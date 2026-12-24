@@ -338,11 +338,19 @@ def test_a_listener_the_cloud_cannot_make_is_refused(cloud, scheme, protocol, fi
 
 
 def test_a_private_google_database_needs_a_network():
-    core = {"engine": "postgres", "version": "16", "size": "db-f1-micro"}
+    core = {"engine": "postgres", "version": "16", "size": "db-f1-micro", "storage_gb": 10}
     lone = make("gcp", "db", "database", core)
     assert "links" in [p["field"] for p in codegen.validate(lone)]
     lone["core"]["public"] = True
     assert "links" not in [p["field"] for p in codegen.validate(lone)]
+
+
+def test_a_google_database_on_a_network_gets_no_public_address():
+    core = {"engine": "postgres", "version": "16", "size": "db-f1-micro", "storage_gb": 10}
+    net = make("gcp", "net", "network", {"cidr": "10.0.0.0/16"})
+    db = make("gcp", "db", "database", core, ("net", "network"))
+    main = codegen.render({"service": "s", "name": "e", "definitions": [net, db]})["main.tf"]
+    assert re.search(r"ipv4_enabled\s+= false", main)
 
 
 def test_names_read_back_to_the_key():
