@@ -35,6 +35,24 @@ it("groups chats: favourites, folders, by day, then a closed Archived group", ()
   expect(g[g.length - 1].closed).toBe(true);
 });
 
+it("group headings open and close their chats; Archived starts shut and a search opens all", async () => {
+  const at = new Date().toISOString();
+  list = [conv("t1", { title: "Today chat", updated_at: at }), conv("a1", { title: "Old archived", archived: true, updated_at: at })];
+  render(<ChatPage />, { wrapper: wrap });
+  const group = async (name: string) => (await screen.findByRole("heading", { name })).closest("details") as HTMLDetailsElement;
+  const today = await group("Today"), archived = await group("Archived");
+  expect(today.open).toBe(true);
+  expect(archived.open).toBe(false);
+  expect(today.querySelector("summary")!.textContent).toContain("1");
+  fireEvent.click(today.querySelector("summary")!);
+  expect(today.open).toBe(false);
+  fireEvent.change(screen.getByLabelText("Search chats"), { target: { value: "chat" } });
+  await waitFor(async () => { expect((await group("Today")).open && (await group("Archived")).open).toBe(true); });
+  fireEvent.change(screen.getByLabelText("Search chats"), { target: { value: "" } });
+  await waitFor(async () => { expect((await group("Archived")).open).toBe(false); });
+  expect((await group("Today")).open).toBe(false);
+});
+
 it("sends a message from the page and shows the answer", async () => {
   stream = async function* () { yield { event: "text", data: { text: "Hello there" } } as unknown as TurnEvent; yield { event: "done", data: { conversation_id: null, tools: 0, message_id: "m2", user_message_id: "m1" } } as unknown as TurnEvent; };
   render(<ChatPage />, { wrapper: wrap });
