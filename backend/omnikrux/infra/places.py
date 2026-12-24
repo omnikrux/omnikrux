@@ -708,9 +708,17 @@ async def incoming(environment_id: str, session: Session) -> dict:
 async def applied(state, session, environment: Environment, plan: Plan) -> None:
     """After an apply: a pushed change is now the code, and the repo gets a commit."""
     try:
-        if any(i.get("plan_id") == plan.id for i in environment.incoming or []):
+        items = environment.incoming or []
+        if any(i.get("plan_id") == plan.id for i in items):
             environment.code = dict(plan.code)
-            environment.incoming = [i for i in environment.incoming if i.get("plan_id") != plan.id]
+        # another plan applied: a push whose plan failed is outdated and lets go of its folder
+        failed = set(await session.scalars(select(Plan.id).where(
+            Plan.id.in_([i["plan_id"] for i in items if i.get("plan_id")]),
+            Plan.status == "failed",
+        )))  # fmt: skip
+        left = [i for i in items if i.get("plan_id") not in failed | {plan.id}]
+        if len(left) < len(items):
+            environment.incoming = left
             await session.commit()
         commit_soon(state, environment.id, f"Apply {label(environment)}, by {plan.actor}",
                     plan.actor or history.AUTOMATIC)  # fmt: skip

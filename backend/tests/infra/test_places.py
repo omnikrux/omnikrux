@@ -391,7 +391,7 @@ async def test_a_pushed_plan_is_refused_once_the_code_moved_on(places, tmp_path)
     assert answer.json()["detail"]["code"] == "changed"
 
 
-async def test_a_commit_leaves_a_pushed_change_alone_until_it_is_applied_or_dismissed(
+async def test_a_commit_leaves_a_pushed_change_alone_until_it_is_applied_or_pushed_again(
     places, tmp_path
 ):
     client, state = places.client, places.app.state
@@ -427,6 +427,25 @@ async def test_a_commit_leaves_a_pushed_change_alone_until_it_is_applied_or_dism
         await session.commit()
     await places_module.commit(state, "az1", "Apply something", "tester")
     assert "# edited since" in git(repo, "show", "main:shop/dev/main.tf")
+
+    # a push that failed, then the change made in OmniKrux and applied: the folder is let go
+    git(work, "pull", "-q", "--rebase", "origin", "main")
+    (work / "shop/dev/main.tf").write_text("# pushed again\n")
+    git(work, "commit", "-q", "-am", "Another")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    await ended(client, items[0]["plan_id"])
+    async with state.sessionmaker() as session:
+        (await session.get(Plan, items[0]["plan_id"])).status = "failed"
+        environment = await session.get(Environment, env["id"])
+        environment.code = {"main.tf": "# made here\n"}
+        await session.commit()
+        other = Plan(id="other", environment_id=env["id"], actor="tester", code=environment.code)
+        await places_module.applied(state, session, environment, other)
+        assert environment.incoming == []
+    await settled(places.app)
+    assert "# made here" in git(repo, "show", "main:shop/dev/main.tf")
 
 
 async def test_code_is_never_written_again_into_a_state_in_a_bucket(places):
