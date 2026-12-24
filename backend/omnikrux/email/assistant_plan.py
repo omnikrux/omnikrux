@@ -183,7 +183,8 @@ async def plan_draft(body: dict, request: Request) -> dict:
             "subject": str(old["Subject"] or ""),
             "text": mail.text_of(old.get_body(("plain", "html"))),
         }
-        replaced = before["subject"] or "(no subject)"
+        # one space between words: the window shows it so, and it is typed to confirm
+        replaced = " ".join(before["subject"].split()) or "(no subject)"
         title = f"Replace the draft: {replaced}"
         warnings.insert(
             0, "This replaces the draft you have now. Its old text can't be brought back."

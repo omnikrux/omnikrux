@@ -205,15 +205,21 @@ async def test_a_person_who_may_not_write_is_refused(inbox):
 
 async def test_replacing_a_draft_shows_the_old_text_and_asks_to_confirm(inbox):
     client, _, _ = inbox
-    first = {"account_id": "acc_1", "to": "bo@example.com", "subject": "Hi", "body": "Old words"}
+    first = {
+        "account_id": "acc_1",
+        "to": "bo@example.com",
+        "subject": "Q3  report",
+        "body": "Old words",
+    }
     made = (await client.post(f"{API}/drafts", json=first)).json()
     again = await _plan(
         client, "/drafts/plan", first | {"draft_id": made["draft_id"], "body": "New words"}
     )
     assert again["before"]["text"].strip() == "Old words"
-    assert again["before"]["to"] == "bo@example.com" and again["before"]["subject"] == "Hi"
+    assert again["before"]["to"] == "bo@example.com" and again["before"]["subject"] == "Q3  report"
     assert again["before"]["from"] == ADDRESS
-    assert again["title"] == "Replace the draft: Hi" and again["confirm_text"] == "Hi"
+    assert again["title"] == "Replace the draft: Q3 report"
+    assert again["confirm_text"] == "Q3 report"
     assert again["warnings"][0] == (
         "This replaces the draft you have now. Its old text can't be brought back."
     )

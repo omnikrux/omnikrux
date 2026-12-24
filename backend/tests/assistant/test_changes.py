@@ -242,6 +242,8 @@ async def test_an_agents_draft_goes_to_the_hub_which_alone_decides(asst, agent, 
     waiting = (await window.get("/api/assistant/proposals")).json()
     [mine] = [d for d in waiting if d["id"] == asst.hub.applies[-1]["id"]]
     assert "Check Calendar before applying it again" in mine["warnings"][0]
+    _, text = await status(client, mine["id"])
+    assert "Check Calendar before applying it again" in text
     # a change that only started is told as started
     asst.hub.apply_answer = (200, {"outcome": "applied", "message": "Started: Ops. Check it."})
     made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
