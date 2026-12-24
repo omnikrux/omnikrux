@@ -195,6 +195,7 @@ class FakePve:
     def __init__(self) -> None:
         self.answers = answers()
         self.refused: set[str] = set()  # paths that answer 403
+        self.silent: set[str] = set()  # paths of a node that stopped answering: 595
         self.tokens = {TOKEN}
         self.requests: list[tuple[str, str]] = []
         self.url = ""
@@ -209,6 +210,8 @@ class FakePve:
             return web.json_response(
                 {"data": None, "message": "Permission check failed"}, status=403
             )
+        if path in self.silent:
+            return web.json_response({"data": None}, status=595)
         if path not in self.answers:
             return web.json_response({"data": None}, status=404)
         return web.json_response({"data": self.answers[path]})

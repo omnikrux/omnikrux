@@ -279,7 +279,11 @@ def dns_zone(o: One) -> None:
             data["record"] = [{"value": v} for v in values]
         else:
             data["records"] = values
-        o.resource(f"azurerm_dns_{type_.lower()}_record", data, suffix=r.get("name") or "root")
+        o.resource(
+            f"azurerm_dns_{type_.lower()}_record",
+            data,
+            suffix=o.record_suffix(r.get("name") or "root", type_),
+        )
 
 
 def load_balancer(o: One) -> None:

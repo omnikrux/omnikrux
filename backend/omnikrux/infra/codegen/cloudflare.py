@@ -51,7 +51,7 @@ def dns_zone(o: One) -> None:
                 "content": value,
                 "ttl": r.get("ttl") or 1,  # 1 is Cloudflare's own "automatic"
                 "priority": priority,
-            }, suffix=f"{name}_{r['type']}_{index}")  # fmt: skip
+            }, suffix=o.record_suffix(f"{name}_{r['type']}_{index}"))  # fmt: skip
 
 
 def certificate(o: One) -> None:
