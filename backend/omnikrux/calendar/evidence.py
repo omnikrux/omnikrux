@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, timedelta
 from itertools import pairwise
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from sqlalchemy import select
@@ -42,10 +43,9 @@ def gaps(shifts: list[Shift], off: list[tuple], start, end) -> list[tuple]:
     return out
 
 
-@internal.get("/evidence")
-async def evidence(request: Request) -> dict:
-    now = request.app.state.clock().astimezone(UTC)
-    until = now + timedelta(days=DAYS)
+async def _rota(request: Request, now, until) -> tuple[list[Shift], list[tuple], bool, ZoneInfo]:
+    """The shifts between `now` and `until`, days off as (person_id, from, to) in UTC, whether
+    any shift was ever added, and the rota's zone."""
     async with request.app.state.sessionmaker() as session:
         zone = await get_zone(session)
         shifts = list(
@@ -73,12 +73,57 @@ async def evidence(request: Request) -> dict:
         (d.person_id, midnight(d.start_date), midnight(d.end_date + timedelta(days=1)))
         for d in days
     ]
+    return shifts, off, ever is not None, zone
+
+
+def on_now(shifts: list[Shift], off: list[tuple], now) -> dict | None:
+    """Who holds the role at `now`, as the rota draws it (the shift added last wins, an override
+    is always added after the shift it covers), and until when; None when nobody does or that
+    person is off. A removed person keeps their name and has no id."""
+    covering = [s for s in shifts if utc(s.starts_at) <= now < utc(s.ends_at)]
+    winner = max(covering, key=lambda s: s.added_at, default=None)
+    if winner is None or any(p == winner.person_id and a <= now < b for p, a, b in off):
+        return None
+    end = utc(winner.ends_at)
+    edges = [utc(s.starts_at) for s in shifts if s.added_at > winner.added_at]
+    edges += [a for p, a, _ in off if p == winner.person_id]
+    until = min([end, *(e for e in edges if now < e < end)])
+    return {"id": winner.person_id, "name": winner.name, "until": until.isoformat()}
+
+
+@internal.get("/oncall")
+async def oncall(request: Request) -> dict:
+    """Who is Primary and Secondary now, for Monitoring's incidents (hub relay, read only). Names
+    only: the hub alone reads an address, through `oncall_address`."""
+    now = request.app.state.clock().astimezone(UTC)
+    shifts, off, configured, _ = await _rota(request, now, now + timedelta(seconds=1))
+    return {
+        "primary": on_now([s for s in shifts if s.role == "primary"], off, now),
+        "secondary": on_now([s for s in shifts if s.role == "secondary"], off, now),
+        "configured": configured,
+    }
+
+
+@internal.get("/hub/oncall-address/{person_id}")
+async def oncall_address(person_id: str, request: Request) -> dict:
+    """A person's mail address, for the hub alone (it is not in the relay table): the hub mails
+    the person on call through a channel's account."""
+    async with request.app.state.sessionmaker() as session:
+        found = await session.get(Person, person_id)
+    return {"email": (found.email or None) if found else None}
+
+
+@internal.get("/evidence")
+async def evidence(request: Request) -> dict:
+    now = request.app.state.clock().astimezone(UTC)
+    until = now + timedelta(days=DAYS)
+    shifts, off, configured, zone = await _rota(request, now, until)
     holes = gaps([s for s in shifts if s.role == "primary"], off, now, until)
     return {
         "read_at": now.isoformat(),
         "zone": zone.key,
         "days": DAYS,
-        "configured": ever is not None,
+        "configured": configured,
         "people": sorted({s.name for s in shifts})[:GAPS],
         "gaps": [{"start": a.isoformat(), "end": b.isoformat()} for a, b in holes[:GAPS]],
         "truncated": len(holes) > GAPS,

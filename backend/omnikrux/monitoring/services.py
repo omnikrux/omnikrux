@@ -22,6 +22,7 @@ from omnikrux.monitoring.alerts.silences import SilenceStore
 from omnikrux.monitoring.alerts.store import AlertStore
 from omnikrux.monitoring.dashboards.store import DashboardStore
 from omnikrux.monitoring.explore.catalog import CatalogCache
+from omnikrux.monitoring.incidents.store import IncidentStore
 from omnikrux.monitoring.install.helm import MAX_OUTPUT, HelmResult, HelmRunner, SubprocessHelm
 from omnikrux.monitoring.install.kubeconfig import remove_leftover_folders
 from omnikrux.monitoring.install.store import InstallStore
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
     from omnikrux.monitoring.alerts.tool.loki_ruler import LokiRuler
     from omnikrux.monitoring.alerts.tool.prometheus_rule import PrometheusRuleAction
     from omnikrux.monitoring.alerts.tool.state_reader import ToolStateReader
+    from omnikrux.monitoring.incidents.watch import IncidentWatch
 
 log = logging.getLogger(__name__)
 
@@ -125,6 +127,8 @@ class MonitoringServices:
     grafana: GrafanaStore
     # Reads a Grafana through the transports.
     grafana_client: GrafanaClient
+    # Incidents (X196), opened and told by `incident_watch`.
+    incidents: IncidentStore
     # The hub's client (`call`), for the bell notice of a firing alert; None where there is no hub.
     hub: Any = None
     # Set by `build_services` (they need the services themselves).
@@ -137,6 +141,7 @@ class MonitoringServices:
     loki_ruler: LokiRuler = field(init=False)
     # Reads the state of the rules that run in a tool (in the engine's loop).
     tool_state: ToolStateReader = field(init=False)
+    incident_watch: IncidentWatch = field(init=False)
     # The startup pass of `alert_sync.reconcile_all` (`start_alerts`), while it runs.
     startup_reconcile: asyncio.Task | None = field(default=None, init=False)
 
@@ -157,6 +162,7 @@ class MonitoringServices:
                 limit,
             )
         self.engine.start()
+        self.incident_watch.start()
 
     async def _clean_up_after_a_stop(self) -> None:
         """Nothing runs at startup: an install or uninstall still marked as running was cut short
@@ -182,6 +188,7 @@ class MonitoringServices:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         await close_all(
+            self.incident_watch.stop,
             self.engine.stop,
             self.notifier.drain,
             self.notifier.close,
@@ -211,6 +218,7 @@ def build_services(
     from omnikrux.monitoring.alerts.tool.loki_ruler import LokiRuler
     from omnikrux.monitoring.alerts.tool.prometheus_rule import PrometheusRuleAction
     from omnikrux.monitoring.alerts.tool.state_reader import ToolStateReader
+    from omnikrux.monitoring.incidents.watch import IncidentWatch
 
     sources = SourceStore(sessionmaker, box)
     transports = TransportFactory(connections, registry)
@@ -240,6 +248,7 @@ def build_services(
         origins=OriginStore(sessionmaker),
         grafana=GrafanaStore(sessionmaker, box),
         grafana_client=GrafanaClient(transports),
+        incidents=IncidentStore(sessionmaker),
         hub=hub,
     )
     services.notifier = Notifier(services)
@@ -250,4 +259,5 @@ def build_services(
     )
     services.prometheus_rules = PrometheusRuleAction(services)
     services.tool_state = ToolStateReader(services)
+    services.incident_watch = IncidentWatch(services, services.incidents, enabled=alert_engine)
     return services

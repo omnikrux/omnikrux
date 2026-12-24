@@ -28,6 +28,7 @@ async def begin_change(
         "silence",
         "loki_rule",
         "grafana",
+        "incident",
     ],
     name: str,
     details: dict | None = None,

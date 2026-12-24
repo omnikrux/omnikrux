@@ -2,12 +2,14 @@
 alerts that are not muted, as the alerts overview lists them. Read only, answered from the
 overview the app already computes."""
 
-from datetime import UTC
+from datetime import UTC, timedelta
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 
 from omnikrux.monitoring.alerts.api import _SEVERITY_ORDER, overview
+from omnikrux.monitoring.incidents.store import incident_out
+from omnikrux.monitoring.models import now
 from omnikrux.security.identity import can, identity_of
 
 internal = APIRouter(prefix="/internal/hub")
@@ -20,9 +22,37 @@ async def attention(request: Request) -> dict:
     if not can(identity_of(request), "monitoring", "viewer"):
         return {"items": [], "partial": []}
     seen = await overview(request)
-    loud = [f for f in seen.firing if not f.instances or f.silenced < f.instances]
+    store = request.app.state.monitoring.incidents
+    # an alert with an open incident shows once, as the incident
+    incidents = [incident_out(r) for r in (await store.page(False, None, MOST))[0]]
+    held = {i.target_id for i in incidents if i.target_id}
+    loud = [
+        f
+        for f in seen.firing
+        if (not f.instances or f.silenced < f.instances) and f.target_id not in held
+    ]
     loud.sort(key=lambda f: (_SEVERITY_ORDER.get(f.severity, 2), -f.since.timestamp()))
     items = [
+        {
+            "id": f"incident:{i.id}",
+            "severity": i.severity,
+            "label": "Incident",
+            "title": i.title[:200],
+            "detail": ", ".join(
+                p
+                for p in (
+                    f"{i.taken_by} is on it" if i.taken_by else "Nobody has it yet",
+                    i.project_name,
+                )
+                if p
+            )[:300],
+            "link": f"#/monitoring/incidents/{quote(i.id, safe='')}",
+            "at": i.opened_at.isoformat(),
+        }
+        for i in sorted(
+            incidents, key=lambda i: (i.state != "nobody", _SEVERITY_ORDER.get(i.severity, 2))
+        )
+    ] + [
         {
             "id": f"{f.rule_id}:{f.target_id}"[:200],
             "severity": f.severity if f.severity in ("critical", "warning") else "info",
@@ -34,6 +64,7 @@ async def attention(request: Request) -> dict:
         }
         for f in loud[:MOST]
     ]
+    items = items[:MOST]
     # Today's Get started list reads this id to tell whether Monitoring is set up
     if not await request.app.state.monitoring.sources.list():
         items = items[: MOST - 1] + [
@@ -63,6 +94,30 @@ async def attention(request: Request) -> dict:
             {"name": "Alerts", "why": f"Only the first {MOST} of {len(loud)} are shown."}
         )
     return {"items": items, "partial": partial[:20]}
+
+
+@internal.get("/incidents")
+async def everybody(request: Request) -> dict:
+    """The page for everybody (X196): open incidents and those closed in the last 7 days, for
+    any signed-in person, with only these fields; nothing when an admin turned it off."""
+    store = request.app.state.monitoring.incidents
+    if not (await store.settings()).everybody:
+        return {"everybody": False, "items": []}
+    rows = await store.lately(now() - timedelta(days=7), MOST)
+    items = [
+        {
+            "id": i.id,
+            "title": i.title,
+            "severity": i.severity,
+            "state": i.state,
+            "since": i.opened_at.isoformat(),
+            "until": i.closed_at.isoformat() if i.closed_at else None,
+            "who": i.taken_by,
+            "what": i.what[:500] if i.what else None,
+        }
+        for i in map(incident_out, rows)
+    ]
+    return {"everybody": True, "items": items}
 
 
 @internal.get("/related")

@@ -46,6 +46,7 @@ from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.compliance import internal as compliance_internal
 from omnikrux.hub.compliance import router as compliance_router
 from omnikrux.hub.compliance import strict_notices, watch
+from omnikrux.hub.incidents import router as incidents_router
 from omnikrux.hub.internal import router as internal_router
 from omnikrux.hub.notify.channels import ChannelStore
 from omnikrux.hub.notify.notices import Notices
@@ -302,6 +303,7 @@ def create_app(
     app.include_router(notify_internal)
     app.include_router(hub_router)
     app.include_router(across_router)
+    app.include_router(incidents_router)
     app.include_router(accounts_router)
     app.include_router(notify_router)
     app.include_router(clusters_router)

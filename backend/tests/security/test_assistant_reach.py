@@ -43,6 +43,7 @@ PLANS = {
         "/api/monitoring/alerts/rules/{id}/plan",
         "/api/monitoring/setup/plan",
         "/api/monitoring/projects/{id}/plan",
+        "/api/monitoring/projects/{id}/sources/plan",
         "/api/monitoring/projects/{id}/sources/{source_id}/plan",
         "/api/monitoring/projects/{id}/sources/{source_id}/unlink/plan",
         "/api/monitoring/groups/plan",
