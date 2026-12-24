@@ -17,7 +17,17 @@ from omnikrux.infra.codegen.check import secret_name
 from omnikrux.infra.codegen.imported import _ATTR, _HEAD, _HEREDOC, name_of, unquote
 from omnikrux.infra.codify import leaked
 from omnikrux.infra.engine.runs import Busy, sensitive_variables
-from omnikrux.infra.engine.tofu import Run, TofuFailed, strip_comments
+from omnikrux.infra.engine.tofu import (
+    FILE_ARGS,
+    FILE_TYPES,
+    GLUED,
+    READS,
+    Run,
+    TofuFailed,
+    file_blocks,
+    found_lines,
+    strip_comments,
+)
 from omnikrux.infra.environments import (
     RUN_GOING,
     draft_of,
@@ -64,13 +74,10 @@ _RISKY = re.compile(
     r'^\s*(?:provisioner|provider|module)(?:\s+|\s*(?="))"?[\w-]+"?|^\s*terraform\s*\{'
     r'|^\s*(?:data|resource)(?:\s+|\s*(?="))"?(?:external\b|http\b|local_\w*|null_\w*|archive_\w*'
     r'|terraform_\w*)"?'
-    # this one uploads a file or URL of the OmniKrux server to Proxmox
-    r'|^\s*resource(?:\s+|\s*(?="))"?proxmox_(?:virtual_environment_)?file\b"?'
-    # and these to vCenter
-    r'|^\s*(?:data|resource)(?:\s+|\s*(?="))"?vsphere_(?:file|content_library_item|ovf_vm_template)\b"?'
-    r"|^\s*(?:ovf_deploy\s*\{|local_ovf_path\s*=)"
-    r"|\b(?:file\w*|templatefile|abspath|pathexpand|nonsensitive)\s*\([^)\n]*"
-    r"|^\s*(?:source|source_dir|source_file|filename)\s*=.*",  # with the path: a new one is new
+    r"|^\s*ovf_deploy\s*\{"
+    rf"|\b(?:{READS}|nonsensitive)\s*\([^)\n]*"
+    # with the path: a new one is new
+    rf"|(?:^|\{{)[ \t]*(?:source|source_dir|source_file|filename|{FILE_ARGS})\s*=.*",
     re.MULTILINE,
 )
 
@@ -452,8 +459,11 @@ def _writable(value) -> bool:
 def risky(code: dict[str, str]) -> Counter:
     """Each construct `_RISKY` names, counted: an edit may keep what the code had, never add."""
     # raw and comment-stripped both: a string the stripper misreads cannot hide code
-    return Counter(re.sub(r"\s+", " ", m.group(0).strip()) for t in code.values()
-                   for seen in (t, strip_comments(t)) for m in _RISKY.finditer(seen))  # fmt: skip
+    found = Counter(re.sub(r"\s+", " ", m.group(0).strip()) for t in code.values()
+                    for seen in (t, strip_comments(t)) for m in _RISKY.finditer(seen))  # fmt: skip
+    stripped = {k: strip_comments(v) for k, v in code.items()}
+    found += file_blocks(code, FILE_TYPES) + file_blocks(stripped, FILE_TYPES)
+    return found + found_lines(code, GLUED)
 
 
 def secret_pairs(code: dict[str, str]) -> set[tuple[str, str]]:

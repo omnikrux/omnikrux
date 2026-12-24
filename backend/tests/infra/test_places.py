@@ -8,13 +8,16 @@ import io
 import os
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select
 
+from omnikrux.infra import code_edit
 from omnikrux.infra import places as places_module
+from omnikrux.infra.engine import tofu
 from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.infra.models import Environment, Plan, Repo, Secret
 from tests.infra.test_environments import (  # noqa: F401 (build is a fixture)
@@ -403,3 +406,76 @@ def test_a_quote_inside_an_interpolation_cannot_hide_code_from_the_check():
     assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)
     main = 'locals { a = <<END-X\n/*\nEND-X\n}\nlocals { b = file("/etc/x") }\n'
     assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)
+
+
+# Texts both checks refuse: pushed code here, an edit in test_code_edit.py
+_HEADS = [
+    'data /**/ "external" "x" {\n}\n',
+    'locals {\n  b = file /**/ ("/x")\n}\n',
+    'resource "terraform_data" "n" {\n  provisioner /**/ "local-exec" {\n  }\n}\n',
+    'provider /**/ "aws" {\n}\n',
+    'module /**/ "m" {\n}\n',
+    "terraform /**/ {\n}\n",
+]
+REFUSED_EVERYWHERE = [
+    'locals {\n  a = "${file /**/ ("/x")}"\n}\n',
+    'locals {\n  a = <<EOF\n${file /**/ ("/x")}\nEOF\n}\n',
+    'locals {\n  a = "${file # )\n("/x")}"\n}\n',
+    *('locals {\n  a = "x${ /* " */ 1 }y"\n}\n' + head for head in _HEADS),
+    "locals {\n  a = templatestring(local.t, {})\n}\n",
+    *(
+        f'resource "{kind}" "x" {{\n  name = "a"\n}}\n'
+        for kind in (
+            "cloudflare_workers_script",
+            "cloudflare_worker_version",
+            "cloudflare_cloudforce_one_request_asset",
+            "proxmox_file",
+            "vsphere_ovf_vm_template",
+        )
+    ),
+    *(
+        f'resource "azurerm_x" "x" {{\n  {name} = "/x"\n}}\n'
+        for name in (
+            "content_file",
+            "zip_deploy_file",
+            "zip_file",
+            "config_bundle",
+            "local_ovf_path",
+        )
+    ),
+    'resource "azurerm_x" "x" { zip_file = "/x" }\n',
+]
+
+
+@pytest.mark.parametrize("main", REFUSED_EVERYWHERE)
+def test_pushed_code_that_hides_or_uploads_a_file_is_not_planned(main):
+    assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)
+
+
+@pytest.mark.parametrize("kind", tofu.PUSHED_FILE_TYPES)
+def test_a_push_may_keep_a_written_file_resource_but_not_add_or_change_one(kind):
+    block = f'resource "{kind}" "x" {{\n  filename = "function.zip"\n}}\n'
+    written = {"providers.tf": WRITTEN["providers.tf"].replace("azurerm", kind.split("_")[0])}
+    assert places_module.unsafe({**written, "main.tf": block}, written)  # added
+    kept = {**written, "main.tf": block}
+    assert places_module.unsafe(kept, kept) is None
+    changed = {**written, "main.tf": block.replace("function.zip", "/x")}
+    assert "reads a file" in places_module.unsafe(changed, kept)
+
+
+def test_the_checks_answer_fast_on_hostile_text():
+    started = time.monotonic()
+    for text in ("file " * 60000, "module" + " " * 60000, 'resource "aws_s3_object" ' * 3000):
+        places_module.unsafe({"main.tf": text}, {})
+        code_edit.risky({"main.tf": text})
+    assert time.monotonic() - started < 5
+
+
+def test_the_checks_leave_the_recorded_code_alone():
+    fixtures = list(Path(__file__).parent.rglob("*.tf"))
+    assert fixtures
+    for path in fixtures:
+        files = {"main.tf": path.read_text(encoding="utf-8")}
+        for pattern, _ in places_module._REFUSED + places_module._REFUSED_LINES:
+            assert not pattern.search(files["main.tf"]), (path, pattern.pattern)
+        assert not tofu.file_blocks(files, tofu.FILE_TYPES), path

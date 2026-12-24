@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import tempfile
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -420,6 +421,66 @@ def strip_comments(text: str) -> str:
             out.append(c)
             i += 1
     return "".join(out)
+
+
+# Functions that read a file of the server, or run a text that could.
+READS = r"file\w*|templatefile|templatestring|abspath|pathexpand"
+# A comment right after one of these words: only somebody hiding code writes that. Looked for
+# in the raw text, so it needs no reading of strings.
+GLUED = re.compile(
+    r"(?<![\w.])(?:module|provisioner|terraform|provider|resource|data|ephemeral)[ \t]*"
+    r'(?:(?:"[^"\n]*"|[\w-]+)[ \t]*)?(?:/\*|//|#)'
+    rf"|\b(?:{READS})\s*(?:/\*|//|#)"
+)
+# Arguments that name a file to read or upload, whatever the resource.
+FILE_ARGS = r"content_file|zip_deploy_file|zip_file|config_bundle|local_ovf_path"
+# Types whose file argument can be an object key, written in too many ways to look for.
+FILE_TYPES = (
+    "cloudflare_workers_script", "cloudflare_worker_version",
+    "cloudflare_cloudforce_one_request_asset", "proxmox_virtual_environment_file",
+    "proxmox_file", "vsphere_file", "vsphere_content_library_item", "vsphere_ovf_vm_template",
+)  # fmt: skip
+# Types that read a file through `source` or `filename`; pushed code can't give them one.
+PUSHED_FILE_TYPES = (
+    "aws_s3_object", "aws_s3_bucket_object", "aws_lambda_function", "aws_lambda_layer_version",
+    "aws_connect_contact_flow", "aws_connect_contact_flow_module",
+    "aws_rds_custom_db_engine_version", "azurerm_storage_blob", "azurerm_storage_share_file",
+    "google_storage_bucket_object", "digitalocean_spaces_bucket_object",
+    "oci_objectstorage_object", "oci_generic_artifacts_content_artifact_by_path",
+)  # fmt: skip
+
+
+def found_lines(files: dict[str, str], pattern: re.Pattern) -> Counter:
+    """The whole line(s) of each match, spaces squeezed: code may keep a line, never add one."""
+    out = Counter()
+    for text in files.values():
+        for m in pattern.finditer(text):
+            end = text.find("\n", m.end())
+            line = text[text.rfind("\n", 0, m.start()) + 1 : end if end >= 0 else len(text)]
+            out[" ".join(line.split())] += 1
+    return out
+
+
+def file_blocks(files: dict[str, str], types: tuple[str, ...]) -> Counter:
+    """Every whole block of these types, spaces squeezed. A block ends at a `}` alone at the
+    start of a line, outside a heredoc; without one it runs to the end of the file."""
+    head = re.compile(
+        rf'(?<![\w."])(?:resource|data|ephemeral)(?:\s+|\s*(?="))"?(?:{"|".join(types)})\b'
+    )
+    out = Counter()
+    for text in files.values():
+        for m in head.finditer(text):
+            block, marker = [], None
+            for line in text[m.start() :].split("\n"):
+                block.append(line)
+                if marker:
+                    marker = None if line.strip() == marker else marker
+                elif heredoc := _HCL_HEREDOC.search(line):
+                    marker = heredoc.group(1)
+                elif line.rstrip() == "}":
+                    break
+            out[" ".join("\n".join(block).split())] += 1
+    return out
 
 
 # The only providers a plan may install (OpenTofu refuses every other, however the code is

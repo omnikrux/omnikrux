@@ -15,6 +15,7 @@ from omnikrux.infra.environments import version_of
 from omnikrux.infra.models import Drift, Environment, Plan, Secret, SplitMember, SplitState
 from tests.infra.conftest import NOW
 from tests.infra.grade_estate import GBUCKET, aws, gcp, oci
+from tests.infra.test_places import REFUSED_EVERYWHERE
 
 AWS = {"id": "aws1", "provider": "aws", "name": "Acme", "scope": "111122223333"}
 MAIN = """# the shop's buckets
@@ -574,3 +575,32 @@ async def test_external_hidden_behind_comment_or_without_space_is_refused(writte
                         {"name": "variables.tf", "text": VARS}], "version": version},
     )  # fmt: skip
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "not_allowed"
+
+
+@pytest.mark.parametrize("risky", REFUSED_EVERYWHERE)
+def test_an_edit_that_hides_or_uploads_a_file_is_refused(risky):
+    had = {"main.tf": MAIN}
+    assert code_edit.risky({"main.tf": MAIN + risky}) - code_edit.risky(had)
+
+
+def test_an_edit_may_keep_what_the_code_had_but_not_change_a_worker():
+    worker = 'resource "cloudflare_workers_script" "w" {\n  script_name = "a"\n}\n'
+    had = {"main.tf": MAIN + worker + 'locals {\n  a = "b/data/*"\n}\n'}
+    more = {"main.tf": had["main.tf"] + 'resource "aws_s3_bucket" "z" {\n}\n'}
+    assert not code_edit.risky(more) - code_edit.risky(had)
+    moved = {
+        "main.tf": had["main.tf"].replace('"a"', '"a"\n  assets = {\n    directory = "/x"\n  }')
+    }
+    assert code_edit.risky(moved) - code_edit.risky(had)
+
+
+async def test_a_hidden_read_makes_no_plan(written):
+    version = version_of(await code_of(written))
+    refused = await written.client.post(
+        "/api/infra/environments/env1/code/plan",
+        json={"files": [{"name": "main.tf", "text": MAIN + REFUSED_EVERYWHERE[0]},
+                        {"name": "variables.tf", "text": VARS}], "version": version},
+    )  # fmt: skip
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "not_allowed"
+    async with written.app.state.sessionmaker() as session:
+        assert not (await session.scalars(select(Plan))).all()
