@@ -6,7 +6,7 @@ import { getJson } from "../../api/http";
 import { AppEntry } from "./AppEntry";
 import { APPS } from "./apps";
 import { fitTo, FloatWindow, HEADER, type Limits, type Place } from "./FloatWindow";
-import { useAssistantBox } from "./assistantBox";
+import { roomLeft, useAssistantBox } from "./assistantBox";
 import type { HubApp } from "./hubApps";
 import { usePillRoom } from "./pillRoom";
 import { setTermWin, usePhone, useTermWin } from "./terminalWin";
@@ -51,7 +51,7 @@ export default function TerminalLauncher({ app, onRetry }: { app: HubApp; onRetr
   useEffect(() => {
     if (!shown || !ready || !box || t.x !== undefined || t.mode !== "normal") return;
     const g = fitTo({}, LIMITS), x = box.left - 12 - g.w;
-    if (x >= 8) setTermWin({ x, y: g.y, w: g.w, h: g.h });
+    if (x >= roomLeft()) setTermWin({ x, y: g.y, w: g.w, h: g.h });
   }, [shown, ready, box, t.x, t.mode]);
   // The pill never sits behind the assistant's window: left of it, or above it when the left has no room and the top buttons stay clear.
   const hid = t.mode === "min" || (t.mode === "closed" && sessions > 0);
@@ -63,7 +63,7 @@ export default function TerminalLauncher({ app, onRetry }: { app: HubApp; onRetr
     const vw = innerWidth, vh = innerHeight, w = el.offsetWidth;
     const right = vw - 20 - (parseFloat(document.documentElement.style.getPropertyValue("--okx-assist-pill")) || 0);
     if (box.right < right - w || box.left > right || box.top > vh - 20 || box.bottom < vh - 64) return; // clear of it already
-    if (box.left - 8 - w >= 8) el.style.right = `${vw - box.left + 8}px`;
+    if (box.left - 8 - w >= roomLeft()) el.style.right = `${vw - box.left + 8}px`;
     else if (box.top - 8 - el.offsetHeight >= HEADER) el.style.bottom = `${vh - box.top + 8}px`; // else it stays put: a full screen assistant covers it, and it is back when that gets smaller
   }, [box, hid, shown, hold, sessions]);
   if (!ready) return null;

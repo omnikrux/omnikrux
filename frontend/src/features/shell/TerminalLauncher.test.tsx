@@ -46,11 +46,19 @@ it("keeps the pill out from behind the open assistant window: to its left, or ab
   wide.remove();
   unmount2();
   const full = assistantOpen(70, 64); // a full screen assistant: no room on the left, and above it is the top bar
-  draw();
+  const { unmount: unmount3 } = draw();
   const stay = await screen.findByRole("button", { name: /Open the agent terminal window/ });
   await new Promise((r) => setTimeout(r, 100));
   expect([stay.style.right, stay.style.bottom]).toEqual(["", ""]);
-  full.remove(); vi.restoreAllMocks();
+  full.remove(); unmount3();
+  const edge = document.createElement("div"); // the page area starts after the side menu
+  edge.setAttribute("data-assistant-bounds", ""); edge.getBoundingClientRect = () => ({ left: 88 }) as DOMRect; document.body.append(edge);
+  const dragged = assistantOpen(88, 300); // dragged to the page area's left edge: those 88 px are the side menu
+  draw();
+  const clear = await screen.findByRole("button", { name: /Open the agent terminal window/ });
+  await new Promise((r) => setTimeout(r, 100));
+  expect(clear.style.right).toBe("");
+  dragged.remove(); edge.remove(); vi.restoreAllMocks();
 });
 
 it("opens the window beside the open assistant the first time, and never moves a place the person chose", async () => {

@@ -26,3 +26,6 @@ export function useAssistantBox(): Box | null {
   }, []);
   return box;
 }
+
+/** The left edge floating things may use: the page area's, so the side menu is never covered (the screen's edge when there is none). */
+export const roomLeft = () => (document.querySelector("[data-assistant-bounds]")?.getBoundingClientRect().left ?? 0) + 8;
