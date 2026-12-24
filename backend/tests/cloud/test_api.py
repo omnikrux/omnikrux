@@ -368,6 +368,22 @@ async def test_add_uses_only_the_ticked_ids_and_dismiss_keeps_existing_link(
     assert accounts.json()[0]["counts"] == {"found": 2, "added": 1, "new": 0}
 
 
+async def test_hiding_found_clusters_is_written_down_or_not_done(cloud_http, monkeypatch):
+    client, state, _ = cloud_http
+    _, ids = await _seed_clusters(state, found("one"), found("two"))
+    broken = AsyncMock(side_effect=AuditUnavailable("offline"))
+    with monkeypatch.context() as patched:
+        patched.setattr(state.audit, "begin_app", broken)
+        refused = await client.post("/api/cloud/discovered/dismiss", json={"ids": ids})
+    assert refused.status_code == 503
+    assert all(row.state != "dismissed" for row in await state.cloud.store.discovered())
+    assert (
+        await client.post("/api/cloud/discovered/dismiss", json={"ids": ids})
+    ).status_code == 204
+    [record] = [r for r in await _audit_rows(state) if r["action"] == "cluster_dismiss"]
+    assert record["outcome"] == "succeeded" and all(i in str(record["details"]) for i in ids)
+
+
 @pytest.mark.parametrize("action", ["add", "dismiss"])
 async def test_bulk_discovery_rejects_malformed_ids_without_echo(cloud_http, action, caplog):
     client, state, _ = cloud_http
