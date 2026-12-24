@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from omnikrux.monitoring.alerts.contact_points.types import Notice, NoticeInstance
 from omnikrux.monitoring.alerts.rule_expr import render_message
 from omnikrux.monitoring.models import (
+    AlertHistoryRow,
     AlertInstanceRow,
     AlertOwedRow,
     AlertRuleRow,
@@ -29,6 +30,10 @@ RESOLVED_SUMMARY = "{count} resolved."
 OWED_KEEP = timedelta(hours=24)  # an older notice is dropped: the incident is long past
 BACKOFF_FIRST = timedelta(minutes=1)
 BACKOFF_MAX = timedelta(hours=4)
+# Failed checks in a row before "can't check" is told.
+CANT_CHECK_AFTER = 3
+CHECKING_AGAIN_SUMMARY = "OmniKrux can check this rule again."
+LINK_HINT = "See it in OmniKrux under Monitoring › Alerts."
 
 
 def next_try(now: datetime, attempts: int) -> datetime:
@@ -138,14 +143,66 @@ async def owe(
     await session.flush()
 
 
+async def _owe_checking_again(
+    session: AsyncSession, target_ids: Sequence[str], now: datetime, *, told: bool
+) -> None:
+    """A "checking again" for each target whose "can't check" was told: it will not be checked
+    here any more, so the incident that notice opened is closed."""
+    query = (
+        select(AlertTargetRow, AlertRuleRow)
+        .join(AlertRuleRow, AlertRuleRow.id == AlertTargetRow.rule_id)
+        .where(
+            AlertTargetRow.id.in_(target_ids),
+            # Only a "can't check" the engine decided to tell (its history says so).
+            select(AlertHistoryRow.id)
+            .where(
+                AlertHistoryRow.target_id == AlertTargetRow.id, AlertHistoryRow.kind == "cant_check"
+            )
+            .exists(),
+        )
+        .order_by(AlertTargetRow.id)
+    )
+    if not told:  # `told`: the caller knows these were told (their failures are already reset)
+        query = query.where(AlertTargetRow.failures >= CANT_CHECK_AFTER)
+    rows = await session.execute(query)
+    for target, rule in rows:
+        cp_ids = json.loads(rule.contact_point_ids)
+        if not cp_ids:
+            continue
+        project = await session.scalar(
+            text("SELECT name FROM monitoring_projects WHERE id = :id"), {"id": target.project_id}
+        )
+        notice = Notice(
+            kind="checking_again",
+            rule_name=rule.name,
+            project_name=project,
+            severity=rule.severity,
+            summary=CHECKING_AGAIN_SUMMARY,
+            instances=(),
+            link_hint=LINK_HINT,
+            dedup_key=f"omnikrux-{target.id}-cant-check",
+        )
+        await owe(session, target.id, cp_ids, notice, now)
+
+
 async def owe_closing(
-    session: AsyncSession, target_ids: Sequence[str], now: datetime, reason: str
+    session: AsyncSession,
+    target_ids: Sequence[str],
+    now: datetime,
+    reason: str,
+    *,
+    cant_check_ids: Sequence[str] | None = None,
 ) -> None:
     """Before these targets lose their instances: a "resolved" for each firing one that was
-    told, owed to the rule's contact points. `reason` ends the summary ("The rule was
-    deleted.")."""
+    told, owed to the rule's contact points; and a "checking again" for each one whose "can't
+    check" was told (`cant_check_ids` when its failures were already reset). `reason` ends the
+    summary ("The rule was deleted.")."""
     if not target_ids:
         return
+    if cant_check_ids is None:
+        await _owe_checking_again(session, target_ids, now, told=False)
+    else:
+        await _owe_checking_again(session, cant_check_ids, now, told=True)
     rows = await session.execute(
         select(AlertInstanceRow, AlertTargetRow, AlertRuleRow)
         .join(AlertTargetRow, AlertTargetRow.id == AlertInstanceRow.target_id)
