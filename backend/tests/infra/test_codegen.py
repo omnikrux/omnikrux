@@ -640,7 +640,7 @@ _PLACE = {
     "aws": r'device_name\s*=\s*"/dev/sd([f-p])"\s*volume_id\s*=\s*aws_ebs_volume\.(\w+)\.id',
     "azure": r"managed_disk_id\s*=\s*azurerm_managed_disk\.(\w+)\.id[^}]*?lun\s*=\s*(\d+)",
 }
-_SIZES = {"b": 11, "data": 22, "a": 33}
+_SIZES = {"b": 11, "data": 22, "a": 33, "c": 44, "e": 55}
 
 
 def _disk_env(cloud, names):
