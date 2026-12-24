@@ -27,6 +27,7 @@ let oncallFails = false;
 let days: { pto_days: number | null; national_days: number | null } = { pto_days: 25, national_days: 10 };
 let oncallCut = false;
 let postHangs = false;
+let ptoDeleteFails = false;
 let shiftRefusals = 0;
 
 beforeEach(() => {
@@ -49,7 +50,7 @@ beforeEach(() => {
   ];
   pto = [];
   ptoRefusal = "";
-  oncallFails = oncallCut = postHangs = false;
+  oncallFails = oncallCut = postHangs = ptoDeleteFails = false;
   shiftRefusals = 0;
   days = { pto_days: 25, national_days: 10 };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -64,6 +65,7 @@ beforeEach(() => {
     if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (url === "/api/calendar/people" && method === "GET") return answer(people);
     if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
+    if (url.startsWith("/api/calendar/pto/") && method === "DELETE" && ptoDeleteFails) return { ok: false, status: 500, statusText: "", json: async () => ({ detail: { code: "server_down", message: "The days off could not be removed." } }), text: async () => "" } as Response;
     if (url === "/api/calendar/pto" && method === "POST" && ptoRefusal) return { ok: false, status: 422, json: async () => ({ detail: { code: "pto_overlap", message: ptoRefusal } }), text: async () => "" } as Response;
     if (url === "/api/calendar/oncall/m1" && method === "PUT") {
       if (shiftRefusals-- > 0) return { ok: false, status: 409, json: async () => ({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }), text: async () => "" } as Response;
@@ -132,6 +134,29 @@ describe("On call", () => {
     await user.click(pop.getByRole("button", { name: "Add override" }));
     await waitFor(() => expect(posted("/api/calendar/oncall")).toBeTruthy());
     expect(posted("/api/calendar/oncall")).toMatchObject({ person_ids: ["p_andrei"], role: "primary", override_of: "m1" });
+  });
+
+  it("sends one override for a double click on Add override", async () => {
+    postHangs = true;
+    const user = await open();
+    await user.click(await bar(/^Maria, Primary, Mon 21 Dec/));
+    const pop = within(await screen.findByRole("dialog", { name: "Shift of Maria" }));
+    await user.click(pop.getByRole("button", { name: "Override this shift" }));
+    await user.click(pop.getByRole("button", { name: /Andrei/ }));
+    const add = pop.getByRole("button", { name: "Add override" });
+    await user.click(add);
+    await user.click(add);
+    expect(calls.filter(c => c.method === "POST" && c.url === "/api/calendar/oncall").length).toBe(1);
+  });
+
+  it("says in the dialog when days off could not be removed", async () => {
+    pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }];
+    ptoDeleteFails = true;
+    const user = await open("People and PTO");
+    await user.click(await screen.findByRole("button", { name: /^Remove Vacation from/ }));
+    await user.click(await screen.findByRole("button", { name: "Yes, remove days off" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove days off" });
+    expect(await within(dialog).findByText("The days off could not be removed.")).toBeTruthy();
   });
 
   it("adds a One day shift from handover to handover", async () => {

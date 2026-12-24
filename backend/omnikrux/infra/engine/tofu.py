@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import tempfile
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -420,6 +421,107 @@ def strip_comments(text: str) -> str:
             out.append(c)
             i += 1
     return "".join(out)
+
+
+# Functions that read a file of the server, or run a text that could.
+READS = r"file\w*|templatefile|templatestring|abspath|pathexpand"
+# A comment right after one of these words: only somebody hiding code writes that. Looked for
+# in the raw text, so it needs no reading of strings.
+_WORD_START = r"(?:(?<![\w./-])|(?<=\*/))"
+GLUED = re.compile(
+    _WORD_START + r"(?:module|provisioner|terraform|provider|resource|data|ephemeral)[ \t]*"
+    r'(?:(?:"[^"\n]*"|[\w-]+)[ \t]*)?(?:/\*|//|#)'
+    rf"|\b(?:{READS})\s*(?:/\*|//|#)"  # a function may follow - or /
+)
+PROVIDER_FUNCTION = re.compile(r"provider\s*::")
+# OpenTofu reads "\\u0061ws_s3_object" as that name, no check here would
+ESCAPED_LABEL = re.compile(r'(?<![\w.-])(?:resource|data|ephemeral|dynamic)\s*"[^"\n]*\\')
+# Arguments that name a file to read or upload, whatever the resource.
+FILE_ARGS = (
+    "content_file|zip_deploy_file|zip_file|config_bundle|local_ovf_path"
+    "|job_artifact|model_artifact|pipeline_step_artifact|model_group_artifact"
+    "|model_custom_metadatum_artifact|model_defined_metadatum_artifact|activation_file"
+    "|import_custom_content_file|import_details_file|input_body_source_path"
+    "|register_lookup_file|append_lookup_file|update_lookup_file"
+)
+# Types whose file argument can be an object key, written in too many ways to look for.
+FILE_TYPES = (
+    "cloudflare_workers_script", "cloudflare_worker_version",
+    "cloudflare_cloudforce_one_request_asset", "proxmox_virtual_environment_file",
+    "proxmox_file", "vsphere_file", "vsphere_content_library_item", "vsphere_ovf_vm_template",
+    "oci_resourcemanager_stack_tf_state",  # writes a file of the server
+)  # fmt: skip
+# Types that read a file through `source` or `filename`; pushed code can't give them one.
+PUSHED_FILE_TYPES = (
+    "aws_s3_object", "aws_s3_bucket_object", "aws_lambda_function", "aws_lambda_layer_version",
+    "aws_connect_contact_flow", "aws_connect_contact_flow_module",
+    "aws_rds_custom_db_engine_version", "azurerm_storage_blob", "azurerm_storage_share_file",
+    "google_storage_bucket_object", "digitalocean_spaces_bucket_object",
+    "oci_objectstorage_object", "oci_generic_artifacts_content_artifact_by_path",
+)  # fmt: skip
+
+
+def found_lines(files: dict[str, str], pattern: re.Pattern) -> Counter:
+    """The whole line(s) of each match, spaces squeezed: code may keep a line, never add one."""
+    out = Counter()
+    for text in files.values():
+        done = -1  # a line is taken once, however many matches it holds
+        for m in pattern.finditer(text):
+            if m.end() <= done:
+                continue
+            done = text.find("\n", m.end())
+            done = done if done >= 0 else len(text)
+            out[" ".join(text[text.rfind("\n", 0, m.start()) + 1 : done].split())] += 1
+    return out
+
+
+def file_blocks(
+    files: dict[str, str], types: tuple[str, ...], kinds: str = "resource|data|ephemeral"
+) -> Counter:
+    """Every whole block of these types, spaces squeezed. A block ends at a `}` alone at the
+    start of a line, outside a heredoc; without one it runs to the end of the file."""
+    head = re.compile(rf'(?<![\w."-])(?:{kinds})(?:\s+|\s*(?="))"?(?:{"|".join(types)})\b')
+    out = Counter()
+    for text in files.values():
+        done = 0  # a head inside the last block is already in it
+        for m in head.finditer(text):
+            if m.start() < done:
+                continue
+            marker, at = None, m.start()
+            while at < len(text):
+                end = text.find("\n", at)
+                end = end if end >= 0 else len(text)
+                line, at = text[at:end], end + 1
+                if marker:
+                    marker = None if line.strip() == marker else marker
+                elif heredoc := _HCL_HEREDOC.search(line):
+                    marker = heredoc.group(1)
+                elif line.rstrip() == "}":
+                    break
+            done = at
+            out[" ".join(text[m.start() : at].split())] += 1
+    return out
+
+
+SETTINGS = re.compile(r'(?<![\w."-])(terraform|provider)\s*(?:("[^"]*"|[\w-]+)\s*)?\{')
+
+
+def settings(files: dict[str, str]) -> set[str]:
+    """Every terraform and provider block, spaces squeezed."""
+    found = set()
+    for text in files.values():
+        done = 0
+        for match in SETTINGS.finditer(text):
+            if match.start() < done:
+                continue
+            depth, end = 0, match.end() - 1
+            for end in range(match.end() - 1, len(text)):
+                depth += {"{": 1, "}": -1}.get(text[end], 0)
+                if depth == 0:
+                    break
+            done = end + 1
+            found.add(" ".join(text[match.start() : done].split()))
+    return found
 
 
 # The only providers a plan may install (OpenTofu refuses every other, however the code is

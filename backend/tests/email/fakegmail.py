@@ -63,6 +63,8 @@ class FakeGmail:
             "internalDate": str(1_764_000_000_000 + self.history_id * 1000),
             "subject": fields.pop("subject", f"Subject {mid}"),
             "content_type": fields.pop("content_type", "text/plain"),
+            "from": fields.pop("sender", "Ana <ana@example.com>"),
+            "to": fields.pop("to", "ops@northwind.example.com"),
             "raw": fields.pop("raw", b"From: ana@example.com\r\nSubject: x\r\n\r\nBody text\r\n"),
         }
         self.history.append((self.history_id, {"messagesAdded": [{"message": {"id": mid}}]}))
@@ -158,8 +160,8 @@ class FakeGmail:
         if fmt == "raw":
             return web.json_response({"id": message["id"], "raw": b64(message["raw"])})
         headers = [
-            {"name": "From", "value": "Ana <ana@example.com>"},
-            {"name": "To", "value": "ops@northwind.example.com"},
+            {"name": "From", "value": message["from"]},
+            {"name": "To", "value": message["to"]},
             {"name": "Subject", "value": message["subject"]},
             {"name": "Content-Type", "value": message["content_type"]},
         ]
