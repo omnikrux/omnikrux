@@ -53,6 +53,22 @@ _RE_OFF = Notice(
     "https://console.aws.amazon.com/resource-explorer/home",
 )
 _DENIED = (401, 403)
+# the types the reads below list in full; Resource Explorer finds others too. Left out, as their
+# read sees only some: task definitions (latest revision), rules (default bus), web ACLs
+# (regional), load balancers (not classic)
+_READ_TYPES = frozenset({
+    "ec2:instance", "ec2:volume", "ec2:vpc", "ec2:subnet", "ec2:internet-gateway",
+    "ec2:route-table", "ec2:security-group", "ec2:network-interface", "ec2:natgateway",
+    "ec2:elastic-ip", "ec2:vpc-endpoint", "ec2:transit-gateway", "ec2:transit-gateway-attachment",
+    "ec2:launch-template", "ec2:snapshot", "ec2:image", "autoscaling:autoScalingGroup", "rds:db",
+    "rds:cluster", "acm:certificate", "eks:cluster", "eks:nodegroup", "lambda:function",
+    "ecs:cluster", "ecs:service", "ecr:repository", "dynamodb:table", "elasticache:cluster",
+    "sqs:queue", "sns:topic", "states:stateMachine", "apigateway:restapis", "apigateway:apis",
+    "kms:key", "secretsmanager:secret", "cloudwatch:alarm", "logs:log-group",
+    "elasticfilesystem:file-system", "backup:backup-plan", "backup:backup-vault", "iam:role",
+    "iam:user", "iam:policy", "iam:root", "route53:hostedzone", "cloudfront:distribution",
+    "s3:bucket",
+})  # fmt: skip
 _DENIED_CODES = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"}
 ADMIN_PORTS = (22, 3389, 3306, 5432, 1433, 27017)
 _ANYWHERE = ("0.0.0.0/0", "::/0")
@@ -123,6 +139,7 @@ class _Scan:
         self.found: list[Found] = []
         self.coverage: list[dict] = []
         self.refused: CloudError | None = None
+        self.search_status: int | None = None  # how Resource Explorer failed
         self.tags: dict[str, tuple[dict, str | None, str | None]] = {}  # arn: tags, type, region
 
     async def run(self, service: str, region: str, reads, enabled: bool = True) -> "_Step":
@@ -142,6 +159,8 @@ class _Scan:
                     if exc.status == 401:
                         raise
                     s.failed = s.failed or exc.message
+                    if service == "resource-explorer-2":
+                        self.search_status = exc.status
         self.found += s.found
         status = "denied" if s.denied else "failed" if s.failed else "read"
         self._end(s, status, s.failed)
@@ -480,8 +499,15 @@ async def _lbs(s: _Step) -> None:
                      if health_of else "none"})  # fmt: skip
 
 
+# without this filter ACM lists only the two smaller RSA sizes
+_KEY_TYPES = ["RSA_1024", "RSA_2048", "RSA_3072", "RSA_4096",
+              "EC_prime256v1", "EC_secp384r1", "EC_secp521r1"]  # fmt: skip
+
+
 async def _certs(s: _Step) -> None:
-    listed = await s.list("list_certificates", "CertificateSummaryList")
+    listed = await s.list(
+        "list_certificates", "CertificateSummaryList", Includes={"keyTypes": _KEY_TYPES}
+    )
 
     async def one(c):
         reply = await s.soft("describe_certificate", CertificateArn=c["CertificateArn"])
@@ -614,7 +640,7 @@ async def _elasticache(s: _Step) -> None:
 
 async def _sqs(s: _Step) -> None:
     # shortcut: queue attributes are not read (one call per queue), read them when a column needs them
-    for url in await s.list("list_queues", "QueueUrls"):
+    for url in await s.list("list_queues", "QueueUrls", MaxResults=1000):
         name = url.rstrip("/").rsplit("/", 1)[-1]
         s.add(f"arn:aws:sqs:{s.region}:{s.scan.acct}:{name}", name, "sqs:queue",
               props={"QueueUrl": url})  # fmt: skip
@@ -920,6 +946,7 @@ async def collect(ctx: Ctx) -> Collected:
         ctx.step(service, region, "waiting" if on else "not_enabled", None)
     ctx.phase(f"Reading {len(plan)} services and regions")
     notices: list[Notice] = []
+    lost_search = False
     try:
         async with asyncio.TaskGroup() as group:
             for service, region, reads, on in plan:
@@ -927,10 +954,16 @@ async def collect(ctx: Ctx) -> Collected:
         search = next(c for c in scan.coverage if c["service"] == "resource-explorer-2")
         if search["status"] != "read":
             # an index that does not exist answers 404 or 400; in an outage it just failed
-            if search["status"] == "failed" and any(c["status"] == "read" for c in scan.coverage):
-                search["status"], search["message"] = "not_enabled", _RE_OFF.message
-                ctx.step("resource-explorer-2", "global", "not_enabled", None)
-            notices.append(_RE_OFF)
+            if search["status"] == "failed" and scan.search_status not in (400, 404):
+                lost_search = True
+            else:
+                if search["status"] == "failed" and any(
+                    c["status"] == "read" for c in scan.coverage
+                ):
+                    search["status"], search["message"] = "not_enabled", _RE_OFF.message
+                    ctx.step("resource-explorer-2", "global", "not_enabled", None)
+                lost_search = search["status"] == "denied"  # it showed nothing either
+                notices.append(_RE_OFF)
             ctx.phase("Reading tags")
             ctx.step("s3", "global", "waiting", None)
             for region in wanted:
@@ -973,7 +1006,8 @@ async def collect(ctx: Ctx) -> Collected:
     if any(c["service"] == "iam-credentials" and c["status"] != "read" for c in scan.coverage):
         unread.add(("iam:root", None))  # only the credential report lists the root user
     return Collected(found, 1, notices, problems, scan.coverage,
-                     [{"region": r, "enabled": enabled[r]} for r in wanted], unread)  # fmt: skip
+                     [{"region": r, "enabled": enabled[r]} for r in wanted], unread,
+                     only_read=_READ_TYPES if lost_search else None)  # fmt: skip
 
 
 def _finish(scan: _Scan) -> list[Found]:

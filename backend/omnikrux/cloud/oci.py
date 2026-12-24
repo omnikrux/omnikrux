@@ -504,7 +504,7 @@ class OciAdapter(PartialDiscoveryAdapter):
                             )
                             result.clusters.append(found)
                             if problem:
-                                result.problems.append(messages.region_problem(region, problem))
+                                result.notes.append(messages.region_problem(region, problem))
                         except CloudError as error:
                             result.problems.append(messages.region_problem(region, error.message))
                 except CloudError as error:
