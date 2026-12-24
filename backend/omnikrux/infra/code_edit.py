@@ -17,7 +17,20 @@ from omnikrux.infra.codegen.check import secret_name
 from omnikrux.infra.codegen.imported import _ATTR, _HEAD, _HEREDOC, name_of, unquote
 from omnikrux.infra.codify import leaked
 from omnikrux.infra.engine.runs import Busy, sensitive_variables
-from omnikrux.infra.engine.tofu import Run, TofuFailed, strip_comments
+from omnikrux.infra.engine.tofu import (
+    ESCAPED_LABEL,
+    FILE_ARGS,
+    FILE_TYPES,
+    GLUED,
+    PROVIDER_FUNCTION,
+    READS,
+    Run,
+    TofuFailed,
+    file_blocks,
+    found_lines,
+    settings,
+    strip_comments,
+)
 from omnikrux.infra.environments import (
     RUN_GOING,
     draft_of,
@@ -61,16 +74,13 @@ _VAR = re.compile(r"\bvar\.([\w-]+)")
 # local files, other providers and modules, a backend. shortcut: a deny list misses what it
 # doesn't name, upgrade to an allow list of resource types when Code mode outgrows the clouds' own
 _RISKY = re.compile(
-    r'^\s*(?:provisioner|provider|module)(?:\s+|\s*(?="))"?[\w-]+"?|^\s*terraform\s*\{'
-    r'|^\s*(?:data|resource)(?:\s+|\s*(?="))"?(?:external\b|http\b|local_\w*|null_\w*|archive_\w*'
+    r'(?:^|\*/)[ \t\r]*(?:provisioner|provider|module)(?:\s+|\s*(?="))(?:"[^"\n]*"|[\w-]+)|(?:^|\*/)[ \t\r]*terraform\s*\{'
+    r'|(?:^|\*/)[ \t\r]*(?:data|resource)(?:\s+|\s*(?="))"?(?:external\b|http\b|local_\w*|null_\w*|archive_\w*'
     r'|terraform_\w*)"?'
-    # this one uploads a file or URL of the OmniKrux server to Proxmox
-    r'|^\s*resource(?:\s+|\s*(?="))"?proxmox_(?:virtual_environment_)?file\b"?'
-    # and these to vCenter
-    r'|^\s*(?:data|resource)(?:\s+|\s*(?="))"?vsphere_(?:file|content_library_item|ovf_vm_template)\b"?'
-    r"|^\s*(?:ovf_deploy\s*\{|local_ovf_path\s*=)"
-    r"|\b(?:file\w*|templatefile|abspath|pathexpand|nonsensitive)\s*\([^)\n]*"
-    r"|^\s*(?:source|source_dir|source_file|filename)\s*=.*",  # with the path: a new one is new
+    r'|(?:^|\*/)[ \t\r]*(?:ovf_deploy\b|dynamic\s*"ovf_deploy")'
+    rf"|\b(?:{READS}|nonsensitive)\s*\([^)\n]*"
+    # with the path: a new one is new
+    rf"|(?:^|\{{|\*/)[ \t\r]*(?:source|source_dir|source_file|filename|{FILE_ARGS})\s*=.*",
     re.MULTILINE,
 )
 
@@ -452,8 +462,14 @@ def _writable(value) -> bool:
 def risky(code: dict[str, str]) -> Counter:
     """Each construct `_RISKY` names, counted: an edit may keep what the code had, never add."""
     # raw and comment-stripped both: a string the stripper misreads cannot hide code
-    return Counter(re.sub(r"\s+", " ", m.group(0).strip()) for t in code.values()
-                   for seen in (t, strip_comments(t)) for m in _RISKY.finditer(seen))  # fmt: skip
+    found = Counter(re.sub(r"\s+", " ", m.group(0).strip()) for t in code.values()
+                    for seen in (t, strip_comments(t)) for m in _RISKY.finditer(seen))  # fmt: skip
+    stripped = {k: strip_comments(v) for k, v in code.items()}
+    found += file_blocks(code, FILE_TYPES) + file_blocks(stripped, FILE_TYPES)
+    found += Counter(settings(code) | settings(stripped))
+    for pattern in (PROVIDER_FUNCTION, ESCAPED_LABEL):
+        found += found_lines(code, pattern) + found_lines(stripped, pattern)
+    return found + found_lines(code, GLUED)
 
 
 def secret_pairs(code: dict[str, str]) -> set[tuple[str, str]]:
