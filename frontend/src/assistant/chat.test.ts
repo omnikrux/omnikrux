@@ -15,7 +15,7 @@ const ev = (event: string, data: unknown) => ({ event, data }) as unknown as Ev;
 const done = (ids = { message_id: 2, user_message_id: 1 }) => ev("done", { conversation_id: null, tools: 0, ...ids });
 const answer = async function* (): AsyncGenerator<Ev> { yield ev("text", { text: "ok" }); yield done(); };
 /** Says one word, then waits until it is aborted. */
-const hang = async function* (_b: unknown, s: AbortSignal): AsyncGenerator<Ev> { yield ev("text", { text: "partial" }); await new Promise<void>(r => s.addEventListener("abort", () => r())); };
+const hang = async function* (_b: unknown, s: AbortSignal): AsyncGenerator<Ev> { yield ev("text", { text: "partial" }); await new Promise<void>(r => s.addEventListener("abort", () => r())); throw new DOMException("aborted", "AbortError"); };
 const file = { name: "a.txt", type: "text/plain", size: 3, data: "YWJj" };
 
 beforeEach(() => { bodies = []; signals = []; play = answer; opened = async () => ({ messages: [], room: null, summary_upto: null }); localStorage.clear(); location.hash = "#/assistant"; });

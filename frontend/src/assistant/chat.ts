@@ -180,7 +180,7 @@ export async function send(words: string, o: SendOpts): Promise<boolean> {
   set({ busy: false, queued: null });
   void refresh(o.qc);
   // A stopped or cut turn is stored without an id here: read the chat again so the last question can be edited.
-  if (!good && !failed && S.conv && !S.priv) void read(S.conv, true);
+  if ((ctl.signal.aborted || (!good && !failed)) && S.conv && !S.priv) void read(S.conv, true);
   if (q) { if (good) void send(q.text, { model: q.model, files: q.files, qc: o.qc }); else set({ text: [S.text, q.text].filter(Boolean).join("\n\n"), files: [...S.files, ...q.files].slice(0, MAX_FILES) }); }
   return replacing && !begun;
 }
