@@ -14,7 +14,6 @@ from sqlalchemy import update
 
 from omnikrux.appkit import (
     AppIdentity,
-    HubClient,
     RemoteAudit,
     heartbeat,
     mount_ui,
@@ -79,7 +78,7 @@ def create_app(
                 update(Fix).where(Fix.status == "opening").values(status="failed", error=STOPPED)
             )
             await session.commit()
-        hub_client = HubClient(settings.hub_url, settings.join_key or "")
+        hub_client = scanner.Hub(settings.hub_url, settings.join_key or "")
         state = app.state
         state.sessionmaker = make_sessionmaker(engine)
         state.hub = hub_client
@@ -95,6 +94,7 @@ def create_app(
         state.trivy_lock = asyncio.Lock()  # one Trivy database refresh at a time
         shutil.rmtree(settings.data_dir / "tmp", ignore_errors=True)  # copies a stopped scan left
         state.scans = {}  # scan id to its running task
+        state.retry_at, state.retries = None, 0  # the live scan's next try after a miss
         state.fixes_looked_at = None
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
         state.starting = asyncio.Lock()  # one scan start at a time (add_connection holds writing)

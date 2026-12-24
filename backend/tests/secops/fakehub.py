@@ -23,6 +23,7 @@ class FakeHub:
     infra: dict | None = None  # Cloud's security answer; None means the app is not installed
     wazuh: dict[str, dict] | None = field(default_factory=dict)  # by route; None: no Kubernetes app
     machines: dict | None = None  # Cloud's machines read; None means the app is not installed
+    kube_error: tuple[int, str] | None = None  # the hub's or Kubernetes' error on cluster reads
     agents_plan: dict = field(default_factory=dict)  # Cloud's answer to an agent plan
     team: list[dict] = field(default_factory=lambda: [
         {"id": "u-bob", "name": "Bob Builder", "email": "bob@example.com"},
@@ -104,10 +105,14 @@ class FakeHub:
 
         @api.get("/internal/relay/kubernetes/images/{cluster}/{page}")
         async def images(cluster: str, page: int) -> dict:
+            if hub.kube_error:
+                raise HTTPException(hub.kube_error[0], {"code": hub.kube_error[1]})
             return hub.relay.get(cluster, {"error": "unknown cluster"})
 
         @api.get("/internal/relay/kubernetes/{path:path}")
         async def kubernetes(path: str) -> dict:
+            if hub.kube_error:
+                raise HTTPException(hub.kube_error[0], {"code": hub.kube_error[1]})
             return hub.kube.get(path, {"error": "not served"})
 
         return api

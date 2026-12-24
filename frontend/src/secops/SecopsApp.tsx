@@ -25,7 +25,7 @@ import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
 import {
   overviewSources, toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections, useRemoveConnection,
-  useFinding, useFindings, useOpenFix, useOwner, useReopen, useRepos, useScan, type ConnApi,
+  useFinding, useFindings, useOpenFix, useOwner, useReopen, useRepos, useScan, useScanState, type ConnApi,
 } from "./api";
 import s from "./Secops.module.css";
 import { useExposure } from "./exposure/api";
@@ -65,7 +65,8 @@ export default function SecopsApp() {
   const admin = useCan("secops", "admin");
   const conns = useConnections();
   const connections: ConnApi[] = conns.data ?? [];
-  const running = connections.some(c => c.scan?.state === "running" || c.scan?.state === "waiting");
+  const state = useScanState().data;
+  const running = state?.live?.state === "running" || connections.some(c => c.scan?.state === "running" || c.scan?.state === "waiting");
   const repos = useRepos(running);
   const open = useFindings("open", running);
   const scan = useScan();
@@ -77,7 +78,7 @@ export default function SecopsApp() {
   const now = Date.now();
   const cl = useClusters(), clf = useClusterFindings();
   const findings = (open.data?.findings ?? []).map(f => toFinding(f, now, clusterNames(cl.data)));
-  const scanView = toScan(connections, repoRows.filter(r => r.score !== null).length);
+  const scanView = toScan(connections, repoRows.filter(r => r.score !== null).length, state?.live);
   const loading = conns.isPending;
   const identity = useIdentity(), exposure = useExposure(), images = useImages();
   const down: Gap[] = ([["Clusters", "clusters", cl], ["Identity", "identity", identity], ["Exposure", "exposure", exposure], ["Images", "images", images]] as const)
@@ -93,7 +94,7 @@ export default function SecopsApp() {
     Images: !!images.error || (images.data?.images?.length ?? 0) > 0 || (images.data?.registries ?? 0) > 0,
   };
   const needs = useNeeds("secops", "operator", "Security");
-  const noScan = needs ?? (conns.data?.length === 0 ? "Add a connection first, under Setup, Connections." : null);
+  const noScan = needs ?? (state?.can_scan === false ? "Connect a Git platform, add a registry, join a cluster or add a cloud account first." : null);
   let body;
   if (loading) body = at.page === "overview" && !at.finding ? <Briefing admin={admin} scan={scanView} top={<FixFirstBlock operator={operator} />} /> : <p role="status" className={s.tiny}>Loading...</p>;
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
@@ -116,7 +117,7 @@ export default function SecopsApp() {
   else if (at.page === "detections") body = <DetectionsScreen operator={operator} admin={admin} />;
 
   return (
-    <Layout page={at.page} scan={scanView} canScan={operator && connections.length > 0} why={noScan} admin={admin}
+    <Layout page={at.page} scan={scanView} canScan={operator && !!state?.can_scan} why={noScan} admin={admin}
       counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null,
         // Nothing to read from yet: no number, so the menu says it is not set up instead of showing a zero.
         clusters: cl.data && clf.data && (!cl.data.no_cluster || cl.data.sources.repos > 0 || clf.data.findings.some(shown)) ? `${clf.data.findings.filter(shown).length}${clf.data.truncated ? "+" : ""}` : null }} onScan={() => scan.mutate(undefined)}>

@@ -21,6 +21,8 @@ const READS: Record<Kind, string> = { github: "GitHub Actions, Jenkinsfile, Dock
 export const KEY = ["secops"];
 
 export const useConnections = () => useQuery({ queryKey: [...KEY, "connections"], queryFn: () => getJson<{ connections: ConnApi[] }>("/api/secops/connections"), select: d => d.connections, refetchInterval: 4000 });
+// Whether Scan now has something to read, and the scan of clusters, images and clouds, which belongs to no connection.
+export const useScanState = () => useQuery({ queryKey: [...KEY, "scans"], queryFn: () => getJson<{ can_scan: boolean; live: ScanApi | null }>("/api/secops/scans"), refetchInterval: q => (q.state.data?.live?.state === "running" ? 4000 : 15000) });
 // Only Chosen connections need their repo list, to tick from.
 export const useConnectionRepos = (conns: ConnApi[]) => useQueries({ queries: conns.map(c => ({ queryKey: [...KEY, "conn-repos", c.id], enabled: c.mode === "chosen", queryFn: () => getJson<{ repos: RepoApi[] }>(`/api/secops/connections/${encodeURIComponent(c.id)}/repos`), select: (d: { repos: RepoApi[] }) => d.repos, refetchInterval: 4000 })) });
 // A page that failed to load asks again by itself, so it never sticks on the error.
@@ -141,12 +143,13 @@ export const toConnection = (c: ConnApi, repos: RepoApi[]): ConnectionView => ({
   repos: repos.map(r => ({ name: r.full_name, chosen: c.chosen.includes(r.full_name) })), reads: READS[c.kind],
   error: c.scan?.state === "failed" ? c.scan.error ?? "The last scan failed." : null,
 });
-export function toScan(conns: ConnApi[], repos: number): ScanView {
-  const run = conns.map(c => c.scan).filter(s => s && (s.state === "running" || s.state === "waiting")) as ScanApi[];
+export function toScan(conns: ConnApi[], repos: number, live?: ScanApi | null): ScanView {
+  const all = [...conns.map(c => c.scan), live].filter(Boolean) as ScanApi[];
+  const run = all.filter(s => s.state === "running" || s.state === "waiting");
   if (run.length) return { state: "running", done: run.reduce((a, s) => a + s.repos_done, 0), total: run.reduce((a, s) => a + s.repos_total, 0) };
-  const last = conns.map(c => c.scan?.finished_at).filter(Boolean).sort().pop() ?? null;
+  const last = all.map(s => s.finished_at).filter(Boolean).sort().pop() ?? null;
   const bad = conns.find(c => c.scan?.state === "failed");
   return { state: "idle", last: last && new Date(last).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), repos,
-    failed: bad ? `${bad.name}: ${bad.scan!.error ?? "The last scan failed."}` : null };
+    failed: bad ? `${bad.name}: ${bad.scan!.error ?? "The last scan failed."}` : live?.state === "failed" ? live.error ?? "The last scan failed." : null };
 }
 

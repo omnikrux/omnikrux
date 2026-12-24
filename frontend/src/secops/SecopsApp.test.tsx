@@ -10,15 +10,17 @@ const full = { ...f, why: "Root in the container.", evidence: "CMD node", steps:
 let connections: object[] = [];
 let plan: object = { id: "fx1", can_write: true };
 let calls: string[] = [];
+let scans: object | null = null; // null: something to scan exactly when a connection is there
 let found: object = { findings: [f], truncated: false };
 beforeEach(() => {
-  connections = [conn]; plan = { id: "fx1", can_write: true }; calls = []; found = { findings: [f], truncated: false };
+  connections = [conn]; plan = { id: "fx1", can_write: true }; calls = []; scans = null; found = { findings: [f], truncated: false };
   grantsFixture.current = [{ app: "secops", role: "operator", scope: {} }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
     calls.push(key);
     const body: Record<string, unknown> = {
       "GET /api/secops/connections": { connections },
+      "GET /api/secops/scans": scans ?? { can_scan: connections.length > 0, live: null },
       "GET /api/secops/repos": { repos: [{ id: "r1", connection_id: "c1", full_name: "acme/api", state: "checked", note: null, score: 72, open: { critical: 0, high: 1, medium: 0, low: 0 } }] },
       "GET /api/secops/findings": found,
       "GET /api/secops/findings/f1": full,
@@ -30,6 +32,7 @@ beforeEach(() => {
   location.hash = "#/secops/overview";
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const NOTHING = "Connect a Git platform, add a registry, join a cluster or add a cloud account first.";
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SecopsApp /></QueryClientProvider>);
 
 describe("SecopsApp", () => {
@@ -52,18 +55,35 @@ describe("SecopsApp", () => {
   it("says to add a connection only when the list is there and empty", async () => {
     connections = [];
     show();
-    expect(await screen.findByText("Add a connection first, under Setup, Connections.")).toBeTruthy();
+    expect(await screen.findByText(NOTHING)).toBeTruthy();
     cleanup();
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response));
     show();
     await screen.findByText("Scan now");
-    expect(screen.queryByText("Add a connection first, under Setup, Connections.")).toBeNull();
+    expect(screen.queryByText(NOTHING)).toBeNull();
+  });
+  it.each(["only a cluster", "only a registry"])("has Scan now on with %s and nothing to add first", async () => {
+    connections = []; scans = { can_scan: true, live: null };
+    show();
+    await waitFor(() => expect((screen.getByText("Scan now") as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(NOTHING)).toBeNull();
+    fireEvent.click(screen.getByText("Scan now"));
+    await waitFor(() => expect(calls).toContain("POST /api/secops/scans"));
+  });
+  it("says Scanning while clusters and images are read, then when that was", async () => {
+    connections = []; scans = { can_scan: true, live: { ...conn.scan, connection_id: "images", state: "running", finished_at: null, repos_total: 0, repos_done: 0 } };
+    show();
+    expect(await screen.findByText("Scanning")).toBeTruthy();
+    cleanup();
+    scans = { can_scan: true, live: { ...conn.scan, connection_id: "images" } };
+    show();
+    expect(await screen.findByText(/^Last scan .*2026/)).toBeTruthy();
   });
   it("says why Scan now is off beside it, readable, and offers no Connect button to a Viewer", async () => {
     connections = [];
     grantsFixture.current = [{ app: "secops", role: "viewer", scope: {} }];
     show();
-    const note = await screen.findByText(/Add a connection first/); // written out beside the button, which points to it
+    const note = await screen.findByText(/add a cloud account first/); // written out beside the button, which points to it
     expect(note.closest("[role=status]")?.id).toBe("scan-state");
     const scan = screen.getByText("Scan now") as HTMLButtonElement;
     expect(scan.disabled).toBe(true);
