@@ -5,13 +5,14 @@ Admins publish and delete. No audit record, no change."""
 import hashlib
 import re
 from dataclasses import asdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 
 from omnikrux import team
 from omnikrux.appkit import MB, HubAnswered, HubUnreachable
@@ -286,7 +287,7 @@ def counted(facts: dict | str) -> tuple[set[str], dict] | None:
 
 def _placeholder(doc: documents.Policy, draft: str) -> str | None:
     """The first of the template's [Company] style blanks still in the text."""
-    return next((p for p in re.findall(r"\[[A-Z][^\]]*\]", doc.body) if p in draft), None)
+    return next((p for p in re.findall(r"\[[^\]\d][^\]]*\]", doc.body) if p in draft), None)
 
 
 def _policy_stamp(doc: documents.Policy, row: Policy | None) -> str:
@@ -667,14 +668,20 @@ def record_date(r: Record) -> date:
     return utc(r.created_at).date()
 
 
-async def gather(session, start: date, end: date) -> dict:
+async def gather(session, start: date, end: date, facts: bool = True) -> dict:
     """What speaks for the period: files and records dated in it, scans run in it, and the policy
     version in force at its end."""
     files = await session.scalars(
         select(Evidence).where(Evidence.evidence_date.between(start, end))
     )
     rows = await session.scalars(select(Record).order_by(Record.created_at))
-    scans = await session.scalars(select(Scan).order_by(Scan.finished_at))
+    asked = select(Scan).where(
+        Scan.finished_at >= datetime.combine(start, time.min),
+        Scan.finished_at <= datetime.combine(end, time.max),
+    )  # the period in SQL: a year of scans is never loaded to keep a month
+    if not facts:  # coverage counts results only; the export reads the facts
+        asked = asked.options(defer(Scan.facts))
+    scans = await session.scalars(asked.order_by(Scan.finished_at))
     versions = await session.scalars(select(PolicyVersion).order_by(PolicyVersion.version))
     in_force = {v.policy_id: v for v in versions if utc(v.published_at).date() <= end}
     docs, _ = await all_policies(session)
@@ -696,7 +703,7 @@ async def coverage(period: str, request: Request) -> dict:
     """Per control, what the period holds for it; a control with nothing is a gap."""
     async with request.app.state.sessionmaker() as session:
         row, start, end = await period_of(session, period)
-        found = await gather(session, start, end)
+        found = await gather(session, start, end, facts=False)
     counts = {c: {"files": 0, "records": 0, "scans": 0, "policies": 0} for c in sorted(CONTROL_IDS)}
 
     def add(controls, what: str) -> None:

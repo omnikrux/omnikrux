@@ -14,7 +14,7 @@ import { RegistryForm, REGISTRY } from "./RegistryForm";
 import { SigningSettings } from "./SigningSettings";
 import { WherePage } from "./WherePage";
 import {
-  codeGaps, gapNames, toCode, toImageDetail, toImages, toSearch, useAddRegistry, useChangeRegistry, useCode, useImage, useImages, useRegistries, useRemoveRegistry, useSaveSigning, useSearch, useSigning,
+  codeCut, codeGaps, gapNames, toCode, toImageDetail, toImages, toSearch, useAddRegistry, useChangeRegistry, useCode, useImage, useImages, useRegistries, useRemoveRegistry, useSaveSigning, useSearch, useSigning,
 } from "./api";
 
 const Loading = () => <p role="status" className={s.tiny}>Loading...</p>;
@@ -46,7 +46,7 @@ export function CodeScreen({ operator }: { operator: boolean }) {
   return (
     <>
       {fix.error && <p className={s.err} role="alert">{failure(fix.error)}</p>}
-      <CodePage rows={toCode(q.data)} gaps={codeGaps(q.data)} reposRead={(repos.data ?? []).filter(r => r.score !== null).length} canFix={operator} busy={fix.isPending}
+      <CodePage rows={toCode(q.data)} gaps={codeGaps(q.data)} cut={codeCut(q.data)} reposRead={(repos.data ?? []).filter(r => r.score !== null).length} canFix={operator} busy={fix.isPending}
         onOpen={id => go(`finding/${id}`)} onOpenFix={fix.mutate} />
     </>
   );

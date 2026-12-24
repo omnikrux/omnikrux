@@ -1263,9 +1263,12 @@ async def _bucket(ctx, keys, region, name, label):
     # these two close a public ACL or policy; the other two only stop new public grants
     if block.get("IgnorePublicAcls") and block.get("RestrictPublicBuckets"):
         facts["public"] = False
-    elif "IsPublic" in status:
-        facts["public"] = bool(status["IsPublic"])
-    # shortcut: bucket ACLs are not read, so an ACL-only public bucket shows as unknown; add get_bucket_acl if needed
+    elif status.get("IsPublic"):
+        facts["public"] = True
+    elif block.get("IgnorePublicAcls") and "IsPublic" in status:
+        facts["public"] = False
+    # shortcut: bucket ACLs are not read, so a policy that is not public says nothing unless they
+    # are ignored; add get_bucket_acl if unknown is too common
     versions = await tolerant("get_bucket_versioning")
     encryption = await tolerant("get_bucket_encryption") or {}
     return {

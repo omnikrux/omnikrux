@@ -30,6 +30,8 @@ class FakePlatform:
     run_list: dict[str, list[Run]] = field(default_factory=dict)  # repo name to its runs
     run_error: dict[str, PlatformError] = field(default_factory=dict)
     run_calls: list[tuple[str, object]] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)  # repos the token may not read today
+    raise_always: dict[str, Exception] = field(default_factory=dict)  # repo name to its error
 
     def make(self, kind, token, base_url=None):
         self.tokens.append(token)
@@ -40,10 +42,12 @@ class FakePlatform:
                     public=False, archived=False, url=f"https://example.test/{name}")  # fmt: skip
 
     async def repos(self) -> list[Repo]:
-        return [self.repo(n) for n in self.files]
+        return [self.repo(n) for n in self.files if n not in self.skipped]
 
     async def tree(self, repo: Repo) -> list[str]:
         self.trees.append(repo.full_name)
+        if (always := self.raise_always.get(repo.full_name)) is not None:
+            raise always
         if (exc := self.raise_on_tree.pop(repo.full_name, None)) is not None:
             raise exc
         return [*self.files[repo.full_name], "CODEOWNERS"]  # listed, never read: no owner finding

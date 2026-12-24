@@ -6,6 +6,7 @@ out after 10 seconds, and TLS uses the CA given or the system's (no switch to sk
 
 from __future__ import annotations
 
+import hashlib
 import json
 import ssl
 from dataclasses import dataclass
@@ -37,6 +38,12 @@ class TooBig(SendError):
     """The batch is over the receiver's size limit: send it in halves."""
 
 
+def doc_id(event: dict) -> str:
+    """The same event always gets the same id, so a batch sent again is stored once: the
+    receiver answers 409 for the ones it already has."""
+    return hashlib.sha256(json.dumps(event, sort_keys=True).encode()).hexdigest()
+
+
 def bulk_check(answer: bytes, part: str) -> None:
     """An Elastic or Wazuh bulk answer: refused items are dropped and counted; a full or busy
     receiver (429, 5xx on an item) fails the batch so it is retried."""
@@ -51,6 +58,9 @@ def bulk_check(answer: bytes, part: str) -> None:
         for i in got.get("items") or []
         if isinstance(i, dict)
     ]
+    codes = [c for c in codes if c != 409]  # already stored by an earlier try
+    if not any(c >= 400 for c in codes):
+        return
     if any(c == 429 or c >= 500 for c in codes):
         raise SendError(f"The {part} is busy or full and did not take every event.")
     raise Rejected(

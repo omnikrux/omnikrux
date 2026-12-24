@@ -25,10 +25,11 @@ function Task({ view, crumb, operator, viewer }: { view: TaskView; crumb: React.
   const save = useChange(editTask);
   const admin = useCan("compliance", "admin");
   const [editing, setEditing] = useState(false);
+  const [opened, setOpened] = useState(task); // what the form was opened from: a later save is refused, not overwritten
   const done = !!task.done_at;
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    save.mutate({ id: task.id, ...ownerChange(e.currentTarget, "owner", task.owner_id), due: field(e, "due") || null, version: task.version }, {
+    save.mutate({ id: task.id, ...ownerChange(e.currentTarget, "owner", opened.owner_id), due: field(e, "due") || null, version: opened.version }, {
       onSuccess: () => setEditing(false),
     });
   };
@@ -51,13 +52,13 @@ function Task({ view, crumb, operator, viewer }: { view: TaskView; crumb: React.
       </dl>
       {!done && <div className={s.act}>
         {viewer && <a className={s.btn} href={issueLink(task.check, task.target)}>Open the check</a>}
-        {operator && <button type="button" className={s.btn} onClick={() => { save.reset(); setEditing(e => !e); }}>Change owner or due date</button>}
+        {operator && <button type="button" className={s.btn} onClick={() => { save.reset(); setOpened(task); setEditing(e => !e); }}>Change owner or due date</button>}
         {operator && <AskOwner task={task} />}
       </div>}
       {!done && editing && operator && (
         <form className={s.form} aria-label="Change the task" onSubmit={submit}>
-          <OwnerPicker name="owner" id={task.owner_id} current={task.owner} />
-          <label>Due<input name="due" type="date" defaultValue={task.due ?? ""} /></label>
+          <OwnerPicker name="owner" id={opened.owner_id} current={opened.owner} />
+          <label>Due<input name="due" type="date" defaultValue={opened.due ?? ""} /></label>
           <button className={s.btn} disabled={save.isPending}>Save</button>
           <Failed error={save.error} />
         </form>

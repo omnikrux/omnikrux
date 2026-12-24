@@ -255,6 +255,23 @@ async def test_a_public_access_block_wins_over_a_public_policy(new_grants_too):
     assert got.facts == {"public": False}
 
 
+@pytest.mark.parametrize(
+    ("ignore_acls", "is_public", "public"),
+    [(False, False, None), (True, False, False), (False, True, True)],
+)
+async def test_a_policy_that_is_not_public_says_nothing_about_acls(ignore_acls, is_public, public):
+    block = {"PublicAccessBlockConfiguration": {"IgnorePublicAcls": ignore_acls}}
+    ctx = make_ctx(CREDS, aws={
+        ("s3", "get_bucket_location"): {"LocationConstraint": None},
+        ("s3", "get_public_access_block"): block,
+        ("s3", "get_bucket_policy_status"): {"PolicyStatus": {"IsPublic": is_public}},
+    })  # fmt: skip
+    got = await aws.detail(
+        ctx, Stored("arn:aws:s3:::logs", "logs", "s3:bucket", "bucket", "1", None)
+    )
+    assert got.facts == {"public": public}
+
+
 async def test_backoff_retries_throttling_then_succeeds():
     ctx = make_ctx(CREDS)
     answers = [CloudError("slow", status=429), CloudError("slow", status=503), "ok"]

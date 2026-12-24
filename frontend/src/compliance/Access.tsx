@@ -140,8 +140,13 @@ function LinkForm({ row }: { row: AccessRow }) {
   const [person, setPerson] = useState("");
   const [owner, setOwner] = useState("");
   const [reason, setReason] = useState("");
+  const [lookError, setLookError] = useState<unknown>(null);
   const link = useAccessChange(linkSubject);
-  const look = async () => { setFound(await findPeople(q)); setPerson(""); };
+  const look = async () => {
+    setLookError(null);
+    try { setFound(await findPeople(q)); } catch (e) { setFound(null); setLookError(e); }
+    setPerson("");
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     link.mutate({ area: row.area, subject: row.subject.id!, reason: reason.trim(), ...(service ? { service: true, owner_id: owner } : { person }) }, { onSuccess: backTo(service ? "acc-loose" : "acc-people") });
@@ -152,6 +157,7 @@ function LinkForm({ row }: { row: AccessRow }) {
       {service ? <OwnerPicker name="owner" onPick={id => setOwner(id ?? "")} /> : <>
         <label>Find a person<input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void look(); } }} placeholder="Name or email" /></label>
         <button type="button" className={s.btn} disabled={q.trim().length < 2} onClick={() => void look()}>Find</button>
+        <Failed error={lookError} />
         {found && <label>Person<select value={person} onChange={e => setPerson(e.target.value)} required><option value="">{found.length ? "Pick one" : "Nobody found"}</option>{found.map(p => <option key={p.key} value={p.key}>{p.name}{p.email ? ` (${p.email})` : ""}</option>)}</select></label>}
       </>}
       <label className={s.wide}>Why<input value={reason} onChange={e => setReason(e.target.value)} required minLength={3} maxLength={500} /></label>

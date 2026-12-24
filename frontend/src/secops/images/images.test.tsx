@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../../api/http";
 import { CodePage } from "../code/CodePage";
 import { codeRows, imageDetail, imageRows, noFixDetail, searchView, signing } from "./fixtures";
+import { codeCut, codeGaps } from "./api";
 import { ImagePage } from "./ImagePage";
 import { ImagesPage } from "./ImagesPage";
 import type { ImagesView } from "./model";
@@ -79,6 +80,17 @@ describe("CodePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "acme/web" } });
     expect(names()[0]).toContain("lodash");
+  });
+  it("a cut list is said apart: with one repo read the zeros stay zeros", () => {
+    render(<CodePage rows={[]} {...props} reposRead={1} cut="Showing the first 500 of 900 findings." />);
+    expect(screen.getByText("Showing the first 500 of 900 findings.")).toBeTruthy();
+    expect(screen.queryByText("Not checked")).toBeNull();
+    expect(screen.getAllByText("0").length).toBeGreaterThan(0);
+  });
+  it("a cut list is not counted as a gap", () => {
+    const cutList = { findings: [], total: 900, not_checked: [] } as never;
+    expect(codeGaps(cutList)).toEqual([]);
+    expect(codeCut(cutList)).toBe("Showing the first 0 of 900 findings.");
   });
   it("says no repo was read instead of showing zeros", () => {
     render(<CodePage rows={[]} {...props} reposRead={0} />);

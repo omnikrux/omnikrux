@@ -4,8 +4,11 @@ server over HTTPS whose certificate only the account's CA vouches for."""
 import json
 from contextlib import asynccontextmanager
 
+import pytest
+
 from omnikrux.infra import rules
 from omnikrux.infra.codegen import imported as m
+from omnikrux.infra.providers import proxmox
 from tests.infra.pve_estate import SECRET, TOKEN_SECRET, authority, lend, serve
 
 
@@ -148,3 +151,43 @@ async def test_a_refused_cluster_read_keeps_what_was_there(tmp_path):
         await it.synced(seconds=20)
         assert {t: set(await rows(it, t)) for t in types} == before
         assert "disappeared" not in json.dumps((await get(it, "overview"))["changes"])
+
+
+async def test_a_firewall_that_accepts_by_default_opens_every_port_no_rule_closes(tmp_path):
+    drop = {"type": "in", "action": "DROP", "enable": 1, "proto": "tcp", "dport": "ms-wbt-server"}
+    async with serve(tmp_path) as pve:
+        base = next(p for p in pve.answers if p.endswith("/lxc/101/config"))[: -len("/config")]
+        pve.answers[f"{base}/config"]["net0"] += ",firewall=1"
+        pve.answers[f"{base}/firewall/options"] = {"enable": 1, "policy_in": "ACCEPT"}
+        async with pve_app(tmp_path, pve) as it:
+            bare = (await rows(it, "pve:vm_firewall"))["cache firewall"]
+            assert bare["cells"]["open_to_internet"] == "22, 3389, 3306, 5432, 1433, 27017"
+            pve.answers[f"{base}/firewall/rules"] = [{"pos": 0} | drop]
+            await it.synced(seconds=20)
+            closed = (await rows(it, "pve:vm_firewall"))["cache firewall"]
+    assert closed["cells"]["open_to_internet"] == "22, 3306, 5432, 1433, 27017"
+
+
+@pytest.mark.parametrize(
+    ("name", "port"), [("ssh", 22), ("ms-wbt-server", 3389), ("postgresql", 5432)]
+)
+def test_a_port_written_as_a_name_is_read(name, port):
+    rule = {"type": "in", "action": "ACCEPT", "enable": 1, "proto": "tcp", "dport": name}
+    assert proxmox.open_ports([rule]) == [port]
+
+
+@pytest.mark.parametrize(
+    ("before", "extra"),
+    [
+        ([], {"source": "0.0.0.0/0"}),
+        ([{"type": "group", "action": "web", "enable": 1}], {}),
+    ],
+)
+def test_a_drop_that_may_not_close_everything_leaves_the_port_open(before, extra):
+    drop = {"type": "in", "action": "DROP", "enable": 1, "proto": "tcp", "dport": "22"}
+    assert 22 in proxmox.open_ports([*before, drop | extra], "ACCEPT")
+
+
+def test_tcp_written_as_a_number_is_read():
+    rule = {"type": "in", "action": "ACCEPT", "enable": 1, "proto": "6", "dport": "22"}
+    assert proxmox.open_ports([rule]) == [22]

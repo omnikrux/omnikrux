@@ -68,14 +68,23 @@ def _includes(doc: dict) -> list[tuple[str, str]]:
     return out
 
 
+class _Loader(yaml.SafeLoader):
+    """Safe loader that also reads GitLab's own tags such as `!reference`."""
+
+
+_Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+
+
 def scan_file(path: str, text: str, facts: RepoFacts) -> list[Hit]:
     lines = text.split("\n")
     out: list[Hit] = []
+    doc: dict = {}
     try:
-        doc = yaml.safe_load(text)
-    except yaml.YAMLError:
-        doc = None
-    doc = doc if isinstance(doc, dict) else {}
+        for part in yaml.load_all(text, Loader=_Loader):  # `spec:` header, then the pipeline
+            if isinstance(part, dict):
+                doc.update(part)
+    except (yaml.YAMLError, ValueError):  # ValueError: an impossible date such as 2024-02-30
+        pass
     jobs = {
         k: v
         for k, v in doc.items()
@@ -139,8 +148,11 @@ def scan_file(path: str, text: str, facts: RepoFacts) -> list[Hit]:
                 "token with the least rights where you can.",
             )
         )
-    cloud = find(lines, _CLOUD.pattern)
-    if cloud is not None and not lines[cloud].lstrip().startswith("#"):
+    cloud = next(
+        (i for i, ln in enumerate(lines) if _CLOUD.search(ln) and not ln.lstrip().startswith("#")),
+        None,
+    )
+    if cloud is not None:
         out.append(
             hit(
                 "gitlab.long-lived-cloud-keys",
@@ -187,6 +199,9 @@ def scan_file(path: str, text: str, facts: RepoFacts) -> list[Hit]:
 
     if jobs:
         first = next((i for i, ln in enumerate(lines) if ln.strip() and not ln.startswith("#")), 0)
+        if lines[first].startswith("spec:"):  # the jobs start after the header document
+            first = next((i + 1 for i, ln in enumerate(lines) if ln.rstrip() == "---" and i > first
+                          and i + 1 < len(lines)), first)  # fmt: skip
         default = doc.get("default") if isinstance(doc.get("default"), dict) else {}
         for cid, key, line_new, why, steps in (
             (

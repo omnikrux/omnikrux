@@ -46,7 +46,9 @@ async def test_asset_api_off_gives_notice_and_lists_core_types_directly():
                    "networkInterfaces": [{"networkIP": "10.0.0.3", "accessConfigs": [{"natIP": "1.2.3.4"}]}]}]}}},
               f"{COMPUTE}/aggregated/disks": {"items": {"zones/eu-a": {"warning": {}}}},
               f"{COMPUTE}/global/networks": {"items": [{"name": "default"}]},
-              f"{COMPUTE}/global/firewalls": {}, f"{COMPUTE}/global/sslCertificates": {},
+              f"{COMPUTE}/global/firewalls": {"items": [{"name": "open", "sourceRanges": ["0.0.0.0/0"],
+                                                        "allowed": [{"IPProtocol": "6", "ports": ["22"]}]}]},
+              f"{COMPUTE}/global/sslCertificates": {},
               f"{COMPUTE}/aggregated/forwardingRules": {"items": {}},
               "https://sqladmin.googleapis.com/v1/projects/p2/instances": {},
               "https://container.googleapis.com/v1/projects/p2/locations/-/clusters": {"clusters": [{"name": "k", "location": "eu-a", "status": "RUNNING"}]},
@@ -61,7 +63,8 @@ async def test_asset_api_off_gives_notice_and_lists_core_types_directly():
         by["vm1"].native_id
         == "//compute.googleapis.com/projects/p2/zones/europe-west1-b/instances/vm1"
     )
-    assert all(r.cells == {"project": "p2"} for r in got.resources)  # the split groups by it
+    assert all(r.cells["project"] == "p2" for r in got.resources)  # the split groups by it
+    assert by["open"].facts == {"open_ports": [22]} and by["open"].cells["open_to_internet"] == "22"
     assert (
         by["vm1"].facts == {"disks": 2}
         and by["vm1"].ips == ["10.0.0.3", "1.2.3.4"]

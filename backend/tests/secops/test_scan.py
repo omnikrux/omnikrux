@@ -174,3 +174,40 @@ async def test_a_check_turned_off_and_on(sec, app_for):
     await rescan(admin, conn["id"])
     assert len(await findings(admin)) == 2
     assert [a["action"] for a in sec.hub.audit][-2:] == ["secops_check_off", "secops_check_on"]
+
+
+async def test_an_accepted_finding_survives_a_day_the_token_cannot_read_its_repo(sec, app_for):
+    sec.platform.files = {"acme/web": {"Dockerfile": DOCKER}}
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    finding = (await findings(admin))[0]
+    until = (sec.state.clock().date() + timedelta(days=30)).isoformat()
+    url = f"/api/secops/findings/{finding['id']}/accept"
+    assert (await admin.post(url, json={"reason": "r", "until": until})).status_code == 200
+    sec.platform.skipped = ["acme/web"]  # an expired single sign-on, for one day
+    await rescan(admin, conn["id"])
+    held = (await findings(admin, "?status=all"))[0]
+    assert held["status"] == "accepted"  # left as it was, not closed as gone
+    repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
+    assert repo["state"] == "error" and "may not read" in repo["note"]
+    sec.platform.skipped = []
+    await rescan(admin, conn["id"])
+    assert (await findings(admin, "?status=all"))[0]["status"] == "accepted"
+    # A repo that really vanished and returns also gets its acceptance back.
+    sec.platform.raise_on_tree["acme/web"] = PlatformError("not_found")
+    await rescan(admin, conn["id"])
+    assert (await findings(admin, "?status=all"))[0]["status"] == "gone"
+    await rescan(admin, conn["id"])
+    assert (await findings(admin, "?status=all"))[0]["status"] == "accepted"
+
+
+async def test_one_odd_repo_does_not_stop_the_scan_of_the_others(sec, app_for):
+    sec.platform.files = {"acme/a": {"Dockerfile": DOCKER}, "acme/b": {"Dockerfile": DOCKER}}
+    sec.platform.raise_always["acme/a"] = ValueError("day is out of range for month")
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    assert conn["scan"]["state"] == "done"
+    by_name = {r["full_name"]: r for r in (await admin.get("/api/secops/repos")).json()["repos"]}
+    assert by_name["acme/a"]["state"] == "error" and "unexpected error" in by_name["acme/a"]["note"]
+    assert by_name["acme/b"]["state"] == "checked"
+    assert [f["repo"]["full_name"] for f in await findings(admin)] == ["acme/b"]

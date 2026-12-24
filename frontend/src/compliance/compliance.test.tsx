@@ -41,6 +41,7 @@ const scanned = {
 const fresh = { on: null, scan: null, open_blockers: 0, issues: [], passed: [], tasks: [], risks: [], scans: [] };
 
 let status = 200;
+let failUrl = ""; // only this address answers 500
 let view: object = fresh;
 let calls: { method: string; url: string; body?: unknown }[] = [];
 let security: object | null = null;
@@ -64,13 +65,13 @@ function answer(method: string, url: string): unknown {
   return {};
 }
 beforeEach(() => {
-  status = 200; view = fresh; calls = []; security = null; secops = null; extra = {};
+  status = 200; failUrl = ""; view = fresh; calls = []; security = null; secops = null; extra = {};
   grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
   hubFixture.current = { hub: { version: "0.1.0" }, apps: ["compliance", "infra", "secops", "kubernetes"].map((id) => hubApp(id)), available: [] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const ok = status < 300;
+    const ok = status < 300 && !(failUrl && url.startsWith(failUrl));
     return { ok, status: ok ? 200 : status, json: async () => (ok ? answer(method, url) : { detail: "down" }) } as Response;
   }));
   location.hash = "#/compliance/controls";
@@ -104,6 +105,14 @@ describe("Controls", () => {
     expect(screen.getByText("1 of 2 controls")).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zzz" } });
     expect(screen.getByText(/Nothing matches/)).toBeTruthy();
+  });
+
+  it("does not say no scan has run when the scan results could not be read", async () => {
+    failUrl = "/api/compliance/process";
+    location.hash = "#/compliance/controls/OPS-3";
+    show();
+    expect(await screen.findByText("The scan results could not be loaded")).toBeTruthy();
+    expect(screen.queryByText(/No scan has run yet/)).toBeNull();
   });
 
   it("opens one control from the hash", async () => {
@@ -587,6 +596,19 @@ describe("Access", () => {
     expect(calls.find(c => c.url === "/api/compliance/access/links")?.body).toEqual({ area: "cluster:c1", subject: "User:ci-bot", reason: "Ana's CI login", person: "d:ana" });
   });
 
+  it("says so when finding a person fails, instead of doing nothing", async () => {
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url.startsWith("/api/compliance/access/people")
+      ? ({ ok: false, status: 500, json: async () => ({ detail: "down" }) } as Response)
+      : base(url, init)));
+    location.hash = "#/compliance/access";
+    show();
+    fireEvent.change(await screen.findByLabelText("Find a person", { selector: "input" }), { target: { value: "ana" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Find", hidden: true })); });
+    expect((await screen.findAllByRole("alert", { hidden: true })).some(a => /down|could not|failed/i.test(a.textContent ?? ""))).toBe(true);
+    expect(screen.queryByLabelText("Person", { selector: "select" })).toBeNull();
+  });
+
   it("lets an Admin undo a link, and says in a review what is matched to nobody", async () => {
     const linked = { ...binding, match: "link", link: { reason: "her old login", by: "u-ada", at: READ } };
     extra["GET /api/compliance/access"] = { ...reach, people: [{ ...reach.people[0], rows: [grant, linked] }, reach.people[1]] };
@@ -993,6 +1015,22 @@ describe("One task (X158)", () => {
     fireEvent.submit(screen.getByRole("form", { name: "Change the task" }));
     await vi.waitFor(() => expect(sent("PATCH", "/api/compliance/tasks/t-1")).toHaveLength(1));
     expect(sent("PATCH", "/api/compliance/tasks/t-1")[0].body).toMatchObject({ owner_id: "u-cy", version: "v1" });
+  });
+
+  it("sends the version the form was opened from, so a colleague's later change is refused, not overwritten", async () => {
+    extra = { "GET /api/compliance/tasks/t-1": TASK_VIEW, "PATCH /api/compliance/tasks/t-1": TASK };
+    go("#/compliance/task/t-1");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ComplianceApp /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Change owner or due date" }));
+    await screen.findByRole("form", { name: "Change the task" });
+    const later = { ...TASK_VIEW, task: { ...TASK_VIEW.task, version: "v2", due: "2031-01-01" } };
+    extra = { "GET /api/compliance/tasks/t-1": later, "PATCH /api/compliance/tasks/t-1": TASK };
+    await act(async () => { await client.refetchQueries(); });
+    await screen.findByText(/Due .*2031/);
+    fireEvent.submit(screen.getByRole("form", { name: "Change the task" }));
+    await vi.waitFor(() => expect(sent("PATCH", "/api/compliance/tasks/t-1")).toHaveLength(1));
+    expect(sent("PATCH", "/api/compliance/tasks/t-1")[0].body).toMatchObject({ version: "v1" });
   });
 
   it("gives a Member only the page, without the manager's buttons", async () => {

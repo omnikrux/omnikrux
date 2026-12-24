@@ -42,7 +42,7 @@ from omnikrux.infra.providers.base import (
     parse_time,
     pick,
     plain_action,
-    scrub,
+    redact,
     verb_of,
 )
 
@@ -408,6 +408,12 @@ async def endpoint(ctx: Ctx, found: Stored) -> list[End]:
 # ---------------------------------------------------------------- what changed
 
 
+def _bodiless(props: dict | None) -> dict:
+    """Without the request and the answer: they are one long text no helper can look into."""
+    return {k: v for k, v in (props or {}).items()
+            if k.lower() not in ("requestbody", "responsebody")}  # fmt: skip
+
+
 def _event(e: dict) -> Event:
     op = e.get("operationName") or {}
     words = op.get("localizedValue") or ""
@@ -415,7 +421,8 @@ def _event(e: dict) -> Event:
         parts = [p for p in str(op.get("value") or "").split("/") if p.lower() != "action"]
         words = plain_action(".".join(["az", *parts[-2:]]) if len(parts) > 1 else "".join(parts))
     return Event(parse_time(e.get("eventTimestamp")) or datetime.now(UTC), e.get("caller"), words,
-                 pick(e, "httpRequest.clientIpAddress"), scrub(e),
+                 pick(e, "httpRequest.clientIpAddress"),
+                 redact(azure._hide(e | {"properties": _bodiless(e.get("properties"))})),
                  pick(e, "status.value") == "Failed")  # fmt: skip
 
 
@@ -500,8 +507,7 @@ def _audit(e: dict) -> dict | None:
     return audit_row(e.get("eventDataId") or e.get("id"), at, caller, kind, operation,
                      e.get("resourceId"), pick(e, "httpRequest.clientIpAddress"),
                      status == "Failed", e.get("resourceLocation"), pick(e, "resourceProviderName.value"),
-                     {k: v for k, v in (e.get("properties") or {}).items()
-                      if k.lower() not in ("requestbody", "responsebody")})  # fmt: skip
+                     _bodiless(e.get("properties")))  # fmt: skip
 
 
 async def audit(

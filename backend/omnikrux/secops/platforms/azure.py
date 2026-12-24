@@ -81,6 +81,7 @@ class AzureDevOps(Client):
         return f"{enc(repo.full_name.split('/')[1])}/_apis/git/repositories/{repo.id}"
 
     async def repos(self) -> list[Repo]:
+        self.skipped = []
         projects: list[str] = []
         token = ""
         for _ in range(MAX_PAGES):  # projects page with a continuation token in the answer headers
@@ -107,6 +108,7 @@ class AzureDevOps(Client):
                 except PlatformError as e:
                     if e.code != "forbidden":
                         raise
+                    self.skipped.append(f"{self._org}/{row['project']['name']}/{row['name']}")
                     return None  # one locked repo must not hide the rest
             name = f"{self._org}/{row['project']['name']}/{row['name']}"
             return Repo(

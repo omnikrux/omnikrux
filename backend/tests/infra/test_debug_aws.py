@@ -139,7 +139,8 @@ async def test_cloudtrail_events_newest_first_scrubbed_and_paced():
     def lookup(region, **params):
         asked.update(params)
         raw = {"sourceIPAddress": "203.0.113.9", "errorCode": "AccessDenied",
-               "responseElements": {"credentials": {"sessionToken": "x"}, "ok": 1}}  # fmt: skip
+               "responseElements": {"credentials": {"sessionToken": "x"}, "ok": 1},
+               "requestParameters": {"environment": {"variables": {"A": "hunter2"}}}}  # fmt: skip
         return {"NextToken": "n2", "Events": [
             {"EventName": "StopInstances", "EventTime": WHEN, "Username": "ana",
              "CloudTrailEvent": json.dumps(raw)},
@@ -153,6 +154,7 @@ async def test_cloudtrail_events_newest_first_scrubbed_and_paced():
     stop = got.events[1]
     assert stop.who == "ana" and stop.source_ip == "203.0.113.9" and stop.failed
     assert stop.raw["responseElements"] == {"ok": 1}
+    assert "hunter2" not in json.dumps(stop.raw)
     assert got.next == "n2" and got.window == "90 days"
     await aws_debug.history(ctx, stored(WEB, "ec2:instance"), None)
     assert ctx.waits and ctx.waits[-1] <= aws_debug.TRAIL_GAP  # two calls a second at most

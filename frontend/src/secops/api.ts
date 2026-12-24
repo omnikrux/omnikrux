@@ -31,7 +31,7 @@ export const useFindings = (status: string, poll: boolean) => useQuery({ queryKe
 export const useFinding = (id: string) => useQuery({ queryKey: [...KEY, "finding", id], queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id)}`), refetchInterval: retry });
 
 /** Every write refreshes everything Security shows. */
-export function useWrite<A>(run: (a: A) => Promise<unknown>) {
+export function useWrite<A>(run: (a: A) => Promise<unknown>, refresh = true) {
   const qc = useQueryClient();
   const flight = useRef<{ key: string; call: Promise<unknown> } | null>(null); // the same press twice in one moment joins the call that is running
   const once = (a: A) => {
@@ -41,7 +41,7 @@ export function useWrite<A>(run: (a: A) => Promise<unknown>) {
     flight.current = { key, call };
     return call;
   };
-  return useMutation({ mutationFn: once, onSettled: () => qc.invalidateQueries({ queryKey: KEY }) });
+  return useMutation({ mutationFn: once, onSettled: refresh ? () => qc.invalidateQueries({ queryKey: KEY }) : undefined });
 }
 export const useScan = () => useWrite(() => postJson("/api/secops/scans", {}));
 export const useAddConnection = () => useWrite((b: { kind: Kind; name: string; base_url?: string; token: string; mode: "all" | "chosen" }) => postJson("/api/secops/connections", b));

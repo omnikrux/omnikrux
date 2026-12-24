@@ -3,6 +3,7 @@
 import base64
 import json
 import re
+import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,6 +15,11 @@ from omnikrux.secops.tools import ToolError, child_env, run
 from omnikrux.secops.tools.trivy import ref_text
 
 COSIGN = "cosign"
+MAX_URIS, MAX_URI = 50, 2000
+MATCH_SECONDS = 5
+# The accepted pattern is a person's text: it runs in a child that is stopped when it is slow, never
+# on the one thread that answers everybody.
+_MATCH = "import re, sys; a, *u = sys.argv[1:]; print(next((x for x in u if re.search(a, x)), ''))"
 _NO_SIG = re.compile(
     r"no signatures found|no matching signatures|no signatures associated|MANIFEST_UNKNOWN|NAME_UNKNOWN|not found",
     re.IGNORECASE,
@@ -36,9 +42,11 @@ def parse_signer(out: str) -> tuple[str, str]:
     return "", ""
 
 
-def parse_bundle_identity(out: str, accept: str = "") -> str:
-    """The workflow identity (certificate SAN) from `cosign download signature` bundle lines.
-    cosign 3's verify JSON leaves it out, the signing certificate in the bundle has it."""
+def bundle_uris(out: str) -> list[str]:
+    """The workflow identities (certificate SANs) from `cosign download signature` bundle lines.
+    cosign 3's verify JSON leaves them out, the signing certificate in the bundle has them. A
+    stranger may attach signatures, so the count and the length are limited."""
+    uris: list[str] = []
     for line in out.splitlines():
         try:
             der = base64.b64decode(
@@ -47,14 +55,13 @@ def parse_bundle_identity(out: str, accept: str = "") -> str:
             san = x509.load_der_x509_certificate(der).extensions.get_extension_for_class(
                 x509.SubjectAlternativeName
             )
-            for uri in san.value.get_values_for_type(x509.UniformResourceIdentifier):
-                if re.search(
-                    accept, uri
-                ):  # a stranger may attach more signatures: show the accepted one
-                    return uri
+            uris += [
+                u for u in san.value.get_values_for_type(x509.UniformResourceIdentifier)
+                if len(u) <= MAX_URI and u.isprintable()
+            ]  # fmt: skip
         except (ValueError, KeyError, TypeError, x509.ExtensionNotFound):
             continue
-    return ""
+    return uris[:MAX_URIS]
 
 
 def _docker_config(root: Path, registry: str, auth: tuple[str, str]) -> None:
@@ -147,9 +154,15 @@ async def verify(
 async def _identity(cosign, accept: str) -> str:
     try:
         code, out, _ = await cosign("download", "signature")
+        uris = bundle_uris(out) if code == 0 else []
+        if not uris:
+            return ""
+        code, picked, _ = await run(
+            [sys.executable, "-I", "-c", _MATCH, accept, *uris], child_env(), MATCH_SECONDS
+        )
     except ToolError:
         return ""
-    return parse_bundle_identity(out, accept) if code == 0 else ""
+    return picked.strip() if code == 0 else ""
 
 
 async def _provenance(cosign, args: list[str]) -> bool | None:

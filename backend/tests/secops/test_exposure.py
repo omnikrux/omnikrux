@@ -256,3 +256,24 @@ def test_grouping_by_cluster_for_cluster_checks():
     rows = grouped([*(pod(n) for n in range(12)), pod(20, cl="kind-b")])
     assert [len(r.get("members", [])) for r in rows] == [12, 0]  # another cluster id is another row
     assert {m["id"] for m in rows[0]["members"]} == {f"p{n}" for n in range(12)}
+
+
+async def test_an_exposed_image_is_not_called_fixed_while_its_new_digest_has_no_report(
+    sec, app_for, downloads
+):
+    client = await setup(sec, app_for, [workload(), service(), ingress()])
+
+    async def listed(status="all"):
+        params = {"area": "exposure", "status": status}
+        return (await client.get("/api/secops/findings", params=params)).json()["findings"]
+
+    assert [f["status"] for f in await listed()] == ["open"]
+    redeployed = image("CVE-2026-1001") | {"digest": "sha256:bb", "vuln_report": False, "vulns": []}
+    sec.hub.relay["c1"]["images"] = [redeployed]
+    await scan_all(client)
+    await idle(sec)
+    assert [f["status"] for f in await listed()] == ["open"]  # held: the new digest is not judged
+    sec.hub.relay["c1"]["images"] = [redeployed | {"vuln_report": True}]
+    await scan_all(client)
+    await idle(sec)
+    assert [f["status"] for f in await listed()] == ["fixed"]  # the report arrived clean

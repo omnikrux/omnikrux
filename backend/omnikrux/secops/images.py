@@ -10,7 +10,7 @@ import json
 import logging
 import re
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete, select, update
@@ -212,6 +212,7 @@ async def read_registry(state: Any, reg: RegistryConn, db_reason: str | None, bu
     try:
         names = await client.repositories()
         for org in getattr(client, "skipped", []) or []:
+            complete = False  # the images of that organization are unknown: nothing closes
             gaps.append(
                 (reg.id, "registry", f"The token could not list {org}, so it was not checked.")
             )
@@ -222,38 +223,60 @@ async def read_registry(state: Any, reg: RegistryConn, db_reason: str | None, bu
             )
             complete = False
         scan_blocked = db_reason
-        for name in names[:MAX_REPOS]:
-            tags = [
-                replace(t, registry=imagenames.host(t.registry)) for t in await client.tags(name)
-            ]
-            listing[
-                imagenames.key_of(
-                    tags[0].registry if tags else imagenames.host(reg.base_url or "docker.io"), name
-                )
-            ] = tags
-            for ref in tags[:TAGS_SCANNED]:
-                ident = ident_of(ref.digest, ref.tag)
-                key = imagenames.key_of(ref.registry, ref.repository)
-                if (key, ident) in known["fresh"] or (key, ident) in known["running"]:
-                    out.append((ref, None))
-                    continue
-                if scan_blocked or budget["scans"] <= 0:
-                    out.append((ref, None))
-                    waited = waited or not scan_blocked
-                    continue
-                budget["scans"] -= 1
-                try:
-                    scanned = await state.tools.scan_image(ref, state.trivy_cache, client.auth())
-                except ToolError as exc:
-                    out.append((ref, None))
-                    if exc.code == "missing":  # no Trivy at all: the next image fails the same way
-                        scan_blocked = exc.message
-                    else:  # this image only; the others still get scanned
-                        gaps.append(
-                            (reg.id, "image_scan", f"{ref.repository}:{ref.tag}: {exc.message}")
-                        )
-                    continue
-                out.append((ref, scanned))
+        refs: list[ImageRef] = []
+        listing_error: RegistryError | None = None
+        try:
+            for name in names[:MAX_REPOS]:
+                tags = [
+                    replace(t, registry=imagenames.host(t.registry))
+                    for t in await client.tags(name)
+                ]
+                listing[
+                    imagenames.key_of(
+                        tags[0].registry if tags else imagenames.host(reg.base_url or "docker.io"),
+                        name,
+                    )
+                ] = tags
+                refs += tags[:TAGS_SCANNED]
+        except RegistryError as exc:  # what was listed is still scanned below
+            listing_error = exc
+        # never scanned first, then the oldest scan: with more images than the budget, every
+        # image gets its turn over the runs instead of the first ones taking all of it
+        never = datetime.min.replace(tzinfo=UTC)
+        scanned_at = known.get("scanned", {})
+        tried = state.__dict__.setdefault("image_tried", {})  # a failed scan counts as an attempt
+
+        def stale_first(r: ImageRef) -> datetime:
+            k = (imagenames.key_of(r.registry, r.repository), ident_of(r.digest, r.tag))
+            return max(scanned_at.get(k) or never, tried.get(k) or never)
+
+        for ref in sorted(refs, key=stale_first):
+            ident = ident_of(ref.digest, ref.tag)
+            key = imagenames.key_of(ref.registry, ref.repository)
+            if (key, ident) in known["fresh"] or (key, ident) in known["running"]:
+                out.append((ref, None))
+                continue
+            if scan_blocked or budget["scans"] <= 0:
+                out.append((ref, None))
+                waited = waited or not scan_blocked
+                continue
+            budget["scans"] -= 1
+            try:
+                scanned = await state.tools.scan_image(ref, state.trivy_cache, client.auth())
+            except ToolError as exc:
+                out.append((ref, None))
+                # shortcut: kept in memory, a restart forgets it; upgrade with a stored attempt time
+                tried[(key, ident)] = state.clock()
+                if exc.code == "missing":  # no Trivy at all: the next image fails the same way
+                    scan_blocked = exc.message
+                else:  # this image only; the others still get scanned
+                    gaps.append(
+                        (reg.id, "image_scan", f"{ref.repository}:{ref.tag}: {exc.message}")
+                    )
+                continue
+            out.append((ref, scanned))
+        if listing_error is not None:
+            raise listing_error
         if scan_blocked:
             gaps.append((reg.id, "image_scan", scan_blocked))
         if waited:
@@ -305,7 +328,20 @@ async def run(state: Any, scan_id: str) -> int:
         "fresh": {(r.key, r.ident) for r in rows
                   if r.scanned_at is not None and r.db_time is not None and reason is None
                   and (state.tools.db_age(state.trivy_cache) or started) <= utc(r.db_time)},
+        "scanned": {(r.key, r.ident): utc(r.scanned_at) for r in rows if r.scanned_at is not None},
     }  # fmt: skip
+    tried = state.__dict__.setdefault("image_tried", {})
+    for k, t in tried.items():
+        known["scanned"][k] = max(known["scanned"].get(k) or t, t)
+    # the registry whose images were scanned longest ago goes first, so none is always last
+    never = datetime.min.replace(tzinfo=UTC)
+
+    def oldest(reg: RegistryConn) -> datetime:
+        return min((max(utc(r.scanned_at) if r.scanned_at else never,
+                        tried.get((r.key, r.ident)) or never)
+                    for r in rows if r.registry_id == reg.id), default=never)  # fmt: skip
+
+    regs.sort(key=oldest)
     listed: list[tuple[RegistryConn, list[tuple[ImageRef, ImageScan | None]]]] = []
     failed_regs: set[str] = set()
     listings: dict[str, tuple[RegistryConn, list[ImageRef]]] = {}
@@ -482,6 +518,7 @@ async def keyless_and_keys(session) -> tuple[list[tuple[str, bytes]], list[tuple
 
 async def check_signatures(state, session, rows: list[Image], budget, regs_by_id) -> None:
     keys, ids = await keyless_and_keys(session)
+    trust = set(await session.scalars(select(Trust.id)))
     now = state.clock()
     for row in rows:
         if not row.digest or budget["verify"] <= 0:
@@ -502,6 +539,8 @@ async def check_signatures(state, session, rows: list[Image], budget, regs_by_id
                 auth = None
         ref = ImageRef(row.host, row.repository, row.tag, row.digest)
         sig = await state.tools.verify(ref, keys, ids, auth)
+        if set(await session.scalars(select(Trust.id))) != trust:
+            continue  # the trust list changed while cosign ran: stale, the next scan asks again
         # by id: a registry removed while cosign ran just matches nothing
         await session.execute(update(Image).where(Image.id == row.id).values(
             signature={"state": sig.state, "signer": sig.signer, "issuer": sig.issuer,
@@ -534,7 +573,12 @@ async def findings(
     for r in all_rows:
         by_key.setdefault(r.key, []).append(r)
     critical = 0
-    for key, rows in sorted(by_key.items()):
+    proofs = {f.repo_id: (f.target or {}).get("proof") or {} for f in await session.scalars(
+        select(Finding).where(Finding.check_id == "img.vulnerable"))}  # fmt: skip
+    # the oldest (or no) tag proof first: the proof budget is small, so every image gets a turn
+    for key, rows in sorted(
+        by_key.items(), key=lambda kv: (proofs.get(f"image:{kv[0]}", {}).get("db") or "", kv[0])
+    ):
         current = current_rows(rows)
         await check_signatures(state, session, current, budget, regs_by_id)
         if not current:

@@ -5,14 +5,16 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
+
 from omnikrux.secops import imagenames
 from omnikrux.secops.code import bump_edit, fix_version, refs_in, to_hits
 from omnikrux.secops.imagefacts import CodeHit, ImageRef, ImageScan, Package, Signature, Vuln
-from omnikrux.secops.models import Finding
+from omnikrux.secops.models import Finding, Image
 from omnikrux.secops.registries import RegistryError
 from omnikrux.secops.tools import ToolError
 from tests.secops import fakes
-from tests.secops.conftest import connect, settled
+from tests.secops.conftest import connect, rescan, settled
 
 SECRET = "AKIAIOSFODNN7EXAMPLE"
 
@@ -360,6 +362,7 @@ async def test_signature_states_and_the_trust_that_was_asked(sec, app_for):
     ).status_code == 200
     await _idle(sec)
     await run_images(admin)
+    await _idle(sec)  # run_images waits for the repo scan only; the images scan runs beside it
     keys, ids = next(a for a in reversed(asked) if a[0])  # the scan that ran with the key
     assert keys[0][0] == "k" and any("acme" in rx for _, rx in ids)  # the connected org is ours
     detail = (await admin.get("/api/secops/images/detail?id=ghcr.io/acme/api")).json()
@@ -405,6 +408,82 @@ async def test_a_secret_is_masked_when_stored_and_in_every_answer(sec, app_for):
     listing = (await admin.get("/api/secops/findings?area=code")).json()["findings"]
     one = (await admin.get(f"/api/secops/findings/{listing[0]['id']}")).text
     assert SECRET not in str(listing) and SECRET not in one
+
+
+async def test_a_new_secret_above_an_accepted_one_does_not_take_its_place(sec, app_for):
+    from datetime import timedelta
+
+    other = "AKIAIOSFODNN7OTHER99"
+    sec.platform.files = {"acme/web": {".env": f"KEY={SECRET}"}}
+    sec.state.tools.hits = [
+        CodeHit("secret", ".env", 1, "aws-access-key-id", "critical", "AWS key", f"KEY={SECRET}")
+    ]
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    listed = (await admin.get("/api/secops/findings?area=code")).json()["findings"]
+    until = (sec.state.clock().date() + timedelta(days=30)).isoformat()
+    ok = await admin.post(f"/api/secops/findings/{listed[0]['id']}/accept",
+                          json={"reason": "Known test key", "until": until})  # fmt: skip
+    assert ok.status_code == 200
+    sec.platform.files = {"acme/web": {".env": f"NEW={other}\nKEY={SECRET}"}}
+    sec.state.tools.hits = [
+        CodeHit("secret", ".env", 1, "aws-access-key-id", "critical", "AWS key", f"NEW={other}"),
+        CodeHit("secret", ".env", 2, "aws-access-key-id", "critical", "AWS key", f"KEY={SECRET}"),
+    ]
+    await rescan(admin, conn["id"])
+    now = (await admin.get("/api/secops/findings?area=code&status=all")).json()["findings"]
+    by_status = {f["status"]: f for f in now}
+    assert by_status["accepted"]["id"] == listed[0]["id"]
+    assert by_status["open"]["id"] != listed[0]["id"]
+
+
+async def test_a_replaced_secret_does_not_inherit_the_old_acceptance(sec, app_for):
+    from datetime import timedelta
+
+    other = "AKIAIOSFODNN7OTHER99"
+    sec.platform.files = {"acme/web": {".env": f"KEY={SECRET}"}}
+    sec.state.tools.hits = [
+        CodeHit("secret", ".env", 1, "aws-access-key-id", "critical", "AWS key", f"KEY={SECRET}")
+    ]
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    listed = (await admin.get("/api/secops/findings?area=code")).json()["findings"]
+    assert "lh" not in listed[0]["target"]
+    until = (sec.state.clock().date() + timedelta(days=30)).isoformat()
+    await admin.post(f"/api/secops/findings/{listed[0]['id']}/accept",
+                     json={"reason": "Known test key", "until": until})  # fmt: skip
+    sec.platform.files = {"acme/web": {".env": f"KEY={other}"}}
+    sec.state.tools.hits = [
+        CodeHit("secret", ".env", 1, "aws-access-key-id", "critical", "AWS key", f"KEY={other}")
+    ]
+    await rescan(admin, conn["id"])
+    now = (await admin.get("/api/secops/findings?area=code")).json()["findings"]
+    assert [f["status"] for f in now] == ["open"] and now[0]["id"] != listed[0]["id"]
+
+
+async def test_long_code_and_search_lists_say_when_they_are_cut(sec, app_for, monkeypatch):
+    from omnikrux.secops import api
+
+    sec.platform.files = {"acme/web": {"package-lock.json": "{}", ".env": f"KEY={SECRET}"}}
+    sec.state.tools.hits = [
+        CodeHit("secret", ".env", i, "aws-access-key-id", "critical", "AWS key", SECRET)
+        for i in range(1, 4)
+    ]
+    sec.state.tools.sbom = b'{"components": [{"name": "lodash", "version": "4.17.0"}]}'
+    monkeypatch.setattr(api, "CODE_LIST_LIMIT", 2)
+    monkeypatch.setattr(api, "SEARCH_ROW_LIMIT", 1)
+    admin = await app_for("admin")
+    await connect(admin)
+    got = (await admin.get("/api/secops/code")).json()
+    assert len(got["findings"]) == 2 and got["total"] == 3
+    assert (await admin.get("/api/secops/search?q=lodash")).json()["truncated"] is True
+
+
+def test_compose_files_with_the_current_names_are_read():
+    from omnikrux.secops.code import wanted
+
+    assert all(wanted(n) for n in ("compose.yaml", "deploy/compose.prod.yml", "docker-compose.yml"))
+    assert not wanted("composer.json")
 
 
 # ---------------------------------------------------------------- review fixes
@@ -606,3 +685,87 @@ def test_image_title_names_the_image_and_the_flaws_in_words():
         image_title("nginx", {"critical": 0, "high": 0}, 0)
         == "nginx has known flaws, none with a fix yet"
     )
+
+
+def test_two_versions_of_one_package_make_one_hit_with_the_worst_severity():
+    def dep(cve, severity, installed, fixed):
+        return CodeHit("dependency", "package-lock.json", None, cve, severity, "t", "",
+                       "lodash", installed, fixed)  # fmt: skip
+
+    raw = [dep("CVE-1", "medium", "3.10.1", "3.10.2"), dep("CVE-2", "critical", "4.0.0", "4.0.1")]
+    (hit,) = to_hits(raw, {})
+    assert hit.severity == "critical"
+    assert "3.10.1, 4.0.0" in hit.title and hit.target["installed"] == "3.10.1, 4.0.0"
+    assert hit.target["fixed"] is None and not hit.edits
+    assert {v["installed"] for v in hit.target["vulns"]} == {"3.10.1", "4.0.0"}
+
+
+async def test_registry_images_over_the_budget_all_get_scanned_over_two_runs(
+    sec, app_for, monkeypatch
+):
+    monkeypatch.setattr("omnikrux.secops.images.MAX_SCANS", 2)
+    names = ["acme/a", "acme/b", "acme/c"]
+    reg = FakeRegistry({n: [ImageRef("ghcr.io", n, "1", None)] for n in names})
+    sec.state.make_registry = lambda *a, **k: reg
+    sec.state.tools.scan_image = lambda ref, cache, auth: _await(image_scan(ref))
+    admin = await app_for("admin")
+    added = await admin.post(
+        "/api/secops/registries",
+        json={"kind": "ghcr", "name": "GHCR", "token": fakes.TOKEN, "username": "bob"},
+    )
+    assert added.status_code == 201
+    await _idle(sec)
+    await run_images(admin)
+    sec.state.tools.age = sec.state.clock() + timedelta(hours=1)  # the next day's database
+    await run_images(admin)
+    async with sec.state.sessionmaker() as session:
+        rows = list(await session.scalars(select(Image)))
+    assert {r.repository: r.scanned_at is not None for r in rows} == dict.fromkeys(names, True)
+
+
+async def test_an_image_that_always_fails_does_not_starve_the_others(sec, app_for, monkeypatch):
+    from omnikrux.secops.tools import ToolError
+
+    monkeypatch.setattr("omnikrux.secops.images.MAX_SCANS", 1)
+    names = ["acme/a", "acme/b"]
+    reg = FakeRegistry({n: [ImageRef("ghcr.io", n, "1", None)] for n in names})
+    sec.state.make_registry = lambda *a, **k: reg
+
+    async def scan(ref, cache, auth):
+        if ref.repository == "acme/a":
+            raise ToolError("failed", "cannot read this image")
+        return image_scan(ref)
+
+    sec.state.tools.scan_image = scan
+    admin = await app_for("admin")
+    await admin.post(
+        "/api/secops/registries",
+        json={"kind": "ghcr", "name": "GHCR", "token": fakes.TOKEN, "username": "bob"},
+    )
+    await _idle(sec)
+    await run_images(admin)
+    await run_images(admin)
+    async with sec.state.sessionmaker() as session:
+        rows = list(await session.scalars(select(Image)))
+    assert {r.repository: r.scanned_at is not None for r in rows}["acme/b"] is True
+
+
+async def test_images_of_an_organization_the_token_cannot_list_are_kept(sec, app_for):
+    reg = FakeRegistry({"acme/lib": [ImageRef("ghcr.io", "acme/lib", "2.0", "sha256:bb")]})
+    sec.state.make_registry = lambda *a, **k: reg
+    sec.state.tools.scan_image = lambda ref, cache, auth: _await(image_scan(ref))
+    admin = await app_for("admin")
+    await admin.post(
+        "/api/secops/registries",
+        json={"kind": "ghcr", "name": "GHCR", "token": fakes.TOKEN, "username": "bob"},
+    )
+    await _idle(sec)
+    await run_images(admin)
+    assert len((await admin.get("/api/secops/findings?area=images")).json()["findings"]) == 1
+    reg.refs.clear()  # the organization is not listed today ...
+    reg.skipped = ["acme"]  # ... because the token may not list it
+    await run_images(admin)
+    assert [i["id"] for i in (await admin.get("/api/secops/images")).json()["images"]] == [
+        "ghcr.io/acme/lib"
+    ]
+    assert len((await admin.get("/api/secops/findings?area=images")).json()["findings"]) == 1
