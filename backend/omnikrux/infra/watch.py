@@ -70,6 +70,8 @@ class Watcher:
         while True:
             try:
                 await self.tick()
+            except CloudError as err:  # the hub not up yet: a line, not a traceback
+                log.warning("The drift watcher could not read: %s", err)
             except Exception:
                 log.exception("The drift watcher failed; trying again later")
             await asyncio.sleep(INTERVAL.total_seconds())
