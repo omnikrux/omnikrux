@@ -469,6 +469,19 @@ async def test_rollback_plan_diffs_templates(env):
     assert patches(env) == []
 
 
+async def test_a_rollback_to_a_privileged_template_needs_the_person(env):
+    seed(env)
+    seed_revisions(env)
+    old = env.fakes["dev-a"].objects["replicasets.apps"][("demo", "web-h1web")]
+    old["spec"]["template"]["spec"]["containers"][0]["securityContext"] = {"privileged": True}
+
+    ordinary = await plan(env, "rollback", params={"revision": 2})
+    privileged = await plan(env, "rollback", params={"revision": 1})
+
+    assert ordinary.json()["needs_person"] is False
+    assert privileged.json()["needs_person"] is True
+
+
 async def test_rollback_without_earlier_revision_plain(env):
     seed(env, revision=1)
     env.fakes["dev-a"].objects["replicasets.apps"][("demo", "web-1")] = replicaset(1, "nginx:1.27")

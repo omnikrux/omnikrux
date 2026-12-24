@@ -39,6 +39,14 @@ KNOWN = {
 _STRICT = {"aws": EKS_OPTIONS, "aws-iam-authenticator": AUTHENTICATOR_OPTIONS, "oci": OCI_OPTIONS}
 # Flag names of the other known tools that read or write local files.
 _FILE_FLAGS = ("file", "cert", "cache", "config")
+# kubelogin: the flags `kubelogin convert-kubeconfig` writes, with and without a value. Others can
+# send the hub's Azure login elsewhere (--authority-host) or name local files.
+_KUBELOGIN_VALUES = {
+    "-l", "--login", "-e", "--environment", "-t", "--tenant-id", "--server-id", "--client-id",
+    "--client-secret", "--login-hint", "--username", "--password", "--identity-resource-id", "--pop-claims",
+    "--subscription",
+}  # fmt: skip
+_KUBELOGIN_SWITCHES = {"--legacy", "--pop-enabled", "--disable-environment-override"}
 # Environment names a tool the operator added may not get from a kubeconfig: they load code or
 # point the tool at local files.
 _BAD_ENV_PREFIXES = ("LD_", "DYLD_", "PYTHON")
@@ -161,11 +169,26 @@ def refusal(exec_cfg: object, server: str) -> str | None:
         words = KNOWN[name]
         if tuple(args[: len(words)]) != words:
             return asks_other
+        if name == "kubelogin" and not _only_known_flags(args[len(words) :]):
+            return asks_other
         for arg in args:
             flag = arg.partition("=")[0].casefold()
             if flag.startswith("-") and any(word in flag for word in _FILE_FLAGS):
                 return f"Its {name} login command points at local files."
     return _server_refusal(name, args, server)
+
+
+def _only_known_flags(args: list[str]) -> bool:
+    """Read as kubelogin reads them: a flag that takes a value takes the next word, whatever it is."""
+    remaining = iter(args)
+    for arg in remaining:
+        flag, equals, _ = arg.partition("=")
+        if flag in _KUBELOGIN_VALUES:
+            if not equals:
+                next(remaining, None)
+        elif flag not in _KUBELOGIN_SWITCHES:
+            return False
+    return True
 
 
 # Where each tool's token may go: a kubeconfig must not send your cloud token to a server of its
