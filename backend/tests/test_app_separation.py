@@ -97,7 +97,6 @@ def test_no_code_imports_another_apps_code():
 # Addresses one app may name of another: each works without that app.
 LINKS = {
     ("agents", "/api/assistant/"),  # the Agent terminal points at the Assistant's tools
-    ("hub", "/api/agents/"),  # the hub unlocks the Agent terminal with the person's password
 }
 
 
