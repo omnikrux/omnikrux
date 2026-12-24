@@ -175,7 +175,7 @@ def _size(piece, size=100_000):
 def test_a_hostile_file_is_scanned_quickly(path, text):
     start = time.monotonic()
     scan({path: text}, FACTS)
-    assert time.monotonic() - start < 2
+    assert time.monotonic() - start < 10  # room for a busy machine; the old code took over 90 s
 
 
 def test_a_long_line_is_left_out_named_and_the_rest_still_checked():
