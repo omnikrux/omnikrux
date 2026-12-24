@@ -3,14 +3,16 @@ conversations kept for them (D29). Each person sees only their own. Today's `att
 (X71) counts the drafts waiting."""
 
 import asyncio
+from typing import Annotated
 
 import yaml
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, literal_column, select
+from sqlalchemy import delete, literal_column, or_, select
 
+from omnikrux.assistant import files, history
 from omnikrux.assistant.loop import draft_out, iso, purge, utcnow
-from omnikrux.assistant.models import Conversation, Draft, Message
+from omnikrux.assistant.models import Conversation, Draft, File, Message, ProviderModel
 from omnikrux.assistant.router import fail, refuse_cross_origin, signed_in
 from omnikrux.assistant.wrapper import mask, mask_text
 from omnikrux.security.identity import can, identity_of
@@ -20,6 +22,7 @@ router = APIRouter(
 )
 internal = APIRouter(prefix="/internal/hub")
 NEWEST = 3  # titles named in the Today entry
+FOLDER = 60
 
 
 async def waiting(request: Request, session) -> list[Draft]:
@@ -169,13 +172,20 @@ async def attention(request: Request) -> dict:
     return {"items": [item], "partial": []}
 
 
-class Rename(BaseModel):
-    title: str = Field(min_length=1, max_length=80)
+class Change(BaseModel):
+    """What the page changes on a chat: any of these, `folder` null or empty takes it out."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    favourite: bool | None = None
+    folder: str | None = Field(default=None, max_length=FOLDER)
+    archived: bool | None = None
+    uses_apps: bool | None = None
 
 
 def conversation_out(c: Conversation) -> dict:
     return {"id": c.id, "title": c.title, "created_at": iso(c.created_at),
-            "updated_at": iso(c.updated_at)}  # fmt: skip
+            "updated_at": iso(c.updated_at), "favourite": c.favourite, "folder": c.folder,
+            "archived": c.archived, "uses_apps": c.uses_apps}  # fmt: skip
 
 
 async def own(request: Request, session, conversation_id: str) -> Conversation:
@@ -185,8 +195,15 @@ async def own(request: Request, session, conversation_id: str) -> Conversation:
     return c
 
 
+def plain(q: str) -> str:
+    """`q` for a LIKE where % and _ mean themselves."""
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 @router.get("/conversations")
-async def conversations(request: Request) -> list[dict]:
+async def conversations(
+    request: Request, q: Annotated[str, Query(max_length=100)] = ""
+) -> list[dict]:
     async with request.app.state.sessionmaker() as session:
         await purge(session, request.app.state)
         await session.commit()
@@ -200,10 +217,16 @@ async def conversations(request: Request) -> list[dict]:
             )
             .exists()
         )
-        rows = await session.execute(
-            select(Conversation, answered).where(Conversation.person == identity_of(request).person)
-            .order_by(Conversation.updated_at.desc())
-        )  # fmt: skip
+        query = select(Conversation, answered).where(
+            Conversation.person == identity_of(request).person
+        )
+        if q.strip():
+            like = plain(q.strip())
+            said = select(Message.id).where(
+                Message.conversation_id == Conversation.id, Message.role != "applied",
+                Message.text.like(like, escape="\\")).exists()  # fmt: skip
+            query = query.where(or_(Conversation.title.like(like, escape="\\"), said))
+        rows = await session.execute(query.order_by(Conversation.updated_at.desc()))
         return [{**conversation_out(c), "answered": a} for c, a in rows]
 
 
@@ -214,16 +237,46 @@ async def conversation(conversation_id: str, request: Request) -> dict:
         rows = await session.execute(
             select(Message).where(Message.conversation_id == c.id).order_by(Message.id)
         )
-        said = [{"role": m.role, "text": m.text, "meta": m.meta, "at": iso(m.created_at)}
-                for m in rows.scalars()]  # fmt: skip
-        return {**conversation_out(c), "messages": said}
+        msgs = list(rows.scalars())
+        by: dict[int, list[dict]] = {}
+        for f in (await session.execute(select(File.id, File.message_id, File.name, File.type, File.size)
+                                        .where(File.conversation_id == c.id).order_by(File.created_at))):  # fmt: skip
+            by.setdefault(f.message_id, []).append(
+                {"id": f.id, "name": f.name, "type": f.type, "size": f.size}
+            )
+        said = [{"id": m.id, "role": m.role, "text": m.text, "meta": m.meta, "at": iso(m.created_at),
+                 **({"files": by.get(m.id, [])} if m.role == "user" else {})} for m in msgs]  # fmt: skip
+        context = None
+        for m in reversed(msgs):  # the model of the last answer sets the meter's size
+            if m.role == "assistant" and (m.meta or {}).get("model_id"):
+                pid, _, name = m.meta["model_id"].partition("/")
+                model = await session.get(ProviderModel, (pid, name))
+                context = model and (model.override_context or model.context)
+                break
+        after = c.summary_upto if c.summary else 0
+        items = [history.Item(m.role, m.text, [], [files.Att(f["name"], f["type"], f["size"])
+                                                    for f in by.get(m.id, [])])
+                 for m in msgs if m.role != "applied" and m.id > (after or 0)]  # fmt: skip
+        return {
+            **conversation_out(c),
+            "messages": said,
+            "summary_upto": c.summary_upto,
+            "room": history.room_of(items, c.summary, context),
+        }
 
 
 @router.patch("/conversations/{conversation_id}")
-async def rename(conversation_id: str, body: Rename, request: Request) -> dict:
+async def change(conversation_id: str, body: Change, request: Request) -> dict:
     async with request.app.state.sessionmaker() as session:
         c = await own(request, session, conversation_id)
-        c.title = body.title.strip() or c.title
+        got = body.model_fields_set  # `updated_at` stays: a favourite is not a new message
+        if body.title is not None and body.title.strip():
+            c.title = body.title.strip()
+        for name in ("favourite", "archived", "uses_apps"):
+            if getattr(body, name) is not None:
+                setattr(c, name, getattr(body, name))
+        if "folder" in got:
+            c.folder = (body.folder or "").strip() or None
         await session.commit()
         return conversation_out(c)
 
@@ -232,6 +285,7 @@ async def rename(conversation_id: str, body: Rename, request: Request) -> dict:
 async def forget(conversation_id: str, request: Request) -> Response:
     async with request.app.state.sessionmaker() as session:
         c = await own(request, session, conversation_id)
+        await session.execute(delete(File).where(File.conversation_id == c.id))
         await session.execute(delete(Message).where(Message.conversation_id == c.id))
         await session.delete(c)
         await session.commit()

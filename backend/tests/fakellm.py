@@ -15,6 +15,7 @@ class FakeLLM:
     models: list[str] = field(default_factory=lambda: ["fake-small", "fake-big"])
     tools: dict[str, bool] = field(default_factory=dict)  # model to "has native tools"
     context: dict[str, int] = field(default_factory=dict)  # model to its context size
+    vision: dict[str, bool] = field(default_factory=dict)  # model to "can look at pictures"
     key: str | None = None  # when set, calls must carry this bearer key
     models_shape: str = "data"  # "data" or "models" (the list's key)
     reports_usage: bool = True
@@ -60,7 +61,11 @@ class FakeLLM:
             note(request, body)
             name = body["model"]
             return {
-                "capabilities": ["completion", *(["tools"] if llm.tools.get(name) else [])],
+                "capabilities": [
+                    "completion",
+                    *(["tools"] if llm.tools.get(name) else []),
+                    *(["vision"] if llm.vision.get(name) else []),
+                ],
                 "model_info": {"llama.context_length": llm.context.get(name, 4096)},
             }
 
