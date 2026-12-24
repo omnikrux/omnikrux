@@ -32,13 +32,13 @@ const programs = (over: object[] = [{}]) => [
 ];
 let seq = 0;
 const sess = (agent = "shell", number = 1, over: object = {}) => { seq += 1; return { id: `s${seq}`, agent, name: null, number, position: seq, started_at: "x", attached: true, ...over }; };
-const base = { shell: "ready", owner: { name: "Ada" }, mine: true, unlocked: true, agents: programs(), sessions: [] as ReturnType<typeof sess>[], programs: [] as object[] };
-let status: (typeof base) | null = base, connectFails = false, replaces: string | null = null, programRefusal = false;
+const base = { shell: "ready", owner: { name: "Ada" }, mine: true, agents: programs(), sessions: [] as ReturnType<typeof sess>[], programs: [] as object[] };
+let status: (typeof base) | null = base, connectFails = false, replaces: string | null = null, programRefusal = false, claimError = false;
 let calls: { method: string; url: string; body?: any }[] = [];
 
 beforeEach(() => {
   fake.FakeTerminal.last = undefined as never;
-  calls = []; status = { ...base, sessions: [] }; connectFails = false; replaces = null; programRefusal = false; seq = 0; sessionStorage.clear(); localStorage.clear();
+  calls = []; status = { ...base, sessions: [] }; connectFails = false; replaces = null; programRefusal = false; claimError = false; seq = 0; sessionStorage.clear(); localStorage.clear();
   FakeWebSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeWebSocket);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -46,6 +46,7 @@ beforeEach(() => {
     calls.push({ method, url, body: init?.body ? JSON.parse(init.body as string) : undefined });
     const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
     if (url === "/api/agents/status") return status ? json(status) : json({ detail: { code: "down", message: "No" } }, 502);
+    if (url === "/api/agents/claim" && claimError) return json({ detail: { code: "owned", message: "Somebody else took it." } }, 409);
     if (url === "/api/hub/my-tokens") return json({ id: "tk1", token: "okx_SECRET_TOKEN_VALUE_123" });
     if (url.endsWith("/connect") && connectFails) return json({ detail: { code: "x", message: "No" } }, 500);
     if (url.endsWith("/connect")) return json({ connected: true, replaces: replaces });
@@ -78,14 +79,20 @@ describe("agent terminal page", () => {
     status = { ...base, shell: "unreachable" }; show();
     expect(await screen.findByText("The terminal does not answer")).toBeTruthy();
   });
-  it("takes the first visit in order: what it is, then the password, which unlocks and claims", async () => {
-    status = { ...base, owner: null as never, mine: false, unlocked: false }; show();
+  it("takes the first visit with one button and one claim call, and never asks for a password", async () => {
+    status = { ...base, owner: null as never, mine: false }; show();
     expect(await screen.findByText("This terminal is yours")).toBeTruthy();
-    fireEvent.click(screen.getByText("Continue"));
-    fireEvent.change(screen.getByLabelText("Your password"), { target: { value: "pw" } });
+    expect(screen.queryByLabelText("Your password")).toBeNull();
+    expect(screen.queryByText("Continue")).toBeNull();
     fireEvent.click(screen.getByText("Take this terminal"));
-    await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/claim")).toBe(true));
-    expect(calls.find((c) => c.url === "/api/agents/unlock")?.body).toEqual({ password: "pw", code: "" });
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/agents/claim")).toHaveLength(1));
+    expect(calls.some((c) => c.url === "/api/agents/unlock")).toBe(false);
+  });
+  it("shows a refused claim's error in the panel", async () => {
+    status = { ...base, owner: null as never, mine: false }; claimError = true; show();
+    fireEvent.click(await screen.findByText("Take this terminal"));
+    expect((await screen.findByRole("alert")).textContent).toBeTruthy();
+    expect(screen.queryByLabelText("Your password")).toBeNull();
   });
   it("has no intro sentence and no 'larger screen' text, and opens one terminal ready to type when none runs", async () => {
     const { container } = show();
@@ -223,24 +230,16 @@ describe("agent terminal page", () => {
     expect(screen.getByRole("dialog", { name: "Keys" })).toBeTruthy();
     expect(screen.queryByRole("menu")).toBeNull();
   });
-  it("says a locked terminal is locked when the socket closes with 4403", async () => {
+  it("says the terminal is not open any more when the socket closes with 4403, with no word about a password", async () => {
     withSessions(sess()); show();
     await inSession();
     act(() => FakeWebSocket.last.drop(4403));
-    expect(screen.getByRole("alert").textContent).toMatch(/locked/);
-  });
-  it("says how long only after this page was unlocked, and not on a first visit", async () => {
-    status = { ...base, unlocked: false }; show();
-    expect(await screen.findByText("The terminal is locked")).toBeTruthy();
-    expect(screen.getByText(/Your terminals keep running/)).toBeTruthy();
-    // an earlier test unlocked this page in the same module, so the sentence is there now
-    expect(screen.getByText(/It locked after 12 hours/)).toBeTruthy();
+    const text = screen.getByRole("alert").textContent ?? "";
+    expect(text).toMatch(/not open to you any more/);
+    expect(text).not.toMatch(/password|locked/i);
   });
   it("asks an administrator to type the owner's name before taking over", async () => {
-    status = { ...base, mine: false, owner: { name: "Bo" }, unlocked: false }; show();
-    fireEvent.change(await screen.findByLabelText("Your password"), { target: { value: "pw" } });
-    status = { ...base, mine: false, owner: { name: "Bo" }, unlocked: true };
-    fireEvent.click(screen.getByText("Continue"));
+    status = { ...base, mine: false, owner: { name: "Bo" } }; show();
     const name = await screen.findByLabelText(/Type their name/);
     const go = screen.getAllByText("Take over").find((e) => e.tagName === "BUTTON") as HTMLButtonElement;
     expect(go.disabled).toBe(true);

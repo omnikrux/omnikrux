@@ -18,8 +18,7 @@ from starlette.responses import RedirectResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 from yarl import URL
 
-from omnikrux.hub import ADMIN_APPS, KNOWN_APPS, grant_app
-from omnikrux.hub.agents import UNLOCK_HEADER
+from omnikrux.hub import KNOWN_APPS, grant_app
 from omnikrux.hub.apps import AppDirectory, RegisteredApp
 from omnikrux.joinkey import HEADER
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
@@ -47,7 +46,7 @@ WS_OWN = {
     "sec-websocket-protocol",
 }
 # What the browser sends that is the hub's alone: its credentials and any identity it made up.
-BROWSER_ONLY = {IDENTITY_HEADER, UNLOCK_HEADER, "authorization", "cookie"}
+BROWSER_ONLY = {IDENTITY_HEADER, "authorization", "cookie"}
 HEADERS_SECONDS = 120  # an app that sends no headers in this long is stuck, not slow
 CONNECT_SECONDS = 5
 REVOKED = 4401  # a stream closed because its session ended or its grants changed
@@ -127,13 +126,7 @@ def _forward_headers(
 
 
 def _headers(conn: Request | WebSocket, app: RegisteredApp, *, skip: set[str]) -> list:
-    headers = _forward_headers(conn, app, _directory(conn).join_key(app.id), skip=skip)
-    if app.id in ADMIN_APPS:
-        state = conn.app.state
-        until = state.unlocks.until(identity_of(conn))
-        if until is not None:
-            headers.append((UNLOCK_HEADER, until.isoformat()))
-    return headers
+    return _forward_headers(conn, app, _directory(conn).join_key(app.id), skip=skip)
 
 
 def _directory(conn: Request | WebSocket) -> AppDirectory:

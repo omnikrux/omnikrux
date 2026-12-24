@@ -12,7 +12,6 @@ import re
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -45,7 +44,6 @@ AGENTS_VERSION = "0.1.0"
 PORT = 8090
 NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/agents"]
-UNLOCK_HEADER = "x-omnikrux-unlocked-until"  # set by the hub only (`hub/agents.py`)
 TITLES = {"codex": "Codex", "opencode": "OpenCode"}
 MAX_PROGRAMS = 20
 SETTLE_SECONDS = 60
@@ -114,20 +112,6 @@ def _admin(conn: HTTPConnection) -> Identity:
     if not can(identity, HUB_APP, "admin"):
         raise forbidden(HUB_APP, "admin")
     return identity
-
-
-def _unlocked(conn: HTTPConnection) -> bool:
-    value = conn.headers.get(UNLOCK_HEADER)
-    try:
-        until = datetime.fromisoformat(value) if value else None
-    except ValueError:
-        return False
-    return until is not None and until.tzinfo is not None and until > conn.app.state.clock()
-
-
-def _need_unlocked(conn: HTTPConnection) -> None:
-    if not _unlocked(conn):
-        raise fail(403, "locked", "Give your password again to open the agent terminal.")
 
 
 class Store:
@@ -221,7 +205,6 @@ async def status(request: Request) -> dict:
         "shell": "ready",
         "owner": {"name": owner["name"]} if owner else None,
         "mine": mine,
-        "unlocked": _unlocked(request),
         "agents": [],
         "sessions": [],
         "programs": [],
@@ -235,8 +218,7 @@ async def status(request: Request) -> dict:
     if mine:
         out["agents"] = [{"id": a, "title": TITLES[a], **answer["agents"][a]} for a in TITLES]
         out["sessions"] = answer["sessions"]
-        if out["unlocked"]:
-            out["programs"] = state.store.programs
+        out["programs"] = state.store.programs
     return out
 
 
@@ -255,7 +237,6 @@ async def instructions(request: Request) -> dict:
 @router.post("/api/agents/claim", status_code=201)
 async def claim(request: Request) -> dict:
     identity = _admin(request)
-    _need_unlocked(request)
     state = request.app.state
     async with state.changing:
         if state.store.owner is not None:
@@ -274,7 +255,6 @@ class TakeOverIn(BaseModel):
 @router.post("/api/agents/take-over")
 async def take_over(body: TakeOverIn, request: Request) -> dict:
     identity = _admin(request)
-    _need_unlocked(request)
     state = request.app.state
     async with state.changing:
         owner = state.store.owner
@@ -354,7 +334,6 @@ async def install(agent: str, request: Request) -> dict:
     if not re.fullmatch(r"codex|opencode|custom:[0-9a-f]{8}", agent):
         raise fail(404, "unknown_agent", "There is no such program.")
     _owner(request)
-    _need_unlocked(request)
     return {"session": await _start(request, agent, install=True)}
 
 
@@ -398,7 +377,6 @@ class SessionIn(BaseModel):
 async def start_session(body: SessionIn, request: Request) -> dict:
     _offered(body.agent)
     _owner(request)
-    _need_unlocked(request)
     return {"id": await _start(request, body.agent, install=False)}
 
 
@@ -410,7 +388,6 @@ class SessionPatch(BaseModel):
 @router.patch("/api/agents/sessions/{session_id}")
 async def patch_session(session_id: str, body: SessionPatch, request: Request) -> dict:
     _owner(request)
-    _need_unlocked(request)
     ask = body.model_dump(exclude_none=True)
     if "name" in ask and (not ask["name"].isprintable() or not ask["name"].strip()):
         raise _refused(ShellRefused("bad_name"))
@@ -444,9 +421,8 @@ def _checked(body: ProgramIn) -> dict:
 
 
 async def _program_change(request: Request, action: str, name: str, change) -> dict:
-    """Owner, unlocked, audited by name (never the command), inside the take-over lock."""
+    """Owner, audited by name (never the command), inside the take-over lock."""
     _owner(request)
-    _need_unlocked(request)
     state = request.app.state
     async with state.changing:
         _owner(request)
@@ -541,7 +517,6 @@ async def session_socket(websocket: WebSocket, session_id: str) -> None:
     await websocket.accept()
     try:
         _owner(websocket)
-        _need_unlocked(websocket)
     except HTTPException as exc:
         await _close(websocket, exc.detail["message"], 4403)
         return
@@ -577,7 +552,6 @@ def create_app(
         state = app.state
         state.hub = hub_client
         state.audit = RemoteAudit(hub_client, "agents")
-        state.clock = lambda: datetime.now(UTC)
         state.shell = shell
         state.store = Store(settings.data_dir / "agents.json")
         state.changing = asyncio.Lock()
