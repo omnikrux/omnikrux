@@ -460,6 +460,10 @@ def test_cosign_script_takes_version_and_checksum_from_the_dockerfile(tmp_path):
     # the real Dockerfile has what the script reads
     real = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert re.search(r"^ARG COSIGN_VERSION=\d+\.\d+\.\d+$", real, re.MULTILINE)
+    assert (
+        len(re.findall(r"^ARG COSIGN_(?:AMD64|ARM64)_SHA256=[0-9a-f]{64}$", real, re.MULTILINE))
+        == 2
+    )
 
 
 @pytest.mark.skipif(not BASH, reason="needs bash")
