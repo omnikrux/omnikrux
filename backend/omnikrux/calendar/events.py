@@ -506,6 +506,7 @@ class DeleteIn(BaseModel):
     calendar_id: str
     event_id: str
     scope: Scope = "this"
+    etag: str | None = None  # given by a reviewed delete: refused once the event changed
 
 
 class AnswerIn(DeleteIn):
@@ -672,9 +673,15 @@ async def _checked_update(provider: Provider, body: EditIn) -> Event:
 
 
 async def _checked_delete(provider: Provider, body: DeleteIn) -> None:
-    if body.scope == "following":  # cutting a series rewrites its rule: the organizer's to do
+    # cutting a series rewrites its rule: the organizer's to do
+    if body.etag or body.scope == "following":
         now = await provider.get_event(body.calendar_id, body.event_id)
-        if now is not None and now.invited:
+        if body.etag:
+            if now is None:
+                raise ProviderError("not_found", "This event is no longer in the calendar.")
+            if now.etag != body.etag:
+                raise ProviderError("event_changed", EVENT_CHANGED)
+        if body.scope == "following" and now is not None and now.invited:
             raise ProviderError("rejected", NOT_ORGANIZER)
     await provider.delete(body.calendar_id, body.event_id, body.scope)
 

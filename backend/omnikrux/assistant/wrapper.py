@@ -57,8 +57,15 @@ _SAID_BELOW = re.compile(
     r"(?m)^([ \t]*[\"']?([\w.-]++)[\"']?[ \t]*:[ \t]*(?:[|>][+-]?)?[ \t]*\n[ \t]+)([^\s:\[{#][^:\n]*)$"
 )
 # an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
+# the value goes on over deeper-indented lines: `|`, `>-`, a quoted string
 _ENV_PAIR = re.compile(
-    r"(?m)^([ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?)([\w.-]++)([\"']?[ \t]*\n[ \t]*value:[ \t]*)(\S.*)$"
+    r"(?m)^([ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?)([\w.-]++)([\"']?[ \t]*\n([ \t]*)value:[ \t]*)"
+    r"(\S.*(?:\n(?:[ \t]*\n)*\4[ \t]+.*)*+)$"
+)
+# the same entry with `value:` written first
+_ENV_PAIR_BACK = re.compile(
+    r"(?m)^(([ \t]*)(-[ \t]*)value:[ \t]*)(\S.*(?:\n(?!\2-|\2[ \t]*name:).*)*+)"
+    r"(\n\2[ \t]+name:[ \t]*[\"']?([\w.-]++))"
 )
 # the same env entry inside the last-applied annotation, as one line of JSON
 _ENV_JSON = re.compile(r'("name"\s*:\s*"([^"\\]*)"\s*,\s*"value"\s*:\s*)"(?:[^"\\]|\\.)*"')
@@ -109,9 +116,15 @@ def _said(match: re.Match[str]) -> str:
 
 
 def _env_pair(m: re.Match[str]) -> str:
-    if not secret_env(m[2]) or m[4].startswith("[hidden"):
+    if not secret_env(m[2]) or m[5].startswith("[hidden"):
         return m[0]
     return m[1] + m[2] + m[3] + HIDDEN
+
+
+def _env_pair_back(m: re.Match[str]) -> str:
+    if not secret_env(m[6]) or m[4].startswith("[hidden"):
+        return m[0]
+    return m[1] + HIDDEN + m[5]
 
 
 def _said_below(m: re.Match[str]) -> str:
@@ -147,6 +160,7 @@ def mask_text(text: str) -> str:
     text = _BEARER.sub(lambda m: f"{m[1]} {HIDDEN}", text)
     text = _URL_PASSWORD.sub(lambda m: f"{m[1]}{HIDDEN}@", text)
     text = _ENV_PAIR.sub(_env_pair, text)
+    text = _ENV_PAIR_BACK.sub(_env_pair_back, text)
     text = _SAID_BELOW.sub(_said_below, text)
     text = _SAID.sub(_said, text)
     text = _FLAG_SAID.sub(lambda m: m[1] + HIDDEN if secret_key(m[2]) else m[0], text)
