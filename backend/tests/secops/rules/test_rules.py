@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from omnikrux.secops.rules import (
@@ -6,6 +8,7 @@ from omnikrux.secops.rules import (
     EditFailed,
     RepoFacts,
     apply_edits,
+    long_lines,
     scan,
     wanted,
 )
@@ -154,3 +157,32 @@ def test_windows_line_endings_keep_working():
 def test_broken_yaml_does_not_crash():
     out = scan({".github/workflows/x.yml": "a: [\n  - uses: a/b@v1\n"}, FACTS)
     assert [h.check for h in out] == ["gha.unpinned-action"]
+
+
+def _size(piece, size=100_000):
+    return piece * (size // len(piece))
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        (".gitlab-ci.yml", "job:\n  script:\n    - " + _size("echo $") + "\n"),
+        ("Jenkinsfile", "pipeline {\n" + _size("a") + "\n}\n"),
+        ("azure-pipelines.yml", "jobs:\n" + _size("- job: a\n  steps:\n  - script: ls\n")),
+    ],
+    ids=["echo", "word", "jobs"],
+)
+def test_a_hostile_file_is_scanned_quickly(path, text):
+    start = time.monotonic()
+    scan({path: text}, FACTS)
+    assert time.monotonic() - start < 2
+
+
+def test_a_long_line_is_left_out_named_and_the_rest_still_checked():
+    text = "FROM node:22\nRUN echo " + "a" * 3000 + "\r\nFROM node:latest\n"
+    hits = scan({"Dockerfile": text}, FACTS)
+    assert ("docker.base-image-latest", 3) in [(h.check, h.line) for h in hits]
+    assert long_lines({"Dockerfile": text, "notes.txt": "a" * 3000}) == {"Dockerfile": [2]}
+    for h in hits:
+        for e in h.edits:
+            assert not e.old or text.count(e.old) == 1

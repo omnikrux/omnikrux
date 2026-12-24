@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 Severity = Literal["critical", "high", "medium", "low"]
@@ -91,7 +92,12 @@ def apply_edits(text: str, edits: Sequence[Edit]) -> str:
 _KEY = r"(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
 _ASSIGN = re.compile(
     rf"(?i)({_KEY}[\w.-]{{0,100}}[\"']?\s*[:=]\s*)(?![\"']?\$)"
-    r"(?:\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"']{4,})"  # an unclosed quote hides the line
+    r"(?:\"(?:[^\"\\\n]|\\.)*\"?|'[^'\n]*'?|[^\s\"']{4,})"  # an unclosed quote hides the line
+)
+# a YAML block (`password: |`): every line as deep as its first one, a diff marker included
+_BLOCK = re.compile(
+    rf"(?i)({_KEY}[\w.-]{{0,100}}[\"']?[ \t]*:[ \t]*)[|>][+-]?[ \t]*\r?\n"
+    r"(?P<p>[+ -]?)(?P<i>[ \t]+)\S.*(?:\r?\n(?P=p)(?P=i).*)*"
 )
 _PAIR = re.compile(  # Kubernetes: `- name: DB_PASSWORD` with the value on the next line
     rf"(?i)(\bname:[ \t]*[\"']?[\w.-]{{0,200}}?{_KEY}[\w.-]{{0,100}}[\"']?[ \t]*\r?\n[ \t+-]*value:[ \t]*)(?![\"']?\$)(\S.*)"
@@ -105,7 +111,8 @@ _TOKENS = re.compile(
 
 def mask(text: str) -> str:
     # key blocks go first: the assignment pattern would eat their first line
-    return _ASSIGN.sub(r"\1***", _PAIR.sub(r"\1***", _TOKENS.sub("***", text)))
+    text = _PAIR.sub(r"\1***", _TOKENS.sub("***", text))
+    return _ASSIGN.sub(r"\1***", _BLOCK.sub(r"\1***", text))
 
 
 def hit(
@@ -136,24 +143,31 @@ def hit(
     )
 
 
+@lru_cache(maxsize=1)  # one file asks for many edits: split it once
+def _split(text: str) -> tuple[str, ...]:
+    return tuple(text.split("\n"))
+
+
 def repl(path: str, text: str, idx: int, new: str) -> Edit | None:
     """Replace line `idx` by `new` (may hold several lines) with just enough neighbouring lines in
     `old` that it occurs exactly once. None when no such window exists."""
-    lines = text.split("\n")
+    lines = _split(text)
     cr = "\r" if lines[idx].endswith("\r") else ""
     new_lines = [x + cr for x in new.split("\n")]
     a = b = idx
-    while True:
+    while b - a < 50:  # a wider window costs too much in a file of equal blocks: no edit then
         old = "\n".join(lines[a : b + 1])
-        if text.count(old) == 1:
-            out = lines[a:idx] + new_lines + lines[idx + 1 : b + 1]
+        first = text.find(old)
+        if text.find(old, first + 1) < 0:  # stops at a second copy, `count` would read it all
+            out = [*lines[a:idx], *new_lines, *lines[idx + 1 : b + 1]]
             return Edit(path, old, "\n".join(out))
         if a > 0:
             a -= 1
         elif b < len(lines) - 1:
             b += 1
         else:
-            return None
+            break
+    return None
 
 
 def indent(line: str) -> int:

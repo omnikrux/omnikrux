@@ -27,7 +27,7 @@ _INTERP = re.compile(
     r"\$\{?(?:params\.\w+|env\.(?:CHANGE_\w+|BRANCH_NAME|GIT_BRANCH|TAG_NAME)|BRANCH_NAME|CHANGE_\w+|GIT_BRANCH)"
 )
 _BOUND = re.compile(
-    r"(?:variable|usernameVariable|passwordVariable)\s*:\s*['\"](\w+)['\"]|(\w+)\s*=\s*credentials\("
+    r"(?:variable|usernameVariable|passwordVariable)\s*:\s*['\"](\w+)['\"]|\b(\w+)\s*=\s*credentials\("
 )
 
 

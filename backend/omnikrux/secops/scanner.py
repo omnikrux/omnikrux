@@ -338,8 +338,13 @@ async def scan_repo(
         return 0
     facts = rules.RepoFacts(public=repo.public, default_branch=repo.default_branch,
                             paths=frozenset(paths))  # fmt: skip
-    hits = rules.scan(files, facts)
-    notes = []
+    hits = await asyncio.to_thread(rules.scan, files, facts)
+    cut = rules.long_lines(files)
+    notes = [
+        f"Partly checked: {path} has {len(at)} line{'' if len(at) == 1 else 's'} over "
+        f"{rules.MAX_LINE} characters (first: line {at[0]}), left out."
+        for path, at in sorted(cut.items())
+    ]
     if len(want) > MAX_FILES:
         notes.append(
             f"Checked the first {MAX_FILES} of {len(want)} pipeline files and Dockerfiles."
@@ -350,8 +355,11 @@ async def scan_repo(
     new_critical = await read_more(state, platform, conn, row, repo, scan_id, facts, files,
                                    complete=not notes)  # fmt: skip
     async with state.sessionmaker() as session:
-        new_critical += await keep(state, session, scan_id, row.id, hits, files, frozenset(paths),
-                                   complete=not notes, areas=FILE_AREAS)  # fmt: skip
+        # a file with a line left out was not wholly read: its findings are not closed
+        read_whole = {p: t for p, t in files.items() if p not in cut}
+        new_critical += await keep(state, session, scan_id, row.id, hits, read_whole,
+                                   frozenset(paths), complete=not notes,
+                                   areas=FILE_AREAS)  # fmt: skip
         await session.commit()
     found, code_gap = await code.scan_repo(
         state, row, code_files, frozenset(paths), scan_id, complete=not code_notes

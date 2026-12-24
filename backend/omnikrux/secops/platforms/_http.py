@@ -17,6 +17,7 @@ import httpx
 from . import ErrorCode, PlatformError
 
 MAX_FILE = 1_000_000
+MAX_ANSWER = 50_000_000  # no listing or file answer comes near this
 _UNKNOWN_WAIT = 60.0
 MAX_PAGES = 1000
 
@@ -144,10 +145,18 @@ class Client:
         self, method: str, url: str, *, allow: tuple[int, ...] = (), **kw: Any
     ) -> httpx.Response:
         """Return the answer for 2xx and for the statuses in `allow`; raise PlatformError otherwise."""
+        body = bytearray()
         try:
-            r = await self._http.request(method, url, **kw)
+            async with self._http.stream(method, url, **kw) as r:
+                async for chunk in r.aiter_bytes():  # counted as unpacked
+                    body += chunk
+                    if len(body) > MAX_ANSWER:
+                        break
+                r._content = bytes(body)  # what `.json()` reads; the stream itself is spent
         except httpx.HTTPError:
             r = None
+        if len(body) > MAX_ANSWER:
+            raise PlatformError("unreachable", f"the answer of {self.kind} is too large")
         if (
             r is None
         ):  # raised outside the except block: no __context__, whose text can carry the address

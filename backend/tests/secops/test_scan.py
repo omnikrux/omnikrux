@@ -79,6 +79,17 @@ async def test_files_not_read_are_not_checked(sec, app_for, monkeypatch):
     assert left == {"a/Dockerfile": "fixed", "b/Dockerfile": "open"}  # b was not read
 
 
+async def test_a_line_left_out_closes_nothing_in_its_file(sec, app_for):
+    sec.platform.files = {"acme/web": {"Dockerfile": DOCKER}}
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    sec.platform.files["acme/web"] = {"Dockerfile": "FROM node:22\n# " + "a" * 3000 + "\n"}
+    await rescan(admin, conn["id"])
+    repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
+    assert repo["state"] == "partly" and "Dockerfile has 1 line" in repo["note"]
+    assert [f["status"] for f in await findings(admin, "?status=all")] == ["open"]
+
+
 async def test_a_rate_limit_waits_and_resumes(sec, app_for):
     sec.platform.files = {"acme/a": {"Dockerfile": DOCKER}, "acme/b": {"Dockerfile": DOCKER}}
     sec.platform.raise_on_tree["acme/b"] = PlatformError("rate_limited", "slow down", 30)
