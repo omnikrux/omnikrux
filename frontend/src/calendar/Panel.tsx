@@ -112,7 +112,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     // A date the box could not read is not the date the form holds: never save past it.
-    const unread = e.currentTarget.querySelector<HTMLElement>("[data-unread]");
+    const unread = e.currentTarget.querySelector<HTMLElement>("[data-unread]:not(:disabled)");
     if (unread) { unread.focus(); return; }
     onSubmit();
   };

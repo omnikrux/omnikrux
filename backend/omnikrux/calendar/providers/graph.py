@@ -339,12 +339,11 @@ class GraphCalendar:
     def _event_url(self, event_id: str) -> str:
         return f"{self._base}/me/events/{quote(event_id, safe='')}"
 
-    async def _raw(self, event_id: str, zone: str = "UTC") -> dict | None:
+    async def _raw(self, event_id: str, zone: str = "UTC", text: bool = True) -> dict | None:
+        prefer = f'outlook.timezone="{zone}"' + (f", {TEXT_BODY}" if text else "")
         try:
             return await self._api.call(
-                "GET",
-                self._event_url(event_id),
-                headers={"Prefer": f'outlook.timezone="{zone}", {TEXT_BODY}'},
+                "GET", self._event_url(event_id), headers={"Prefer": prefer}
             )
         except ProviderError as exc:
             if exc.code == "not_found":
@@ -404,7 +403,10 @@ class GraphCalendar:
                 raise ProviderError("not_found", "This event is no longer in the calendar.")
             master_id = occurrence.get("seriesMasterId")
             if master_id:
-                master = await self._raw(master_id)
+                # as stored (HTML kept): a split copies the series' own description
+                master = await self._raw(
+                    master_id, text=not (scope == "following" and data.keep_text)
+                )
                 if master is None:
                     raise ProviderError("not_found", "This event is no longer in the calendar.")
                 if scope == "following" and master.get("recurrence"):
@@ -423,13 +425,12 @@ class GraphCalendar:
                 target = master_id
             elif data.repeat:  # a single event that starts to repeat
                 body["recurrence"] = _recurrence(data)
-        if data.guests is not None:
-            body["attendees"] = _attendees(await self._raw(target), data.guests)
-        if (
-            "body" in body
-        ):  # an untouched description is not sent back: Outlook keeps its own (HTML) copy
+        if data.guests is not None or "body" in body:
             current = await self._raw(target)
-            if current and _same_text(current.get("body"), data.description):
+            if data.guests is not None:
+                body["attendees"] = _attendees(current, data.guests)
+            # an untouched description is not sent back: Outlook keeps its own (HTML) copy
+            if "body" in body and current and _same_text(current.get("body"), data.description):
                 del body["body"]
         raw = await self._api.call("PATCH", self._event_url(target), json=body, headers=UTC_HEADER)
         return parse_event(raw, self._me)

@@ -381,3 +381,55 @@ async def test_a_changed_description_is_sent(graph):
     await provider.update("a", "h2", data, "this")
     patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
     assert patch[3]["body"] == {"contentType": "text", "content": "New words"}
+
+
+async def test_split_keeps_the_html_description_of_the_series(graph):
+    provider, fake, _ = graph
+    html = f"<p>{LONG}</p>"
+    fake.events["m1"] = _series(body={"contentType": "html", "content": html}, _html=LONG)
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    data = _from_day_4()
+    data.keep_text = True
+    await provider.update("a", "m1_4", data, "following")
+    made = [c for c in fake.calls if c[0] == "POST"][-1][3]
+    assert made["body"] == {"contentType": "html", "content": html}
+
+
+async def test_a_series_description_that_is_unchanged_is_not_sent_back(graph):
+    provider, fake, _ = graph
+    fake.events["m1"] = _series(
+        body={"contentType": "html", "content": f"<p>{LONG}</p>"}, _html=LONG
+    )
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    data = EventIn(
+        title="Renamed",
+        start=datetime(2026, 12, 4, 9, tzinfo=UTC),
+        end=datetime(2026, 12, 4, 10, tzinfo=UTC),
+        all_day=False,
+        description=LONG,
+    )
+    await provider.update("a", "m1_4", data, "all")
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[1].endswith("/m1") and "body" not in patch[3]
+
+
+async def test_a_description_is_sent_when_the_event_can_not_be_read_back(graph):
+    provider, fake, _ = graph
+    data = EventIn(
+        title="x",
+        start=WEEK,
+        end=WEEK + timedelta(hours=1),
+        all_day=False,
+        description="Words",
+    )
+    fake.events["gone"] = raw("gone", 9, 8)
+    real = provider._raw
+
+    async def blind(event_id, *a, **k):
+        return None
+
+    provider._raw = blind
+    await provider.update("a", "gone", data, "this")
+    provider._raw = real
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[3]["body"]["content"] == "Words"
