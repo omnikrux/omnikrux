@@ -8,6 +8,7 @@ export function forgetUser(client: QueryClient): void {
   client.removeQueries({ predicate: (q) => String(q.queryKey) !== String(ME_KEY) });
   put({ proposals: [], detail: null, hold: false });
   try { localStorage.removeItem("omnikrux.assistant.conversation"); } catch { /* no storage */ }
+  window.dispatchEvent(new Event("omnikrux:forget")); // the chat store, if the assistant is loaded, empties itself
 }
 
 /** Signs out, then asks for me again so the gate shows the sign-in screen. */

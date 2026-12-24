@@ -69,13 +69,15 @@ export default function ChatPage() {
 
   const go = (id: string) => { setDrawer(false); if (location.hash === addressOf(id)) openChat(id); else location.hash = addressOf(id); };
   const fresh = () => { setDrawer(false); newChat(); if (location.hash !== "#/assistant") location.hash = "#/assistant"; box.current?.focus(); };
-  const submit = () => {
+  const submit = async () => {
     const { text, files, queued } = chat();
     if (!model || !text.trim()) return;
     if (chat().busy) { if (!queued) { queue({ text, files, model: model.v }); set({ text: "", files: [] }); } return; }
     nearRef.current = true;
     const e = editing; setEditing(null); setKept([]);
-    void send(text, { model: model.v, files, qc, ...(e ? { replaceFrom: e.mid, keepFiles: kept.map(f => f.id) } : {}) });
+    const k = kept;
+    // Refused before the server's first word: the log stays whole and the box keeps editing the same message.
+    if (await send(text, { model: model.v, files, qc, ...(e ? { replaceFrom: e.mid, keepFiles: k.map(f => f.id) } : {}) }) && e) { setEditing(e); setKept(k); }
   };
   const edit = (e: Entry) => {
     if (e.mid === undefined) return;
@@ -84,10 +86,11 @@ export default function ChatPage() {
     setEditing({ mid: e.mid, keep: e.files ?? [], applied: log.slice(i + 1).some(x => x.k === "applied") }); setKept(e.files ?? []);
     box.current?.focus();
   };
-  const editLast = () => { const e = [...log].reverse().find(x => x.k === "user" && x.mid !== undefined); if (e && !priv && !busy) edit(e); };
+  // Only ever the last question: one without an id yet (just stopped) is not swapped for an older one.
+  const editLast = () => { const e = [...log].reverse().find(x => x.k === "user"); if (e && !priv && !busy) edit(e); };
   const tryAgain = (a: Entry) => {
     const u = [...log.slice(0, log.indexOf(a))].reverse().find(x => x.k === "user" && x.mid !== undefined);
-    if (u && model) void send(u.text, { model: model.v, qc, replaceFrom: u.mid, keepFiles: (u.files ?? []).map(f => f.id) });
+    if (u && model) void send(u.text, { model: model.v, qc, replaceFrom: u.mid, retry: true, keepFiles: (u.files ?? []).map(f => f.id) });
   };
   const fork = async (a: Entry) => {
     try { const id = await branchFrom(a.mid!); if (id) { void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] }); go(id); } }
@@ -136,11 +139,11 @@ export default function ChatPage() {
         </div>
         {providers.isError && <p role="alert" className={s.err}>The models could not be read. {failure(providers.error)}</p>}
         {!providers.isPending && options.length === 0 && !providers.isError && <p className={s.hint}>{admin ? <>No model is connected yet. <a href={settingsHash("assistant")}>Connect a model</a></> : "No model is connected yet. Ask an admin."}</p>}
-        <Composer options={options} model={model} missing={missing} can={can} admin={admin} hasPage={!!last} editing={editing} boxRef={box} qc={qc} kept={kept}
-          onSubmit={submit} onEditLast={editLast} onCancelEdit={() => { setEditing(null); setKept([]); set({ text: "", files: [] }); }} onDropKept={id => setKept(k => k.filter(f => f.id !== id))} />
+        <Composer options={options} model={model} missing={missing} can={can} hasPage={!!last} editing={editing} boxRef={box} qc={qc} kept={kept}
+          onSubmit={() => void submit()} onEditLast={editLast} onCancelEdit={() => { setEditing(null); setKept([]); set({ text: "", files: [] }); }} onDropKept={id => setKept(k => k.filter(f => f.id !== id))} />
       </section>
       {showPane && <aside className={s.side} aria-label="Change to review">
-        <header className={s.head}><b>{sheet ? "Review the change" : "Changes waiting"}</b><div className={s.r}><button type="button" className={s.ico} aria-label="Close" onClick={() => setPane(false)}><Ic n="x" size={18} /></button></div></header>
+        <header className={s.head}><b>{sheet ? "Review the change" : "Changes waiting"}</b>{!sheet && <div className={s.r}><button type="button" className={s.ico} aria-label="Close" onClick={() => setPane(false)}><Ic n="x" size={18} /></button></div>}</header>
         <div className={s.sidebody}>{sheet || <ol className={s.seq}>{mine.map(d => <li key={d.id}><Card draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} /></li>)}</ol>}</div>
       </aside>}
       {confirm}

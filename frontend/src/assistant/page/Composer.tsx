@@ -1,7 +1,6 @@
 import { useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { attach, choose, queue, set, setUsesApps, shorten, stopAnswer, useChat } from "../chat";
 import type { ModelInfo, Prov, Stored } from "../api";
-import { settingsHash } from "../../route";
 import { Ic } from "./ic";
 import { Instructions } from "./Instructions";
 import { arrows, usePop } from "./pop";
@@ -49,10 +48,10 @@ function Meter({ model, qc }: { model?: Opt; qc: Parameters<typeof shorten>[1] }
 }
 
 export interface ComposerProps {
-  options: Opt[]; model?: Opt; missing: boolean; can: boolean; admin: boolean; hasPage: boolean; editing: Editing | null; boxRef: RefObject<HTMLTextAreaElement | null>;
+  options: Opt[]; model?: Opt; missing: boolean; can: boolean; hasPage: boolean; editing: Editing | null; boxRef: RefObject<HTMLTextAreaElement | null>;
   qc: Parameters<typeof shorten>[1]; onSubmit(): void; onEditLast(): void; onCancelEdit(): void; onDropKept(id: string): void; kept: Stored[];
 }
-export function Composer({ options, model, missing, can, admin, hasPage, editing, boxRef, qc, onSubmit, onEditLast, onCancelEdit, onDropKept, kept }: ComposerProps) {
+export function Composer({ options, model, missing, can, hasPage, editing, boxRef, qc, onSubmit, onEditLast, onCancelEdit, onDropKept, kept }: ComposerProps) {
   const text = useChat("text"), files = useChat("files"), busy = useChat("busy"), queued = useChat("queued"), usesApps = useChat("usesApps"), priv = useChat("priv"), withPage = useChat("withPage");
   const plus = usePop(), [problem, setProblem] = useState(""), [instr, setInstr] = useState(false), input = useRef<HTMLInputElement>(null), [over, setOver] = useState(false);
   const add = async (list: File[]) => {
@@ -79,7 +78,6 @@ export function Composer({ options, model, missing, can, admin, hasPage, editing
         {pictures && <p className={s.warn} role="status">This model may not be able to look at pictures.</p>}
         {priv && <p className={s.hint}>A private chat cannot prepare changes.</p>}
         {!can && <p className={s.hint} role="status">You can view only, so I can explain but not prepare changes.</p>}
-        {!model && !missing && <p className={s.hint} role="status">{admin ? <>No model is connected yet. <a href={settingsHash("assistant")}>Connect a model</a></> : "No model is connected yet. Ask an admin."}</p>}
         <div className={s.comp} data-over={over || undefined} onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
           {(files.length > 0 || kept.length > 0) && <div className={s.chips}>
             {kept.map(f => <span key={f.id} className={s.file}><Ic n="text" size={14} />{f.name}<button type="button" className={s.ico} aria-label={`Remove ${f.name}`} onClick={() => onDropKept(f.id)}><Ic n="x" size={13} /></button></span>)}

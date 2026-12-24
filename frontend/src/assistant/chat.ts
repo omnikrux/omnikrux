@@ -32,8 +32,10 @@ const subs = new Set<() => void>();
 export const chat = () => S;
 /** The chat the person had open last time, or null: read when a view first shows. */
 export const remembered = () => stored(KEY_CONV);
-/** For tests: a clean store. */
-export const reset = () => { stop?.abort(); stop = null; answering = 0; S = blank(); subs.forEach(f => f()); };
+/** A clean store: the running answer and a chat still opening are let go, so nothing they say lands afterwards. Sign out runs it too. */
+export const reset = () => { stop?.abort(); stop = null; answering = 0; load?.abort(); load = null; S = blank(); subs.forEach(f => f()); };
+// signOut.ts (in the startup bundle) cannot import this file: it asks by event.
+if (typeof window !== "undefined") window.addEventListener("omnikrux:forget", reset);
 export function set(patch: Partial<State>) {
   S = { ...S, ...patch };
   subs.forEach(f => f());
@@ -84,12 +86,12 @@ export function newChat(priv = false) {
   try { localStorage.removeItem(KEY_CONV); } catch { /* not saved */ }
   set({ conv: null, log: [], loading: false, gone: false, announce: "", room: null, upto: null, priv, usesApps: true, text: "", files: [], queued: null });
 }
-async function read(id: string) {
+async function read(id: string, idle = false) {
   load?.abort();
   const gone = load = new AbortController();
   try {
     const c = await getJson<Opened>(`/api/assistant/conversations/${encodeURIComponent(id)}`, gone.signal);
-    if (S.conv !== id) return;
+    if (S.conv !== id || (idle && S.busy)) return;
     set({ log: c.messages.flatMap(fromServer), loading: false, room: c.room, upto: c.summary_upto, usesApps: c.uses_apps ?? true });
   } catch (e) {
     if (gone.signal.aborted || S.conv !== id) return;
@@ -109,11 +111,11 @@ export const setUsesApps = (on: boolean) => {
 
 const wordsOf = (e: unknown) => e instanceof HttpError && e.status === 413 ? "This message is too long for this model. Shorten it." : failure(e);
 
-export interface SendOpts { step?: string; model: string; files?: Att[]; replaceFrom?: number; keepFiles?: string[]; qc?: { invalidateQueries: (o: { queryKey: unknown[] }) => unknown } }
+export interface SendOpts { step?: string; model: string; files?: Att[]; replaceFrom?: number; keepFiles?: string[]; /** Try again: a refusal shows only the error line, nothing goes back to the box. */ retry?: boolean; qc?: { invalidateQueries: (o: { queryKey: unknown[] }) => unknown } }
 /** Asks. `step`: the window sends this turn by itself; the person sees the step, not the words. `replaceFrom`: edit and ask again, or try again. */
-export async function send(words: string, o: SendOpts): Promise<void> {
+export async function send(words: string, o: SendOpts): Promise<boolean> {
   const files = o.files ?? [];
-  if (!words.trim() || S.busy || !o.model) return;
+  if (!words.trim() || S.busy || !o.model) return false;
   const priv = S.priv, conv = S.conv, replacing = o.replaceFrom !== undefined;
   const mine = entry("assistant", "");
   const line: Entry = o.step ? entry("next", `Next: ${o.step}`) : { ...entry("user", words), files: files.map(f => ({ id: "", name: f.name, type: f.type, size: f.size })), sent: priv ? files : undefined };
@@ -133,10 +135,10 @@ export async function send(words: string, o: SendOpts): Promise<void> {
   if (!replacing) begin();
   answering = mine.id;
   const ctl = stop = new AbortController();
-  set({ busy: true, announce: "" });
+  set({ busy: true, announce: "", gone: false });
   const upd = (f: (e: Entry) => Entry) => edit(l => l.map(e => e.id === mine.id ? f(e) : e));
   let sawDone = false, cut = false, failed = false, said = false, refused = false;
-  const giveBack = () => { if (!o.step) set({ text: S.text || words, files: S.files.length ? S.files : files }); };
+  const giveBack = () => { if (!o.step && !o.retry) set({ text: S.text || words, files: S.files.length ? S.files : files }); };
   const problem = (text: string, act?: Entry["act"]): Entry => ({ ...entry("error", text, act), again: o.step ? { words, step: o.step, line: line.id } : undefined });
   try {
     for await (const ev of streamTurn(body, ctl.signal)) {
@@ -166,18 +168,21 @@ export async function send(words: string, o: SendOpts): Promise<void> {
     }
   } catch (e) {
     failed = true;
-    if (!ctl.signal.aborted) { begin(); edit(l => [...l.filter(x => x.id !== mine.id || x.text), problem(wordsOf(e))]); giveBack(); if (replacing && !begun) void 0; }
+    if (!ctl.signal.aborted) { if (!replacing) begin(); edit(l => [...l.filter(x => x.id !== mine.id || x.text), problem(wordsOf(e))]); giveBack(); }
   }
   if (ctl.signal.aborted) { if (stop === ctl) edit(l => [...l, entry("stopped", "You stopped this answer.")]); }
   else if (!failed && (!sawDone || cut)) edit(l => [...l, entry("error", "This answer is incomplete.")]);
   else if (!failed && !said) { edit(l => [...l, problem("The model sent no answer. Ask again, or pick another model.")]); giveBack(); }
-  if (stop !== ctl) { void refresh(o.qc); return; }
+  if (stop !== ctl) { void refresh(o.qc); return false; }
   answering = 0;
   edit(l => l.filter(e => e.k !== "prep" && (e.id !== mine.id || e.text)));
   const q = S.queued, good = !failed && !refused && sawDone && !cut && !ctl.signal.aborted;
   set({ busy: false, queued: null });
   void refresh(o.qc);
-  if (q) { if (good) void send(q.text, { model: q.model, files: q.files, qc: o.qc }); else set({ text: S.text || q.text, files: S.files.length ? S.files : q.files }); }
+  // A stopped or cut turn is stored without an id here: read the chat again so the last question can be edited.
+  if (!good && !failed && S.conv && !S.priv) void read(S.conv, true);
+  if (q) { if (good) void send(q.text, { model: q.model, files: q.files, qc: o.qc }); else set({ text: [S.text, q.text].filter(Boolean).join("\n\n"), files: [...S.files, ...q.files].slice(0, MAX_FILES) }); }
+  return replacing && !begun;
 }
 
 export async function refresh(qc?: SendOpts["qc"]) {
@@ -220,7 +225,9 @@ export async function attach(list: File[], have: Att[]): Promise<{ files: Att[];
     if (files.length >= MAX_FILES) { problem = `Up to ${MAX_FILES} files go with one message.`; break; }
     if (f.size > MAX_FILE) { problem = `${f.name} is over 5 MB.`; continue; }
     if (files.reduce((n, x) => n + x.size, 0) + f.size > MAX_ALL) { problem = "The files together are over 10 MB."; break; }
-    const data = await new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+    let data: string;
+    try { data = await new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = () => no(r.error); r.readAsDataURL(f); }); }
+    catch { problem = `${f.name || "A file"} could not be read.`; continue; }
     files = [...files, { name: f.name || "pasted", type: f.type || "application/octet-stream", size: f.size, data }];
   }
   return { files, problem };

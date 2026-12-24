@@ -86,7 +86,7 @@ export function ChatList({ ask, onPick, onNew }: { ask: Ask; onPick(id: string):
       <div className={s.scroll}>
         {list.isPending && <p className={s.hint} role="status">Opening your chats…</p>}
         {list.isError && <p className={s.err} role="alert">Your chats could not be read. {failure(list.error)} <button type="button" className={s.link} onClick={() => void list.refetch()}>Try again</button></p>}
-        {list.isSuccess && secs.length === 0 && <p className={s.hint}>{dq ? "No chat matches your search." : "You have no chats yet. Ask something to start one."}</p>}
+        {list.isSuccess && secs.length === 0 && <p className={s.hint}>{dq ? `No chat has "${dq}" in it.` : "You have no chats yet. Ask something to start one."}</p>}
         {secs.map(sec => sec.closed
           ? <details key={sec.title} className={s.group}><summary>{sec.title}</summary><ul>{sec.chats.map(row)}</ul></details>
           : <section key={sec.title} className={s.group} aria-label={sec.title}><h3>{sec.icon && <Ic n={sec.icon} size={14} />}{sec.title}</h3><ul>{sec.chats.map(row)}</ul></section>)}

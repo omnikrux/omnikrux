@@ -36,3 +36,16 @@ it("a different person on the same tab starts clean", async () => {
   expect(client.getQueryData(["today", "agenda"])).toBeUndefined();
   expect(localStorage.getItem(KEY)).toBeNull();
 });
+
+it("both ways tell the assistant's chat to empty itself", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+  const on = vi.fn();
+  window.addEventListener("omnikrux:forget", on);
+  await signOut(seeded());
+  const client = new QueryClient();
+  installSessionWatch(client);
+  client.setQueryData(ME_KEY, { user: { id: "a" } });
+  client.setQueryData(ME_KEY, { user: { id: "b" } });
+  window.removeEventListener("omnikrux:forget", on);
+  expect(on).toHaveBeenCalledTimes(2);
+});
