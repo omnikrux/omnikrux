@@ -119,9 +119,17 @@ def _q(text: str) -> str:
     return quote(text, safe="")
 
 
-async def read_volumes(api: ApiClient, namespace: str, components: Sequence[str]) -> list[dict]:
-    """The data volumes (PersistentVolumeClaims) of these components, by name, with their uid."""
-    instances = [i for c in ordered(components) for i in DATA_INSTANCES[c]]
+async def read_volumes(
+    api: ApiClient, namespace: str, components: Sequence[str], keep: Sequence[str] = ()
+) -> list[dict]:
+    """The data volumes (PersistentVolumeClaims) of these components, by name, with their uid.
+    The volumes of a release that stays (`keep`) are left out: they are not OmniKrux's to delete."""
+    instances = [
+        i
+        for c in ordered(components)
+        for i in DATA_INSTANCES[c]
+        if not any(i == r or i.startswith(f"{r}-") for r in keep)
+    ]
     if not instances:
         return []
     answer = await call_json(
@@ -252,6 +260,7 @@ class UninstallAction:
             for s in specs
             if s.release in releases
         }
+        keep = [s.release for s in specs if s.release in found and not found[s.release]["ours"]]
         sources = await _sources(services, record)
         projects: set[str] = set()
         for source in sources:
@@ -262,11 +271,9 @@ class UninstallAction:
             "releases": found,
             # What the job removes, in uninstall order: exactly the releases the review names.
             "remove": [s.release for s in specs if found.get(s.release, {}).get("ours")],
-            "keep": [
-                s.release for s in specs if s.release in found and not found[s.release]["ours"]
-            ],
+            "keep": keep,
             "contacts": "metrics" in components and await contact_settings_ours(api, namespace),
-            "volumes": await read_volumes(api, namespace, components),
+            "volumes": await read_volumes(api, namespace, components, keep),
             "sources": [s.id for s in sources],
             "source_names": [s.name for s in sources],
             "projects": sorted(projects, key=lambda n: (n.casefold(), n)),
@@ -999,4 +1006,12 @@ async def _steps(
     job.done += 1
 
     kept = messages.UNINSTALLED_DELETED if delete_data else messages.UNINSTALLED_KEPT
+    # A release that stays keeps its own data, so "was deleted" would be wrong for it.
+    holding = [
+        r
+        for r in plan_state.get("keep", ())
+        if any(i.startswith(r) for c in DATA_INSTANCES.values() for i in c)
+    ]
+    if delete_data and holding:
+        kept = messages.UNINSTALLED_DELETED_NOT_KEPT.format(names=_and(holding))
     return messages.UNINSTALLED.format(namespace=namespace, kept=kept)

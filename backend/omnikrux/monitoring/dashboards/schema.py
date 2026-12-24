@@ -780,6 +780,7 @@ def _notify(w: _Walk, raw: object, path: str) -> list:
     if len(items) > MAX_NOTIFY:
         w.add(path, "At most 10 contact points.")
     out: list = []
+    had: set[str] = set()  # a list search per id would take a minute for a 1 MB document
     for i, item in enumerate(items):
         p = _at(path, i)
         text = _text(w, item, p)
@@ -787,9 +788,10 @@ def _notify(w: _Walk, raw: object, path: str) -> list:
             continue
         if not _CONTACT_ID.fullmatch(text):
             w.add(p, "Use a contact point id.")
-        elif text in out:
+        elif text in had:
             w.add(p, "Each contact point only once.")
         else:
+            had.add(text)
             out.append(text)
     return out
 
