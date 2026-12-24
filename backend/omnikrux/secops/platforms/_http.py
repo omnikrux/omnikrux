@@ -148,11 +148,16 @@ class Client:
         body = bytearray()
         try:
             async with self._http.stream(method, url, **kw) as r:
-                async for chunk in r.aiter_bytes():  # counted as unpacked
-                    body += chunk
-                    if len(body) > MAX_ANSWER:
-                        break
-                r._content = bytes(body)  # what `.json()` reads; the stream itself is spent
+                # packed twice, a few bytes unpack to gigabytes before they can be counted
+                if "," not in r.headers.get("content-encoding", ""):
+                    async for chunk in r.aiter_bytes():  # counted as unpacked
+                        body += chunk
+                        if len(body) > MAX_ANSWER:
+                            break
+                else:
+                    r = None
+                if r is not None:
+                    r._content = bytes(body)  # what `.json()` reads; the stream itself is spent
         except httpx.HTTPError:
             r = None
         if len(body) > MAX_ANSWER:

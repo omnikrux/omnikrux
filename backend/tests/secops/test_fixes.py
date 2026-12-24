@@ -181,6 +181,11 @@ def test_mask_hides_yaml_blocks_and_escaped_quotes():
         for hidden in ("hunter2", "second9", "bcdef"):
             assert hidden not in shown, shown
     assert "next: 1" in mask(block)
+    for head in ("|\n\n", "|2-\n", "| # note\n"):
+        assert "secretone" not in mask("password: " + head + "  secretone\n"), head
+    assert "line2" not in mask("password: |\n  line1\n\n  line2secret\n")
+    shown = mask('/p:SecretDir="C:\\keys\\" /p:ApiKey="realsecret1"')
+    assert "realsecret1" not in shown, shown
 
 
 def test_mask_stays_quick_on_one_long_line():

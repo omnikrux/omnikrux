@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .base import CURL_PIPE, Hit, RepoFacts, find, hit, indent, register, repl, untagged_image
+from .base import Hit, RepoFacts, curl_pipe, find, hit, indent, register, repl, untagged_image
 
 register(
     "jenkins",
@@ -89,7 +89,7 @@ def scan_file(path: str, text: str, facts: RepoFacts) -> list[Hit]:
                     "`agent { docker { image '...' } }`.",
                 )
             )
-        if CURL_PIPE.search(line):
+        if curl_pipe(line):
             out.append(
                 hit(
                     "jenkins.curl-pipe-shell",

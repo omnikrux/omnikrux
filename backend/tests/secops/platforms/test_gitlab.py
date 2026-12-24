@@ -200,3 +200,11 @@ async def test_an_answer_without_end_is_cut_off(monkeypatch):
     with pytest.raises(PlatformError) as e:
         await gl(w).call("GET", "projects/5/repository/files/a/raw")
     assert e.value.code == "unreachable" and "too large" in str(e.value)
+
+
+async def test_an_answer_packed_twice_is_not_read():
+    w = Web()
+    w.on("GET", f"{P}/x", lambda r: httpx.Response(200, content=b"x", headers={"content-encoding": "gzip, gzip"}))  # fmt: skip
+    with pytest.raises(PlatformError) as e:
+        await gl(w).call("GET", "projects/5/x")
+    assert e.value.code == "unreachable"
