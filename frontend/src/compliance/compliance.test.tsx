@@ -41,6 +41,7 @@ const scanned = {
 const fresh = { on: null, scan: null, open_blockers: 0, issues: [], passed: [], tasks: [], risks: [], scans: [] };
 
 let status = 200;
+let failUrl = ""; // only this address answers 500
 let view: object = fresh;
 let calls: { method: string; url: string; body?: unknown }[] = [];
 let security: object | null = null;
@@ -64,13 +65,13 @@ function answer(method: string, url: string): unknown {
   return {};
 }
 beforeEach(() => {
-  status = 200; view = fresh; calls = []; security = null; secops = null; extra = {};
+  status = 200; failUrl = ""; view = fresh; calls = []; security = null; secops = null; extra = {};
   grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
   hubFixture.current = { hub: { version: "0.1.0" }, apps: ["compliance", "infra", "secops", "kubernetes"].map((id) => hubApp(id)), available: [] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const ok = status < 300;
+    const ok = status < 300 && !(failUrl && url.startsWith(failUrl));
     return { ok, status: ok ? 200 : status, json: async () => (ok ? answer(method, url) : { detail: "down" }) } as Response;
   }));
   location.hash = "#/compliance/controls";
@@ -104,6 +105,14 @@ describe("Controls", () => {
     expect(screen.getByText("1 of 2 controls")).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zzz" } });
     expect(screen.getByText(/Nothing matches/)).toBeTruthy();
+  });
+
+  it("does not say no scan has run when the scan results could not be read", async () => {
+    failUrl = "/api/compliance/process";
+    location.hash = "#/compliance/controls/OPS-3";
+    show();
+    expect(await screen.findByText("The scan results could not be loaded")).toBeTruthy();
+    expect(screen.queryByText(/No scan has run yet/)).toBeNull();
   });
 
   it("opens one control from the hash", async () => {
