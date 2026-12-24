@@ -209,7 +209,7 @@ async def test_activity_log_newest_first_scrubbed_and_paged(monkeypatch):
             "status": {"value": "Failed"}, "httpRequest": {"clientIpAddress": "203.0.113.9"},
             "properties": {"clientSecret": "x", "ok": 1, "requestbody": '{"adminPassword": "hunter2"}',
                            "responseBody": '{"adminPassword": "hunter2"}'},
-            "claims": {"environmentVariables": [{"name": "A", "value": "hunter3"}]}}  # fmt: skip
+            "claims": {"url": "https://a?sig=hunter4", "environmentVariables": [{"name": "A", "value": "hunter3"}]}}  # fmt: skip
     start = {"eventTimestamp": "2026-12-06T10:00:00Z", "caller": "bob",
              "operationName": {"value": "x", "localizedValue": "Start Virtual Machine"},
              "status": {"value": "Succeeded"}}  # fmt: skip

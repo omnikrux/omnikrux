@@ -216,7 +216,7 @@ async def test_admin_activity_newest_first_scrubbed_with_cursor():
                 "methodName": "v1.compute.instances.stop",
                 "authenticationInfo": {"principalEmail": "ana@example.com"},
                 "requestMetadata": {"callerIp": "203.0.113.9"}, "status": {"code": 7},
-                "request": {"password": "x", "ok": 1,
+                "request": {"password": "x", "ok": 1, "env": [{"name": "A", "value": "hunter3"}],
                             "environmentVariables": {"A": "hunter2"}}}},
             {"timestamp": "2026-12-06T10:00:00Z", "protoPayload": {
                 "methodName": "v1.compute.instances.start",
@@ -239,6 +239,7 @@ async def test_admin_activity_newest_first_scrubbed_with_cursor():
     assert stop.raw["protoPayload"]["request"] == {
         "ok": 1,
         "environmentVariables": {"A": "(hidden)"},
+        "env": [{"name": "A", "value": "(hidden)"}],
     }
     assert got.next == "n2" and got.window == "400 days"
 

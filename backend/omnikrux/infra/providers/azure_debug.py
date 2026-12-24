@@ -409,7 +409,7 @@ def _event(e: dict) -> Event:
         words = plain_action(".".join(["az", *parts[-2:]]) if len(parts) > 1 else "".join(parts))
     return Event(parse_time(e.get("eventTimestamp")) or datetime.now(UTC), e.get("caller"), words,
                  pick(e, "httpRequest.clientIpAddress"),
-                 redact(e | {"properties": _bodiless(e.get("properties"))}),
+                 redact(azure._hide(e | {"properties": _bodiless(e.get("properties"))})),
                  pick(e, "status.value") == "Failed")  # fmt: skip
 
 

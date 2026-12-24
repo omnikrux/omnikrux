@@ -161,3 +161,20 @@ async def test_a_firewall_that_accepts_by_default_opens_every_port_no_rule_close
 def test_a_port_written_as_a_name_is_read(name, port):
     rule = {"type": "in", "action": "ACCEPT", "enable": 1, "proto": "tcp", "dport": name}
     assert proxmox.open_ports([rule]) == [port]
+
+
+@pytest.mark.parametrize(
+    ("before", "extra"),
+    [
+        ([], {"source": "0.0.0.0/0"}),
+        ([{"type": "group", "action": "web", "enable": 1}], {}),
+    ],
+)
+def test_a_drop_that_may_not_close_everything_leaves_the_port_open(before, extra):
+    drop = {"type": "in", "action": "DROP", "enable": 1, "proto": "tcp", "dport": "22"}
+    assert 22 in proxmox.open_ports([*before, drop | extra], "ACCEPT")
+
+
+def test_tcp_written_as_a_number_is_read():
+    rule = {"type": "in", "action": "ACCEPT", "enable": 1, "proto": "6", "dport": "22"}
+    assert proxmox.open_ports([rule]) == [22]

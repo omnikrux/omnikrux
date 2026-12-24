@@ -33,6 +33,7 @@ from omnikrux.infra.providers.base import (
     redact,
 )
 from omnikrux.infra.providers.oci import _CLOUD, _DENIED, _send
+from omnikrux.infra.providers.oci import _hide as oci_hide
 
 WINDOW = "90 days"
 # Audit keeps 365 days by default; reading 90 keeps the walk through a busy compartment bounded.
@@ -262,7 +263,7 @@ async def endpoint(ctx: Ctx, found: Stored) -> list[End]:
 
 
 def _event(e: dict) -> Event:
-    raw = redact(e)
+    raw = redact(oci_hide(e))
     for side in ("request", "response"):  # headers carry the signed Authorization header
         (pick(raw, f"data.{side}") or {}).pop("headers", None)
     status = str(pick(e, "data.response.status") or "")

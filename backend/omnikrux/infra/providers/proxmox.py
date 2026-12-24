@@ -119,19 +119,22 @@ def _spans(dport: str) -> list[tuple[int, int]]:
 def open_ports(rules: list[dict], policy_in: str | None = None) -> list[int]:
     """The admin ports open to anywhere. Macros ("SSH") count too. When the firewall accepts by
     default, a port is open unless the first rule for everybody that names it drops or rejects.
-    shortcut: a security group's drop is not weighed, so its port still shows as open."""
+    shortcut: security groups are not read here, and a drop for one IP version leaves the other
+    open, so after a group, or a drop with a source, the port still shows as open."""
     said: dict[int, list[bool]] = {p: [] for p in ADMIN_PORTS}
+    grouped = False  # a group above a drop may accept first
     for r in rules:
+        grouped = grouped or bool(r.get("type") == "group" and r.get("enable", 0))
         if r.get("type") != "in" or not r.get("enable", 0):
             continue
         if (r.get("source") or "") not in _ANYWHERE:
             continue
         accept = r.get("action") == "ACCEPT"
-        if not accept and (r.get("dest") or r.get("iface") or r.get("sport")):
+        if not accept and (grouped or any(r.get(k) for k in ("source", "dest", "iface", "sport"))):
             continue  # it closes only part of the way in
         if macro := r.get("macro"):
             spans = [(p, p) for p in {"SSH": [22], "RDP": [3389]}.get(macro, [])]
-        elif r.get("proto") in (None, "tcp"):
+        elif r.get("proto") in (None, "tcp", "6"):
             spans = _spans(r.get("dport") or "")
         else:
             continue
