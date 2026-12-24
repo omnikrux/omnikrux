@@ -412,3 +412,10 @@ async def test_ecs_and_ecr_lists_are_read_past_the_first_page():
     })))  # fmt: skip
     ids = {r.native_id for r in got.resources}
     assert set(services) | {"arn:repo/a", "arn:repo/b"} <= ids
+
+
+async def test_a_slow_credential_report_keeps_the_root_user():
+    got = await aws.collect(make_ctx(CREDS, aws=reads({
+        ("iam", "generate_credential_report"): {"State": "STARTED"},
+    })))  # fmt: skip
+    assert ("iam:root", None) in got.unread

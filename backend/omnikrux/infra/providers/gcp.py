@@ -268,12 +268,14 @@ async def _direct(ctx, p, out: list[Found]) -> None:
         url = ctx.endpoints.url(endpoint) + path.format(p=p)
         try:
             if aggregated:
-                page = await _get(
-                    ctx, url, f"read {key} in {p}"
-                )  # shortcut: first page of the aggregated list, add pageToken if a project has more than 500
-                groups = [
-                    (scope, v.get(key) or []) for scope, v in (page.get("items") or {}).items()
-                ]
+                groups, token = [], None
+                while True:  # not _pages: an aggregated list holds its items by zone
+                    next_url = url + (f"?pageToken={quote(token)}" if token else "")
+                    page = await _get(ctx, next_url, f"read {key} in {p}")
+                    zones = page.get("items") or {}
+                    groups += [(scope, v.get(key) or []) for scope, v in zones.items()]
+                    if not (token := page.get("nextPageToken")):
+                        break
             else:
                 groups = [("global", await _pages(ctx, url, f"read {key} in {p}", key))]
         except CloudError as exc:
