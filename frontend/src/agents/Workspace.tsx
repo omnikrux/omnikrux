@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent as ReactKey, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type RefObject } from "react";
 import type { TermFind } from "../features/shell/Terminal";
 import type { AgentSession, AgentsStatus, useActions } from "./api";
 import { Err, useDo } from "./common";
-import { Caret, Find, Keys, Plus, SplitDown, SplitRight, TextSize, Window } from "./icons";
+import { Caret, Find, Keys, Plus, Split, TextSize, Window } from "./icons";
 import { useClaudeNotice } from "./ClaudeNotice";
-import { MAX_PANES, close, drop, fresh, focus, next, panesOf, put, setRatio, show, split, type Layout } from "./layout";
+import { setTermWin, getTermWin } from "../features/shell/terminalWin";
+import { ARROW_SIDE, SPLIT_KEYS, paneKey, type PaneKey } from "./keys";
+import { MAX_PANES, close, drop, fresh, focus, go, panesOf, put, resize, setRatio, show, split, toggleZoom, type Layout, type Side } from "./layout";
 import { Menu } from "./Menu";
 import { Panes } from "./Panes";
 import { Programs } from "./Programs";
@@ -24,22 +26,20 @@ interface Tab { id: string; agent: string; label: string }
 const loadLayout = (): Layout => {
   try {
     const o = JSON.parse(sessionStorage.getItem(LAYOUT) ?? "null") as Layout | null;
-    if (o?.root && panesOf(o.root).some((p) => p.id === o.cur)) return o;
+    if (o?.root && panesOf(o.root).some((p) => p.id === o.cur)) return o.zoom && o.zoom !== o.cur ? { root: o.root, cur: o.cur } : o;
   } catch { /* no layout kept: one pane */ }
   return fresh();
 };
 const loadSize = () => { const n = Number(localStorage.getItem(SIZE)); return n >= SIZE_MIN && n <= SIZE_MAX ? n : SIZE_DEFAULT; };
-const paneKey = (e: KeyboardEvent | ReactKey): "right" | "down" | "next" | null => {
-  if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return null;
-  return e.code === "Backslash" ? "right" : e.key === "Enter" ? "down" : e.code === "Backquote" ? "next" : null;
-};
 const useNarrow = () => {
   const [narrow, set] = useState(() => window.matchMedia?.("(max-width: 767px)").matches ?? false);
   useEffect(() => { const m = window.matchMedia?.("(max-width: 767px)"); if (!m) return; const f = () => set(m.matches); m.addEventListener("change", f); return () => m.removeEventListener("change", f); }, []);
   return narrow;
 };
 
-const KEYS: [string, string][] = [["Alt Up Arrow", "Go to the tabs"], ["Ctrl Shift \\", "Split right"], ["Ctrl Shift Enter", "Split down"], ["Ctrl Shift `", "Next pane"], ["Ctrl Shift F", "Find"], ["Ctrl plus, minus, 0", "Text size"], ["Ctrl `", "Show or hide the window"], ["F2", "Rename the tab"], ["Ctrl Shift Left, Right", "Move the tab"]];
+const KEYS: [string, string][] = [["Ctrl Shift Arrow", "Split to that side"], ["Alt Arrow", "Go to the pane on that side"], ["Alt Up Arrow", "Go to the tabs, when no pane is above"], ["Alt Shift Arrow", "Move the divider that way"], ["Ctrl Shift X", "Fill the area, again to put it back"], ["Ctrl Shift O", "Open as a window, or put it back"], ["Ctrl Shift K", "Close this terminal"], ["Ctrl Shift F", "Find"], ["Ctrl plus, minus, 0", "Text size"], ["Ctrl `", "Show or hide the window"], ["F2", "Rename the tab"], ["Ctrl Shift Left, Right on a tab", "Move the tab"]];
+const SIDES: Side[] = ["up", "left", "right", "down"];
+const GLYPH: Record<Side, string> = { up: "↑", left: "←", right: "→", down: "↓" };
 
 /** Find in the output of the terminal shown in the current pane: an overlay, so it never changes the size of a terminal. */
 function FindBar({ find, onClose }: { find: RefObject<TermFind | null>; onClose: () => void }) {
@@ -134,9 +134,13 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
   };
   const undo = (t: Tab) => { clearTimeout(timers.current.get(t.id)); timers.current.delete(t.id); setUndoing((u) => u.filter((x) => x.id !== t.id)); choose(t.id); };
 
-  const doSplit = (dir: "row" | "col") => {
-    if (panes.length >= MAX_PANES || full) return;
-    setLayout((l) => split(l, l.cur, dir));
+  // A key that cannot do what it says tells why, for a few seconds.
+  const [note, setNote] = useState("");
+  const noteTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const say = (t: string) => { setNote(t); clearTimeout(noteTimer.current); noteTimer.current = setTimeout(() => setNote(""), 4000); };
+  const doSplit = (side: Side) => {
+    if (noSplit) { say(noSplit); return; }
+    setLayout((l) => split(l, l.cur, side));
     void start("shell");
     setTimeout(intoTerminal, 150);
   };
@@ -147,12 +151,32 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
     tab.dataset.ring = ""; // the browser does not count Alt as keyboard use, so :focus-visible stays off
     tab.focus();
   }, []);
-  const doKey = (k: "right" | "down" | "next") => { if (k === "next") { setLayout(next); setTimeout(intoTerminal, 0); } else doSplit(k === "right" ? "row" : "col"); };
+  const doKey = (k: PaneKey) => {
+    if (k.k === "split") doSplit(k.side);
+    else if (k.k === "size") setLayout((l) => resize(l, k.side));
+    else if (k.k === "go") {
+      const to = go(layout, k.side);
+      if (to) { setLayout(() => to); setTimeout(intoTerminal, 0); }
+      else if (k.side === "up") toTabs();
+      else if (panes.length === 1 && k.side !== "down") { // one pane: left and right go to the previous and next program
+        const t = tabs[tabs.findIndex((x) => x.id === cur) + (k.side === "right" ? 1 : -1)];
+        if (t) { choose(t.id); setTimeout(intoTerminal, 150); }
+      }
+    } else if (k.k === "zoom") {
+      if (panes.length > 1) { setLayout(toggleZoom); say(layout.zoom ? "" : "This pane fills the area. Ctrl Shift X puts the others back."); setTimeout(intoTerminal, 0); }
+      else if (place === "window") setTermWin({ mode: getTermWin().mode === "full" ? "normal" : "full" });
+    } else if (k.k === "window") onWhere?.(place === "page" ? "window" : "page");
+    else {
+      const t = tabs.find((x) => x.id === cur);
+      if (t) end(t); else if (panes.length > 1) setLayout((l) => close(l, l.cur));
+      setTimeout(intoTerminal, 0); // the pane that took the room, or New terminal when none is left
+    }
+  };
   const keys = (e: KeyboardEvent) => { const k = paneKey(e); if (k) { doKey(k); return true; } return false; }; // not memoized: Session reads it through a ref
   const sizeNow = useRef(size);
   sizeNow.current = size;
   const bigger = (step: number) => { const n = step === 0 ? SIZE_DEFAULT : Math.min(SIZE_MAX, Math.max(SIZE_MIN, sizeNow.current + step)); sizeNow.current = n; localStorage.setItem(SIZE, String(n)); setSize(n); };
-  const hooks = { onLeave: toTabs, onKey: keys, onSize: bigger, onFind: () => setFinding(true) };
+  const hooks = { onKey: keys, onSize: bigger, onFind: () => setFinding(true) };
 
   const dropOn = (e: DragEvent, id: string) => { const s = e.dataTransfer.getData(TAB_DRAG); if (s && ids.includes(s)) { e.preventDefault(); setLayout((l) => put(l, id, s)); } };
   const view = (id: string, s: string | null, cur: boolean) => {
@@ -160,15 +184,16 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
     return (
       <div className={css.paneIn} onPointerDownCapture={() => setLayout((l) => focus(l, id))} onFocusCapture={() => !cur && setLayout((l) => focus(l, id))}
         onDragOver={(e) => { if (e.dataTransfer.types.includes(TAB_DRAG)) e.preventDefault(); }} onDrop={(e) => dropOn(e, id)}>
-        {panes.length > 1 && <button type="button" className={css.paneX} aria-label="Close pane" title="Close pane. Its terminal stays as a tab." onClick={() => setLayout((l) => close(l, id))}>×</button>}
+        {panes.length > 1 && !layout.zoom && <button type="button" className={css.paneX} aria-label="Close pane" title="Close pane. Its terminal stays as a tab." onClick={() => setLayout((l) => close(l, id))}>×</button>}
         {tab ? (
           <Session key={tab.id} id={tab.id} label={tab.label} size={size} current={cur} find={findRef(tab.id)} hooks={hooks} onPrograms={() => setSheet(true)}
             onEnded={() => setEnded((e) => (e.some((x) => x.id === tab.id) ? e : [...e, known.current.get(tab.id) ?? tab]))}
             onAgain={() => (tab.agent === "claude-code" ? claude.show() : void start(tab.agent.startsWith("custom:") || tab.agent === "codex" || tab.agent === "opencode" ? tab.agent : "shell"))} />
         ) : (
-          <div className={css.empty}>
-            {starting && !tabs.length ? <p role="status">Starting a terminal…</p> : (<>
-              <p>{tabs.length ? "Nothing is shown here." : "No terminals are open."}</p>
+          <div className={css.empty} data-small={panes.length > 1 || undefined}>
+            {starting && bare ? <p role="status">Starting a terminal…</p> : (<>
+              <h2>{bare ? "No terminals are open" : "Nothing is shown here"}</h2>
+              <p>{bare ? "Start one, or pick a program to run." : "Choose a tab, or start a terminal."}</p>
               <div className={css.row}>
                 <button type="button" className="okx-btn okx-btn--primary okx-btn--sm" disabled={busy || full} title={full ? FULL : undefined} onClick={() => void start("shell")}>New terminal</button>
                 <button type="button" className="okx-btn okx-btn--sm" onClick={() => setSheet(true)}>Programs</button>
@@ -181,12 +206,12 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
   };
 
   const tabInfo: TabInfo[] = tabs.map((t) => ({ id: t.id, label: t.label, shown: panes.some((p) => p.s === t.id), ended: !live.has(t.id) || endedByServer.has(t.id) }));
-  const noSplit = panes.length >= MAX_PANES ? "Four panes are open." : full ? FULL : narrow ? "Splitting needs a wider screen." : "";
-  const cur = current.s;
-  const node = narrow ? current : layout.root;
+  const noSplit = panes.length >= MAX_PANES ? "Four panes are open. Close one to split." : full ? FULL : narrow ? "Splitting needs a wider screen." : "";
+  const cur = current.s, bare = !tabs.length;
+  const node = narrow || layout.zoom ? current : layout.root;
   return (
     <>
-    <div className={css.work} ref={root} onKeyDown={(e) => { const k = paneKey(e); if (k) { e.preventDefault(); doKey(k); } }}>
+    <div className={css.work} ref={root} onKeyDown={(e) => { const k = !e.defaultPrevented && paneKey(e.nativeEvent); if (k) { e.preventDefault(); doKey(k); } }}>
       <div className={css.bar}>
         <Tabs ref={tablist} tabs={tabInfo} current={cur} onChoose={choose} onEnd={(id) => { const t = tabs.find((x) => x.id === id); if (t) end(t); }}
           onRename={(id, name) => void run(() => act.rename(id, name))} onMove={(id, to) => void run(() => act.move(id, to))} onEnter={intoTerminal} />
@@ -201,8 +226,14 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
         </span>
         <span className={css.grow} />
         <span className={css.tools}>
-          <button type="button" className={css.iconBtn} aria-label="Split right" title={noSplit || "Split right (Ctrl Shift \\)"} disabled={!!noSplit || busy} onClick={() => doSplit("row")}><SplitRight /></button>
-          <button type="button" className={css.iconBtn} aria-label="Split down" title={noSplit || "Split down (Ctrl Shift Enter)"} disabled={!!noSplit || busy} onClick={() => doSplit("col")}><SplitDown /></button>
+          {!bare && <>
+          <Menu label="Split" align="right" trigger={<Split />} title={noSplit || "Split (Ctrl Shift with an arrow)"} disabled={!!noSplit || busy}>{(done) => (
+            <div className={css.pad} onKeyDown={(e) => { const side = ARROW_SIDE[e.key]; if (side && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); done(); doSplit(side); } }}>
+              {SIDES.map((side) => <button key={side} type="button" role="menuitem" className={css.padBtn} data-side={side} aria-label={`Split ${side}`} title={`Split ${side} (${SPLIT_KEYS[side]})`} onClick={() => { done(); doSplit(side); }}>{GLYPH[side]}</button>)}
+              <span className={css.padMid} aria-hidden="true" />
+              <span className={css.padHint}>Or press an arrow here</span>
+            </div>
+          )}</Menu>
           <button type="button" className={css.iconBtn} aria-label="Find" title={cur ? "Find (Ctrl Shift F)" : "Open a terminal to search it."} disabled={!cur} aria-pressed={finding} onClick={() => setFinding(!finding)}><Find /></button>
           <Menu label="Text size" trigger={<TextSize />} align="right">{() => (
             <div className={css.sizeBox}>
@@ -212,18 +243,20 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
               <button type="button" role="menuitem" onClick={() => bigger(0)}>Reset</button>
             </div>
           )}</Menu>
+          </>}
           <Menu label="Keys" trigger={<Keys />} align="right" role="dialog">{() => (
             <dl className={css.keys} tabIndex={0}>{KEYS.map(([k, d]) => <div key={k}><dt>{k}</dt><dd>{d}</dd></div>)}</dl>
           )}</Menu>
-          {onWhere && <button type="button" className={css.iconBtn} aria-label={place === "page" ? "Open as a window" : "Put it back on this page"} title={place === "page" ? "Open as a window" : "Put it back on this page"} onClick={() => onWhere(place === "page" ? "window" : "page")}><Window /></button>}
+          {onWhere && <button type="button" className={css.iconBtn} aria-label={place === "page" ? "Open as a window" : "Put it back on this page"} title={place === "page" ? "Open as a window (Ctrl Shift O)" : "Put it back on this page (Ctrl Shift O)"} onClick={() => onWhere(place === "page" ? "window" : "page")}><Window /></button>}
         </span>
       </div>
-      <div className={css.panes} data-multi={!narrow && panes.length > 1 || undefined}>
+      <div className={css.panes} data-multi={!narrow && !layout.zoom && panes.length > 1 || undefined}>
         <Panes layout={layout} node={node} pane={view} onRatio={(id, r) => setLayout((l) => setRatio(l, id, r))} />
         {finding && cur && <FindBar key={cur} find={findRef(cur)} onClose={() => { setFinding(false); intoTerminal(); }} />}
-        {(error || undoing.length > 0) && (
+        {(error || note || undoing.length > 0) && (
           <div className={css.toasts}>
             <Err text={error} />
+            {note && <p className={css.toast} role="status">{note}</p>}
             {undoing.length === 1 && <p className={css.toast} role="status">{undoing[0].label} ended. <button type="button" className="okx-btn okx-btn--sm" onClick={() => undo(undoing[0])}>Undo</button></p>}
             {undoing.length > 1 && <p className={css.toast} role="status">{undoing.length} ended. <button type="button" className="okx-btn okx-btn--sm" onClick={() => [...undoing].forEach(undo)}>Undo all</button></p>}
           </div>
