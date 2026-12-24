@@ -22,6 +22,7 @@ from omnikrux.appkit import (
 from omnikrux.audit.store import AuditUnavailable, no_audit_message
 from omnikrux.compliance import (
     assistant_pack,
+    assistant_plan,
     export,
     hub_share,
     isms,
@@ -86,6 +87,7 @@ def create_app(
     app.add_exception_handler(AuditUnavailable, no_audit)
     app.include_router(compliance_router)
     app.include_router(assistant_pack.router)
+    app.include_router(assistant_plan.router)
     app.include_router(tasks.router)
     app.include_router(isms.router)
     app.include_router(isms.mine)

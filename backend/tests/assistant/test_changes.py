@@ -190,3 +190,66 @@ async def test_a0004_keeps_old_drafts_waiting_and_goes_back(tmp_path):
             "d1"
         ]  # applied is gone
     engine.dispose()
+
+
+async def test_an_agents_draft_goes_to_the_hub_which_alone_decides(asst, agent, as_role):  # noqa: F811
+    serve(asst)
+    client, window = agent(), await as_role("operator")
+    await rpc(client, "ping")
+    await switches(asst, ["read:calendar", "changes"])
+
+    made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
+    text = made["content"][0]["text"]
+    assert "Nothing changed. It asks first." in text and '"applied"' not in text
+    [sent] = asst.hub.applies
+    assert sent["body"] == b""  # only the id goes; the hub reads the draft and the pack itself
+    async with asst.state.sessionmaker() as session:
+        row = await session.get(Draft, sent["id"])
+        assert (row.token_id, row.state) == ("t-1", "waiting")
+    # the hub reads it as stored, at full precision for the switch's moment
+    seen = (await window.get(f"/internal/hub/drafts/{sent['id']}")).json()
+    assert seen["token_id"] == "t-1" and seen["state"] == "waiting"
+    assert seen["route"]["path"] == "/api/calendar/boards" and seen["args"] == {"name": "Ops"}
+    assert seen["created_at"].endswith("Z") and "." in seen["created_at"]
+    assert (await window.get("/internal/hub/drafts/nope")).status_code == 404
+
+    asst.hub.apply_answer = (200, {"outcome": "applied", "message": "Applied.",
+                                   "made": {"id": "b1", "name": "Ops"}})  # fmt: skip
+    made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
+    text = made["content"][0]["text"]
+    assert '"applied"' in text and '"id": "b1"' in text and "audit log" in text
+    _, text = await status(client, asst.hub.applies[-1]["id"])
+    assert '"state": "applied"' in text and '"name": "Ops"' in text
+    assert [d["id"] for d in (await window.get("/api/assistant/proposals")).json()] == [
+        sent["id"]]  # the applied one is no longer waiting  # fmt: skip
+
+    asst.hub.apply_answer = (403, {"detail": {"message": "This connection can't make changes."}})
+    made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
+    assert "Nothing changed. This connection can't make changes." in made["content"][0]["text"]
+    # no answer: the hub may still have written, so it never says nothing changed (nor applied)
+    asst.hub.apply_answer = (503, {"detail": {"message": "The hub is not responding."}})
+    made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
+    said = made["content"][0]["text"]
+    assert "It is not known whether it was applied" in said and "Check Calendar" in said
+    assert "Nothing changed" not in said and '"applied"' not in said
+    _, text = await status(client, asst.hub.applies[-1]["id"])
+    assert '"state": "waiting"' in text
+
+
+async def test_a0005_adds_the_token_and_goes_back(tmp_path):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect
+
+    from omnikrux.db import ASSISTANT_CHAIN, upgrade_chain
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'a.db'}")
+    with engine.begin() as conn:
+        upgrade_chain(conn, ASSISTANT_CHAIN)
+        assert "token_id" in {c["name"] for c in inspect(conn).get_columns("assistant_drafts")}
+        config = Config()
+        config.set_main_option("script_location", str(ASSISTANT_CHAIN))
+        config.attributes["connection"] = conn
+        command.downgrade(config, "a0004")
+        assert "token_id" not in {c["name"] for c in inspect(conn).get_columns("assistant_drafts")}
+    engine.dispose()

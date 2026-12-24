@@ -17,6 +17,7 @@ from omnikrux.hub import ADMIN_APPS, KNOWN_APPS
 from omnikrux.hub.apps import utcnow
 from omnikrux.hub.models import (
     COMPLIANCE_KEY,
+    AgentApplyRecord,
     GrantRecord,
     HubSetting,
     InviteRecord,
@@ -116,6 +117,8 @@ def token_out(row: TokenRecord, grants: Iterable[GrantRecord]) -> dict[str, Any]
         "revoked_at": when(row.revoked_at),
         "last_used_at": when(row.last_used_at),
         "grants": [grant_out(g) for g in grants],
+        "asks_apply": row.applies_since is None,
+        "asks_delete": row.asks_delete is not False,
     }
 
 
@@ -799,6 +802,72 @@ class People:
             await session.commit()
             return row.name
 
+    # A personal agent's switches (X172): "Ask me before applying changes" and "before deleting"
+
+    async def agent_switches(self, token_id: str) -> tuple[datetime | None, bool] | None:
+        """(applies_since, asks_delete), or None without such a token; applies_since None: it asks."""
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, token_id)
+            if row is None:
+                return None
+            since = aware(row.applies_since) if row.applies_since else None
+            return since, row.asks_delete
+
+    async def set_agent_switches(self, token_id: str, asks_apply: bool, asks_delete: bool) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, token_id)
+            if row is None:
+                return
+            if asks_apply:
+                row.applies_since = None
+            elif row.applies_since is None:  # since now: drafts made while it asked never apply
+                row.applies_since = self._clock()
+            # turning asking back on asks before deleting again too, so no later "off" hides it
+            row.asks_delete = asks_delete or asks_apply
+            await session.commit()
+
+    async def claim_apply(
+        self, draft_id: str, token_id: str, app: str, limit: int, *, deletes: bool
+    ) -> str | None:
+        """Takes the draft's one apply: None when taken; "asks" when the person turned asking (or
+        asking before deleting, for a delete) back on meanwhile; "busy" when the token applied
+        `limit` drafts in the last hour; "taken" when this draft was applied (or is being)."""
+        now = self._clock()
+        async with self._sessionmaker() as session:
+            # a claim is kept a day past its draft's own end (24 hours), then the draft is gone
+            await session.execute(
+                delete(AgentApplyRecord).where(AgentApplyRecord.at < now - timedelta(hours=25))
+            )
+            row = await session.get(TokenRecord, token_id)
+            if row is None or row.applies_since is None or (deletes and row.asks_delete):
+                return "asks"
+            session.add(AgentApplyRecord(draft_id=draft_id, token_id=token_id, app=app, at=now))
+            try:  # inserted first, then counted: SQLite holds its one writer until the commit
+                await session.flush()
+            except IntegrityError:  # the primary key: of two calls at once, one gets it
+                return "taken"
+            used = await session.scalar(
+                select(func.count())
+                .select_from(AgentApplyRecord)
+                .where(
+                    AgentApplyRecord.token_id == token_id,
+                    AgentApplyRecord.at > now - timedelta(hours=1),
+                )
+            )
+            if used > limit:
+                return "busy"  # the session rolls back on leaving
+            await session.commit()
+        return None
+
+    async def settle_apply(self, draft_id: str, outcome: str) -> None:
+        async with self._sessionmaker() as session:
+            await session.execute(
+                update(AgentApplyRecord)
+                .where(AgentApplyRecord.draft_id == draft_id)
+                .values(outcome=outcome)
+            )
+            await session.commit()
+
     async def token_identity(self, secret: str) -> Identity | None:
         if not secret.startswith(TOKEN_PREFIX):
             return None
@@ -862,9 +931,12 @@ class People:
                 if top is None or low is None
                 else [Grant(min(low, top, key=("viewer", "operator").index), "assistant")]
             )
-            if agent and kept:
-                # through the Assistant it reads and plans with what its maker holds now, each
-                # grant cut to its own role; the Assistant keeps it to the ticked groups
+            if agent and kept and kept[0].role == "operator":
+                # through the Assistant an Operator connection reads and plans with what its
+                # maker holds now, Admin included (X172); the Assistant keeps it to the ticked
+                # groups, and the hub still lets it reach only reads and plans
+                kept += [g for g in held.grants if g.app != "assistant"]
+            elif agent and kept:  # a Viewer connection: each grant cut to viewer
                 cap = SATISFIES[kept[0].role]
                 kept += [
                     replace(g, role=role)
@@ -964,11 +1036,32 @@ class People:
             kind, key = json.loads(self._box.decrypt(ref.encode()))
         except Exception:  # noqa: BLE001 (forged, garbled or from another key: no one)
             return None
+        if kind == "agent":  # an applying agent's ref reaches the Assistant as its plain token
+            kind = "token"
         if kind != "token":
             return await self.by_credential((kind, key))
         async with self._sessionmaker() as session:
             row = await session.get(TokenRecord, key)
             return None if row is None else await self._token(session, row, touch=False, agent=True)
+
+    async def agent_acting(self, token_id: str) -> Identity | None:
+        """A personal agent applying its own change (X172): its maker's grants now, as
+        `for_agent`, signed "token <connection> for <person>", with a ref of its own kind so the
+        app it writes to relays on with the same rights. None once revoked, ended, the maker
+        locked, or asking before applying is back on."""
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, token_id)
+            if row is None or row.applies_since is None:
+                return None
+            who = await self._token(session, row, touch=False, agent=True)
+            maker = who and await session.get(UserRecord, row.created_by_id)
+        if who is None or maker is None:
+            return None
+        return replace(
+            who,
+            actor=f"{who.actor} for {actor_of_user(maker)}",
+            ref=self.ref_of(("agent", token_id)),
+        )
 
     async def by_ref(self, ref: str) -> Identity | None:
         """The caller behind an app's `ref` as they are now, or None (signed out, or not a ref)."""
@@ -976,6 +1069,8 @@ class People:
             kind, key = json.loads(self._box.decrypt(ref.encode()))
         except Exception:  # noqa: BLE001 (forged, garbled or from another key: no one)
             return None
+        if kind == "agent":
+            return await self.agent_acting(key)
         return await self.by_credential((kind, key))
 
     # Single sign-on settings

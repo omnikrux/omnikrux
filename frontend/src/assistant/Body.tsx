@@ -212,7 +212,7 @@ export default function Body() {
           </ul>
           <p className={s.sr} role="status">{busy ? "" : [...log].reverse().find(e => e.k === "assistant")?.text}</p>
           {mine.map(d => <Card key={d.id} draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} />)}
-          {applied.filter(a => a.conv === conv).map(a => <Done key={a.d.id} title={a.d.title} result={a.r} onReverse={() => void send(`Prepare the reverse of the change you prepared: ${a.d.title}.`)} />)}
+          {applied.filter(a => a.conv === conv).map(a => <Done key={a.d.id} title={a.d.title} result={a.r} onReverse={model ? () => void send(`Prepare the reverse of the change you prepared: ${a.d.title}.`) : undefined} />)}
         </>}
         {shown === "changes" && <ol className={s.seq} aria-label="Prepared changes, in order">{ordered.map(d => <li key={d.id}><Card draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} /></li>)}</ol>}
         {shown === "diff" && diffs.map(d => {

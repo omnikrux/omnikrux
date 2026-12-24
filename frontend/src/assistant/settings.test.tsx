@@ -284,3 +284,37 @@ it("shows the agent terminal card to a hub administrator only", async () => {
     expect(screen.queryByText("Run it inside OmniKrux")).toBeNull();
   } finally { grants.splice(0, grants.length, ...admin); }
 });
+
+it("asks before applying until the person turns that off, and confirms each time asking goes off", async () => {
+  agent(); put.mockResolvedValue({});
+  page();
+  const group = await screen.findByRole("group", { name: "What Laptop may do" });
+  const applying = within(group).getByRole("checkbox", { name: "Ask me before applying changes" }) as HTMLInputElement;
+  expect(applying.checked).toBe(true); // on for an existing connection
+  expect(within(group).queryByRole("checkbox", { name: "Ask me before deleting" })).toBeNull();
+  fireEvent.click(applying);
+  let dlg = await screen.findByRole("alertdialog");
+  expect(within(dlg).getByText("This agent will change things in OmniKrux as you, without asking. You find every change in the audit log.")).toBeTruthy();
+  fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(put).not.toHaveBeenCalled();
+
+  fireEvent.click(applying);
+  dlg = await screen.findByRole("alertdialog");
+  (tokenRows[0] as Record<string, unknown>).asks_apply = false; // what the hub answers next
+  fireEvent.click(within(dlg).getByRole("button", { name: "Turn off asking" }));
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/hub/my-tokens/t1/asks", { apply: false, delete: true }));
+  const deleting = await within(group).findByRole("checkbox", { name: "Ask me before deleting" }) as HTMLInputElement;
+  expect(deleting.checked).toBe(true);
+  fireEvent.click(deleting);
+  dlg = await screen.findByRole("alertdialog");
+  (tokenRows[0] as Record<string, unknown>).asks_delete = false;
+  fireEvent.click(within(dlg).getByRole("button", { name: "Turn off asking" }));
+  await waitFor(() => expect(put).toHaveBeenLastCalledWith("/api/hub/my-tokens/t1/asks", { apply: false, delete: false }));
+  await waitFor(() => expect(deleting.checked).toBe(false));
+
+  put.mockClear(); // turning asking back on needs no confirmation
+  fireEvent.click(within(group).getByRole("checkbox", { name: /^Ask me before applying changes/ }));
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/hub/my-tokens/t1/asks", { apply: true, delete: false }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});

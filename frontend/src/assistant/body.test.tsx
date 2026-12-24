@@ -339,3 +339,51 @@ it("applies a Monitoring dashboard save as before, through PUT", async () => {
   await waitFor(() => expect(write).toHaveBeenCalledWith("PUT", "/api/monitoring/dashboards/d1", { title: "x" }));
   expect(await screen.findByText("Applied: Change 1.")).toBeTruthy();
 });
+
+const reviewed = async (plan: Record<string, unknown>) => {
+  post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: [] } : { title: "Plan", ...plan });
+  put({ proposals: [draft("1")] });
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  return screen.findByRole("list", { name: "What changes" });
+};
+
+it("shows only the new side of something new, with readable names and times", async () => {
+  const list = await reviewed({ before: null, changes: [{ path: "starts_at", before: null, after: "2026-12-23T14:00:00Z" }, { path: "schemaVersion", before: null, after: 1 }, { path: "time.from", before: null, after: "now-1h" }] });
+  expect(within(list).queryByLabelText("Before")).toBeNull();
+  expect(within(list).getByText("Starts at").getAttribute("title")).toBe("starts_at");
+  expect(within(list).getByText("Schema version")).toBeTruthy();
+  expect(within(list).getByText("Time from")).toBeTruthy();
+  expect(within(list).getByText("23 Dec 2026, 14:00 UTC")).toBeTruthy();
+});
+
+it("shows a dashboard's panels by title and query, and keeps both sides of an edit", async () => {
+  const panel = (id: string, title: string, expr: string, unit = "none") => ({ id, title, unit, queries: [{ ref: "A", expr }] });
+  const list = await reviewed({
+    before: { panels: [panel("p1", "CPU", "up")] }, after: { panels: [panel("p1", "CPU", "up", "s"), panel("p2", "Memory", "mem_bytes")] },
+    changes: [{ path: "panels[p1].unit", before: "none", after: "s" }, { path: "panels[p2].id", before: null, after: "p2" }, { path: "panels[p2].title", before: null, after: "Memory" }, { path: "panels[p2].grid.x", before: null, after: 0 }],
+  });
+  expect(list.querySelectorAll("li")).toHaveLength(2);
+  expect(within(list).getByText("Panels p1 unit")).toBeTruthy();
+  expect(within(list).getByText("Memory")).toBeTruthy();
+  expect(within(list).getByText("mem_bytes")).toBeTruthy();
+  expect(within(list).getAllByLabelText("Before")).toHaveLength(2);
+  expect(screen.getByText("Show the whole dashboard")).toBeTruthy();
+});
+
+it("offers the reverse change only when a model is set up", async () => {
+  planned();
+  write.mockResolvedValue({ id: "d1" });
+  put({ proposals: [draft("1")] });
+  body();
+  await screen.findByLabelText("Message the OmniKrux assistant");
+  await apply();
+  expect(await screen.findByRole("button", { name: "Prepare the reverse change" })).toBeTruthy();
+  cleanup();
+  shownProvider = { ...provider, models: [] };
+  put({ proposals: [draft("2")] });
+  body();
+  await apply();
+  expect(await screen.findByText("Applied: Plan.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Prepare the reverse change" })).toBeNull();
+});

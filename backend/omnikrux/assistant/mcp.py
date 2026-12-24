@@ -52,7 +52,11 @@ WITH_CHANGES = f"""
 
 Changes over this connection: a change tool prepares a draft and answers its id. Tell the person \
 to review and apply it. {REVIEW} Then ask {STATUS} with that id. Once it is applied, \
-go on with the next step; if it was dismissed or expired, ask the person before preparing it again."""
+go on with the next step; if it was dismissed or expired, ask the person before preparing it again. \
+One exception to never saying a change happened: if the person turned off asking before applying \
+changes for this connection (Settings, the connection's switch), a change tool's answer may say \
+applied, with what it made. Only then say it is done, and what changed. If it says it waits, tell \
+the person why and where, as it says."""
 NO_CHANGES = f"""
 
 Changes are switched off for this connection, so you can only read. If the person wants a change \
@@ -114,6 +118,7 @@ class McpTurn(Turn):
         self.before = [{"source": f"{row.client} (your own agent)", "at": iso(utcnow(self.state))}]
         self.conversation_id = None
         self.source = row.client
+        self.token = row.token_id
 
     async def load(self) -> None:
         hub = self.state.assistant_hub
