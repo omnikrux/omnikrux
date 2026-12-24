@@ -138,7 +138,43 @@ async def test_a_failed_mixed_notice_is_owed_as_a_resolve(engine_env):
     env.prom.results[SENT] = vector(({"route": "/b"}, 0.9))
     await env.tick(T0 + MIN)  # /b fires while /a resolves: one mixed notice, which fails
     rows = await _owed_rows(env)
-    assert rows and all(json.loads(r.notice)["kind"] == "resolved" for r in rows)
+    # /b is still firing, so what is owed for /a must not read as a resolve (it would close the
+    # incident that /b keeps open).
+    assert rows and all(json.loads(r.notice)["kind"] == "firing" for r in rows)
+
+
+async def test_a_late_resolve_of_one_series_does_not_close_the_incident_of_another(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4), ({"route": "/b"}, 0.4))
+    await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    env.webhook.mode = "error500"
+    env.prom.results[SENT] = vector(({"route": "/b"}, 0.9))
+    await env.tick(T0 + MIN)  # /a resolves, /b keeps firing, the delivery fails
+    env.webhook.mode = "ok"
+    sent = len(env.webhook.bodies())
+    await env.notifier.send_owed(T0 + HOUR)
+    assert await env.notifier.drain(10)
+    [body] = env.webhook.bodies()[sent:]
+    assert body["status"] == "firing"
+    assert [a["ends_at"] is not None for a in body["alerts"]] == [True]
+
+
+async def test_an_owed_notice_takes_its_kind_from_what_fires_when_it_is_sent(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    env.webhook.mode = "error500"
+    env.prom.results[SENT] = vector(({"route": "/b"}, 0.9))
+    await env.tick(T0 + MIN)  # /a ends (owed as firing, /b fires), the delivery fails
+    del env.prom.results[SENT]
+    await env.tick(T0 + 2 * MIN)  # /b ends before anyone heard of it: nothing fires now
+    env.webhook.mode = "ok"
+    sent = len(env.webhook.bodies())
+    await env.notifier.send_owed(T0 + HOUR)
+    assert await env.notifier.drain(10)
+    assert [b["status"] for b in env.webhook.bodies()[sent:]] == ["resolved"]
 
 
 async def test_a_resolve_is_owed_in_the_same_write(engine_env):

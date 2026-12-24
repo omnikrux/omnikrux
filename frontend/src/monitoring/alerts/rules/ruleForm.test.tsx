@@ -210,6 +210,36 @@ describe("the rule form", () => {
     expect(screen.getByRole("heading", { level: 2, name: 'Edit "Latency too high"' })).toBeTruthy();
   });
 
+  it("Open it again keeps only what the person changed, not the other save's fields", async () => {
+    const user = userEvent.setup();
+    const { api } = open();
+    await waitFor(() => expect(details().textContent).not.toBe(""));
+    await user.click(screen.getByRole("button", { name: "Edit rule" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: 'Edit "LatencyHigh"' })).toBeTruthy());
+    // Saved somewhere else meanwhile: a new name and threshold.
+    api.state.rules[0] = {
+      ...api.state.rules[0], name: "Latency too high", version: 2,
+      condition: { of: "each", op: "above", threshold: 9, for: "5m", every: "1m" },
+    };
+    const message = screen.getByLabelText(/message/i) as HTMLInputElement;
+    await user.type(message, "mine");
+    await user.click(screen.getByRole("button", { name: "Save rule" }));
+    await user.click(await screen.findByRole("button", { name: "Open it again" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: 'Edit "Latency too high"' })).toBeTruthy());
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Latency too high");
+    expect((screen.getByLabelText("Threshold") as HTMLInputElement).value).toBe("9");
+    expect((screen.getByLabelText(/message/i) as HTMLInputElement).value).toBe("mine");
+    await user.click(screen.getByRole("button", { name: "Save rule" }));
+    const put = await waitFor(() => {
+      const r = api.requests.filter((x) => x.method === "PUT" && x.url.endsWith("/alerts/rules/rA")).pop();
+      expect(r).toBeTruthy();
+      return r!.body as RuleIn;
+    });
+    expect(put.name).toBe("Latency too high");
+    expect(put.condition.threshold).toBe(9);
+    expect(put.message).toBe("mine");
+  });
+
   it("an empty name is said in the form, then a 422 focuses the field it names", async () => {
     const user = userEvent.setup();
     open();
