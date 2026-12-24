@@ -22,7 +22,7 @@ def full_web():
     w = Web()
     w.on(
         "GET",
-        f"{PX}/policy/configurations",
+        f"{PX}/git/policy/configurations",
         ok(
             {
                 "value": [
@@ -108,7 +108,7 @@ async def test_settings_reads_everything():
         ("Azure Pipelines", False),
         ("mine", True),
     ]
-    cfg = next(r for r in w.seen if r.url.path.endswith("/policy/configurations"))
+    cfg = next(r for r in w.seen if r.url.path.endswith("/git/policy/configurations"))
     assert cfg.url.params["refName"] == "refs/heads/main" and cfg.url.params["repositoryId"] == "r1"
 
 
@@ -120,7 +120,12 @@ async def test_unreadable_parts_are_missing_not_errors():
 
 async def test_no_policy_means_unprotected():
     w = full_web()
-    w.on("GET", f"{PX}/policy/configurations", ok({"value": []}))
+    # the project wide list, which takes no repo filter, holds another repo's rule
+    other = {"isEnabled": True, "isBlocking": True,
+             "type": {"id": "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd"},
+             "settings": {"minimumApproverCount": 2}}  # fmt: skip
+    w.on("GET", f"{PX}/policy/configurations", ok({"value": [other]}))
+    w.on("GET", f"{PX}/git/policy/configurations", ok({"value": []}))
     b = (await az(w).settings(REPO)).branch
     assert (b.protected, b.required_reviews, b.required_checks) == (False, 0, ())
 

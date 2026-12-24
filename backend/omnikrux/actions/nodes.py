@@ -42,6 +42,7 @@ from omnikrux.actions.pipeline import (
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS, call_json, status_message
 from omnikrux.kube.pods import REQUEST_TIMEOUT
+from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.resources.kinds import KindSpec
 
 MIRROR = "kubernetes.io/config.mirror"
@@ -416,8 +417,9 @@ class DrainAction:
 async def _evict(api: ApiClient, pod: dict, node: str) -> tuple[str, str | None]:
     """Ask the API server to evict the reviewed pod. One of:
     ("evicted", None); ("gone", None) when it no longer exists or another pod (another uid) has
-    its name; ("blocked", why) when a PodDisruptionBudget refuses for now; ("retry", None) when
-    the API server's own write conflicted (a 409 that isn't the uid precondition)."""
+    its name; ("blocked", why) when a PodDisruptionBudget refuses for now; ("retry", why) when the
+    answer may pass if asked again: the API server's own write conflicted (a 409 that isn't the
+    uid precondition; no why), a server error or a lost connection."""
     ns, name = pod["namespace"], pod["name"]
     try:
         await request_eviction(api, ns, name, pod["uid"])
@@ -429,9 +431,13 @@ async def _evict(api: ApiClient, pod: dict, node: str) -> tuple[str, str | None]
             return "gone", None
         if exc.status == 409:
             return ("gone" if why and UID_PRECONDITION in why else "retry"), None
+        if exc.status in (500, 502, 503, 504):
+            return "retry", why or kube_error_message(exc, f"evict pod {ns}/{name}")
+        raise JobFailed(_eviction_failed(exc, ns, name, node)) from None
+    except ClusterUnavailable as exc:
         raise JobFailed(_eviction_failed(exc, ns, name, node)) from None
     except KUBE_ERRORS as exc:
-        raise JobFailed(_eviction_failed(exc, ns, name, node)) from None
+        return "retry", kube_error_message(exc, f"evict pod {ns}/{name}")
     return "evicted", None
 
 
@@ -493,6 +499,7 @@ async def drain_pods(
     job.total = len(pods)
     blocked: dict[tuple[str, str], dict] = {}  # a PodDisruptionBudget refuses them for now
     unreadable: dict[tuple[str, str], str] = {}  # evicted, but reading them back fails: why
+    failing: dict[tuple[str, str], str] = {}  # the eviction is asked again: what it answered
     evicted: list[tuple[str, str]] = []
     already_gone: list[tuple[str, str]] = []
 
@@ -540,10 +547,14 @@ async def drain_pods(
             while True:
                 async with slots:
                     result, why = await _evict(api, pod, node)
+                failing.pop(key, None)  # only the last answer is worth quoting
                 if result == "blocked":
                     blocked[key] = {"namespace": key[0], "name": key[1], "message": why}
                     show_blocked()
-                elif result != "retry":
+                elif result == "retry":
+                    if why:
+                        failing[key] = why
+                else:
                     break
                 await asyncio.sleep(RETRY_SECONDS)
             if blocked.pop(key, None) is not None:
@@ -580,7 +591,10 @@ async def drain_pods(
             if not task.cancelled() and task.exception() is not None:
                 raise task.exception()
         if pending:
-            raise JobFailed(_timed_out(node, timeout_s, pending, tasks, blocked, unreadable))
+            message = _timed_out(node, timeout_s, pending, tasks, blocked, unreadable)
+            if failing:
+                message += f" The last eviction answered: {_sentence(failing[min(failing)])}"
+            raise JobFailed(message)
         left_alone = await _left_alone(api, node, {p["uid"] for p in pods})
 
     parts = [DRAINED.format(node=node, pods=_pods(len(evicted)))]

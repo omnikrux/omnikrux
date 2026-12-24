@@ -251,3 +251,27 @@ async def test_terminated_pod_says_it_is_not_running(client, fake_api):
     }
     body = (await http.get(f"/api/clusters/{cluster_id}/pods/demo/web-1/metrics")).json()
     assert body["message"] == "No metrics: the pod isn't running."
+
+
+async def test_an_answer_later_than_the_wait_shows_on_the_next_refresh(
+    client, fake_api, monkeypatch
+):
+    from omnikrux.metrics import api as metrics_api
+    from omnikrux.metrics.cache import MetricsCache
+
+    http, cluster_id, app = client
+    fake_api.pod_metrics[("demo", "web-1")] = pod_metric()
+    monkeypatch.setattr(metrics_api, "ANSWER_WAIT_SECONDS", 0.05)
+    read = MetricsCache._read
+
+    async def slow(self, cid, kind):
+        await asyncio.sleep(0.2)
+        return await read(self, cid, kind)
+
+    monkeypatch.setattr(MetricsCache, "_read", slow)
+    app.state.metrics.ttl = 0
+    first = (await http.get("/api/metrics/pods")).json()["clusters"][cluster_id]
+    assert first["state"] == "unavailable"
+    await asyncio.sleep(0.5)
+    second = (await http.get("/api/metrics/pods")).json()["clusters"][cluster_id]
+    assert second["state"] == "ok" and second["items"]

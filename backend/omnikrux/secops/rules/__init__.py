@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 from . import azure, docker, github, gitlab, jenkins
 from . import clusters as clusters  # registers the cluster checks
@@ -26,6 +27,7 @@ from .platform import check_org, check_repo_settings
 
 __all__ = [
     "CHECKS",
+    "MAX_LINE",
     "Check",
     "Edit",
     "EditFailed",
@@ -36,6 +38,7 @@ __all__ = [
     "check_history",
     "check_org",
     "check_repo_settings",
+    "long_lines",
     "scan",
     "stats",
     "wanted",
@@ -76,10 +79,48 @@ def wanted(path: str) -> bool:
     return _rule(path) is not None or _CODEOWNERS.fullmatch(path.replace("\\", "/")) is not None
 
 
+# the line patterns take quadratic time, so a longer line is never given to them
+MAX_LINE = 2000
+
+
+def long_lines(files: Mapping[str, str]) -> dict[str, list[int]]:
+    """The lines (counted from 1) that `scan` leaves out, by file."""
+    found = {
+        path: [i + 1 for i, x in enumerate(text.split("\n")) if len(x.rstrip("\r")) > MAX_LINE]
+        for path, text in files.items()
+        if _rule(path)
+    }
+    return {path: lines for path, lines in found.items() if lines}
+
+
+_KEEP_OP = re.compile(r"(?i)\s*(?:RUN|ENV|ARG|FROM|COPY|ADD)\s")
+_NO_FIX = "No ready fix: a line of this file is too long to check. Shorten it and scan again."
+
+
+def _emptied(line: str, dockerfile: bool) -> str:
+    cr = "\r" if line.endswith("\r") else ""
+    if len(line) - len(cr) <= MAX_LINE:
+        return line
+    if not dockerfile:
+        return cr
+    # an empty line would end a RUN: keep what holds the instruction together
+    if line.lstrip().startswith("#"):
+        return "#" + cr
+    op = _KEEP_OP.match(line)
+    return (op[0] if op else "") + ("\\" if line.rstrip().endswith("\\") else "") + cr
+
+
 def scan(files: Mapping[str, str], facts: RepoFacts) -> list[Hit]:
     out: list[Hit] = []
     for path in sorted(files):
         fn = _rule(path)
-        if fn:
-            out += fn(path, files[path], facts)
+        if not fn:
+            continue
+        text = files[path]
+        docks = fn is docker.scan_file
+        cut = "\n".join(_emptied(x, docks) for x in text.split("\n"))
+        hits = fn(path, cut, facts)
+        if cut != text:  # an edit made from the cut text can break the real file
+            hits = [replace(h, edits=(), steps=h.steps or _NO_FIX) if h.edits else h for h in hits]
+        out += hits
     return out

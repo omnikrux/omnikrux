@@ -28,6 +28,10 @@ class CloudClusterUnavailable(ClusterUnavailable):
     """A cloud cluster diagnostic that is safe to publish and log."""
 
 
+class CloudAnswerLost(CloudClusterUnavailable):
+    """The connection failed after it may have carried the request."""
+
+
 @dataclass(frozen=True)
 class BearerToken:
     value: str = field(repr=False)

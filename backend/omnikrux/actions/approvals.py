@@ -230,6 +230,9 @@ class ApprovalStore:
             except AuditUnavailable:
                 req.status = "waiting"
                 continue
+            except BaseException:
+                req.status = "waiting"
+                raise
             self.decided(req, "expired", None)
 
 
@@ -416,6 +419,9 @@ async def approve(request_id: str, body: DecisionIn, request: Request) -> ApplyO
         moved = moved != req.plan.cluster.environment
     except KeyError:
         moved = True
+    except BaseException:  # the hub can't answer, or a cancel: the request still waits
+        req.status = "waiting"
+        raise
     if moved:
         store.decided(
             req,

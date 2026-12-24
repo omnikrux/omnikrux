@@ -1,7 +1,8 @@
 """Metrics for every cluster, fetched at most once per (cluster, kind) per TTL.
 
-A metric is only worth showing while it is live, so a failed fetch answers with no items at all;
-the numbers of an earlier good fetch are never kept to fall back on."""
+A metric is only worth showing while it is live, so a failed fetch answers with no items at all.
+The one exception is `recent`: a good read under 30 seconds old, shown while the next one of a
+slow cluster is still running."""
 
 import asyncio
 import logging
@@ -28,6 +29,7 @@ log = logging.getLogger(__name__)
 
 Kind = Literal["pods", "nodes"]
 NODE_SIZES_TTL = 300
+RECENT_SECONDS = 30  # under the 45 s after which the browser hides numbers
 # Node sizes are optional context for pod usage: they have their own budget (never the pods'),
 # a failed list is not tried again for this long, and a pods answer waits at most
 # NODE_SIZES_GRACE_SECONDS for a node list in flight, and only when it has no sizes at all.
@@ -88,6 +90,14 @@ class MetricsCache:
     def _track(self, task: asyncio.Task) -> None:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def recent(self, cluster_id: str, kind: Kind) -> ClusterMetrics | None:
+        """The last good read, while it is young enough to show: for a cluster slower than the
+        page waits, whose read is then always running when the page asks."""
+        entry = self._entries.get((cluster_id, kind))
+        if entry is None or entry.result is None or entry.result.state != "ok":
+            return None
+        return entry.result if time.monotonic() - entry.finished < RECENT_SECONDS else None
 
     async def get(self, cluster_id: str, kind: Kind) -> ClusterMetrics:
         entry = self._entries.setdefault((cluster_id, kind), _Entry())

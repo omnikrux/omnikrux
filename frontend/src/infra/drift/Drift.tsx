@@ -6,7 +6,7 @@ import { useCan } from "../../api/useCan";
 import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
 import { useEnvironments } from "../build/api";
-import { plural } from "../discovery/parts";
+import { Failed, plural } from "../discovery/parts";
 import { Coverage, type Gap } from "../../design/Coverage";
 import { DRIFT_KEY, DRIFT_URL, type DriftSettings } from "../CloudSettings";
 import shared from "../Infra.module.css";
@@ -212,7 +212,8 @@ export default function Drift({ hash }: { hash: string }) {
   const chosen = environmentOf(hash);
   const all = useDecisions();
   const q = useDecisions(chosen);
-  const loaded = useEnvironments().data?.environments;
+  const envs = useEnvironments();
+  const loaded = envs.data?.environments;
   const environments = loaded ?? [];
   const settings = useQuery({ queryKey: DRIFT_KEY, queryFn: () => getJson<DriftSettings>(DRIFT_URL), enabled: viewer, refetchInterval: d => (d.state.data?.checking ? 5_000 : 60_000) });
   const checking = settings.data?.checking ?? false;
@@ -300,6 +301,8 @@ export default function Drift({ hash }: { hash: string }) {
               <button type="button" className={shared.btn} aria-disabled={readingLog} onClick={() => { if (!readingLog) void client.refetchQueries({ queryKey: ["infra", "drift-source"] }); }}>Check the log again</button>
             </p>
           )}
+          {envs.isPending && <p className={shared.hint} role="status">Loading environments…</p>}
+          {envs.isError && <Failed error={envs.error} kept={!!loaded} retry={() => void envs.refetch()} />}
           <Coverage total={watched.length} noun="environment" gaps={gaps} when={data.checked_at ? ago(data.checked_at, now) : null} />
           {items.length > 0 ? (
             <ul className={`${shared.plain} ${styles.cards}`}>
@@ -309,9 +312,8 @@ export default function Drift({ hash }: { hash: string }) {
             <div className={`${shared.island} ${styles.empty}`}>
               {chosen && (all.data?.total ?? 0) > 0
                 ? <p>Nothing to decide in this environment. <a href="#/infra/drift">Show all environments</a></p>
-                : <p>{loaded && comparable.length === 0 && unchecked.length === 0 ? <>Nothing to compare yet: no environment has code written from the cloud or has been applied. <a href="#/infra/code">Write the code</a> or <a href="#/infra/build">build one</a>.</>
+                : loaded && <p>{comparable.length === 0 && unchecked.length === 0 ? <>Nothing to compare yet: no environment has code written from the cloud or has been applied. <a href="#/infra/code">Write the code</a> or <a href="#/infra/build">build one</a>.</>
                   : !data.checked_at ? "No drift to show. No check has run yet."
-                  : !loaded ? "Nothing to decide."
                   : unchecked.length > 0 ? `Nothing to decide here, but Build still shows ${names(unchecked)} as drifted. A put-back plan changes nothing until you apply it.`
                   : compared === 0 ? "Nothing has been compared yet."
                   : failed.length > 0 || notYet > 0 ? `No drift in what could be checked, as of ${ago(data.checked_at, now)}.`

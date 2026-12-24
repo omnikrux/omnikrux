@@ -288,7 +288,7 @@ class AzureDevOps(Client):
             return BranchRules("")
         r = await self.call(
             "GET",
-            f"{project}/_apis/policy/configurations",
+            f"{project}/_apis/git/policy/configurations",
             params={"repositoryId": repo.id, "refName": f"refs/heads/{b}"},
         )
         # shortcut: first page of policies only (100), upgrade with the continuation token

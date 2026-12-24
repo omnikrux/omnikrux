@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .base import CURL_PIPE, Hit, RepoFacts, find, hit, indent, register, repl, untagged_image
+from .base import Hit, RepoFacts, curl_pipe, find, hit, indent, register, repl, untagged_image
 
 register(
     "jenkins",
@@ -27,7 +27,7 @@ _INTERP = re.compile(
     r"\$\{?(?:params\.\w+|env\.(?:CHANGE_\w+|BRANCH_NAME|GIT_BRANCH|TAG_NAME)|BRANCH_NAME|CHANGE_\w+|GIT_BRANCH)"
 )
 _BOUND = re.compile(
-    r"(?:variable|usernameVariable|passwordVariable)\s*:\s*['\"](\w+)['\"]|(\w+)\s*=\s*credentials\("
+    r"(?:variable|usernameVariable|passwordVariable)\s*:\s*['\"](\w+)['\"]|\b(\w+)\s*=\s*credentials\("
 )
 
 
@@ -89,7 +89,7 @@ def scan_file(path: str, text: str, facts: RepoFacts) -> list[Hit]:
                     "`agent { docker { image '...' } }`.",
                 )
             )
-        if CURL_PIPE.search(line):
+        if curl_pipe(line):
             out.append(
                 hit(
                     "jenkins.curl-pipe-shell",

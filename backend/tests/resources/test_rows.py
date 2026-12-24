@@ -380,3 +380,31 @@ def test_a_pod_that_has_not_started_says_zero_of_its_containers_not_zero_of_zero
         "status": {"phase": "Pending"},
     }
     assert pod_row(pod, "c1").columns["ready"] == "0/2"
+
+
+def _with_sidecar(phase, app, sidecar):
+    obj = pod(phase, [app], init=[{"name": "mesh", **sidecar}])
+    obj["spec"]["containers"] = [{"name": "app"}]
+    obj["spec"]["initContainers"] = [{"name": "mesh", "restartPolicy": "Always"}]
+    return obj
+
+
+def test_a_finished_job_is_completed_whatever_its_sidecar_ended_with():
+    done = {"state": {"terminated": {"exitCode": 0, "reason": "Completed"}}}
+    killed = {"state": {"terminated": {"exitCode": 143, "reason": "Error"}}}
+    columns = pod_row(_with_sidecar("Succeeded", done, killed), "c").columns
+    assert (columns["status"], columns["status_class"]) == ("Completed", "done")
+
+
+def test_a_sidecar_that_is_not_ready_counts():
+    running = {"state": {"running": {}}}
+    columns = pod_row(
+        _with_sidecar(
+            "Running",
+            {"ready": True, "restartCount": 0, **running},
+            {"ready": False, "restartCount": 7, **running},
+        ),
+        "c",
+    ).columns
+    assert (columns["status"], columns["status_class"]) == ("Not ready", "warn")
+    assert (columns["ready"], columns["restarts"]) == ("1/2", 7)

@@ -15,6 +15,7 @@ from kubernetes_asyncio.stream import WsApiClient
 from omnikrux.kube.safe_status import MAX_STATUS_BYTES, safe_status_body
 from omnikrux.kube.tokens import (
     CachedToken,
+    CloudAnswerLost,
     CloudClusterUnavailable,
     CloudTokenSource,
     ClusterUnavailable,
@@ -32,6 +33,8 @@ __all__ = ["ClusterUnavailable", "build_configuration", "make_api_client", "make
 # Ping every WebSocket stream (exec) this often: proxies and load balancers in front of managed
 # API servers drop idle connections, and a missing pong ends the stream as an error.
 WS_HEARTBEAT_SECONDS = 30
+
+_CONNECTION_FAILED = "The connection to the cluster failed. Check the network, then try again."
 
 
 def _disable_redirects(session: aiohttp.ClientSession) -> None:
@@ -51,10 +54,10 @@ def _cloud_transport_errors():
         yield
     except TimeoutError:
         raise TimeoutError("The cluster did not answer.") from None
+    except aiohttp.ClientConnectorError:  # never connected: nothing was sent
+        raise CloudClusterUnavailable(_CONNECTION_FAILED) from None
     except (aiohttp.ClientError, HttpProcessingError):
-        raise CloudClusterUnavailable(
-            "The connection to the cluster failed. Check the network, then try again."
-        ) from None
+        raise CloudAnswerLost(_CONNECTION_FAILED) from None
 
 
 @dataclass(frozen=True)

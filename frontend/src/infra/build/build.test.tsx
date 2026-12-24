@@ -9,6 +9,7 @@ import { admin, grantsFixture } from "../../test/grants";
 import { CloudSettings, nextText } from "../CloudSettings";
 import { changedLines, connect, remove, rename } from "./model";
 import Form from "./Form";
+import { CopyPanel, RebuildPanel } from "./Replicate";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
 const def = (key: string, type: Definition["type"], core: Definition["core"] = {}, links: Definition["links"] = []): Definition =>
@@ -1122,5 +1123,40 @@ describe("a save never overwrites another one", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load it" }));
     expect(await screen.findByRole("button", { name: /their-queue/ })).toBeTruthy();
     expect(screen.queryByText(CHANGED)).toBeNull();
+  });
+});
+
+describe("copy and rebuild when the first account is gone", () => {
+  const accounts = [{ id: "a2", name: "Second", provider: "aws" }] as never;
+  const sent = () => {
+    const bodies: { account_id?: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (/\/(preview|rebuild)$/.test(url)) bodies.push(JSON.parse(String(init?.body)));
+      return ({ ok: true, status: 200, json: async () => ({ fields: [], not_carried: [], unresolved: [], accounts: [], environment: { id: "e1" }, plan: { id: "p1" } }) }) as Response;
+    }));
+    return bodies;
+  };
+  const show = (node: React.ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>);
+  const env = environment({ account_ids: ["gone"], all_vanished: true, vanished: ["orders-db"] });
+
+  it("copies into the account the box shows", async () => {
+    const bodies = sent();
+    show(<CopyPanel env={env} accounts={accounts} onClose={() => undefined} />);
+    fireEvent.change(screen.getByLabelText("New name"), { target: { value: "staging" } });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu-west-1" } });
+    await waitFor(() => expect(bodies[0]?.account_id).toBe("a2"));
+  });
+
+  it("rebuilds in the account the box shows", async () => {
+    const bodies = sent();
+    show(<RebuildPanel env={env} accounts={accounts} onClose={() => undefined} />);
+    await waitFor(() => expect(bodies[0]?.account_id).toBe("a2"));
+  });
+
+  it("stays a rebuild in place while part of it still runs", () => {
+    const bodies = sent();
+    show(<RebuildPanel env={environment({ account_ids: ["gone"], all_vanished: false, vanished: ["orders-db"] })} accounts={accounts} onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild and review plan" }));
+    expect(bodies).toEqual([{ overrides: {} }]);
   });
 });

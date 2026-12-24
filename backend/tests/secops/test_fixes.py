@@ -173,10 +173,26 @@ def test_mask_hides_quoted_named_and_block_secrets():
         assert "secret9" not in mask(text), mask(text)
 
 
+def test_mask_hides_yaml_blocks_and_escaped_quotes():
+    block = "password: |\n  hunter2abc\n  second9line\nnext: 1\n"
+    diff = "+  api_key: >-\n+    hunter2abc\n+    second9line\n+  next: 1\n"
+    for text in (block, diff, '"password": "a\\"bcdef"'):
+        shown = mask(text)
+        for hidden in ("hunter2", "second9", "bcdef"):
+            assert hidden not in shown, shown
+    assert "next: 1" in mask(block)
+    for head in ("|\n\n", "|2-\n", "| # note\n"):
+        assert "secretone" not in mask("password: " + head + "  secretone\n"), head
+    assert "line2" not in mask("password: |\n  line1\n\n  line2secret\n")
+    shown = mask('/p:SecretDir="C:\\keys\\" /p:ApiKey="realsecret1"')
+    assert "realsecret1" not in shown, shown
+
+
 def test_mask_stays_quick_on_one_long_line():
     # a scanned repository can hold such a line
     n = 200_000
-    bad = ["a.", "password", "name: " + "password", "password" + " " * 20]
+    bad = ["a.", "password", "name: " + "password", "password" + " " * 20, "password: |\n "]
+    bad += ['password: "\\']
     for piece in bad + ["name: "]:
         text = piece * (n // len(piece))
         start = time.monotonic()
