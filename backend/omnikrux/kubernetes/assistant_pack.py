@@ -82,10 +82,15 @@ PACK = {
         "Always name the cluster and the namespace of an object, and say when a cluster is"
         " production. Read the object (describe_resource or describe_pod) before saying why it"
         " is unhealthy; the events say most. To edit, read resource_yaml first and send the whole"
-        " document back changed; never edit a Secret and never ask for a Secret's values. Scale,"
-        " restart and rollback work on workloads, cordon and uncordon on nodes. A delete is"
-        " destructive: say what goes with it. You prepare changes only; the person reviews and"
-        " applies them."
+        " document back changed; never edit or create a Secret and never ask for a Secret's values."
+        " Scale, restart and rollback work on workloads, cordon, uncordon and drain on nodes,"
+        " evict on a pod. To find out why a pod crashes, read describe_pod, then pod_logs with"
+        " previous true. To roll out a new app, prepare one object per step and give each a"
+        " `then`: first the namespace (create, kind_key namespaces), then the Deployment"
+        " (deployments.apps), then its Service (services), each as one YAML document; the"
+        " next step only after the person applied the one before. Delete, drain and evict are"
+        " destructive: say what goes with them. You prepare changes only; the person reviews"
+        " and applies them."
     ),
     "tools": [
         _read(
@@ -144,6 +149,22 @@ PACK = {
             ],
         ),
         _read(
+            "pod_logs",
+            "The last lines of one container's log (previous true: the run before the last restart,"
+            " which says why it crashed). Needs the namespace and pod name from list_resources.",
+            f"{MY}/assistant/logs/{{namespace}}/{{name}}",
+            {
+                "cluster_id": CLUSTER,
+                "namespace": NS,
+                "name": {"type": "string", "description": "The pod name."},
+                "container": {"type": "string", "description": "Leave out for the first one."},
+                "previous": {"type": "boolean"},
+                "lines": {"type": "integer", "minimum": 1, "maximum": 200},
+            },
+            ["cluster_id", "namespace", "name"],
+            ["container", "previous", "lines", "cut"],
+        ),
+        _read(
             "resource_yaml",
             "One object as YAML, with a Secret's values masked.",
             f"{MY}/resources/{{kind_key}}/{{name}}/yaml",
@@ -162,6 +183,19 @@ PACK = {
     ],
     "changes": [
         _change(
+            "create",
+            "Create one new object from one YAML document (a Namespace, Deployment, Service,"
+            " ConfigMap...), never a Secret. The target names the same object as the YAML. One that can"
+            " give rights or open something (a ClusterRoleBinding, a privileged or host-mounted"
+            " workload, a LoadBalancer, any other kind) always waits for the person.",
+            {
+                "properties": {"yaml": {"type": "string", "maxLength": 100000}},
+                "required": ["yaml"],
+                "additionalProperties": False,
+            },
+            target="The object to create: its kind_key, namespace (none for a Namespace) and name.",
+        ),
+        _change(
             "scale",
             "Set the replicas of a Deployment, StatefulSet or ReplicaSet.",
             {
@@ -169,8 +203,14 @@ PACK = {
                 "required": ["replicas"],
                 "additionalProperties": False,
             },
+            destructive=True,
         ),
-        _change("restart", "Rolling restart of a Deployment, StatefulSet or DaemonSet.", _NONE),
+        _change(
+            "restart",
+            "Rolling restart of a Deployment, StatefulSet or DaemonSet.",
+            _NONE,
+            destructive=True,
+        ),
         _change(
             "rollback",
             "Roll a Deployment back to an earlier revision (see deployment_revisions).",
@@ -179,24 +219,56 @@ PACK = {
                 "required": ["revision"],
                 "additionalProperties": False,
             },
+            destructive=True,
         ),
         _change(
             "edit",
-            "Replace an object with changed YAML (never a Secret). Read resource_yaml first.",
+            "Replace an object with changed YAML (never a Secret). Read resource_yaml first. One that"
+            " adds rights or opens something up always waits for the person.",
             {
                 "properties": {"yaml": {"type": "string", "maxLength": 1000000}},
                 "required": ["yaml"],
                 "additionalProperties": False,
             },
         ),
-        _change("suspend", "Stop a CronJob from starting new runs (kind_key cronjobs).", _NONE),
+        _change(
+            "suspend",
+            "Stop a CronJob from starting new runs (kind_key cronjobs).",
+            _NONE,
+            destructive=True,
+        ),
         _change("resume", "Let a suspended CronJob start runs again (kind_key cronjobs).", _NONE),
         _change(
             "run_now", "Start a CronJob's run now, outside its schedule (kind_key cronjobs).", _NONE
         ),
-        _change("cordon", "Mark a node unschedulable (kind_key nodes).", _NONE),
+        _change("cordon", "Mark a node unschedulable (kind_key nodes).", _NONE, destructive=True),
         _change("uncordon", "Mark a node schedulable again (kind_key nodes).", _NONE),
         _change("delete", "Delete an object. It is gone for good.", _NONE, destructive=True),
+        _change(
+            "drain",
+            "Cordon a node and evict its pods so they run elsewhere (kind_key nodes).",
+            {
+                "properties": {
+                    "force": {
+                        "type": "boolean",
+                        "description": "Also evict pods no controller owns.",
+                    },
+                    "delete_emptydir_data": {
+                        "type": "boolean",
+                        "description": "Also evict pods whose emptyDir data is lost.",
+                    },
+                    "timeout_s": {"type": "integer", "minimum": 1, "maximum": 3600},
+                },
+                "additionalProperties": False,
+            },
+            destructive=True,
+        ),
+        _change(
+            "evict",
+            "Evict one pod, respecting its disruption budget (kind_key pods).",
+            _NONE,
+            destructive=True,
+        ),
     ],
     "related": {"path": "/internal/hub/related"},
 }

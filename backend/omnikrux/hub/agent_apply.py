@@ -44,6 +44,10 @@ PRODUCTION = (
 NEEDS_REASON = f"It needs a reason from the person. {WINDOW}"
 SECOND = "A second person must approve it: the request was made, and it waits in Kubernetes."
 APPROVAL = f"It needs a second person's approval. {WINDOW}"
+NEEDS_PERSON = (
+    "This change can give more rights or open something up, so it always needs the person. "
+    f"{WINDOW}"
+)
 ASK_LABEL = "Ask for approval"  # the pipeline's label for a plan a second person approves
 
 
@@ -269,6 +273,9 @@ async def _kubernetes(people, call, app, extra, d, args, change, asks_delete) ->
         wait = NEEDS_REASON
     elif plan.get("apply_label") == ASK_LABEL:
         wait = APPROVAL
+    elif plan.get("needs_person") is not False:
+        # (an older Kubernetes app sends no answer, and that asks too)
+        wait = NEEDS_PERSON
     deletes = bool(change.destructive or d.get("destructive") or confirm)
     if not wait and asks_delete and deletes:
         wait = DELETES

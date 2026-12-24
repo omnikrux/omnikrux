@@ -89,7 +89,7 @@ def fake_apps(
         seen.append(("plan", await request.json()))
         label = "Ask for approval" if environment[0] == "staging" else "Restart"  # a 2nd person
         return {"plan_id": "p1", "cluster": {"environment": environment[0]}, "blocked": [],
-                "apply_label": label}  # fmt: skip
+                "apply_label": label, "needs_person": len(environment) > 1 and environment[1]}  # fmt: skip
 
     @api.post("/api/actions/p1/apply")
     async def apply_action(request: Request):
@@ -359,9 +359,15 @@ async def test_kubernetes_goes_through_the_pipeline_and_production_waits(tmp_pat
         asked = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
         assert (await apply(s, asked, told))[1]["outcome"] == "waits" and seen == []
         await s.hub.state.people.set_agent_switches(token_id, False, True)
+        # a restart disturbs running pods, so it counts as deleting while that switch is on
+        held = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
+        assert (await apply(s, held, told))[1]["outcome"] == "waits"
+        seen.clear()
+        await s.hub.state.people.set_agent_switches(token_id, False, False)
         one = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
         _, said = await apply(s, one, told)
-        assert (said["outcome"], said["made"]) == ("applied", {"name": "web"})
+        assert said["outcome"] == "applied", said
+        assert said["made"] == {"name": "web"}
         assert seen[0] == ("plan", {**args, "origin": {"assistant_proposal": one}})
         assert seen[1] == ("apply", {}, "token laptop agent for ana@example.com")
         seen.clear()
@@ -377,8 +383,15 @@ async def test_kubernetes_goes_through_the_pipeline_and_production_waits(tmp_pat
         assert said["outcome"] == "waits" and "second person" in said["message"]
         assert [e[0] for e in seen] == ["plan", "discard"]
         seen.clear()
+        # a plan that can give rights or open something waits for the person, asking off or not
+        environment[:] = ["development", True]
+        four = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
+        _, said = await apply(s, four, told)
+        assert said["outcome"] == "waits" and "give more rights" in said["message"]
+        assert [e[0] for e in seen] == ["plan", "discard"]
+        seen.clear()
         # a forged draft whose action is not its change's never reaches the pipeline
-        environment[0] = "development"
+        environment[:] = ["development"]
         drain = {**args, "action": "drain"}
         forged = draft(drafts, user_id, token_id, "restart", drain, app="kubernetes", route=None)
         assert (await apply(s, forged, told))[1]["outcome"] == "refused" and seen == []
@@ -526,7 +539,7 @@ async def kubernetes_apply(tmp_path, environment, answered="succeeded"):
             s, Grant("operator", "assistant"), Grant("operator", "kubernetes")
         )
         token_id, told = await agent(s, user_id)
-        await s.hub.state.people.set_agent_switches(token_id, False, True)
+        await s.hub.state.people.set_agent_switches(token_id, False, False)
         args = {
             "action": "restart",
             "target": {"cluster_id": "c1", "kind_key": "deployments.apps", "name": "web"},
