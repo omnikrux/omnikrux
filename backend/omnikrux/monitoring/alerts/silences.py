@@ -61,6 +61,11 @@ MAX_UNBOUNDED = 2
 MAX_WAYS = (10_000, 100, 10)  # by the number of unbounded quantifiers, which each way repeats
 # Comments and verbose mode hide brackets from `_scan`; a backreference costs what it matched.
 _UNREAD = re.compile(r"\(\?(?:#|P=|[a-zA-Z-]*x)|\\[1-9]")
+# Ignoring case makes Python fold every wide non-ASCII range while compiling (a fraction of a second
+# each time, in one request): past this many non-ASCII ends, such a pattern is refused.
+_IGNORE_CASE = re.compile(r"\(\?[a-zA-Z]*i")
+_WIDE = re.compile(r"[^\x00-\x7f]|\\[uU]")
+MAX_WIDE = 16
 
 
 class UnknownSilence(KeyError):
@@ -196,6 +201,8 @@ def pattern_problem(label: str, value: str) -> str | None:
     """Why a pattern can't be used in a silence, or None."""
     if len(value) > MAX_PATTERN:
         return LONG_PATTERN.format(label=label)
+    if _IGNORE_CASE.search(value) and len(_WIDE.findall(value)) > MAX_WIDE:
+        return SLOW_PATTERN
     try:
         re.compile(value)
     except re.error:
