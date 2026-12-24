@@ -23,7 +23,13 @@ def _plan(tag: str) -> tuple[int, dict[str, str]]:
     # The tag goes through the environment, as in the workflow: a newline survives that on Windows.
     cmd = [BASH, "-c", 'bash scripts/publish-plan.sh "$TAG"']
     r = subprocess.run(
-        cmd, cwd=ROOT, env=os.environ | {"TAG": tag}, capture_output=True, text=True, timeout=30
+        cmd,
+        cwd=ROOT,
+        env=os.environ | {"TAG": tag},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
     return r.returncode, dict(line.split("=", 1) for line in r.stdout.splitlines())
 
@@ -181,7 +187,7 @@ def test_compose_names():
     def images(env):
         cmd = ["docker", "compose", "--profile", "all", "--profile", "agents", "config", "--images"]
         out = subprocess.run(
-            cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=60
+            cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=60, check=False
         ).stdout
         return set(out.split())
 
