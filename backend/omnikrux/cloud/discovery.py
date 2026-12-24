@@ -127,7 +127,7 @@ class CloudDiscovery:
                     account_id,
                     ok=result is not None,
                     message=message,
-                    problems=result.problems if result is not None else [],
+                    problems=result.problems + result.notes if result is not None else [],
                     at=at,
                 )
                 if changed:

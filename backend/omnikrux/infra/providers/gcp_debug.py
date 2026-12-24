@@ -343,9 +343,11 @@ async def history(ctx: Ctx, found: Stored, cursor: str | None) -> History:
     p = found.scope
     since = (datetime.now(UTC) - timedelta(days=400)).strftime("%Y-%m-%dT%H:%M:%SZ")
     log = f"projects/{p}/logs/cloudaudit.googleapis.com%2Factivity"
+    name = _short(found)  # ":" is "contains": alone, web would also match web-2
     body = {
         "resourceNames": [f"projects/{p}"],
-        "filter": f'logName="{log}" AND protoPayload.resourceName:"{_short(found)}" '
+        "filter": f'logName="{log}" AND (protoPayload.resourceName="{name}" '
+        f'OR protoPayload.resourceName:"{name}/") '
         f'AND timestamp>="{since}"',
         "orderBy": "timestamp desc",
         "pageSize": 50,

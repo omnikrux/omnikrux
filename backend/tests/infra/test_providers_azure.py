@@ -71,6 +71,7 @@ async def test_disabled_subscription_is_a_problem_and_graph_403_raises():
     )
     got = await azure.collect(make_ctx(CREDS, http))
     assert got.problems == ["Subscription Sub s2: it is Disabled."] and got.scopes == 2
+    assert got.unread_scopes == {"s2"}  # its stored rows are kept
     assert {tuple(c[3]["subscriptions"]) for c in http.calls if c[1] == GRAPH} == {("s1",)}
     http = FakeHttp(
         access("s1") | {SUBS: subs(("s1", "Enabled")), GRAPH: CloudError("denied", status=403)}
