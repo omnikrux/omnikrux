@@ -6,6 +6,7 @@ import { chip } from "./chip";
 import { Icon } from "./Icon";
 import { get, put, setWin, toggleAssistant, useAssistant, type Proposal, type WinState } from "../features/shell/assistant";
 import { useContext_ } from "./ctx";
+import { remember } from "./chat";
 import { useMe } from "../api/session";
 import { usePillRoom } from "../features/shell/pillRoom";
 import { canDo } from "../api/useCan";
@@ -29,6 +30,8 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   const room = usePillRoom("--okx-assist-pill");
   const win = useAssistant("win"), hold = useAssistant("hold"), ctx = useContext_(), count = useAssistant("proposals").length;
   useEffect(() => put({ base: { app, page } }), [app, page]);
+  // The Chat page can ask about "the page I came from": the last page that was not the assistant.
+  useEffect(() => remember(ctx), [ctx]);
   // The phone bar mounts late (a lazy chunk), so it asks once and gets the current count; it is also sent on every change.
   useEffect(() => {
     const send = () => window.dispatchEvent(new CustomEvent("omnikrux:proposals", { detail: count }));
@@ -70,21 +73,9 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   answered.current = status.isSuccess;
   useEffect(() => { if (!told) return; const t = setTimeout(() => setTold(false), 8000); return () => clearTimeout(t); }, [told]);
   useEffect(() => {
-    const on = (e: Event) => { if (ready.current === 0 && answered.current) setTold(true); else if (ready.current === 2) location.hash = settingsHash("assistant"); else if (ready.current) (e as CustomEvent).detail === "toggle" ? toggleAssistant() : setWin({ mode: get("win").mode === "full" ? "full" : "normal" }); };
+    const on = (e: Event) => { if (get("base")?.app === "assistant") return; if (ready.current === 0 && answered.current) setTold(true); else if (ready.current === 2) location.hash = settingsHash("assistant"); else if (ready.current) (e as CustomEvent).detail === "toggle" ? toggleAssistant() : setWin({ mode: get("win").mode === "full" ? "full" : "normal" }); };
     window.addEventListener("omnikrux:assistant", on);
     return () => window.removeEventListener("omnikrux:assistant", on);
-  }, []);
-  // A link from Today (#/assistant, #/assistant/<id>) opens the window, then the hash goes back to the page the user was on so the same link works again.
-  const back = useRef("");
-  useEffect(() => {
-    const open = () => {
-      if (!/^#\/assistant(\/|$)/.test(location.hash)) { back.current = location.hash; return; }
-      setWin({ mode: get("win").mode === "min" ? "normal" : get("win").mode });
-      history.replaceState(null, "", location.pathname + location.search + back.current);
-    };
-    open();
-    window.addEventListener("hashchange", open);
-    return () => window.removeEventListener("hashchange", open);
   }, []);
   const opened = useRef(false);
   // A dialog or review sheet is open: the window waits as its pill (D26), then comes back. Throttled to a frame.
@@ -101,6 +92,8 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   }, [open]);
   const phone = useSyncExternalStore(watchPhone, isPhone), bar = useSyncExternalStore(watchBar, isBar);
   if (!(configured || status.isSuccess || (admin && status.isFetched))) return null;
+  // On the Chat page the window and the pill step aside; they come back as they were.
+  if (app === "assistant") return null;
   const framed = usable && win.mode !== "min";
   // Once opened the window stays mounted, hidden while minimized or held by a dialog: a running answer and the typed text survive.
   opened.current = usable && (opened.current || framed);

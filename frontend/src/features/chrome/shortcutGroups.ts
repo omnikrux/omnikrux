@@ -6,6 +6,12 @@ import { appliesTo, SHORTCUTS, type Shortcut, type ShortcutId } from "./shortcut
 const LABELS: Record<ShortcutId, string> = {
   apps: `Switch app (${APPS.filter(a=>a.key).map(a=>`${a.label} ${a.key}`).join(", ")})`,
   assistant: "Open or minimize the OmniKrux assistant",
+  chatSend: "Chat: send the message",
+  chatNewLine: "Chat: new line in the message",
+  chatStop: "Chat: stop the answer (closes a menu first)",
+  chatEditLast: "Chat: in an empty box, edit your last message",
+  chatSearch: "Chat: search your chats",
+  chatNew: "Chat: start a new chat",
   terminal: "Open or minimize the agent terminal window",
   splitRight: "Agent terminal: split the pane to the right",
   splitDown: "Agent terminal: split the pane downward",
@@ -112,7 +118,7 @@ const LABELS: Record<ShortcutId, string> = {
 
 export type ShortcutGroup = readonly [title: string, rows: readonly (Shortcut & { label: string })[]];
 
-const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs", row: "Table", global: "Anywhere", logs: "Logs", dock: "Dock", monitoring: "Monitoring", dashboard: "Dashboards", explore: "Explore", alerts: "Alerts", email: "Email", calendar: "Calendar", agents: "Agent terminal" };
+const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs", row: "Table", global: "Anywhere", logs: "Logs", dock: "Dock", monitoring: "Monitoring", dashboard: "Dashboards", explore: "Explore", alerts: "Alerts", email: "Email", calendar: "Calendar", agents: "Agent terminal", chat: "Chat" };
 
 /**
  * The "?" sheet: every group, each with its shortcuts; `kindKey` narrows the row keys to that kind's.
@@ -124,11 +130,11 @@ const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs"
 export function allGroups(kindKey?: string, app?: AppId, installed?: readonly string[]): ShortcutGroup[] {
   const monitoring = app === "monitoring";
   // Email, Calendar, Audit and Settings have no table keys: the app switch and "?" work everywhere, plus the app's own.
-  const plain = ["today", "email", "calendar", "infra", "compliance", "secops", "agents", "audit", "settings", "incidents"].includes(app!);
-  const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : app === "agents" ? ["shell", "agents", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
+  const plain = ["today", "email", "calendar", "infra", "compliance", "secops", "agents", "assistant", "audit", "settings", "incidents"].includes(app!);
+  const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : app === "agents" ? ["shell", "agents", "global"] : app === "assistant" ? ["shell", "chat", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
   // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
   const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (s.id !== "terminal" || !installed || installed.includes("agents")) && (plain
-    ? scope === "email" || scope === "calendar" || scope === "agents" || s.id === "terminal" || s.id === "apps" || s.id === "help" || s.id === "assistant" || s.id === "palette"
+    ? scope === "email" || scope === "calendar" || scope === "agents" || scope === "chat" || s.id === "terminal" || s.id === "apps" || s.id === "help" || s.id === "assistant" || s.id === "palette"
     : !monitoring || !["moveKind", "kinds", "palette", "filter", "newYaml", "deleteFocused", "confirmReview"].includes(s.id));
   // An app this hub does not run has no key to list.
   const label = (s: Shortcut) => ({ ...s, label: s.id === "apps" && installed ? `Switch app (${APPS.filter((a) => a.key && (!HUB_RUN.has(a.id) || installed.includes(a.id))).map((a) => `${a.label} ${a.key}`).join(", ")})` : LABELS[s.id] });
@@ -139,4 +145,4 @@ export function allGroups(kindKey?: string, app?: AppId, installed?: readonly st
 }
 
 /** The apps the hub may or may not run (Audit and Settings are the hub's own). */
-const HUB_RUN = new Set<AppId>(["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "agents"]);
+const HUB_RUN = new Set<AppId>(["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "agents", "assistant"]);

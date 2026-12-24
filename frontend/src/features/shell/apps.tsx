@@ -13,6 +13,7 @@ const Shield = icon("M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M12 8v5 M12 16v.
 const Audit = icon("M5 3h14v18H5z M8 8h8M8 12h8M8 16h5");
 const Settings = icon("M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0");
 const Terminal = icon("M3 5h18v14H3z M7 10l3 2.5L7 15 M12.5 15H17", round);
+const Chat = icon("M5 5h14v10H10l-4 4v-4H5z", round);
 const Mail = icon("M3 6h18v12H3z M3 7l9 6 9-6", round);
 export const APPS: readonly AppDef[] = [
   // The logo opens Today; it has no rail button of its own.
@@ -24,6 +25,8 @@ export const APPS: readonly AppDef[] = [
   { id:"infra",label:"Cloud",title:"Cloud",key:"5",place:"top",tabs:false,Icon:Cloud },
   { id:"compliance",label:"Compliance",title:"Compliance",key:"6",place:"top",tabs:false,Icon:Clipboard },
   { id:"secops",label:"Security",title:"Security",key:"7",place:"top",tabs:false,Icon:Shield },
+  // The Chat page (Alt A still opens the window elsewhere).
+  { id:"assistant",label:"Chat",title:"Chat",key:"",place:"top",tabs:false,Icon:Chat },
   // No Alt+digit is left: it opens from the rail, the palette and #/agents.
   { id:"agents",label:"Agent terminal",title:"Agent terminal",key:"",place:"top",tabs:false,Icon:Terminal },
   { id:"audit",label:"Audit",title:"Audit log",key:"8",place:"bottom",tabs:false,Icon:Audit },

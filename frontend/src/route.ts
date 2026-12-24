@@ -109,7 +109,7 @@ export function parseHash(hash: string): HashTarget {
   const dashboard = /^#\/monitoring\/dashboard\/([^/?]+)(?:\?(.*))?$/.exec(hash);
   if (dashboard) { try { return { app: "monitoring", dashboard: dashboardLink(decodeURIComponent(dashboard[1]), dashboard[2] ?? "") }; } catch { return null; } }
   // Email, Calendar, Cloud, Compliance and Security read their own part of the address (#/email/folder/<path>); the shell accepts any of them.
-  const own = /^#\/(email|calendar|infra|compliance|secops|agents)(\/|$)/.exec(hash);
+  const own = /^#\/(email|calendar|infra|compliance|secops|agents|assistant)(\/|$)/.exec(hash);
   if (own) return { app: own[1] as "email" };
   // #/monitoring/explore?expr=&project=&source=&from=&to=: Explore as it was; each part is read on its own and a part that does not read is dropped.
   const explore = /^#\/monitoring\/explore\?(.*)$/.exec(hash);

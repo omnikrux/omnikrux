@@ -118,12 +118,10 @@ it("keeps what is inside when minimized, so typed text and a running answer surv
   expect(box.value).toBe("half a question");
 });
 
-it("waits as the pill while a dialog is open and opens on #/assistant", async () => {
+it("waits as the pill while a dialog is open", async () => {
   launcher();
   await screen.findByRole("button", { name: /Open the OmniKrux assistant/ });
-  act(() => { location.hash = "#/assistant/p1"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
-  expect(get("win").mode).toBe("normal");
-  expect(location.hash).toBe("");
+  setWin({ mode: "normal" });
   const dlg = document.createElement("div");
   dlg.setAttribute("aria-modal", "true");
   document.body.append(dlg);
@@ -213,17 +211,11 @@ it("with no model and changes waiting, the pill counts them for anyone and opens
   expect(screen.getByRole("dialog", { name: "OmniKrux assistant" })).toBeTruthy();
 });
 
-it("with no model and nothing waiting, an admin is still sent to setup and a link to #/assistant shows no window", async () => {
+it("with no model and nothing waiting, an admin is still sent to setup and no window shows", async () => {
   status = { configured: false }; waiting = [];
   launcher();
   await screen.findByRole("button", { name: "Set up the OmniKrux assistant" });
   expect(screen.queryByRole("dialog", { name: "OmniKrux assistant" })).toBeNull();
-});
-
-it("opens from #/assistant when no model is connected and a change waits", async () => {
-  status = { configured: false }; admin = false; waiting = [one]; location.hash = "#/assistant";
-  launcher();
-  expect(await screen.findByRole("dialog", { name: "OmniKrux assistant" })).toBeTruthy();
 });
 
 it("gives focus back to the page when a focused window is minimised", () => {

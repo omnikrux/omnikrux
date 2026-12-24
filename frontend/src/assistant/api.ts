@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getJson, HttpError } from "../api/http";
 import type { Proposal } from "../features/shell/assistant";
 
-export interface ModelInfo { id: string; tools: "native" | "prompted" | "none"; context: number | null; found_tools: string; found_context: number | null; overridden: boolean }
+export interface ModelInfo { id: string; tools: "native" | "prompted" | "none"; context: number | null; found_tools: string; found_context: number | null; overridden: boolean; pictures?: boolean | null }
 export interface Usage { used: number; cap: number | null; level: string }
 export interface Prov {
   id: string; kind: string; name: string; base_url: string; scope: "team" | "personal"; owner: string | null; roles: string[] | null;
@@ -23,11 +23,16 @@ export interface Draft extends Proposal {
   /** The one sentence the assistant does next once this is applied. */
   then?: string | null; affects?: unknown;
 }
-export interface Said { role: "user" | "assistant" | "applied"; text: string; meta?: { next?: string; app?: string; kind?: string; made?: { id?: string; name?: string } | null; sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean; error?: string | null }; at?: string }
-export interface Conversation { id: string; title: string; created_at: string; updated_at: string; answered?: boolean }
+export interface Said { id?: number; files?: Stored[]; role: "user" | "assistant" | "applied"; text: string; meta?: { next?: string; app?: string; kind?: string; made?: { id?: string; name?: string } | null; sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean; error?: string | null }; at?: string }
+export interface Stored { id: string; name: string; type: string; size: number }
+export interface Room { percent: number; tokens: number; context: number | null }
+export interface Conversation { id: string; title: string; created_at: string; updated_at: string; answered?: boolean; favourite?: boolean; folder?: string | null; archived?: boolean; uses_apps?: boolean }
+export interface Opened extends Conversation { messages: Said[]; summary_upto: number | null; room: Room }
+/** A file as the box holds it before it is sent: the bytes in base64. */
+export interface Att { name: string; type: string; size: number; data: string }
 
 export const useProviders = () => useQuery({ queryKey: ["assistant", "providers"], queryFn: ({ signal }) => getJson<Providers>("/api/assistant/providers", signal), retry: false });
-export const useConversations = () => useQuery({ queryKey: ["assistant", "conversations"], queryFn: ({ signal }) => getJson<Conversation[]>("/api/assistant/conversations", signal), retry: false });
+export const useConversations = (q = "") => useQuery({ queryKey: ["assistant", "conversations", q], queryFn: ({ signal }) => getJson<Conversation[]>(`/api/assistant/conversations${q ? `?q=${encodeURIComponent(q)}` : ""}`, signal), retry: false });
 export const modelId = (p: Prov, m: ModelInfo) => `${p.id}/${m.id}`;
 export const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 
@@ -37,15 +42,16 @@ export type TurnEvent =
   | { event: "proposal"; data: Draft }
   | { event: "usage"; data: { tokens: number; estimated: boolean; used: number; cap: number | null; level: string } }
   | { event: "error"; data: { message: string; action?: "usage" | "signin" | "retry" | null } }
-  | { event: "done"; data: { conversation_id: string | null; tools: number; stopped?: boolean } };
+  | { event: "done"; data: { conversation_id: string | null; tools: number | string; stopped?: boolean; apps?: string[]; message_id?: number; user_message_id?: number; room?: Room; notes?: string[] } };
 
 /** Reads the answer as it arrives. The server sends `event:` and `data:` lines, a blank line apart. */
 export async function* streamTurn(body: unknown, signal: AbortSignal): AsyncGenerator<TurnEvent | { event: "id"; data: string }> {
   const res = await fetch("/api/assistant/turns", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
   if (!res.ok || !res.body) {
     let words = `The OmniKrux assistant did not answer (${res.status}).`;
-    try { const j = await res.json(); words = j?.detail?.message ?? (typeof j?.detail === "string" ? j.detail : words); } catch { /* not JSON */ }
-    throw new HttpError(res.status, words);
+    let code: string | undefined;
+    try { const j = await res.json(); words = j?.detail?.message ?? (typeof j?.detail === "string" ? j.detail : words); code = j?.detail?.code; } catch { /* not JSON */ }
+    throw new HttpError(res.status, words, code);
   }
   const id = res.headers.get("X-Conversation-Id");
   if (id) yield { event: "id", data: id };
