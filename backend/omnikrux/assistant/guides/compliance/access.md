@@ -33,7 +33,7 @@ Both are read only and cost nothing. The first inventory after you upgrade reads
 A subject is matched to a person by the directory id or the email address, never by a guess on a name.
 
 - An OmniKrux grant belongs to the person who signed in.
-- A cluster `User` is matched by email. If your cluster's sign-in adds a prefix to user names (for example `oidc:`), an Admin sets that prefix for the cluster on the People and grants page. Only that prefix is stripped; without it, names are matched as they are.
+- A cluster `User` is matched by email. If your cluster's sign-in adds a prefix to user names (for example `oidc:`), an Admin sets that prefix for the cluster on the People and grants page. Setting it also updates the open reviews of that cluster. While a review of the cluster is open, saving it needs a whole, current read, so run the scan first if one part did not answer. Only that prefix is stripped; without it, names are matched as they are. A new prefix never counts as a removal in a running review: a grant counts as removed only once the access itself is gone.
 - A cluster `Group` is matched to the directory group of the same name, and each member gets the binding.
 - A cloud IAM user is matched by its email.
 
@@ -43,7 +43,7 @@ What cannot be matched is listed under **Not matched**. A Compliance Admin links
 
 Once a quarter, someone confirms each grant is still needed:
 
-1. An Operator on Compliance opens **Access reviews**, picks an area (OmniKrux, one cluster or one Cloud account) and names the reviewer by the email they sign in with. An area can be reviewed only when its last read was whole and current.
+1. An Operator on Compliance opens **Access reviews**, picks an area (OmniKrux, one cluster or one Cloud account) and names the reviewer by the email they sign in with. Only an Auditor or Admin can name themself. An area can be reviewed only when its last read was whole and current.
 2. The reviewer sees each grant of that area in **My tasks**, also with only the Member role. They keep it, or remove it with a reason. The local administrator account can only be kept.
 3. A removal counts once a later scan shows the grant gone. If it comes back, it counts as not gone again. The review is finished when every grant is kept or seen gone.
 

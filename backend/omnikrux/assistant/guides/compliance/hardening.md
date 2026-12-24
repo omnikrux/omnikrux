@@ -41,6 +41,8 @@ Each app has its own join key, at least 32 characters. Keep `.env` private; with
 
 The Compose file runs every container as a non-root user with a read-only root filesystem, no Linux capabilities and no privilege gain, gives each app its own network with the hub, and publishes on `127.0.0.1` only. Keep those lines and mount cloud login folders only if you use them.
 
+Cloud also runs OpenTofu closed in with Linux Landlock: a run can open its own folder, the provider cache and what OpenTofu needs to start, not the app's database or environment. This needs a host kernel of 5.13 or newer with Landlock on. Without it runs still work, and the Cloud log says once that they are not closed in.
+
 - It also publishes ports 30000-30019 for port-forwards, on `127.0.0.2` so other containers can't reach them through Docker Desktop. While a forward is open, anyone on that machine can use it without signing in.
 - It mounts `~/.kube` read-only and imports every context in `~/.kube/config`, often an admin credential. On a shared install, remove that mount or point it at a kubeconfig with only the rights you want.
 
@@ -66,7 +68,7 @@ A change to someone's groups at the provider applies at their next sign-in. A pe
 ## Clusters, clouds and mail
 
 - OmniKrux acts with the credential you give it, whoever is signed in. Give each kubeconfig and cloud account only the rights you want the console to have.
-- Do not use kubeconfigs that skip certificate checks.
+- Do not use kubeconfigs that skip certificate checks or connect over plain http.
 - Add mail servers with TLS or STARTTLS, never unencrypted.
 - Use `https` for Monitoring sources that are reached across a network.
 

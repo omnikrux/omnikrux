@@ -128,7 +128,7 @@ While it is on:
 - Every audit record is also written to the hub's output as a JSON line, with the chain head every hour, and the whole chain is checked every day. A break raises a notice and a channel message.
 - Local administrator sign-ins, lockouts, a broken chain, compliance mode changes, tokens made with Admin and retention changes go to the default notification channel. That channel can't be the OmniKrux one or be removed while it is the default.
 - Signing in, setup and sessions work only over HTTPS (direct, or from a trusted proxy) or from the machine OmniKrux runs on.
-- New mail accounts without encryption to another machine, and clusters that skip certificate checks on another machine, are refused. Existing ones are listed.
+- New mail accounts without encryption to another machine, and clusters on another machine that skip certificate checks or use plain http, are refused. Existing ones are listed.
 - A secret key read from its file in the data folder instead of `OMNIKRUX_SECRET_KEY` raises a notice.
 - A node shell needs the Admin role on its cluster.
 - Privileged work asks for a short reason, refuses an empty one and keeps it in the audit record: opening or reconnecting a node shell, revealing a Cloud secret, applying a plan on a protected Cloud environment, and, on a production cluster, every change OmniKrux reviews first (such as delete or scale), shells into node shell Pods, debug containers and revealing Kubernetes Secret values. A script sends it as `reason`.

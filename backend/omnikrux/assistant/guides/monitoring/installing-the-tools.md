@@ -98,7 +98,7 @@ When OmniKrux installed the tools, their Alertmanager is OmniKrux's own, so a ru
 - that the Secret `omnikrux-metrics-admission`, which the metrics chart's setup job made, goes too;
 - that OmniKrux's contact-point settings are removed from its Alertmanager;
 - which sources go, and which projects lose them;
-- what happens to the stored data: kept unless you tick **Also delete the stored data (metrics, logs and alerts history on the volumes)**, which can't be undone;
+- what happens to the stored data: kept unless you tick **Also delete the stored data (metrics, logs and alerts history on the volumes)**, which can't be undone. A release OmniKrux did not make stays, and its data stays with it;
 - that the namespace and the `monitoring.coreos.com` resource definitions stay, so objects other tools made aren't touched.
 
 The review is blocked while alert rules still run in these tools: "Move or remove the alert rules that run in these tools first: …". Each of those rules has its own review. On a production cluster you type the namespace name. Cancelling an uninstall leaves what was already removed removed; **Uninstall monitoring tools…** again finishes it. After an uninstall that failed or was cancelled, the page offers **Uninstall monitoring tools…** first, before **Install again…**.
