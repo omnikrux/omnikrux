@@ -54,13 +54,17 @@ def owner(module: str) -> str | None:
     return None
 
 
-def imported(tree: ast.AST):
+def imported(tree: ast.AST, name: str):
     """Every module a file names: imports anywhere (lazy ones too) and "omnikrux.x" strings."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             yield from ((a.name, node.lineno) for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            yield from ((f"{node.module}.{a.name}", node.lineno) for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:  # relative: counted from the file's own package
+                package = ["omnikrux", *name.split("/")][: -node.level]
+                base = ".".join(package + ([base] if base else []))
+            yield from ((f"{base}.{a.name}", node.lineno) for a in node.names)
         elif (
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
@@ -70,13 +74,14 @@ def imported(tree: ast.AST):
 
 
 def test_no_code_imports_another_apps_code():
+    assert len(list(CODE.rglob("*.py"))) > 100  # the scan looks at the code
     wrong = []
     for file in sorted(CODE.rglob("*.py")):
         name = file.relative_to(CODE).with_suffix("").as_posix()
         if name == "main":  # the old all-in-one start, in no image
             continue
         source = owner(name.replace("/", "."))
-        for module, line in imported(ast.parse(file.read_text(encoding="utf-8"))):
+        for module, line in imported(ast.parse(file.read_text(encoding="utf-8")), name):
             target = owner(module) if module.startswith("omnikrux.") else None
             if target is None or target == source:
                 continue
@@ -113,6 +118,7 @@ def module_of(path: str) -> str:
 def test_an_image_holds_all_its_app_imports(image):
     stage = DOCKERFILE.split(f"FROM python AS {image}\n", 1)[1].split("\nFROM ", 1)[0]
     left_out = [module_of(p) for p in re.findall(r"--exclude=(\S+)", stage)]
+    assert left_out or image == "hub"
     # Files copied back into a left-out folder (the hub's path tables).
     back = [module_of(p) for p in re.findall(r"COPY backend/omnikrux/(\S+\.py) ", stage)]
     # The app's entry, every module of its own, and everything those name, lazy imports too.
@@ -123,7 +129,7 @@ def test_an_image_holds_all_its_app_imports(image):
         if owner(name.replace("/", ".")) != image or "migrations" in name or module in left_out:
             continue
         wanted.add(module)
-        for named, _ in imported(ast.parse(file.read_text(encoding="utf-8"))):
+        for named, _ in imported(ast.parse(file.read_text(encoding="utf-8")), name):
             parts = named.split(".")
             # `from a.b import c`: c is a module or a name in b.
             is_module = (BACKEND / Path(*parts)).is_dir() or (BACKEND / Path(*parts)).with_suffix(
@@ -136,8 +142,8 @@ def test_an_image_holds_all_its_app_imports(image):
     blocked += [
         module_of(f.relative_to(CODE).as_posix())
         for folder in back
-        for f in (CODE / folder.removeprefix("omnikrux.")).glob("*.py")
-        if f.name != "__init__.py"
+        for f in (CODE / folder.removeprefix("omnikrux.")).iterdir()
+        if f.name not in ("__init__.py", "__pycache__") and (f.is_dir() or f.suffix == ".py")
     ]
     run = subprocess.run(
         [sys.executable, "-c", BLOCK, ",".join(blocked), ",".join(sorted(wanted))],
