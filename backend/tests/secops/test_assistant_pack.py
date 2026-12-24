@@ -9,7 +9,7 @@ from tests.secops.test_evidence import finding
 
 async def test_the_pack_is_valid_served_and_every_tool_is_a_get_route(sec, app_for):
     pack = validate_pack(PACK)
-    assert pack.changes == []
+    assert {c.kind for c in pack.changes} >= {"finding_accept", "check_off"}
     served = {
         re.sub(r"\{[^}]+\}", "{}", p)
         for p, ops in sec.app.openapi()["paths"].items()
@@ -17,7 +17,7 @@ async def test_the_pack_is_valid_served_and_every_tool_is_a_get_route(sec, app_f
     }
     for tool in pack.tools:
         assert re.sub(r"\{[^}]+\}", "{}", tool.path) in served, tool.path
-    client = await app_for("viewer")
+    client = await app_for("operator")  # a viewer's answers hide names, `owner_id` among them
     assert (await client.get(pack_path("secops"))).json() == PACK
 
 

@@ -121,6 +121,14 @@ describe("the Today page", () => {
   const quiet = { "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [] }, "/api/hub/across/agenda": { read_at: new Date().toISOString(), apps: [] },
     "/api/audit": { records: [], next_before: null }, "/api/hub/people": { users: [], grants: [] }, "/api/hub/invites": [], "/api/clusters": [], "/api/cloud/accounts": [], "/api/hub/accounts": { accounts: [] } };
 
+  it("does not call the week empty when an app could not be read", async () => {
+    serve({ ...quiet, "/api/hub/me": me([{ role: "admin", app: "omnikrux" }]),
+      "/api/hub/across/agenda": { read_at: new Date().toISOString(), apps: [answer("calendar", [], { state: "not_answered", why: "Calendar is not responding." })] } });
+    show();
+    expect(await screen.findByText("Nothing planned in the apps that answered.")).toBeTruthy();
+    expect(screen.queryByText("Nothing planned for the next 7 days.")).toBeNull();
+  });
+
   it("with no app installed an administrator is told so, and the only step is to install one", async () => {
     hubFixture.current = { hub: { version: "0.1.0" }, apps: [], available: [] };
     serve({ ...quiet, "/api/hub/me": me([{ role: "admin", app: "omnikrux" }]) });
