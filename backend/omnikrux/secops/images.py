@@ -518,6 +518,7 @@ async def keyless_and_keys(session) -> tuple[list[tuple[str, bytes]], list[tuple
 
 async def check_signatures(state, session, rows: list[Image], budget, regs_by_id) -> None:
     keys, ids = await keyless_and_keys(session)
+    trust = set(await session.scalars(select(Trust.id)))
     now = state.clock()
     for row in rows:
         if not row.digest or budget["verify"] <= 0:
@@ -538,6 +539,8 @@ async def check_signatures(state, session, rows: list[Image], budget, regs_by_id
                 auth = None
         ref = ImageRef(row.host, row.repository, row.tag, row.digest)
         sig = await state.tools.verify(ref, keys, ids, auth)
+        if set(await session.scalars(select(Trust.id))) != trust:
+            continue  # the trust list changed while cosign ran: stale, the next scan asks again
         # by id: a registry removed while cosign ran just matches nothing
         await session.execute(update(Image).where(Image.id == row.id).values(
             signature={"state": sig.state, "signer": sig.signer, "issuer": sig.issuer,

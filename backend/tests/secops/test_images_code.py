@@ -362,6 +362,7 @@ async def test_signature_states_and_the_trust_that_was_asked(sec, app_for):
     ).status_code == 200
     await _idle(sec)
     await run_images(admin)
+    await _idle(sec)  # run_images waits for the repo scan only; the images scan runs beside it
     keys, ids = next(a for a in reversed(asked) if a[0])  # the scan that ran with the key
     assert keys[0][0] == "k" and any("acme" in rx for _, rx in ids)  # the connected org is ours
     detail = (await admin.get("/api/secops/images/detail?id=ghcr.io/acme/api")).json()
