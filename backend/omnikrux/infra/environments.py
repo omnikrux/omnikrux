@@ -1063,8 +1063,14 @@ async def still_current(session, plan: Plan, environment: Environment) -> None:
     edit = (plan.live or {}).get(EDIT)
     if edit and edit["base"] != version_of(environment.code):
         raise fail(409, "changed", "The code changed since this plan was made. Plan again.")
-    # a pushed change's plan is meant to differ from what is stored here
-    if edit or any(i.get("plan_id") == plan.id for i in environment.incoming or []):
+    if edit:
+        return
+    # a pushed change's plan is meant to differ: only the code it was compared with counts
+    pushed = next((i for i in environment.incoming or [] if i.get("plan_id") == plan.id), None)
+    if pushed:
+        if pushed.get("base", version_of(environment.code)) != version_of(environment.code):
+            said = "This environment changed since this change was pushed. Push it again."
+            raise fail(409, "changed", said)
         return
     if environment.code:
         stale = version_of(plan.code) != version_of(environment.code)
