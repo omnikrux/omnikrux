@@ -6,6 +6,7 @@ import { useContext_ } from "./ctx";
 import { chip } from "./chip";
 import Frame, { fit, MIN_H, MIN_W, resized } from "./Frame";
 import Launcher from "./Launcher";
+import { FloatWindow } from "../features/shell/FloatWindow";
 import { parseHash } from "../route";
 
 let status: { configured: boolean } | Error = { configured: true };
@@ -18,7 +19,7 @@ vi.mock("../api/http", () => ({ HttpError: class extends Error {}, getJson: vi.f
 }) }));
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
 vi.mock("../api/useCan", () => ({ canDo: () => admin }));
-vi.mock("./Body", () => ({ default: () => null }));
+vi.mock("./Body", () => ({ default: () => <input aria-label="typed here" /> }));
 vi.mock("../features/shell/apps", () => ({ appName: (id: string) => id }));
 
 const reset = () => { put({ base: null, detail: null, proposals: [], win: { mode: "min" }, hold: false }); localStorage.clear(); location.hash = ""; };
@@ -105,6 +106,18 @@ it("opens and minimizes on the event, counts proposals on the pill", async () =>
   expect(get("win").mode).toBe("normal");
 });
 
+it("keeps what is inside when minimized, so typed text and a running answer survive", async () => {
+  launcher();
+  fireEvent.click(await screen.findByRole("button", { name: /Open the OmniKrux assistant/ }));
+  const box = await screen.findByLabelText("typed here") as HTMLInputElement;
+  fireEvent.change(box, { target: { value: "half a question" } });
+  fireEvent.click(screen.getByRole("button", { name: "Minimize to the pill" }));
+  expect(screen.queryByRole("dialog", { name: "OmniKrux assistant" })).toBeNull(); // hidden
+  fireEvent.click(screen.getByRole("button", { name: /Open the OmniKrux assistant/ }));
+  expect(screen.getByLabelText("typed here")).toBe(box);
+  expect(box.value).toBe("half a question");
+});
+
 it("waits as the pill while a dialog is open and opens on #/assistant", async () => {
   launcher();
   await screen.findByRole("button", { name: /Open the OmniKrux assistant/ });
@@ -147,9 +160,9 @@ it("keeps the window mounted, hidden, while a dialog is open", async () => {
   document.body.append(dlg);
   await waitFor(() => expect(get("hold")).toBe(true));
   expect(win.isConnected).toBe(true);
-  expect(win.parentElement?.hidden).toBe(true);
+  expect(win.hidden).toBe(true);
   dlg.remove();
-  await waitFor(() => expect(win.parentElement?.hidden).toBe(false));
+  await waitFor(() => expect(win.hidden).toBe(false));
   setWin({ mode: "min" });
 });
 
@@ -211,4 +224,14 @@ it("opens from #/assistant when no model is connected and a change waits", async
   status = { configured: false }; admin = false; waiting = [one]; location.hash = "#/assistant";
   launcher();
   expect(await screen.findByRole("dialog", { name: "OmniKrux assistant" })).toBeTruthy();
+});
+
+it("gives focus back to the page when a focused window is minimised", () => {
+  const win = (hidden: boolean) => <><button type="button">opener</button><FloatWindow win={{ mode: "normal" }} setWin={() => {}} limits={{ w: 400, h: 500, minW: 300, minH: 300 }} phone={false} label="W" title="W" closeLabel="Close" onMin={() => {}} onClose={() => {}} hidden={hidden}><input aria-label="inside" /></FloatWindow></>;
+  const { rerender } = render(win(true));
+  screen.getByRole("button", { name: "opener" }).focus();
+  rerender(win(false));
+  screen.getByRole("textbox", { name: "inside" }).focus();
+  rerender(win(true));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "opener" }));
 });

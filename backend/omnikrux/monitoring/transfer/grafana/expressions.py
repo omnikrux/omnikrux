@@ -4,8 +4,8 @@ import re
 from dataclasses import dataclass
 
 _TOKEN = re.compile(
-    r"\[\[([A-Za-z_][A-Za-z0-9_]*)(?::([^\]]*))?\]\]"
-    r"|\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}"
+    r"\[\[([A-Za-z_][A-Za-z0-9_]*)(?::([^\[\]]*))?\]\]"
+    r"|\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^${}]*))?\}"
     r"|\$([A-Za-z_][A-Za-z0-9_]*)"
 )
 _KEPT = ("__interval", "__rate_interval", "__range")

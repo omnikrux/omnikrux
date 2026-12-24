@@ -322,7 +322,10 @@ async def put_reminder(body: PutIn, request: Request, session: Session) -> dict 
 
 
 @router.post("/reminders/{reminder_id}/seen", status_code=204)
-async def seen(reminder_id: str, session: Session) -> None:
+async def seen(reminder_id: str, request: Request, session: Session) -> None:
+    r = await session.get(Reminder, reminder_id)
+    if r is not None:
+        await in_reach(request, r.target_kind, r.target_key)
     await session.execute(update(Reminder).where(Reminder.id == reminder_id).values(seen=True))
     await session.commit()
 

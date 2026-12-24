@@ -2,6 +2,7 @@ import asyncio
 
 from sqlalchemy import create_engine, text
 
+from omnikrux.calendar import oncall
 from omnikrux.db import CALENDAR_CHAIN, upgrade_chain
 
 API = "/api/calendar"
@@ -330,3 +331,17 @@ async def test_two_requests_at_once_make_one_person(cal):
     )
     assert sorted([first.status_code, second.status_code]) == [200, 409]
     assert len((await cal.client.get(f"{API}/people")).json()) == 1
+
+
+async def test_two_adds_at_once_cannot_overlap(cal, monkeypatch):
+    checked = oncall.refuse_overlap
+
+    async def slow(*args):
+        await checked(*args)
+        await asyncio.sleep(0.3)  # the other request gets its turn between check and save
+
+    monkeypatch.setattr(oncall, "refuse_overlap", slow)
+    await person(cal, "Me Myself", is_me=True)
+    body = {"kind": "vacation", "start_date": "2027-02-01", "end_date": "2027-02-05"}
+    both = await asyncio.gather(*(cal.client.post(f"{API}/pto", json=body) for _ in range(2)))
+    assert sorted(r.status_code for r in both) == [200, 422], [r.text for r in both]

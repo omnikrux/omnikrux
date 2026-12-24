@@ -3,13 +3,15 @@ reminders that failed."""
 
 from datetime import datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.calendar.models import Dropped, Reminder, Task, Window, utc
+from omnikrux.calendar.providers import ProviderError
 from omnikrux.calendar.web import Session, new_id
 from omnikrux.calendar.zones import get_zone
+from omnikrux.security.identity import identity_of
 
 router = APIRouter()
 
@@ -30,13 +32,23 @@ def iso(moment: datetime | None) -> str | None:
 
 
 @router.get("/status")
-async def status(session: Session) -> dict:
+async def status(request: Request, session: Session) -> dict:
     dropped = (await session.scalars(select(Dropped).order_by(Dropped.created_at))).all()
     failed = (
         await session.scalars(
             select(Reminder).where(Reminder.state == "failed", Reminder.seen.is_(False))
         )
     ).all()
+    if any(r.target_kind == "event" for r in failed):
+        # only events of accounts this person may use; an unreadable list shows none of them
+        try:
+            accounts = await request.app.state.events.accounts.list(identity_of(request))
+        except ProviderError:
+            accounts = []
+        mine = {a["id"] for a in accounts}
+        failed = [
+            r for r in failed if r.target_kind != "event" or r.target_key.partition("/")[0] in mine
+        ]
     return {
         "zone": (await get_zone(session)).key,
         "dropped": [{"id": d.id, "text": d.text, "created_at": iso(d.created_at)} for d in dropped],

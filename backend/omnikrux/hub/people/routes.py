@@ -834,20 +834,9 @@ async def get_session_settings(request: Request) -> dict[str, int]:
 async def put_session_settings(body: SessionSettingsIn, request: Request) -> dict[str, int]:
     people = _people(request)
     async with guard("session_settings"):
-        saved = await people.timeouts()
-        merged = {
-            "idle_minutes": body.idle_minutes
-            if body.idle_minutes is not None
-            else saved["idle_minutes"],
-            "absolute_hours": body.absolute_hours
-            if body.absolute_hours is not None
-            else saved["absolute_hours"],
-        }
+        sent = body.model_dump(exclude_none=True)
         top = await people.max_timeouts()
-        if (
-            merged["idle_minutes"] > top["idle_minutes"]
-            or merged["absolute_hours"] > top["absolute_hours"]
-        ):
+        if any(value > top[field] for field, value in sent.items()):
             raise _fail(
                 422,
                 "over_the_ceiling",
@@ -859,9 +848,12 @@ async def put_session_settings(body: SessionSettingsIn, request: Request) -> dic
             "session_settings_change",
             "Setting",
             "Sessions",
-            body.model_dump(exclude_none=True),
+            sent,
         ):
-            return await people.save_timeouts(merged["idle_minutes"], merged["absolute_hours"])
+            # Over the saved values, not the capped ones: a limit nobody sent stays as it was chosen.
+            merged = await people.saved_timeouts() | sent
+            await people.save_timeouts(merged["idle_minutes"], merged["absolute_hours"])
+            return await people.timeouts()
 
 
 # People and grants
@@ -1009,7 +1001,7 @@ async def remove_person(user_id: str, request: Request) -> Response:
                     accounts.drop(account.id)
                     gone.append(account.id)
                 for account, (heir, _) in handed:
-                    await accounts.store.set_people(account.id, owner_id=heir.owner_key)
+                    await accounts.store.set_people(account.id, heir.id, owner_id=heir.owner_key)
                 for account in unshare:
                     fresh = await accounts.store.get(account.id)  # a share changed meanwhile stays
                     if fresh is not None:

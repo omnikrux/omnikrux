@@ -676,6 +676,8 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
                 state.egress, t.p, key, model, messages, offered, t.mode, seconds
             ):
                 if kind == "text":
+                    if len(answer) == round_start and answer and not answer.endswith("\n"):
+                        value = "\n\n" + value  # what follows a tool is its own paragraph
                     answer += value
                     yield sse("text", {"text": value})
                 else:

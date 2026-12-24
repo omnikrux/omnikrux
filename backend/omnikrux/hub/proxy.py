@@ -199,6 +199,7 @@ async def forward(request: Request) -> Response:
         except aiohttp.ClientError as exc:  # the app went away mid-answer: end the stream
             if stream is None or stream in streams.open:
                 log.warning("%s stopped answering %s (%s)", app.title, request.url.path, exc)
+            raise  # drop the connection, so a cut download never looks like a finished file
         finally:
             streams.remove(stream)
             upstream.release()  # a browser that left mid-answer must not hold the connection

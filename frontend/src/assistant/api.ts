@@ -23,7 +23,7 @@ export interface Draft extends Proposal {
   /** The one sentence the assistant does next once this is applied. */
   then?: string | null; affects?: unknown;
 }
-export interface Said { role: "user" | "assistant"; text: string; meta?: { sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean }; at?: string }
+export interface Said { role: "user" | "assistant"; text: string; meta?: { sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean; error?: string | null }; at?: string }
 export interface Conversation { id: string; title: string; created_at: string; updated_at: string; answered?: boolean }
 
 export const useProviders = () => useQuery({ queryKey: ["assistant", "providers"], queryFn: ({ signal }) => getJson<Providers>("/api/assistant/providers", signal), retry: false });

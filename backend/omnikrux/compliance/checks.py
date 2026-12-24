@@ -3,10 +3,13 @@ gives (GET /internal/compliance) and passes, fails or could not be read; a fact 
 share yet, or gave as unknown, is never a pass. Pure functions: `scan.py` reads the facts and keeps
 the results. The ids follow the G0 gap report (H: the hub, K: clusters)."""
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+
+from omnikrux.security.identity import Identity, can
 
 Status = Literal["pass", "fail", "unread"]
 Severity = Literal["blocker", "warning", "task"]
@@ -17,6 +20,10 @@ ATTEST_DAYS = 365  # an attestation counts for a year, then it is asked again
 
 class Unread(Exception):
     """A fact the hub did not give, or gave as unknown."""
+
+    def __init__(self, said: str, anon: str | None = None) -> None:
+        super().__init__(said)
+        self.anon = anon or said  # the same without people's names
 
 
 def _value(facts: dict, part: str, key: str) -> Any:
@@ -145,10 +152,10 @@ def _hardening(f: dict) -> tuple[bool, str]:
 def _plain(f: dict) -> tuple[bool, str]:
     if "plain_connections" not in f:
         raise Unread("The hub does not share which connections are unencrypted yet.")
-    found = [f"{c.get('kind')} {c.get('name')}" for c in f["plain_connections"]]
+    found = len([c["name"] for c in f["plain_connections"]])  # no names: every Viewer reads this
     return (
         not found,
-        f"Unencrypted: {', '.join(found)}." if found else "No unencrypted connections.",
+        f"Unencrypted connections: {found}." if found else "No unencrypted connections.",
     )
 
 
@@ -187,14 +194,16 @@ def _direct(f: dict) -> tuple[bool, str]:
     }
     if not direct:
         return True, "Every grant goes to a group, besides the break-glass account."
-    return False, f"Granted to one person: {_names(f, direct)}."
+    said = f"Granted to one person: {_names(f, direct)}."
+    return False, said, f"Granted to one person: {len(direct)}."
 
 
 def _unseen(f: dict) -> tuple[bool, str]:
     unseen = _access(f, "not_seen_90_days")
     if not unseen:
         return True, "Everyone who holds a grant signed in within 90 days."
-    return False, f"Not seen for 90 days but still granted: {_names(f, unseen)}."
+    words = "Not seen for 90 days but still granted: "
+    return False, f"{words}{_names(f, unseen)}.", f"{words}{len(unseen)}."
 
 
 def _channel(f: dict) -> tuple[bool, str]:
@@ -269,7 +278,8 @@ CHECKS: tuple[Check, ...] = (
           _hardening),
     Check("H16", "Every connection to mail and clusters is encrypted", "blocker",
           ("OPS-13", "OPS-16"),
-          _task("Switch each listed connection to TLS, or remove it."), _plain),
+          _task("Settings, Compliance, Plain connections lists them. Switch each to TLS, or remove it."),
+          _plain),
     Check("H19", "Your identity provider asks for a second factor", "blocker", ("ACC-8",),
           _task("Check that your identity provider asks everyone who can sign in to OmniKrux "
                 "for a second factor.",
@@ -515,8 +525,52 @@ CLUSTER_CHECKS: tuple[Check, ...] = (
 BY_ID = {c.id: c for c in (*CHECKS, HUB, K0, *CLUSTER_CHECKS)}
 
 
-def _result(check: Check, status: Status, found: str, target: str | None = None, title=None):
-    return {
+# The checks whose words can name a person. Such words come with `anon`, the same without names.
+NAMING = frozenset(["H4", "H7", "H16", "A1", "A2", "M2", "M3", "M4", "M5", "C1", "C2", "C3", "C4"])
+HIDDEN = "Names are in this result: an Auditor or Admin of Compliance sees them."
+
+
+_USER = re.compile(r'User "[^"]*"')  # a Kubernetes refusal quotes who asked
+
+
+def no_names(value: Any) -> Any:
+    """A kept read without what names a person: users an error quotes, a certificate subject that is no DNS name of it."""
+    if isinstance(value, str):
+        return _USER.sub('User "someone"', value)
+    if isinstance(value, dict):
+        return {
+            k: no_names(v)
+            for k, v in value.items()
+            if k != "subject" or v in (value.get("dns") or [])
+        }
+    return [no_names(v) for v in value] if isinstance(value, list) else value
+
+
+def shown(results: list[dict], identity: Identity | None) -> list[dict]:
+    """The results as this person may read them: people's names and mail addresses are for an
+    Auditor or Admin of Compliance. A result kept before it had `anon` shows no words at all."""
+    full = can(identity, "compliance", "auditor")
+    out = []
+    for r in results:
+        r = dict(r)
+        anon = r.pop("anon", None)
+        # A2 passes by naming the reviewer
+        named = r["check"] in NAMING and (r["status"] != "pass" or r["check"] == "A2")
+        if not full:
+            r["found"] = no_names(anon or (HIDDEN if named else r["found"]))
+        out.append(r)
+    return out
+
+
+def _result(
+    check: Check,
+    status: Status,
+    found: str,
+    target: str | None = None,
+    title=None,
+    anon: str | None = None,
+):
+    return ({"anon": anon} if anon else {}) | {
         "check": check.id,
         "target": target,
         "title": title or check.title,
@@ -568,12 +622,14 @@ def evaluate(
                 results.append(_result(check, "fail", check.test({})[1]))
         else:
             try:
-                ok, found = check.test(facts)
-                results.append(_result(check, "pass" if ok else "fail", found))
+                ok, found, *anon = check.test(facts)
+                status = "pass" if ok else "fail"
+                results.append(_result(check, status, found, anon=anon[0] if anon else found))
             except Unread as exc:
-                results.append(_result(check, "unread", str(exc)))
+                results.append(_result(check, "unread", str(exc), anon=str(exc)))
             except (TypeError, ValueError, AttributeError, KeyError):  # a wrong shape never passes
-                results.append(_result(check, "unread", "OmniKrux gave a value this can't read."))
+                words = "OmniKrux gave a value this can't read."
+                results.append(_result(check, "unread", words, anon=words))
     if isinstance(facts, str):
         results.insert(0, _result(HUB, "unread", facts))
     if isinstance(clusters, str):

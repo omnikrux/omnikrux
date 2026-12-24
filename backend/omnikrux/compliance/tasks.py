@@ -44,7 +44,8 @@ async def read_task(task_id: str, request: Request) -> dict:
         last = await scan.latest(session)
     # what the latest scan says about the issue: gone from it once the check passes
     issue = next(
-        (r for r in (last.results if last else ()) if (r["check"], r["target"]) == (task.check_id, task.target)),
+        (r for r in checks.shown(last.results if last else [], identity_of(request))
+         if (r["check"], r["target"]) == (task.check_id, task.target)),
         None,
     )  # fmt: skip
     known = checks.BY_ID.get(task.check_id)

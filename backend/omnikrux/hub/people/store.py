@@ -548,13 +548,17 @@ class People:
 
     async def timeouts(self) -> dict[str, int]:
         """The saved limits, held under compliance mode's ceilings while it is on."""
+        saved = await self.saved_timeouts()
+        if not await self.strict():
+            return saved
+        return {k: min(v, STRICT[k]) for k, v in saved.items()}
+
+    async def saved_timeouts(self) -> dict[str, int]:
         if self._timeouts is None:
             async with self._sessionmaker() as session:
                 row = await session.get(HubSetting, TIMEOUTS_KEY)
             self._timeouts = DEFAULT_TIMEOUTS | (json.loads(row.value) if row else {})
-        if not await self.strict():
-            return self._timeouts
-        return {k: min(v, STRICT[k]) for k, v in self._timeouts.items()}
+        return self._timeouts
 
     async def max_timeouts(self) -> dict[str, int]:
         return STRICT if await self.strict() else MAX_TIMEOUTS
@@ -646,7 +650,20 @@ class People:
             return identity_of_user(user, row.method, grants, ("session", key))
 
     async def sessions_of(self, user_id: str) -> list[SessionRecord]:
+        limits, now = await self.timeouts(), self._clock()
         async with self._sessionmaker() as session:
+            # A browser closed without signing out never comes back to have its row removed.
+            await session.execute(
+                delete(SessionRecord).where(
+                    SessionRecord.user_id == user_id,
+                    or_(
+                        SessionRecord.last_seen_at
+                        < now - timedelta(minutes=limits["idle_minutes"]),
+                        SessionRecord.created_at < now - timedelta(hours=limits["absolute_hours"]),
+                    ),
+                )
+            )
+            await session.commit()
             return list(
                 await session.scalars(
                     select(SessionRecord)

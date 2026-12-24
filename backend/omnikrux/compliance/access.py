@@ -5,6 +5,7 @@ RBAC, IAM or the identity provider: removal goes through the app that owns the g
 
 import asyncio
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -448,7 +449,7 @@ def view(read: dict | None, links: list[Link], prefixes: dict[str, str], now: da
         "read_at": read.get("read_at"), "stale": stale, "areas": areas, "groups": [r for r in rows if r["subject"]["kind"] == "Group"],
         "people": shown, "unmatched": unmatched, "services": services, "leavers": leavers,
         "directory": d and {"provider": d.get("provider"), "read_at": d.get("read_at"), "error": d.get("error"), "stale": not people.whole},
-        "_rows": rows, "_aliases": {k: people.aliases(k) for k in people.by},
+        "_rows": rows, "_aliases": {k: people.aliases(k) for k in people.by}, "_members": people.members,
     }  # fmt: skip
 
 
@@ -505,7 +506,8 @@ def _some(names: list[str]) -> str:
 
 def results(v: dict, reviews: list[Review], now: datetime) -> list[dict]:
     if not v["read_at"]:
-        return [_result(LEAVERS, "unread", "Who reaches what was not read yet.")]
+        words = "Who reaches what was not read yet."
+        return [_result(LEAVERS, "unread", words, anon=words)]
     gone = [p for p in v["people"] if p["key"] in v["leavers"]]
     why = _incomplete(v)
     if gone:
@@ -514,23 +516,15 @@ def results(v: dict, reviews: list[Review], now: datetime) -> list[dict]:
             + _some(sorted({r["what"] for r in p["rows"]}))
             for p in gone[:LISTED]
         )  # fmt: skip
-        out = [
-            _result(
-                LEAVERS,
-                "fail",
-                words + (f"; and {len(gone) - LISTED} more people" if len(gone) > LISTED else ""),
-            )
-        ]
+        anon = f"People gone from or disabled in the directory who still reach access: {len(gone)}."
+        more = f"; and {len(gone) - LISTED} more people" if len(gone) > LISTED else ""
+        out = [_result(LEAVERS, "fail", words + more, anon=anon)]
     elif why:
-        out = [_result(LEAVERS, "unread", "Not all was read: " + "; ".join(why) + ".")]
+        words = "Not all was read: " + "; ".join(why) + "."
+        out = [_result(LEAVERS, "unread", words, anon=words)]
     else:
-        out = [
-            _result(
-                LEAVERS,
-                "pass",
-                "Nobody gone from or disabled in the directory still holds a grant.",
-            )
-        ]
+        words = "Nobody gone from or disabled in the directory still holds a grant."
+        out = [_result(LEAVERS, "pass", words, anon=words)]
     since = now - timedelta(days=REVIEW_DAYS)
     for a in v["areas"]:
         if a["id"] == "cloud" or (a["kind"] == "cloud" and not a.get("iam")):
@@ -544,30 +538,17 @@ def results(v: dict, reviews: list[Review], now: datetime) -> list[dict]:
         if done:
             last = max(done, key=lambda r: utc(r.closed_at))
             words = f"Reviewed by {last.reviewer}, finished {utc(last.closed_at).date()}."
-            out.append(_result(REVIEWED, "pass", words, a["id"], title))
+            anon = f"A review was finished {utc(last.closed_at).date()}."
+            out.append(_result(REVIEWED, "pass", words, a["id"], title, anon))
         elif a["error"] or a["truncated"]:
             words = a["error"] or "Only part of the list was read."
-            out.append(_result(REVIEWED, "unread", words, a["id"], title))
+            out.append(_result(REVIEWED, "unread", words, a["id"], title, words))
         elif not items:
-            out.append(
-                _result(
-                    REVIEWED,
-                    "pass",
-                    "Nobody holds a grant here, so there is nothing to review.",
-                    a["id"],
-                    title,
-                )
-            )
+            words = "Nobody holds a grant here, so there is nothing to review."
+            out.append(_result(REVIEWED, "pass", words, a["id"], title, words))
         else:
-            out.append(
-                _result(
-                    REVIEWED,
-                    "fail",
-                    f"No finished review in the last {REVIEW_DAYS} days; {items} grants to review.",
-                    a["id"],
-                    title,
-                )
-            )
+            words = f"No finished review in the last {REVIEW_DAYS} days; {items} grants to review."
+            out.append(_result(REVIEWED, "fail", words, a["id"], title, words))
     return out
 
 
@@ -669,6 +650,36 @@ def whole(v: dict, area: str) -> bool:
     )
 
 
+def _held(v: dict, present: set[str]) -> Callable[[ReviewItem], bool]:
+    """Whether a cluster grant whose row is gone is still held. The row goes with a changed prefix
+    too: the same person still has the same role through the same binding (the cluster renamed the
+    subject), or the binding is there and they are still in the group the review found."""
+    aliases = v.get("_aliases", {})
+
+    def every(keys) -> set[str]:
+        return {x for k in keys for x in (k, *aliases.get(k, ()))}
+
+    same = {(r["area"], p, r["what"]) for r in v["_rows"]
+            if r["area"].startswith("cluster:") and r["person"] for p in every([r["person"]])}  # fmt: skip
+    groups: dict[str, set[str]] = {}
+
+    def held(item: ReviewItem) -> bool:
+        row = item.row or {}
+        person = row.get("person")
+        if not person:
+            return False
+        if (row.get("area"), person, row.get("what")) in same:
+            return True
+        if not item.key.startswith("m:") or row.get("group") not in present:
+            return False
+        name = row["revoke"]["group"]
+        if name not in groups:
+            groups[name] = every(v["_members"](name))
+        return person in groups[name]
+
+    return held
+
+
 def settle(
     v: dict, reviews: list[Review], items: list[ReviewItem], now: datetime, close: bool = True
 ) -> None:
@@ -682,6 +693,7 @@ def settle(
             base = r["key"][: -len(r["person"]) - 1]
             present.update(f"{base}:{a}" for a in aliases.get(r["person"], ()))
     read_at = datetime.fromisoformat(v["read_at"]) if v["read_at"] else None
+    held = _held(v, present)
     by_review: dict[str, list[ReviewItem]] = {}
     for item in items:
         by_review.setdefault(item.review_id, []).append(item)
@@ -695,7 +707,7 @@ def settle(
                 whole(v, review.area) and (not item.key.startswith("m:") or whole(v, "omnikrux"))
             ):
                 continue
-            if item.key in present:
+            if item.key in present or held(item):
                 item.gone_at = None
             elif (item.decision == "remove" and not item.gone_at and read_at and item.decided_at
                     and utc(item.decided_at) < read_at):  # fmt: skip

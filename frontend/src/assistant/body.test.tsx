@@ -294,6 +294,30 @@ it("offers no apply for another app's path, a value that leaves its segment, or 
   expect(screen.queryByRole("button", { name: "Review and apply" })).toBeNull();
 });
 
+it("shows the error a saved turn ended with", async () => {
+  const http = await import("../api/http");
+  const real = vi.mocked(http.getJson).getMockImplementation()!;
+  vi.mocked(http.getJson).mockImplementation(async (url: string) => url.includes("/conversations/c1") ? { messages: [{ role: "user", text: "hi" }, { role: "assistant", text: "", meta: { error: "Fake stopped with an error." } }] } : real(url));
+  body();
+  expect((await screen.findByRole("alert")).textContent).toContain("Fake stopped with an error.");
+  vi.mocked(http.getJson).mockImplementation(real);
+});
+
+it("leaves the new conversation empty when an answer is still streaming", async () => {
+  stream = async function* (signal) { await new Promise<void>(r => signal?.addEventListener("abort", () => r())); };
+  body();
+  const box = await screen.findByLabelText("Message the OmniKrux assistant");
+  fireEvent.change(box, { target: { value: "hi" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await screen.findByRole("button", { name: "Stop" });
+  const asked = vi.mocked((await import("../api/http")).getJson);
+  asked.mockClear();
+  await act(async () => { fireEvent.change(screen.getByRole("combobox", { name: "Conversation" }), { target: { value: "" } }); });
+  expect(asked.mock.calls.map(c => c[0])).toContain("/api/assistant/proposals"); // the lists are read again
+  expect(screen.queryByText("You stopped this answer.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+});
+
 it("carries on once after an applied draft with a next step", async () => {
   stream = async function* () { yield { event: "text", data: { text: "On it." } }; yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
   planned({ changes: [] });
