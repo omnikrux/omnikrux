@@ -101,8 +101,6 @@ def read_all(files: list[FileIn]) -> list[Att]:
 
 
 def check_together(atts: list[Att]) -> None:
-    if len(atts) > MAX_FILES:
-        raise fail(422, "file_refused", f"At most {MAX_FILES} files go with one message.")
     if sum(a.size for a in atts) > MAX_TOGETHER:
         raise fail(413, "too_large", "The files together are larger than 10 MB.")
 

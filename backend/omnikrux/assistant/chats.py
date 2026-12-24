@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from omnikrux.assistant import chat, chatgpt, consent, files, history, usage
 from omnikrux.assistant.drafts import conversation_out, own
-from omnikrux.assistant.loop import BUSY, CHAT_SECONDS, LEFT_OUT, pick, since
+from omnikrux.assistant.loop import CHAT_SECONDS, LEFT_OUT, claim, pick, release, since
 from omnikrux.assistant.models import Conversation, File, Message, new_id
 from omnikrux.assistant.router import fail, refuse_cross_origin, signed_in
 from omnikrux.assistant.wrapper import _block, _dump
@@ -82,11 +82,19 @@ def transcript(p, items: list[history.Item]) -> str:
 
 @router.post("/conversations/{conversation_id}/shorten")
 async def shorten(conversation_id: str, body: ShortenIn, request: Request) -> dict:
-    state, me = request.app.state, identity_of(request)
+    me = identity_of(request)
+    ids = {conversation_id}
+    claim(me.person, ids)  # the chat takes no new question while it is summarised
+    try:
+        return await summarise(conversation_id, body, request, me)
+    finally:
+        release(me.person, ids)
+
+
+async def summarise(conversation_id: str, body: ShortenIn, request: Request, me) -> dict:
+    state = request.app.state
     async with state.sessionmaker() as session:
         c = await own(request, session, conversation_id)
-        if c.id in BUSY:
-            raise fail(409, "chat_busy", "An answer in this chat is still running.")
         p, model, model_name, _ = await pick(request, session, body.model_id)
         after = (c.summary_upto or 0) if c.summary else 0
         items = await since(session, c.id, after)
@@ -97,46 +105,53 @@ async def shorten(conversation_id: str, body: ShortenIn, request: Request) -> di
         key = state.box.decrypt(p.key_enc).decode() if p.key_enc and p.kind != "chatgpt" else None
         previous, previous_apps = c.summary, c.summary_apps or []
     # earlier answers pass the consent check for this provider, as they do in a turn
-    text = transcript(p, old)
-    if previous:
-        text = (LEFT_OUT if refused(p, previous_apps) else previous) + "\n\n" + text
-    if context and usage.estimate(text) > history.budget(context):
+    head = (LEFT_OUT if refused(p, previous_apps) else previous) + "\n\n" if previous else ""
+    limit = history.budget(context) if context else None
+    used = old
+    text = head + transcript(p, used)
+    # a chat that outgrew the model: the oldest lines are dropped, as a turn drops them
+    while limit and usage.estimate(text) > limit and len(used) > 1:
+        used = used[1:]
+        text = head + transcript(p, used)
+    if limit and usage.estimate(text) > limit:
         raise fail(413, "too_large", "This chat is too long for this model to summarise.")
     messages = [{"role": "system", "content": SUMMARY_RULES},
                 {"role": "user", "content": _block("conversation", "", _dump({"conversation": text}))}]  # fmt: skip
-    summary, tokens, guessed = "", None, False
-    if p.kind == "chatgpt":
-        key = await chatgpt.access_token(state, p.id)
+    summary, tokens, guessed, stopped = "", None, False, False
+
+    async def spend(count: int, guess: bool) -> None:
+        async with state.writing, state.sessionmaker() as session:
+            await usage.record(session, p.id, me.person, usage.month_of(state.clock()), count,
+                               guessed=guess)  # fmt: skip
+            await session.commit()
+
     try:
+        if p.kind == "chatgpt":
+            key = await chatgpt.access_token(state, p.id)
         async for kind, value in chat.stream(
-            state.egress,
-            p,
-            key,
-            model_name,
-            messages,
-            [],
-            "none",
+            state.egress, p, key, model_name, messages, [], "none",
             getattr(state, "chat_seconds", CHAT_SECONDS),
-        ):
+        ):  # fmt: skip
             if kind == "text":
                 summary += value
             else:
-                tokens = value.tokens
+                tokens, stopped = value.tokens, value.stopped
     except chat.ProviderDown as exc:
+        if summary:
+            await spend(usage.estimate(text, SUMMARY_RULES, summary), True)
         raise fail(502, "provider_failed", str(exc.args[0])) from None
-    summary = summary.strip()[: chat.MAX_ANSWER]
-    if not summary:
-        raise fail(502, "provider_failed", "The model did not write a summary.")
     if tokens is None:
         tokens, guessed = usage.estimate(text, SUMMARY_RULES, summary), True
+    await spend(tokens, guessed)
+    summary = summary.strip()[: chat.MAX_ANSWER]
+    if stopped or not summary:
+        raise fail(502, "provider_failed", "The model did not finish a summary.")
     async with state.writing, state.sessionmaker() as session:
         c = await own(request, session, conversation_id)
-        if (c.summary_upto or 0) != after or c.id in BUSY:
+        if (c.summary_upto or 0) != after:
             raise fail(409, "chat_busy", "The chat changed meanwhile. Try again.")
         c.summary, c.summary_upto = summary, old[-1].id
         c.summary_apps = sorted({a for i in old for a in i.apps} | set(previous_apps))
-        await usage.record(session, p.id, me.person, usage.month_of(state.clock()), tokens,
-                           guessed=guessed)  # fmt: skip
         await session.commit()
     return {"summary_upto": old[-1].id,
             "room": history.room_of(kept, summary, context)}  # fmt: skip

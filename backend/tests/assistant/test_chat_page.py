@@ -514,3 +514,62 @@ async def test_a0006_keeps_the_chats_and_goes_back(tmp_path):
         )
         assert conn.execute(text("SELECT text FROM assistant_messages")).scalar() == "hello"
     engine.dispose()
+
+
+async def test_a_follow_up_keeps_the_apps_of_the_answers_it_repeats(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    talk_id = await fill(asst, "u-ada", 4)
+    async with asst.state.sessionmaker() as s:
+        row = (
+            (await s.execute(select(Message).where(Message.role == "assistant"))).scalars().first()
+        )
+        row.meta = {"apps": ["kubernetes"]}
+        await s.commit()
+    got = await talk(admin, pid, "shorter", conversation_id=talk_id)
+    done = got[-1][1]
+    assert done["apps"] == ["kubernetes"]  # the browser sends it back for a private chat
+    assert done["room"]["tokens"] > 0
+
+
+async def test_files_of_earlier_private_messages_count_only_by_size(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    three = [file(f"{n}.txt", "a") for n in "abc"]
+    earlier = [{"role": "user", "text": "one", "files": three}, {"role": "assistant", "text": "ok"},
+               {"role": "user", "text": "two", "files": three}]  # fmt: skip
+    got = await ask(admin, pid, "next", private=True, earlier=earlier)
+    assert got.status_code == 200, got.text
+
+
+async def test_a_message_that_leaves_no_room_beside_the_rules_deletes_nothing(asst, as_role):
+    asst.llm.context = {"fake-small": 2000}
+    admin = await as_role()
+    pid = await provider(asst, admin, kind="ollama")
+    talk_id = await fill(asst, "u-ada", 6, model=f"{pid}/fake-small")
+    detail = (await admin.get(f"/api/assistant/conversations/{talk_id}")).json()
+    first = detail["messages"][0]["id"]
+    big = "word " * 1100  # fits alone, not beside the rules
+    refused = await ask(admin, pid, big, "fake-small", conversation_id=talk_id, replace_from=first)
+    assert refused.status_code == 413
+    after = (await admin.get(f"/api/assistant/conversations/{talk_id}")).json()
+    assert len(after["messages"]) == 6
+    assert loop.BUSY == set() and loop.RUNNING == {}
+
+
+async def test_shorten_waits_for_the_chat_and_trims_what_cannot_fit(asst, as_role):
+    asst.llm.context = {"fake-small": 2000}
+    admin = await as_role()
+    pid = await provider(asst, admin, kind="ollama")
+    talk_id = await fill(asst, "u-ada", 60, text="x" * 300, model=f"{pid}/fake-small")
+    base = f"/api/assistant/conversations/{talk_id}/shorten"
+    loop.BUSY.add(talk_id)
+    try:
+        busy = await admin.post(base, json={"model_id": f"{pid}/fake-small"})
+        assert busy.status_code == 409
+    finally:
+        loop.BUSY.discard(talk_id)
+    asst.llm.script = [{"text": "Short."}]
+    made = await admin.post(base, json={"model_id": f"{pid}/fake-small"})
+    assert made.status_code == 200, made.text
+    assert loop.BUSY == set() and loop.RUNNING == {}

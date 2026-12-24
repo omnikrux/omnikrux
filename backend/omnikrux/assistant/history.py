@@ -41,9 +41,13 @@ def fit(items: list[Item], room: int | None) -> list[Item]:
     return items
 
 
-def room_of(items: list[Item], summary: str | None, context: int | None) -> dict:
-    """The meter after these messages (every one since the summary, not only those sent)."""
-    tokens = sum(map(cost, items)) + (usage.estimate(summary) if summary else 0)
+def room_of(items: list[Item], summary: str | None, context: int | None, fixed: int = 0) -> dict:
+    """The meter after these messages (every one since the summary, not only those sent).
+
+    `fixed`: tokens of the rules and tools. shortcut: the meter at load leaves it out, as no
+    answer has built the packs yet; the one after each answer includes it.
+    """
+    tokens = sum(map(cost, items)) + (usage.estimate(summary) if summary else 0) + fixed
     limit = budget(context)
     by_tokens = tokens * 100 / limit if limit else 0
     percent = min(100, int(max(by_tokens, len(items) * 100 / WINDOW) + 0.999))

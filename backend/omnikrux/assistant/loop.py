@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
+from starlette.background import BackgroundTask
 
 from omnikrux.appkit_args import args_problem
 from omnikrux.assistant import chat, chatgpt, consent, docs, files, history, usage
@@ -74,7 +75,6 @@ MAX_RUNNING = 2  # answers one person runs at once: the token cap is read when a
 RUNNING: dict[str, int] = {}
 # chats with an answer under way, so a second question waits (shortcut: per process, like RUNNING)
 BUSY: set[str] = set()
-SYSTEM_TOKENS = 4000  # allowed for the rules and packs when the history is first fitted
 CHAT_SECONDS = 120  # the longest pause in a model's stream; `state.chat_seconds` in tests
 
 BASE_RULES = """You are the OmniKrux assistant. You help people run OmniKrux, a console for Kubernetes, monitoring, cloud, \
@@ -240,6 +240,9 @@ class Turn:
     """What one turn knows: the person, the provider, the tools and what was read."""
 
     uses_apps = True  # McpTurn has no chat body, so it keeps the default
+    released = False
+    ids: Any = frozenset()
+    fixed = 0  # tokens of the rules and tools, for the meter
 
     def __init__(self, request: Request, body: TurnIn, p: Provider, model: ProviderModel):
         self.state, self.body, self.p = request.app.state, body, p
@@ -614,21 +617,91 @@ async def load_bytes(session, items: list[history.Item]) -> None:
             a.data = got.get(a.id)
 
 
+def claim(person: str, ids: set[str]) -> None:
+    """Take the person's answer slot and the chats, before anything is written (no await inside)."""
+    if RUNNING.get(person, 0) >= MAX_RUNNING:
+        raise fail(429, "turn_running", "You have two answers running; wait for one to finish.")
+    if ids & BUSY:
+        raise fail(409, "chat_busy", "An answer in this chat is still running.")
+    RUNNING[person] = RUNNING.get(person, 0) + 1
+    BUSY.update(ids)
+
+
+def release(person: str, ids: set[str]) -> None:
+    BUSY.difference_update(ids)
+    left = RUNNING.get(person, 1) - 1
+    if left <= 0:
+        RUNNING.pop(person, None)
+    else:
+        RUNNING[person] = left
+
+
+def release_turn(t: "Turn") -> None:
+    """Idempotent: the stream's end and the response's cleanup both call it."""
+    if not t.released:
+        t.released = True
+        release(t.me.person, t.ids)
+
+
 def too_large(model_name: str) -> Exception:
     return fail(413, "too_large", f"This message is too long for {model_name}. Shorten it.")
 
 
 @router.post("/turns")
 async def turn(body: TurnIn, request: Request):
-    state, me = request.app.state, identity_of(request)
+    me = identity_of(request)
     if body.private and (body.conversation_id or body.replace_from is not None):
         raise fail(422, "not_private", "A private chat is never stored, so it has no earlier chat.")
+    ids = {body.conversation_id} - {None}
+    claim(me.person, ids)  # held until the answer is saved, so a refused question deletes nothing
+    try:
+        t, key, model_name = await build(body, request, me, ids)
+    except BaseException:
+        release(me.person, ids)
+        raise
+    t.ids = ids
+    state = request.app.state
+    seconds = getattr(state, "chat_seconds", CHAT_SECONDS)
+    headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+    if t.conversation_id:
+        headers["X-Conversation-Id"] = t.conversation_id
+    return StreamingResponse(
+        kept_alive(events(t, t.history, key, model_name, seconds)),
+        media_type="text/event-stream", headers=headers,
+        background=BackgroundTask(release_turn, t),
+    )  # fmt: skip
+
+
+async def prepare(t: Turn, model_name: str) -> None:
+    """The fixed part of the request, known before anything is written: rules, packs, summary."""
+    mode = t.mode if t.uses_apps else "none"  # just chat: no tools, whatever the model can do
+    notes: list[str] = []
+    if t.uses_apps:
+        # an app this provider may not see is not even asked for its pack
+        allowed = [a for a in APPS if t.allowed(a)]
+        t.packs, notes = await t.state.assistant_hub.packs_for(t.me.person, t.identity, allowed)
+        if t.body.context.app in t.packs:
+            t.open.append(t.body.context.app)
+    reads = await t.view_reads() if mode == "none" and t.uses_apps else []
+    t.base = t.layers(notes, reads)
+    if t.summary:
+        t.base.append({"role": "assistant", "content": LEFT_OUT if left_out(t, t.summary_apps)
+                       else history.summary_block(t.summary, t.summary_at)})  # fmt: skip
+    t.new = {"role": "user", "content": files.content(t.body.text, t.atts, t.sees)}
+    limit = history.budget(t.context)
+    if limit is not None and files.weigh([*t.base, t.new]) // 4 > limit:
+        raise too_large(model_name)
+    t.fixed = files.weigh(t.base) // 4 + (
+        len(json.dumps(t.offered())) // 4 if mode != "none" else 0
+    )
+
+
+async def build(body: TurnIn, request: Request, me, ids: set[str]):
+    state = request.app.state
     async with state.sessionmaker() as session:
         await purge(session, state)
         await session.commit()
         p, model, model_name, spent = await pick(request, session, body.model_id)
-        if RUNNING.get(me.person, 0) >= MAX_RUNNING:
-            raise fail(429, "turn_running", "You have two answers running; wait for one to finish.")
         conversation = None
         keep = not body.private and await setting(session, "retention_days", RETENTION_DAYS) > 0
         if body.conversation_id:
@@ -638,8 +711,6 @@ async def turn(body: TurnIn, request: Request):
                 conversation and conversation.person != me.person
             ):
                 raise fail(404, "not_found", "No such conversation.")
-            if conversation and conversation.id in BUSY:
-                raise fail(409, "chat_busy", "An answer in this chat is still running.")
         replaced = None
         if body.replace_from is not None:
             replaced = conversation and await session.get(Message, body.replace_from)
@@ -659,6 +730,8 @@ async def turn(body: TurnIn, request: Request):
             if len(kept) != len(set(body.keep_files)):
                 raise fail(422, "file_refused", "A file you kept is not on that message.")
         atts += [files.Att(f.name, f.type, f.size, f.data, f.id) for f in kept]
+        if len(atts) > MAX_FILES:
+            raise fail(422, "file_refused", f"At most {MAX_FILES} files go with one message.")
         earlier = [
             history.Item(e.role, e.text, e.apps, files.read_all(e.files)) for e in body.earlier
         ]
@@ -680,6 +753,7 @@ async def turn(body: TurnIn, request: Request):
             )
         # what went before: after the summary, up to the replaced message
         summary = summary_at = summary_apps = None
+        summary_sources: list[dict] = []
         after = 0
         if (
             conversation
@@ -689,24 +763,29 @@ async def turn(body: TurnIn, request: Request):
             summary, summary_apps = conversation.summary, conversation.summary_apps or []
             after = conversation.summary_upto or 0
             summary_at = iso(conversation.updated_at)
+            for (m,) in await session.execute(select(Message.meta).where(
+                Message.conversation_id == conversation.id, Message.id <= after,
+                Message.role == "assistant")):  # fmt: skip
+                summary_sources += (m or {}).get("sources", [])
         everything = earlier
         if conversation:
             everything = await since(session, conversation.id, after, body.replace_from)
-        sent = history.fit(
-            everything,
-            None
-            if limit is None
-            else limit - SYSTEM_TOKENS - history.cost(history.Item("user", body.text, [], atts)),
-        )
-        await load_bytes(session, sent)
         t = Turn(request, body, p, model)
         t.spent = spent
-        t.history, t.since, t.atts = sent, everything, atts
+        t.since, t.atts = everything, atts
         t.summary, t.summary_at, t.summary_apps = summary, summary_at or "", summary_apps or []
         t.team = await setting(session, "team_instructions", "")
         t.mine = (await setting(session, f"instructions:{me.person}", ""))[:MY_INSTRUCTIONS]
         # a ChatGPT sign-in is a token bundle: each round asks `chatgpt.access_token` for the live one
         key = state.box.decrypt(p.key_enc).decode() if p.key_enc and p.kind != "chatgpt" else None
+        await prepare(t, model_name)
+        # what fits beside the rules, the tools, the summary and the new message
+        t.history = history.fit(
+            everything,
+            None if limit is None else limit - t.fixed - history.cost(history.Item("user", body.text, [], atts))
+            - (usage.estimate(summary) if summary else 0),
+        )  # fmt: skip
+        await load_bytes(session, t.history)
         if keep:
             if conversation is None:
                 conversation = Conversation(
@@ -742,16 +821,13 @@ async def turn(body: TurnIn, request: Request):
             t.user_message_id = first.id
             await session.commit()
         t.conversation_id = conversation.id if conversation else None
+        if t.conversation_id:
+            ids.add(t.conversation_id)
+            BUSY.add(t.conversation_id)
+    t.before += summary_sources
     for i in t.history:
         t.before += i.sources
-    seconds = getattr(state, "chat_seconds", CHAT_SECONDS)
-    headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
-    if t.conversation_id:
-        headers["X-Conversation-Id"] = t.conversation_id
-    return StreamingResponse(
-        kept_alive(events(t, t.history, key, model_name, seconds)),
-        media_type="text/event-stream", headers=headers,
-    )  # fmt: skip
+    return t, key, model_name
 
 
 async def kept_alive(source):
@@ -822,7 +898,8 @@ async def save(t: Turn, answer: str, stopped: bool, error: str | None, tokens: i
     """The answer (when kept) and the turn's tokens, even when the person closed the window."""
     state = t.state
     async with state.sessionmaker() as session:
-        if t.conversation_id and (answer or error):
+        gone = t.conversation_id and await session.get(Conversation, t.conversation_id) is None
+        if t.conversation_id and not gone and (answer or error):
             meta = {"model_id": t.body.model_id, "tools": t.used_tools, "sources": t.read,
                     "stopped": stopped, "error": error, "action": t.action, "apps": sorted(t.apps)}  # fmt: skip
             reply = Message(conversation_id=t.conversation_id, role="assistant",
@@ -842,44 +919,18 @@ async def events(t: Turn, earlier: list[history.Item], key: str | None, model: s
     round_start = 0
     answer, sent, reported, estimated, error, stopped = "", 0, 0, False, None, False
     pending = False  # a round under way: if it is cut, its tokens are estimated
-    busy = t.conversation_id in BUSY
-    if busy or RUNNING.get(t.me.person, 0) >= MAX_RUNNING:  # turns sent at once all passed turn()
-        said = "An answer in this chat is still running." if busy else (
-            "You have two answers running; wait for one to finish.")  # fmt: skip
-        yield sse("error", {"message": said})
-        yield sse("done", {"conversation_id": t.conversation_id, "tools": t.mode, "stopped": True})
-        return
-    RUNNING[t.me.person] = RUNNING.get(t.me.person, 0) + 1
-    if t.conversation_id:
-        BUSY.add(t.conversation_id)
-    mode = t.mode if t.uses_apps else "none"  # just chat: no tools, whatever the model can do
+    mode = t.mode if t.uses_apps else "none"
     try:
-        notes: list[str] = []
-        if t.uses_apps:
-            # an app this provider may not see is not even asked for its pack
-            allowed = [a for a in APPS if t.allowed(a)]
-            t.packs, notes = await state.assistant_hub.packs_for(t.me.person, t.identity, allowed)
-            if t.body.context.app in t.packs:
-                t.open.append(t.body.context.app)
-        reads = await t.view_reads() if mode == "none" and t.uses_apps else []
         for source in t.read:
             yield sse("tool", {"name": source["source"], "args": {}, "read_from": "the page",
                                "at": source["at"]})  # fmt: skip
-        messages = t.layers(notes, reads)
-        new = {"role": "user", "content": files.content(t.body.text, t.atts, t.sees)}
-        # the rules and packs are known now: drop the oldest earlier messages until all fits
-        limit = history.budget(t.context)
-        if limit is not None:
-            fixed = files.weigh([*messages, new]) // 4
-            earlier = history.fit(earlier, limit - fixed)
-            if fixed > limit:
-                raise chat.ProviderDown("This message is too long for this model. Shorten it.")
-        if t.summary:
-            block = LEFT_OUT if left_out(t, t.summary_apps) else history.summary_block(
-                t.summary, t.summary_at)  # fmt: skip
-            messages.append({"role": "assistant", "content": block})
-        messages += [as_message(t, i) for i in earlier]
-        messages.append(new)
+        messages = [*t.base, *(as_message(t, i) for i in earlier), t.new]
+        # consent follows the data: an answer that repeats mail text is as private as the mail
+        for i in earlier:
+            if i.role == "assistant" and not left_out(t, i.apps):
+                t.apps.update(i.apps)
+        if t.summary and not left_out(t, t.summary_apps):
+            t.apps.update(t.summary_apps)
         for _ in range(ROUNDS):
             now = t.spent + usage.estimate(sent, answer)
             if usage.level(t.p, now) == "stop" or len(answer) >= chat.MAX_ANSWER:
@@ -944,11 +995,6 @@ async def events(t: Turn, earlier: list[history.Item], key: str | None, model: s
         stopped = True
         raise
     finally:
-        BUSY.discard(t.conversation_id)
-        left = RUNNING.get(t.me.person, 1) - 1
-        RUNNING[t.me.person] = left
-        if left <= 0:
-            RUNNING.pop(t.me.person, None)
         estimated = estimated or pending
         # A provider that reports none for some round: the whole turn counts as characters/4.
         tokens = usage.estimate(sent, answer) if estimated else reported
@@ -957,16 +1003,21 @@ async def events(t: Turn, earlier: list[history.Item], key: str | None, model: s
         async def saving() -> None:
             spent.update(await save(t, answer, stopped, error, tokens, estimated))
 
-        await finish_even_if_cancelled(saving())  # also when the window was closed
+        try:
+            await finish_even_if_cancelled(saving())  # also when the window was closed
+        finally:
+            release_turn(
+                t
+            )  # only now: a quick "ask again" must not get in before the answer is stored
     if error:
         yield sse("error", {"message": error, "action": t.action})
     yield sse("usage", {"tokens": tokens, "estimated": estimated, **spent})
     room = history.room_of(
         [*t.since, history.Item("user", t.body.text, [], t.atts),
          history.Item("assistant", answer, sorted(t.apps))],
-        t.summary, t.context,
+        t.summary, t.context, t.fixed,
     )  # fmt: skip
     yield sse("done", {"conversation_id": t.conversation_id, "tools": t.mode, "stopped": stopped,
-                       "message_id": t.assistant_message_id,
+                       "message_id": t.assistant_message_id, "apps": sorted(t.apps),
                        "user_message_id": t.user_message_id, "room": room,
                        "notes": files.cut_notes(t.atts)})  # fmt: skip

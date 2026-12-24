@@ -6,6 +6,8 @@ import subprocess
 import sys
 from datetime import timedelta
 
+import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from omnikrux.assistant import loop, usage
@@ -723,17 +725,22 @@ async def test_turn_answer_capped_across_rounds(asst, as_role, monkeypatch):
 
 
 async def test_turns_sent_at_once_cannot_all_start():
-    from types import SimpleNamespace
-
-    t = SimpleNamespace(state=None, me=SimpleNamespace(person="u-ada"), conversation_id=None,
-                        mode="none")  # fmt: skip
-    loop.RUNNING["u-ada"] = loop.MAX_RUNNING  # both places taken after turn() passed its check
+    """The slot and the chat are taken in one step, before anything is written."""
     try:
-        got = "".join([chunk async for chunk in loop.events(t, [], None, "m", 5)])
-        assert "event: error" in got and "running" in got
-        assert loop.RUNNING["u-ada"] == loop.MAX_RUNNING
+        loop.claim("u-ada", {"c1"})
+        loop.claim("u-ada", {"c2"})
+        with pytest.raises(HTTPException) as busy:
+            loop.claim("u-ada", {"c3"})  # two answers are running
+        assert busy.value.status_code == 429
+        loop.release("u-ada", {"c2"})
+        with pytest.raises(HTTPException) as same:
+            loop.claim("u-ada", {"c1"})  # the chat has an answer under way
+        assert same.value.status_code == 409
+        loop.release("u-ada", {"c1"})
+        assert loop.RUNNING == {} and loop.BUSY == set()
     finally:
         loop.RUNNING.clear()
+        loop.BUSY.clear()
 
 
 async def test_the_review_names_only_what_really_changed_since_it_was_prepared(asst, as_role):
