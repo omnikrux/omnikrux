@@ -433,6 +433,9 @@ GLUED = re.compile(
     r'(?:(?:"[^"\n]*"|[\w-]+)[ \t]*)?(?:/\*|//|#)'
     rf"|\b(?:{READS})\s*(?:/\*|//|#)"  # a function may follow - or /
 )
+PROVIDER_FUNCTION = re.compile(r"provider\s*::")
+# OpenTofu reads "\\u0061ws_s3_object" as that name, no check here would
+ESCAPED_LABEL = re.compile(r'(?<![\w.-])(?:resource|data|ephemeral|dynamic)\s*"[^"\n]*\\')
 # Arguments that name a file to read or upload, whatever the resource.
 FILE_ARGS = (
     "content_file|zip_deploy_file|zip_file|config_bundle|local_ovf_path"

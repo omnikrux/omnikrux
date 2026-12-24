@@ -418,6 +418,11 @@ _HEADS = [
     "terraform /**/ {\n}\n",
 ]
 REFUSED_EVERYWHERE = [
+    'data "\\u0065xternal" "x" {\n}\n',
+    'resource "cloudflare_\\u0077orkers_script" "x" {\n  assets = {\n    directory = "/x"\n  }\n}\n',
+    'locals {\n  a = provider :: aws :: x("1")\n}\n',
+    'resource "aws_instance" "x" {\n  dynamic "\\u006fvf_deploy" {\n  }\n}\n',
+    'resource "aws_instance" "x" {\n  provisioner "\\u006cocal-exec" {\n  }\n}\n',
     'locals {\n  a = "${file /**/ ("/x")}"\n}\n',
     'locals {\n  a = <<EOF\n${file /**/ ("/x")}\nEOF\n}\n',
     'locals {\n  a = "${file # )\n("/x")}"\n}\n',

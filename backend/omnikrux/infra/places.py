@@ -36,9 +36,11 @@ from omnikrux.infra.engine.git import GitFailed, git, git_env
 from omnikrux.infra.engine.runs import Busy, accounts_of
 from omnikrux.infra.engine.tofu import (
     BACKEND,
+    ESCAPED_LABEL,
     FILE_ARGS,
     FILE_TYPES,
     GLUED,
+    PROVIDER_FUNCTION,
     PUSHED_FILE_TYPES,
     READS,
     SETTINGS,
@@ -531,9 +533,8 @@ _REFUSED = [
     (re.compile(r'(?<![\w."-])(module|provisioner)\s*(?:(?:"[^"]*"|[\w-]+)\s*)?\{'),
      "modules and provisioners"),
     (re.compile(rf"\b(?:{READS})\s*\("), "functions that read files"),
-    (re.compile(r"provider\s*::"), "provider functions"),
-    # OpenTofu reads "\\u0061ws_s3_object" as the type, no check here would
-    (re.compile(r'(?<![\w.-])(?:resource|data|ephemeral)\s*"[^"\n]*\\'), "escaped type names"),
+    (PROVIDER_FUNCTION, "provider functions"),
+    (ESCAPED_LABEL, "escaped type names"),
 ]  # fmt: skip
 # refused only where the code OmniKrux wrote doesn't have the same line
 _REFUSED_LINES = [

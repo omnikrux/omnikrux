@@ -106,6 +106,14 @@ def test_a_heredoc_inside_a_call_is_one_argument_and_risky_code_is_counted():
     assert grade._fixer("public-storage", 'aws_s3_bucket.logs["a"]') is None
 
 
+def test_code_that_already_holds_an_escape_or_a_provider_function_may_keep_it():
+    had = {"main.tf": 'data "\\u0061ws_ami" "x" {\n  a = provider::aws::x("1")\n}\n'}
+    kept = {"main.tf": had["main.tf"] + 'locals {\n  b = "2"\n}\n'}
+    assert not code_edit.risky(kept) - code_edit.risky(had)
+    other = {"main.tf": had["main.tf"].replace("u0061ws_ami", "u0065xternal")}
+    assert code_edit.risky(other) - code_edit.risky(had)
+
+
 def test_accept_writes_the_cloud_value_into_a_map_a_list_or_an_argument():
     code = {"main.tf": MAIN}
     owner = accepted(code, "logs", "aws_s3_bucket", "tags.owner", "dev")
