@@ -31,7 +31,13 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra import approvals, history, rules
 from omnikrux.infra.codegen.base import slug
 from omnikrux.infra.codify import leaked
-from omnikrux.infra.engine.creds import NO_STATE_KEY, cloud_env, oci_state_env, same_cloud
+from omnikrux.infra.engine.creds import (
+    NO_STATE_KEY,
+    cloud_env,
+    login_secrets,
+    oci_state_env,
+    same_cloud,
+)
 from omnikrux.infra.engine.git import GitFailed, git, git_env
 from omnikrux.infra.engine.runs import Busy, accounts_of
 from omnikrux.infra.engine.tofu import (
@@ -775,11 +781,17 @@ async def _read(state, environment, accounts, place: dict, key: str, *, push: by
             run.env |= aws.local_env(state.endpoints)
         run.env |= runs.extra_env
         runs.place_env(run, place, state.box.encrypt(key.encode()), migrate=push is not None)
-        await run.init()
-        if push is not None:
-            await run.push(push)
-            runs.place_env(run, place, state.box.encrypt(key.encode()))  # read back strictly
-        return await run.pull()
+        try:
+            await run.init()
+            if push is not None:
+                await run.push(push)
+                runs.place_env(run, place, state.box.encrypt(key.encode()))  # read back strictly
+            return await run.pull()
+        except TofuFailed as exc:  # the cloud's own words are kept and shown
+            async with state.sessionmaker() as session:
+                stored = await history.hidden(state, session, environment.id)
+            exc.message = history.redact(exc.message, stored | login_secrets(run.env, run.folder))
+            raise
 
 
 def _empty(state: bytes | None) -> bool:

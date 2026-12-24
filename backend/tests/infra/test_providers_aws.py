@@ -339,3 +339,30 @@ async def test_network_detail_lists_its_peerings():
     got = await aws.detail(ctx, Stored("arn:aws:ec2:eu-west-1:1:vpc/vpc-1", "main", "ec2:vpc",
                                        "network", "1", "eu-west-1"))  # fmt: skip
     assert got.sections[0]["rows"] == [["pcx-1", "vpc-2", "10.2.0.0/16", "active"]]
+
+
+async def test_ecs_and_ecr_lists_are_read_past_the_first_page():
+    def pages(key, first, second):
+        def page(region, **params):
+            if params.get("nextToken") == "t2":
+                return {key: second}
+            return {key: first, "nextToken": "t2"}
+
+        return page
+
+    services = [f"arn:aws:ecs:eu-west-1:1:service/c/s{i}" for i in range(11)]
+    repos = [{"repositoryArn": f"arn:repo/{n}", "repositoryName": n} for n in ("a", "b")]
+
+    def described(region, services, **params):
+        return {"services": [{"serviceArn": a, "serviceName": a} for a in services]}
+
+    cluster = "arn:aws:ecs:eu-west-1:1:cluster/c"
+    got = await aws.collect(make_ctx(CREDS, aws=reads({
+        ("ecs", "list_clusters"): {"clusterArns": [cluster]},
+        ("ecs", "describe_clusters"): {"clusters": [{"clusterArn": cluster, "clusterName": "c"}]},
+        ("ecs", "describe_services"): described,
+        ("ecs", "list_services"): pages("serviceArns", services[:10], services[10:]),
+        ("ecr", "describe_repositories"): pages("repositories", repos[:1], repos[1:]),
+    })))  # fmt: skip
+    ids = {r.native_id for r in got.resources}
+    assert set(services) | {"arn:repo/a", "arn:repo/b"} <= ids

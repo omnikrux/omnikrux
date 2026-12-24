@@ -29,7 +29,7 @@ from omnikrux.infra.codegen import (
     vsphere,
 )
 from omnikrux.infra.codegen import imported as m
-from omnikrux.infra.engine.creds import cloud_env
+from omnikrux.infra.engine.creds import cloud_env, login_secrets
 from omnikrux.infra.engine.runs import Busy, new_secret
 from omnikrux.infra.engine.tofu import Run, TofuFailed
 from omnikrux.infra.history import SHORTEST_SECRET, redact
@@ -539,14 +539,13 @@ class Codify:
             on_line=said.append,
         ) as run:
             await self._env(run, state.account_id, provider)
-            logins = ("AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GOOGLE_OAUTH_ACCESS_TOKEN")
-            self.hidden[state_id] |= {run.env[name] for name in logins if name in run.env}
+            self.hidden[state_id] |= login_secrets(run.env, run.folder)
             run.env |= {f"TF_VAR_{name}": value for name, value in own.items()}
             async with self.runs.init_lock:
                 await run.init()
             schema = await self._schema(run)
             work = Work(provider, region, self.state.endpoints, schema, answers, secret_values)
-            work.found |= set(own.values()) | set(secret_values.values())
+            work.found |= self.hidden[state_id]  # the answers' secrets and the cloud login
             self.hidden[state_id] = work.found
             unsupported = self._pieces(work, members, todo, rows)
             work.refs |= {k: v for k, v in other.items() if k not in work.refs}

@@ -331,7 +331,11 @@ def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
         for s in core.get("subnets") or []:
             if isinstance(s, dict) and s.get("zone") and s["zone"] not in zones:
                 problems.append(("core.subnets", f"Use the zone {', '.join(zones)}, or none."))
-    if (provider, type_) == ("hetzner", "load_balancer"):
+    if (provider, type_) == ("oci", "load_balancer"):
+        for x in core.get("listeners") or []:
+            if str(x.get("protocol")).lower() == "udp":
+                problems.append(("core.listeners", "Use http, https or tcp listeners here."))
+    if (provider, type_) in (("gcp", "load_balancer"), ("hetzner", "load_balancer")):
         fits = ("http", "https") if core.get("scheme") == "http" else ("tcp",)
         for x in core.get("listeners") or []:
             if str(x.get("protocol")).lower() not in fits:
@@ -563,6 +567,9 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
             problems.append(("links", "This connection is not possible for this type."))
         else:
             kinds.add(link["kind"])
+    private = (provider, type_) == ("gcp", "database") and not core.get("public")
+    if private and not adopted and "network" not in kinds:
+        problems.append(("links", "Connect this to a network, or open it to the internet."))
     if "firewall" in kinds and provider not in _TAKES_FIREWALL.get(type_, ()):
         problems.append(("links", "This cloud cannot put a firewall on this."))
     if adopted and "firewall" in kinds and (provider, type_) == ("gcp", "vm"):

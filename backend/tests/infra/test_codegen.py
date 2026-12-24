@@ -326,6 +326,33 @@ def test_a_firewall_that_would_not_apply_is_refused(cloud):
     assert "links" in [p["field"] for p in codegen.validate(definition)]
 
 
+@pytest.mark.parametrize(
+    ("cloud", "scheme", "protocol", "fits"),
+    [("gcp", "tcp", "http", False), ("gcp", "http", "https", True), ("gcp", "tcp", "udp", False),
+     ("oci", "tcp", "udp", False), ("oci", "tcp", "https", True)],
+)  # fmt: skip
+def test_a_listener_the_cloud_cannot_make_is_refused(cloud, scheme, protocol, fits):
+    core = {"scheme": scheme, "listeners": [{"port": 80, "protocol": protocol}]}
+    definition = make(cloud, "front", "load_balancer", core, ("net", "network"))
+    assert ("core.listeners" not in [p["field"] for p in codegen.validate(definition)]) is fits
+
+
+def test_a_private_google_database_needs_a_network():
+    core = {"engine": "postgres", "version": "16", "size": "db-f1-micro", "storage_gb": 10}
+    lone = make("gcp", "db", "database", core)
+    assert "links" in [p["field"] for p in codegen.validate(lone)]
+    lone["core"]["public"] = True
+    assert "links" not in [p["field"] for p in codegen.validate(lone)]
+
+
+def test_a_google_database_on_a_network_gets_no_public_address():
+    core = {"engine": "postgres", "version": "16", "size": "db-f1-micro", "storage_gb": 10}
+    net = make("gcp", "net", "network", {"cidr": "10.0.0.0/16"})
+    db = make("gcp", "db", "database", core, ("net", "network"))
+    main = codegen.render({"service": "s", "name": "e", "definitions": [net, db]})["main.tf"]
+    assert re.search(r"ipv4_enabled\s+= false", main)
+
+
 def test_names_read_back_to_the_key():
     environment = everything("aws")
     keys = {d["key"] for d in environment["definitions"]}
@@ -631,6 +658,23 @@ def test_cloudflare_types():
 def test_a_missing_extra_is_named_in_plain_words():
     assert field_label("extras.resource_pool_id") == "Resource pool"
     assert field_label("extras.datastore_id") == "Datastore"
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure", "cloudflare", "digitalocean", "gcp", "oci"])
+def test_an_apex_and_a_wildcard_record_both_get_written(cloud):
+    def written(*names):
+        records = [{"name": n, "type": "A", "values": ["192.0.2.1"], "ttl": 300} for n in names]
+        zone = {"key": "zone", "type": "dns_zone", "provider": cloud, "account_id": "acc12345-6789",
+                "region": CLOUDS.get(cloud, ("fra1",))[0], "links": [], "extras": {},
+                "core": {"domain": "example.com", "records": records}}  # fmt: skip
+        got = codegen.render({"service": "shop", "name": "prod", "definitions": [zone]})
+        return [line for line in got["main.tf"].splitlines() if "__" in line
+                and line.startswith("resource ")]  # fmt: skip
+
+    alone = written("*")
+    assert len(written("@", "*")) == 2
+    both = written("*", "@")
+    assert len(both) == 2 and both[0] == alone[0]
 
 
 # Which place each data disk takes on its machine, read back from the code. Sizes tell them apart.

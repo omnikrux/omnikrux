@@ -44,6 +44,11 @@ async def _get(ctx: Ctx, path: str, action: str):
     return (await backoff(ctx, go)).get("data")
 
 
+def _silent(exc: CloudError) -> bool:
+    """The node behind the server did not answer: 595 and 596 are Proxmox saying so."""
+    return exc.status in (595, 596) or isinstance(exc.__context__, TimeoutError)
+
+
 def options(value: str) -> dict[str, str]:
     """`local:vm-100-disk-0,size=32G` as {"": "local:vm-100-disk-0", "size": "32G"}."""
     out = {}
@@ -150,12 +155,25 @@ class _Scan:
         self.out: list[Found] = []
         self.coverage: list[dict] = []
         self.unread: set[tuple[str, str | None]] = set()
+        self.off: set[str] = set()
+
+    def lose(self, node: str) -> None:
+        """A node that is off or silent: asked nothing more, and what it held is kept."""
+        self.off.add(node)
+        self.unread |= {(t, node) for t in ("pve:bridge", "pve:disk", "pve:vm_firewall")}
+        why = f"Node {node} is off or does not answer, so it was not read."
+        self.covered("pve:node", node, "failed", 0, why)
 
     async def optional(self, type_: str, path: str, action: str, region: str | None = None):
         """The reply, or None when it is refused or absent: old rows of the type are kept."""
+        if region in self.off:
+            return None
         try:
             return await _get(self.ctx, path, action) or []
         except CloudError as exc:
+            if region and _silent(exc):
+                self.lose(region)
+                return None
             if exc.status != 403 and exc.status not in _ABSENT:
                 raise
             status = "denied" if exc.status == 403 else "failed"
@@ -182,13 +200,19 @@ async def _guest(scan: _Scan, listed: dict, backed_up, firewall_on, bridges: dic
     family, vmid, node = listed["type"], int(listed["vmid"]), listed["node"]
     path = f"nodes/{quote(node, safe='')}/{family}/{vmid}"
     type_ = "pve:vm" if family == "qemu" else "pve:container"
-    try:
-        config = await _get(ctx, f"{path}/config", f"read guest {vmid}") or {}
-    except CloudError as exc:
-        if exc.status != 403 and exc.status not in _ABSENT:
-            raise
-        config = None
-        scan.covered(type_, node, "denied" if exc.status == 403 else "failed", 0, str(exc))
+    config = None
+    if node not in scan.off:
+        try:
+            config = await _get(ctx, f"{path}/config", f"read guest {vmid}") or {}
+        except CloudError as exc:
+            if _silent(exc):
+                scan.lose(node)
+            elif exc.status != 403 and exc.status not in _ABSENT:
+                raise
+            else:
+                scan.unread |= {("pve:disk", node), ("pve:vm_firewall", node)}
+                status = "denied" if exc.status == 403 else "failed"
+                scan.covered(type_, node, status, 0, str(exc))
     name = listed.get("name") or f"{family}-{vmid}"
     tags = _tags(listed.get("tags"))
     found = scan.add(
@@ -205,7 +229,7 @@ async def _guest(scan: _Scan, listed: dict, backed_up, firewall_on, bridges: dic
     elif why := owned_elsewhere(tags):
         found.ownership, found.reason = "elsewhere", why
     if config is None:
-        found.cells = cells
+        found.cells, found.partial = cells, True
         return
     mine = disks(config)
     cards = nics(config)
@@ -390,6 +414,9 @@ async def collect(ctx: Ctx) -> Collected:
                          dict(store), store["node"], state=store.get("status"))  # fmt: skip
         found.ownership = "cloud_made"
         found.reason = "Storage is set up on the server; OmniKrux does not write it as code."
+    for row in listed:
+        if row.get("type") == "node" and row.get("status") == "offline":
+            scan.lose(row["node"])
     ctx.phase("Reading networks")
     bridges = await _networks(scan, nodes)
     ctx.phase("Reading the firewall")
