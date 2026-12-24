@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .base import CURL_PIPE, Edit, Hit, RepoFacts, hit, register, repl
+from .base import Edit, Hit, RepoFacts, curl_pipe, hit, register, repl
 
 register(
     "docker",
@@ -242,7 +242,7 @@ def _secret_env(path: str, n: Ins) -> list[Hit]:
 def _run(path: str, text: str, lines: list[str], n: Ins, evidence: str) -> list[Hit]:
     out: list[Hit] = []
     cmd = n.args
-    if CURL_PIPE.search(cmd):
+    if curl_pipe(cmd):
         out.append(
             hit(
                 "docker.curl-pipe-shell",
@@ -266,7 +266,7 @@ def _run(path: str, text: str, lines: list[str], n: Ins, evidence: str) -> list[
             )
         )
     if (
-        re.search(r"apt-get\s+(?:-\S+\s+)*(?:install|update)", cmd)
+        re.search(r"apt-get\s+(?:-\S+\s+){0,20}(?:install|update)", cmd)
         and "/var/lib/apt/lists" not in cmd
         and not cmd.startswith("[")
     ):
@@ -301,8 +301,8 @@ def _run(path: str, text: str, lines: list[str], n: Ins, evidence: str) -> list[
 
 def _unpinned(cmd: str) -> str:
     for rx, pin in (
-        (r"apt(?:-get)?\s+(?:-\S+\s+)*install\s+([^&;|]*)", "="),
-        (r"apk\s+(?:-\S+\s+)*add\s+([^&;|]*)", "="),
+        (r"apt(?:-get)?\s+(?:-\S+\s+){0,20}install\s+([^&;|]*)", "="),
+        (r"apk\s+(?:-\S+\s+){0,20}add\s+([^&;|]*)", "="),
         (r"pip3?\s+install\s+([^&;|]*)", "=="),
     ):
         m = re.search(rx, cmd)
