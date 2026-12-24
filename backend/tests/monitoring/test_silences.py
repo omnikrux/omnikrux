@@ -248,3 +248,10 @@ def test_patterns_with_too_many_ways_are_refused(pattern):
 )
 def test_patterns_with_few_ways_are_accepted(pattern):
     assert pattern_problem("route", pattern) is None
+
+
+def test_an_ignore_case_pattern_with_many_wide_ranges_is_refused():
+    wide = "".join(f"[{chr(0x100 + i)}-{chr(0xFFF0 - i)}]" for i in range(20))
+    assert pattern_problem("route", "(?i)" + wide) == SLOW_PATTERN
+    assert pattern_problem("route", wide) is None  # case is not folded without the flag
+    assert pattern_problem("route", "(?i)caf\u00e9-[\u00e0-\u00ff]") is None

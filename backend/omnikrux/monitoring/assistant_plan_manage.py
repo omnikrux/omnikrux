@@ -251,7 +251,8 @@ async def plan_silence_end(
         apply = {"source_id": body.source_id}
     text = matchers_text(held.matchers)
     target = {"kind": "silence", "id": id, "name": text}
-    if held.ended_at <= alerts.now_utc():
+    ends = held.ended_at if kind == "omnikrux" else held.ends_at  # a tool's silence has no ended_at
+    if ends <= alerts.now_utc():
         raise HTTPException(409, "That silence has ended already.")
     return _answer(
         "silence_end",
