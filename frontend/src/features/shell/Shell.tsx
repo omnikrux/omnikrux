@@ -482,7 +482,7 @@ export function Shell() {
           </div>
         </div>
       </div>
-      {!!appById("agents") && isAdmin && termWin.where === "window" && !phoneTerm && <Suspense fallback={null}><TerminalWindow app={appById("agents")!} stack={listedApp("assistant")} onRetry={() => retryApp("agents")} /></Suspense>}
+      {!!appById("agents") && isAdmin && termWin.where === "window" && !phoneTerm && <Suspense fallback={null}><TerminalWindow app={appById("agents")!} onRetry={() => retryApp("agents")} /></Suspense>}
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
       {help && <Suspense fallback={null}><AllShortcuts kind={kind} app={current} installed={hubApps?.map(a => a.id)} onClose={() => setHelp(false)} /></Suspense>}
       {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}

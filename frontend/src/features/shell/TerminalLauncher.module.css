@@ -1,8 +1,7 @@
-.pill { position:fixed; right:20px; bottom:20px; z-index:30; display:flex; align-items:center; gap:9px; height:44px; padding:0 16px 0 13px; border:1px solid var(--okx-border-strong); border-radius:22px; background:var(--surf-2); color:var(--ink); font:inherit; font-size:13.5px; cursor:pointer; box-shadow:var(--okx-shadow-lg); }
-.pill[data-stack] { bottom:72px; } /* the assistant's pill keeps the corner */
+/* Beside the assistant's pill, in the same 64px band, so it covers nothing the page keeps free. */
+.pill { position:fixed; right:calc(20px + var(--okx-assist-pill, 0px)); bottom:20px; z-index:30; display:flex; align-items:center; gap:9px; height:44px; padding:0 16px 0 13px; border:1px solid var(--okx-border-strong); border-radius:22px; background:var(--surf-2); color:var(--ink); font:inherit; font-size:13.5px; cursor:pointer; box-shadow:var(--okx-shadow-lg); }
 .pill:hover { background:var(--okx-hover); }
 .pill:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .pill svg { flex:none; color:var(--okx-info); }
-.name { font-weight:600; white-space:nowrap; }
-.count { padding-left:9px; border-left:1px solid var(--okx-border-strong); font-size:12.5px; color:var(--ink-3); white-space:nowrap; }
+.count { font-weight:600; font-variant-numeric:tabular-nums; }
 .body { flex:1; min-height:0; display:flex; flex-direction:column; padding:var(--okx-space-2) var(--okx-space-3) var(--okx-space-3); overflow:hidden; }

@@ -7,6 +7,7 @@ import { Icon } from "./Icon";
 import { get, put, setWin, toggleAssistant, useAssistant, type Proposal, type WinState } from "../features/shell/assistant";
 import { useContext_ } from "./ctx";
 import { useMe } from "../api/session";
+import { usePillRoom } from "../features/shell/pillRoom";
 import { canDo } from "../api/useCan";
 import { settingsHash } from "../route";
 import s from "./Launcher.module.css";
@@ -25,6 +26,7 @@ const watchBar = (f: () => void) => { const m = window.matchMedia?.(BAR); m?.add
 const isBar = () => window.matchMedia?.(BAR).matches ?? false;
 
 export default function Launcher({ app, page }: { app: string; page?: string }) {
+  const room = usePillRoom("--okx-assist-pill");
   const win = useAssistant("win"), hold = useAssistant("hold"), ctx = useContext_(), count = useAssistant("proposals").length;
   useEffect(() => put({ base: { app, page } }), [app, page]);
   // The phone bar mounts late (a lazy chunk), so it asks once and gets the current count; it is also sent on every change.
@@ -103,11 +105,11 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   // Once opened the window stays mounted, hidden while minimized or held by a dialog: a running answer and the typed text survive.
   opened.current = usable && (opened.current || framed);
   // A person with the grant but no provider and no admin role can only be told to ask one.
-  if (!usable && !admin) return !told ? null : <p className={s.pill} role="status" data-phone={phone || undefined}><Icon name="assistant" /><span className={s.name}>The assistant is not set up. Ask an admin.</span></p>;
+  if (!usable && !admin) return !told ? null : <p ref={room} className={s.pill} role="status" data-phone={phone || undefined}><Icon name="assistant" /><span className={s.name}>The assistant is not set up. Ask an admin.</span></p>;
   const frame = opened.current && <Suspense fallback={null}><Frame phone={phone} /></Suspense>;
   return (<>
     {frame}
-    {(!framed || hold) && !bar && <button type="button" className={s.pill} data-phone={phone || undefined} onClick={usable ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
+    {(!framed || hold) && !bar && <button type="button" ref={room} className={s.pill} data-phone={phone || undefined} onClick={usable ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
       aria-label={usable ? `Open the OmniKrux assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the OmniKrux assistant"}>
       <Icon name="assistant" /><span className={s.name}>{usable ? "OmniKrux assistant" : "Set up the OmniKrux assistant"}</span>
       {usable && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}
