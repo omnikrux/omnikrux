@@ -904,6 +904,16 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
         runs.release(environment.id)
 
 
+def reach(definitions: list[dict]) -> set[tuple[str, str]]:
+    """Where inside its login a definition builds, when it says: a scope or provider argument."""
+    return {
+        (name, json.dumps(value, sort_keys=True))
+        for d in definitions
+        for name, value in (d.get("extras") or {}).items()
+        if name in ("_scope", "project", "compartment_id", "account_id") and value is not None
+    }
+
+
 @router.put("/environments/{environment_id}/definitions")
 async def put_definitions(
     environment_id: str, body: Definitions, request: Request, session: Session
@@ -922,6 +932,10 @@ async def put_definitions(
             - {d.get("adopted_from") for d in held}
             - {None}
         ):
+            require(request, "infra", "operator")
+        # another account or scope would run this environment's plans with another's login
+        own = {*(environment.account_ids or []), *(d["account_id"] for d in held)}
+        if {d["account_id"] for d in definitions} - own or reach(definitions) - reach(held):
             require(request, "infra", "operator")
     async with saving(environment.id):
         await session.refresh(environment)  # what another request stored while this one waited

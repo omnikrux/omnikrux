@@ -112,6 +112,22 @@ async def cloud_env(
     return env
 
 
+def login_secrets(env: dict[str, str], folder: Path) -> set[str]:
+    """What signs a run in to its cloud, in its environment or its folder: never shown or kept."""
+    named = ("SECRET", "TOKEN", "PASSWORD", "KEY")
+    found = {
+        value
+        for name, value in env.items()
+        if any(word in name for word in named) and not name.endswith("_KEY_ID")  # an identifier
+    }
+    if token := env.get("OMNIKRUX_AZ_TOKEN"):  # a file's path
+        found |= {token, json.loads(Path(token).read_text()).get("token")}
+    for file in (folder / ".oci" / "session_token", folder / ".oci" / "session_key.pem"):
+        if file.is_file():  # by line, the way output is hidden
+            found |= set(file.read_text().split("\n"))
+    return {value for value in found if value}
+
+
 def _trust(authorities: list[str | None], folder: Path, *, alone: bool) -> dict[str, str]:
     """The servers' CA certificates for the providers, which take them only from the process:
     the Proxmox and vSphere providers have no setting for one. `init` also trusts what the operator trusts

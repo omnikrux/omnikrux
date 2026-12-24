@@ -8,7 +8,8 @@ from datetime import timedelta
 import pytest
 
 from omnikrux.infra import approvals
-from omnikrux.infra.models import Plan
+from omnikrux.infra.models import Environment, Plan
+from omnikrux.infra.places import STATE_SERVICE
 from omnikrux.security.identity import HEADER, Grant, Identity
 from tests.infra.conftest import NOW
 
@@ -299,6 +300,20 @@ async def test_a_requester_who_lost_access_ends_the_request(cloud, now):
     assert (shown["approval"]["decision"], shown["approval"]["decided_by"]) == ("no_access", "Sam")
     assert "requested_as" not in shown["approval"]
     assert (await cloud.client.post(url, json={}, headers=sam)).status_code == 409
+
+
+async def test_a_state_buckets_requester_still_needs_admin(cloud):
+    env, plan = await ask(cloud)
+    async with cloud.app.state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).service = STATE_SERVICE
+        await session.commit()
+    cloud.hub.people["u"] = [{"role": "operator", "app": "infra"}]  # the requester, lowered
+    sam = who("sam", "admin", environment=env["id"])
+    url = f"/api/infra/plans/{plan['id']}/approve"
+    answer = await cloud.client.post(url, json={}, headers=sam)
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"]["message"] == "The requester no longer has access."
+    assert cloud.started == []
 
 
 @pytest.mark.parametrize(
