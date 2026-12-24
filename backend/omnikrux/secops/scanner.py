@@ -8,12 +8,13 @@ there is "gone". A file that was not read changes nothing: never passed by not l
 
 import asyncio
 import logging
+from contextvars import ContextVar
 from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import delete, select, update
 
-from omnikrux.appkit import HubAnswered, HubUnreachable
+from omnikrux.appkit import HubAnswered, HubClient, HubUnreachable
 from omnikrux.secops import clusters, code, exploits, exposure, identity, images, reads, rules
 from omnikrux.secops.models import (
     CheckOff,
@@ -42,6 +43,14 @@ DUE_DAYS = {"critical": 7, "high": 30, "medium": 90}  # low: no due date
 WEIGHT = {"critical": 25, "high": 10, "medium": 4, "low": 1}
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 EVERY = timedelta(days=1)  # the daily scan
+# A live scan that could not reach an app runs again after these, at most that often: the apps
+# start together, so the first scan is often too early.
+RETRY = (timedelta(minutes=2), timedelta(minutes=10), timedelta(minutes=30))
+AWAY = (
+    "app_not_responding",
+    "app_not_installed",
+)  # the hub's words; the latter until it says hello
+DAILY = "Security, the daily scan"
 FIX_LOOK = timedelta(hours=1)  # how often open fix PRs and accept end dates are looked at
 TICK_SECONDS = 60
 UNKNOWN_WAIT = 60.0  # seconds, a rate limit that gave no Retry-After
@@ -59,6 +68,25 @@ PLATFORM_SAYS = {
     "conflict": "The branch changed meanwhile. Scan again, then try again.",
     "rate_limited": "The platform's rate limit was reached.",
 }
+
+
+# The live scan running in this task collects here the apps it could not reach.
+MISSED: ContextVar[list[str] | None] = ContextVar("secops_missed", default=None)
+
+
+class Hub(HubClient):
+    """Security's hub client, noting the calls that did not get to an app."""
+
+    async def call(self, method: str, path: str, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await super().call(method, path, *args, **kwargs)
+        except (HubUnreachable, HubAnswered) as exc:
+            missed = MISSED.get()
+            detail = exc.detail if isinstance(exc, HubAnswered) else None
+            away = isinstance(detail, dict) and detail.get("code") in AWAY
+            if missed is not None and (isinstance(exc, HubUnreachable) or away):
+                missed.append(path)
+            raise
 
 
 def platform_message(exc: PlatformError) -> str:
@@ -164,6 +192,8 @@ async def _run(state: Any, scan_id: str) -> int:
         if scan.connection_id == IMAGES:
             scan.state, scan.resume_at, scan.error = "running", None, None
             await session.commit()
+            missed: list[str] = []
+            MISSED.set(missed)
             broken: list[
                 str
             ] = []  # the parts that stopped: old results of those must not look current
@@ -207,6 +237,12 @@ async def _run(state: Any, scan_id: str) -> int:
                 else:
                     scan.state = "done"
                 await session.commit()
+            # shortcut: kept in memory, so a restart between two tries waits for the daily scan.
+            if not missed:
+                state.retry_at, state.retries = None, 0
+            elif state.retry_at is None and state.retries < len(RETRY):
+                state.retry_at = state.clock() + RETRY[state.retries]
+                state.retries += 1
             return critical
         if conn is None:  # its connection was removed meanwhile: never relaunch it
             await session.delete(scan)
@@ -714,13 +750,17 @@ async def tick(state: Any) -> None:
                 .order_by(Scan.started_at.desc()).limit(1)
             )).first()  # fmt: skip
             if last is None or now - utc(last) >= EVERY:
-                await start(state, conn.id, "Security, the daily scan")
+                await start(state, conn.id, DAILY)
         last = (await session.scalars(
             select(Scan.started_at).where(Scan.connection_id == IMAGES)
             .order_by(Scan.started_at.desc()).limit(1)
         )).first()  # fmt: skip
-        if last is None or now - utc(last) >= EVERY:
-            await start(state, IMAGES, "Security, the daily scan")
+        due = last is None or now - utc(last) >= EVERY
+        if due:
+            state.retries = 0
+        if due or (state.retry_at is not None and now >= state.retry_at):
+            state.retry_at = None
+            await start(state, IMAGES, DAILY)
     if state.fixes_looked_at is None or now - state.fixes_looked_at >= FIX_LOOK:
         state.fixes_looked_at = now
         await look_at_fixes(state)

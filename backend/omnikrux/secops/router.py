@@ -312,6 +312,29 @@ async def has_clusters(state) -> bool:
         return True
 
 
+async def something_to_scan(state) -> bool:
+    """Whether Scan now has anything to read: what it accepts, and what turns the button on."""
+    async with state.sessionmaker() as session:
+        for model in (Connection, RegistryConn):
+            if await session.scalar(select(model.id).limit(1)) is not None:
+                return True
+    return await has_clusters(state) or await has_cloud(state)
+
+
+@router.get("/scans")
+async def scans(request: Request) -> dict:
+    """Whether there is something to scan, and the latest scan of clusters, images and clouds."""
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        live = await session.scalar(
+            select(Scan)
+            .where(Scan.connection_id == scanner.IMAGES)
+            .order_by(Scan.started_at.desc())
+            .limit(1)
+        )
+    return {"can_scan": await something_to_scan(state), "live": scan_out(live)}
+
+
 @router.post("/scans", status_code=202)
 async def scan(body: ScanIn, request: Request) -> dict:
     state = request.app.state
@@ -326,14 +349,8 @@ async def scan(body: ScanIn, request: Request) -> dict:
             ids = [(await connection_or_404(session, body.connection_id)).id]
         else:
             ids = list(await session.scalars(select(Connection.id)))
-            registries = await session.scalar(select(func.count()).select_from(RegistryConn))
     if body.connection_id is None:
-        if (
-            not ids
-            and not registries
-            and not await has_clusters(state)
-            and not await has_cloud(state)
-        ):
+        if not await something_to_scan(state):
             raise fail(
                 409,
                 "no_connection",

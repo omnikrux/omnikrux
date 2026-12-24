@@ -95,7 +95,8 @@ PACK = {
     "tools": [
         _read(
             "list_clusters",
-            "The clusters this person can read: id, name, environment, provider and state.",
+            "The clusters this person can read: id, name, environment, provider and state."
+            " A state of unknown means not opened since the start, not that the cluster is down.",
             "/api/kubernetes/assistant/clusters",
             {},
             [],
