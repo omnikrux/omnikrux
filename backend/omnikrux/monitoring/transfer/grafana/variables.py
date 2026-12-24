@@ -185,6 +185,7 @@ def convert_variables(
     def skip(name: str, what: str, reason: str) -> None:
         result.skipped.append(SkippedItem(f"Variable ${clean_text(name)}", what, reason))
 
+    last = {n["name"]: i for i, n in enumerate(entries) if isinstance(n.get("name"), str)}
     for index, v in enumerate(entries):
         raw_name = v.get("name")
         name = raw_name if isinstance(raw_name, str) else ""
@@ -237,10 +238,8 @@ def convert_variables(
         if plugin is not None:
             skip(name, "Its data source", f"{plugin} variables aren't supported yet.")
             continue
-        after = {
-            n["name"] for n in entries[index:] if isinstance(n.get("name"), str)
-        }  # this variable and the ones after it
-        later = [n for n in variables_used(selector) if n in after and n not in known]
+        # a name is "after" when its last entry is this variable or a later one
+        later = [n for n in variables_used(selector) if last.get(n, -1) >= index and n not in known]
         later = [n for n in later if n not in BUILTIN_VARIABLES]
         if later:
             skip(name, "Its query", "It uses a variable defined after it.")

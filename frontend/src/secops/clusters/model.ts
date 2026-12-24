@@ -15,7 +15,7 @@ export type ClusterFinding = {
   fixable: boolean;
 };
 /** What a row shows when opened; read from the full finding only then, the list does not carry it. */
-export type ClusterDetail = { why: string; steps: string[]; edits: { path: string; old: string; new: string }[]; pr: { number: string; url: string } | null };
+export type ClusterDetail = { why: string; steps: string[]; edits: { path: string; old: string; new: string }[]; pr: { number: string; url: string } | null; error?: string };
 
 /** One cluster's CIS report: counts only when the report was read, never zeros when it was not. */
 export type CisCluster =

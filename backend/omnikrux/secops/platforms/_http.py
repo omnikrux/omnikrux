@@ -87,6 +87,7 @@ class Client:
         params: dict[str, str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
+        self.skipped: list[str] = []  # repos a listing left out because the token may not read them
         url = httpx.URL(base_url)
         if url.scheme not in ("http", "https") or not url.host:
             raise ValueError("the address must start with http:// or https://")

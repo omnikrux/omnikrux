@@ -46,6 +46,6 @@ export const useDetections = (f: Filters) => useInfiniteQuery({
 export const useDetection = (id: string) => useQuery({ queryKey: [...KEY, "detection", id], queryFn: () => getJson<DetFull>(`${base}/${encodeURIComponent(id)}`) });
 export const useRules = () => useQuery({ queryKey: [...KEY, "detection-rules"], queryFn: () => getJson<Rule[]>(`${base}/rules`) });
 export const useSources = () => useQuery({ queryKey: [...KEY, "detection-sources"], refetchInterval: 30_000, queryFn: () => getJson<SourceRow[]>(`${base}/sources`) });
-export const useSetState = () => useWrite(({ id, state }: { id: string; state: DetState }) => postJson(`${base}/${encodeURIComponent(id)}/state`, { state }));
+export const useSetState = () => useWrite(({ id, state }: { id: string; state: DetState }) => postJson(`${base}/${encodeURIComponent(id)}/state`, { state }), false); // the caller refreshes once after a whole group
 export const useSetRule = () => useWrite(({ id, ...changed }: { id: string; on?: boolean; settings?: Omit<Partial<Rule["settings"]>, "night"> & { night?: { from?: string; to?: string } } }) => putJson(`${base}/rules/${encodeURIComponent(id)}`, changed));
 export const planFalco = (cluster: string, k8saudit: boolean) => postJson<Plan>(`${base}/falco/${encodeURIComponent(cluster)}/plan`, { k8saudit });

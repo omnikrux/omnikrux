@@ -4,6 +4,7 @@ retries, and the copy of every failure (never carrying a secret)."""
 import asyncio
 import email
 import email.policy
+import json
 import logging
 import smtplib
 import socket
@@ -123,7 +124,7 @@ async def test_each_sender_shapes_its_payload(senders, fake_webhook, fake_smtp):
     card = attachment["content"]
     assert card["type"] == "AdaptiveCard" and card["version"] == "1.4"
     assert [b["text"] for b in card["body"]] == [
-        "[Firing] CPU high · Shop",
+        "\\[Firing\\] CPU high · Shop",
         "CPU above 90% for 5 minutes",
         "api-1 at 97.5%",
     ]
@@ -606,3 +607,44 @@ async def test_only_a_custom_webhook_shows_the_receivers_error(senders, fake_web
     with pytest.raises(DeliveryFailed) as shown:
         await senders.send(hook, firing())
     assert "secret-internal-text" in shown.value.message
+
+
+async def test_teams_does_not_turn_a_label_into_a_link(senders, fake_webhook):
+    notice = firing(
+        instances=(
+            NoticeInstance(
+                labels={"path": "[a](https://example.test)"},
+                value=1.0,
+                starts_at=STARTS,
+                ends_at=None,
+                message=None,
+            ),
+        )
+    )
+    await senders.send(cp("teams", secrets={"webhook_url": f"{fake_webhook.url}/teams"}), notice)
+    card = fake_webhook.requests[-1].json["attachments"][0]["content"]
+    texts = " ".join(b["text"] for b in card["body"])
+    assert "\\[a\\]" in texts and "[a](" not in texts
+
+
+async def test_pagerduty_gets_at_most_a_hundred_series_and_their_count(senders, fake_webhook):
+    many = tuple(
+        NoticeInstance(
+            labels={"pod": f"api-{n}", "namespace": "x" * 200},
+            value=1.0,
+            starts_at=STARTS,
+            ends_at=None,
+            message=None,
+        )
+        for n in range(2000)
+    )
+    pagerduty = cp(
+        "pagerduty",
+        settings={"events_url": f"{fake_webhook.url}/v2/enqueue"},
+        secrets={"routing_key": ROUTING_KEY},
+    )
+    await senders.send(pagerduty, firing(instances=many))
+    request = fake_webhook.requests[-1]
+    assert len(json.dumps(request.json)) < 512_000
+    details = request.json["payload"]["custom_details"]
+    assert details["count"] == 2000 and len(details["instances"]) == 100

@@ -211,3 +211,32 @@ def test_a_file_with_a_line_left_out_gets_no_ready_edit():
     hits = scan({"Dockerfile": text}, FACTS)
     assert hits and all(not h.edits for h in hits)
     assert all(h.steps for h in hits if h.check == "docker.apt-lists-not-cleaned")
+
+
+GL_INCLUDE = "include:\n  - remote: https://example.com/ci.yml\n"
+
+
+def test_gitlab_reference_tags_and_a_spec_document_still_get_read():
+    reference = GL_INCLUDE + "build:\n  script: !reference [.setup, script]\n"
+    spec = "spec:\n  inputs:\n    env: {}\n---\n" + GL_INCLUDE + "build:\n  script: [make]\n"
+    for text in (reference, spec):
+        assert "gitlab.unpinned-include" in ids({".gitlab-ci.yml": text})
+
+
+def test_an_impossible_date_in_a_workflow_does_not_crash():
+    for path in (".github/workflows/x.yml", ".gitlab-ci.yml", "azure-pipelines.yml"):
+        ids({path: "on:\n  push:\n    when: 2024-02-30\n"})
+
+
+def test_a_comment_naming_a_cloud_key_does_not_hide_the_real_use():
+    text = "# AWS_SECRET_ACCESS_KEY is not used\nbuild:\n  script: [make]\n  variables:\n    AWS_SECRET_ACCESS_KEY: x\n"
+    assert "gitlab.long-lived-cloud-keys" in ids({".gitlab-ci.yml": text})
+
+
+def test_a_gitlab_spec_header_does_not_get_the_default_block():
+    text = "spec:\n  inputs:\n    env: {}\n---\nbuild:\n  script: [make]\n"
+    hits = [h for h in scan({".gitlab-ci.yml": text}, FACTS) if h.check == "gitlab.no-timeout"]
+    assert hits and hits[0].edits
+    e = hits[0].edits[0]
+    fixed = text.replace(e.old, e.new, 1)
+    assert "default:" not in fixed.split("\n---\n")[0] and "default:" in fixed

@@ -164,6 +164,9 @@ async def _run(state: Any, scan_id: str) -> int:
         if scan.connection_id == IMAGES:
             scan.state, scan.resume_at, scan.error = "running", None, None
             await session.commit()
+            broken: list[
+                str
+            ] = []  # the parts that stopped: old results of those must not look current
             try:
                 await exploits.refresh(state)  # first: the findings below use it
             except Exception as exc:  # noqa: BLE001 (exploit data never stops the scan)
@@ -173,30 +176,34 @@ async def _run(state: Any, scan_id: str) -> int:
             except Exception as exc:  # noqa: BLE001 (the clusters part never stops the images scan)
                 log.warning("The clusters part of the scan failed (%s)", type(exc).__name__)
                 critical = 0
+                broken.append("clusters")
             try:
                 critical += await identity.run(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (identity never stops the images scan)
                 log.warning("The identity part of the scan failed (%s)", type(exc).__name__)
-            broke = False
+                broken.append("identity")
             try:
                 critical += await images.run(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (exposure still runs, the scan says it failed)
                 log.warning("The images part of the scan failed (%s)", type(exc).__name__)
-                broke = True
+                broken.append("images")
             try:
                 critical += await exposure.run(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (exposure never stops the images scan)
                 log.warning("The exposure part of the scan failed (%s)", type(exc).__name__)
+                broken.append("exposure")
             try:
                 critical += await siem_scan.run(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (the SIEM never stops the images scan)
                 log.warning("The SIEM part of the scan failed (%s)", type(exc).__name__)
+                broken.append("SIEM")
             async with state.sessionmaker() as session:  # done only now: every finding is written
                 scan = await session.get(Scan, scan_id)
                 scan.finished_at = state.clock()
-                if broke:
+                if broken:
                     scan.state = "failed"
-                    scan.error = "The images part of the scan stopped on an unexpected error. It runs again tomorrow."
+                    scan.error = (f"The {', '.join(broken)} part of the scan stopped on an unexpected error."
+                                  " It runs again tomorrow.")  # fmt: skip
                 else:
                     scan.state = "done"
                 await session.commit()
@@ -212,13 +219,21 @@ async def _run(state: Any, scan_id: str) -> int:
     critical = 0
     try:
         listed = await platform.repos()
-        targets = await _keep_listing(state, conn, scan_id, listed)
+        targets = await _keep_listing(
+            state, conn, scan_id, listed, set(getattr(platform, "skipped", ()) or ())
+        )
         for row_id in targets:
             async with state.sessionmaker() as session:
                 row = await session.get(Repo, row_id)
                 if row.checked_at is not None and utc(row.checked_at) >= started:
                     continue  # done before a rate limit paused this scan
-            critical += await scan_repo(state, platform, conn, row, scan_id)
+            try:
+                critical += await scan_repo(state, platform, conn, row, scan_id)
+            except PlatformError:
+                raise
+            except Exception as exc:  # noqa: BLE001 (one odd repo never stops the scan of the rest)
+                log.warning("A repo could not be checked (%s)", type(exc).__name__)
+                await _repo_failed(state, row_id, scan_id)
         if only_repo is None:  # a scan of one repo (after a fix PR) leaves organizations alone
             critical += await scan_orgs(state, platform, conn, scan_id)
         async with state.sessionmaker() as session:
@@ -242,8 +257,20 @@ async def _run(state: Any, scan_id: str) -> int:
     return critical
 
 
-async def _keep_listing(state: Any, conn: Connection, scan_id: str, listed) -> list[str]:
-    """Store every listed repo; the ids of the repos this scan checks."""
+async def _repo_failed(state: Any, row_id: str, scan_id: str) -> None:
+    async with state.sessionmaker() as session:
+        stored = await session.get(Repo, row_id)
+        stored.state, stored.checked_at = "error", state.clock()
+        stored.note = "This repo could not be checked because of an unexpected error."
+        await _done_one(session, scan_id)
+        await session.commit()
+
+
+async def _keep_listing(
+    state: Any, conn: Connection, scan_id: str, listed, skipped: frozenset[str] | set[str] = ()
+) -> list[str]:
+    """Store every listed repo; the ids of the repos this scan checks. `skipped`: full names the
+    token may not read today. They stay as they were, findings included."""
     async with state.sessionmaker() as session:
         scan = await session.get(Scan, scan_id)
         rows = {
@@ -270,13 +297,19 @@ async def _keep_listing(state: Any, conn: Connection, scan_id: str, listed) -> l
                 repo.url,
                 True,
             )
+        for row in rows.values():
+            if row.full_name in skipped and row.platform_id not in seen:
+                row.state, row.checked_at = "error", state.clock()
+                row.note = "The token may not read this repo."
         gone = [
             r.id
             for pid, r in rows.items()
-            if pid not in seen or r.archived or not in_scope(conn, r.full_name)
+            if (pid not in seen and r.full_name not in skipped)
+            or r.archived
+            or not in_scope(conn, r.full_name)
         ]
         for pid, row in rows.items():
-            if pid not in seen:
+            if pid not in seen and row.full_name not in skipped:
                 row.listed = False
         if gone:
             await session.execute(
@@ -290,6 +323,7 @@ async def _keep_listing(state: Any, conn: Connection, scan_id: str, listed) -> l
             r.id
             for r in sorted(rows.values(), key=lambda r: r.full_name)
             if r.listed and not r.archived and in_scope(conn, r.full_name)
+            and not (r.platform_id not in seen and r.full_name in skipped)
             and (scan.repo_id is None or r.id == scan.repo_id)
         ]  # fmt: skip
         scan.repos_total = len(targets)
@@ -516,8 +550,12 @@ async def keep(
             added += 1
             new_critical += hit.severity == "critical"
         elif finding.status not in LIVE:
-            finding.status, finding.closed_at = "open", None
-            finding.due = due_for(hit.severity, today)
+            # a repo lost for a day (gone) must not cost an acceptance that is still running
+            kept = (finding.status == "gone" and finding.accept_until is not None
+                    and finding.accept_until >= today)  # fmt: skip
+            finding.status, finding.closed_at = ("accepted" if kept else "open"), None
+            if not kept:
+                finding.due, finding.accept_until = due_for(hit.severity, today), None
             finding.note = "Found again after it was closed."
         if finding.status == "accepted" and finding.accept_until and finding.accept_until < today:
             finding.status, finding.note = "open", "The acceptance ended."

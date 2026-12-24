@@ -114,7 +114,7 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
         : (
           <div>
             <div className={d.cols} aria-hidden="true"><span>Time</span><span>Detection</span><span>Source</span><span>Who</span><span>Where</span><span>State</span><span /></div>
-            <div role="list" ref={listRef} tabIndex={-1}>{groups.map(([, g]) => <Row key={g[0].id} g={g} more={!!hasNextPage} open={open === g[0].id} operator={operator} onToggle={() => setOpen(open === g[0].id ? null : g[0].id)} onSettled={() => setBack(g[0].id)} />)}</div>
+            <div role="list" ref={listRef} tabIndex={-1}>{groups.map(([k, g]) => { const isOpen = g.some(y => y.id === open); return <Row key={k} g={g} more={!!hasNextPage} open={isOpen} operator={operator} onToggle={() => setOpen(isOpen ? null : g[0].id)} onSettled={() => setBack(g[0].id)} />; })}</div>
             <p className={s.tiny}>Showing {q.hasNextPage ? "the newest " : ""}{shown.length}{groups.length < shown.length ? ` in ${groups.length} rows` : ""}, newest first.{groups.length < shown.length && hasNextPage && " Counts are of what is loaded."}{q.hasNextPage && <> <button className="okx-btn okx-btn--sm" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>Show more</button></>}</p>
           </div>
         )}
@@ -157,6 +157,7 @@ function Detail({ g, more, operator, onSettled }: { g: Detection[]; more: boolea
   const x = g.find(y => y.id === pick) ?? g[0];
   const q = useDetection(x.id);
   const set = useSetState();
+  const qc = useQueryClient();
   const f = q.data;
   // Writes go out a few at a time, so a failure is counted per event and never lost behind the last one.
   const change = async (state: DetState) => {
@@ -166,6 +167,7 @@ function Detail({ g, more, operator, onSettled }: { g: Detection[]; more: boolea
       await Promise.all(g.slice(n, n + BATCH).map(y => set.mutateAsync({ id: y.id, state }).then(() => { ok++; }, e => { bad.push(failure(e)); })));
       setRun({ done: ok + bad.length, msg: null });
     }
+    void qc.invalidateQueries({ queryKey: KEY });
     setBusy(false); onSettled();
     setRun(bad.length ? { done: g.length, msg: g.length === 1 ? bad[0] : `${ok} of ${g.length} ${ok === 1 ? "was" : "were"} ${DONE[state]}. ${bad.length} ${bad.length === 1 ? "was" : "were"} not: ${[...new Set(bad)].join("; ")} Try again.` } : null);
   };

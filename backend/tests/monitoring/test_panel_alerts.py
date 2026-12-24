@@ -769,3 +769,24 @@ async def test_deleting_a_contact_point_reads_only_dashboards_that_name_it(
     assert names["id"] in read and other["id"] not in read
     saved = (await http.get(f"{DASHBOARDS}/{names['id']}")).json()
     assert saved["version"] == 2 and saved["spec"]["panels"][0]["alert"]["notify"] == []
+
+
+async def test_a_dashboard_saved_during_the_start_pass_keeps_its_rule(
+    monitoring_app, linked_project
+):
+    http, app = monitoring_app
+    services = app.state.monitoring
+    pid = linked_project.project_id
+    real = services.dashboards.list
+    made: list[dict] = []
+
+    async def list_then_save():
+        listed = await real()  # the list the pass reads, before the dashboard exists
+        if not made:
+            made.append(await create(http, pid, board(panel(alert=ALERT))))
+        return listed
+
+    services.dashboards.list = list_then_save
+    await services.alert_sync.reconcile_all()
+    services.dashboards.list = real
+    assert [(r["origin"]) for r in await rules(http)] == ["panel"]

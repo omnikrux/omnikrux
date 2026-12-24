@@ -230,7 +230,10 @@ async def plan_link_source(id: str, source_id: str, body: LinkPlanIn, request: R
     if body.filter is None:
         cluster = None
         if project.cluster_id is not None:
-            cluster = await request.app.state.registry.get(project.cluster_id)
+            try:
+                cluster = await request.app.state.registry.get(project.cluster_id)
+            except KeyError:  # the hub no longer knows the cluster; a filter is still suggested
+                cluster = None
         s = await suggest_filter(
             kind=project.kind,
             cluster=cluster,

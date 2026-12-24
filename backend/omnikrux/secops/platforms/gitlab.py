@@ -53,6 +53,7 @@ class GitLab(Client):
         )
 
     async def repos(self) -> list[Repo]:
+        self.skipped = []
         rows = await self.pages(
             "projects",
             params={"membership": "true", "per_page": 100, "order_by": "id", "sort": "asc"},
@@ -65,6 +66,7 @@ class GitLab(Client):
             except PlatformError as e:
                 if e.code != "forbidden":
                     raise
+                self.skipped.append(row["path_with_namespace"])
                 return None  # one locked project must not hide the rest
             return Repo(
                 str(row["id"]),

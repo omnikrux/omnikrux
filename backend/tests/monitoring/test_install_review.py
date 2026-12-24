@@ -353,6 +353,16 @@ async def test_settings_problems_come_back_by_field(env):
     assert [c for c in fake_helm.calls if c.args[0] == "template"] == []
 
 
+@pytest.mark.parametrize("size", ["20G", "abc", ""])
+async def test_a_wrong_storage_size_is_named_not_a_502(env, size):
+    http, _, cluster, fake_api, _ = env
+    default_class(fake_api)
+    out = await plan_for(
+        http, cluster, components=["metrics"], settings={"prometheus_storage": size}
+    )
+    assert [p["field"] for p in out["problems"]] == ["prometheus_storage"]
+
+
 async def test_a_bad_namespace_is_a_problem_not_a_422(env):
     http, _, cluster, fake_api, _ = env
     default_class(fake_api)

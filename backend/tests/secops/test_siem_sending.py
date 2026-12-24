@@ -215,7 +215,8 @@ async def test_elastic_and_sentinel_test_events(sec, app_for, receiver, monkeypa
     hit = receiver.got[-1]
     lines = [json.loads(x) for x in hit["body"].splitlines()]
     assert hit["path"] == "logs-omnikrux-default/_bulk" and hit["auth"] == "ApiKey es-key"
-    assert lines[0] == {"create": {}} and lines[1]["observer"]["vendor"] == "OmniKrux"
+    assert list(lines[0]["create"]) == ["_id"] and len(lines[0]["create"]["_id"]) == 64
+    assert lines[1]["observer"]["vendor"] == "OmniKrux"
     monkeypatch.setattr(sentinel, "LOGIN", receiver.base)
     s = await add(
         admin,
@@ -353,7 +354,8 @@ async def test_wazuh_linked_writes_to_the_indexer_installed_goes_through_kuberne
     ] is True
     hit = receiver.got[-1]
     head = json.loads(hit["body"].splitlines()[0])
-    assert hit["path"] == "_bulk" and head["index"]["_index"].startswith("omnikrux-events-")
+    assert hit["path"] == "_bulk" and head["create"]["_index"].startswith("omnikrux-events-")
+    assert len(head["create"]["_id"]) == 64
     async with sec.state.sessionmaker() as session:
         link = await session.get(SiemLink, "wazuh")
         link.mode, link.cluster_id = "installed", "c1"
@@ -366,6 +368,20 @@ async def test_wazuh_linked_writes_to_the_indexer_installed_goes_through_kuberne
 
 
 # --- events and the queue ----------------------------------------------------------------------
+
+
+async def test_with_no_destination_findings_are_read_once_a_minute(sec, monkeypatch):
+    reads = []
+    real = sending.finding_events
+
+    async def counted(state, session):
+        reads.append(1)
+        return await real(state, session)
+
+    monkeypatch.setattr(sending, "finding_events", counted)
+    await sending.cycle(sec.state)
+    await sending.cycle(sec.state)
+    assert len(reads) == 1
 
 
 async def test_only_changes_are_sent(sec, app_for, receiver):
@@ -551,3 +567,37 @@ async def test_a_new_address_needs_the_secret_again(sec, app_for, receiver):
     assert (await admin.patch(url, json={"config": moved})).status_code == 422
     ok = await admin.patch(url, json={"config": moved, "secret": {"token": "sp-secret-2"}})
     assert ok.status_code == 200 and ok.json()["config"]["url"] == moved["url"]
+
+
+async def test_a_refusal_in_the_first_half_of_a_split_batch_still_sends_the_second():
+    from omnikrux.secops.siem.senders import Rejected, TooBig
+
+    got: list[int] = []
+
+    async def send(dest, events):
+        if len(events) > 2:
+            raise TooBig("too big")
+        if any(e["n"] == 1 for e in events):
+            raise Rejected("wrong field type")
+        got.extend(e["n"] for e in events)
+
+    with pytest.raises(Rejected) as caught:
+        await sending.push(send, None, [{"n": i} for i in (1, 2, 3, 4)])
+    assert got == [3, 4]
+    assert caught.value.count == 2 and "wrong field type" in str(caught.value)
+
+
+def test_an_event_sent_again_is_stored_once_and_a_busy_item_still_retries():
+    import json as _json
+
+    from omnikrux.secops.siem.senders import SendError, bulk_check, doc_id
+
+    assert doc_id({"a": 1, "b": 2}) == doc_id({"b": 2, "a": 1}) != doc_id({"a": 1})
+
+    def answer(*codes):
+        return _json.dumps({"errors": True, "items": [{"create": {"status": c}} for c in codes]})
+
+    bulk_check(answer(201, 409, 409).encode(), "Elastic")  # the earlier try stored them
+    with pytest.raises(SendError) as busy:
+        bulk_check(answer(201, 409, 429).encode(), "Elastic")
+    assert "busy" in str(busy.value)

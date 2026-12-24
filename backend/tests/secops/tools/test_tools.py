@@ -164,7 +164,7 @@ def test_verify_login_file_is_private_and_removed(monkeypatch):
     assert not seen["dir"].exists()
 
 
-def test_bundle_identity():
+def _bundle_line(uri: str) -> str:
     import base64
     from datetime import timedelta
 
@@ -176,7 +176,6 @@ def test_bundle_identity():
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "t")])
     now = datetime.now(UTC)
-    uri = "https://github.com/acme/api/.github/workflows/release.yml@refs/tags/v1"
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -189,9 +188,34 @@ def test_bundle_identity():
         .sign(key, hashes.SHA256())
     )
     der = base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode()
-    line = json.dumps({"verificationMaterial": {"certificate": {"rawBytes": der}}})
-    assert cosign.parse_bundle_identity("junk\n" + line) == uri
-    assert cosign.parse_bundle_identity("") == ""
+    return json.dumps({"verificationMaterial": {"certificate": {"rawBytes": der}}})
+
+
+URI = "https://github.com/acme/api/.github/workflows/release.yml@refs/tags/v1"
+
+
+def test_a_nul_in_a_signature_address_is_dropped():
+    assert cosign.bundle_uris(_bundle_line("https://x/a\x00b")) == []
+
+
+def test_bundle_identity():
+    assert cosign.bundle_uris("junk\n" + _bundle_line(URI)) == [URI]
+    assert cosign.bundle_uris("") == []
+    assert cosign.bundle_uris(_bundle_line("https://x/" + "a" * 2001)) == []  # too long to keep
+
+
+def test_the_accepted_pattern_runs_in_a_child_that_a_slow_pattern_cannot_hold(monkeypatch):
+    async def download(*_):
+        return 0, _bundle_line(URI), ""
+
+    assert asyncio.run(cosign._identity(download, "^https://github.com/acme/")) == URI
+    assert asyncio.run(cosign._identity(download, "^https://gitlab.com/")) == ""
+    monkeypatch.setattr(cosign, "MATCH_SECONDS", 1)
+
+    async def slow(*_):
+        return 0, _bundle_line("https://" + "a" * 40 + "!"), ""
+
+    assert asyncio.run(cosign._identity(slow, "https://(a+)+$")) == ""  # stopped after the limit
 
 
 def test_target_follows_double_dash_and_bad_names_are_refused(monkeypatch):

@@ -383,3 +383,13 @@ def test_long_label_values_query_is_fast():
     ok = {"query": 'label_values(up{a="b,c"}, job)'}
     assert _query_parts(ok) == ('up{a="b,c"}', "job")
     assert _query_parts({"query": "label_values(job)"}) == ("", "job")
+
+
+def test_thousands_of_variables_convert_fast():
+    import time
+
+    names = [f"v{i}" for i in range(16_000)]
+    start = time.monotonic()
+    c = convert_dashboard([qvar(n) for n in names])
+    assert time.monotonic() - start < 2
+    assert len(c.doc["variables"]) == 20

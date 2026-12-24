@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure, getJson } from "../../api/http";
 
@@ -17,7 +17,9 @@ export function OwnerPicker({ name, label = "Owner", optional = false, id, curre
 }) {
   const q = usePeople();
   const [find, setFind] = useState("");
-  const [val, setVal] = useState(id ?? ""); // the person picked now: the search never drops them from the list
+  const [pick, setPick] = useState<string | null>(null); // only what the person picked: a changed owner on the page shows through
+  useEffect(() => setPick(null), [id]); // the owner on the page changed (a save, a colleague): what shows follows it
+  const val = pick ?? id ?? "";
   const people = q.data?.people;
   const shown = useMemo(() => {
     const t = find.trim().toLowerCase();
@@ -31,7 +33,7 @@ export function OwnerPicker({ name, label = "Owner", optional = false, id, curre
   return (
     <label className={className}>{label}
       {people.length >= SEARCH_FROM && <input type="search" aria-label={`Search ${label.toLowerCase()}`} placeholder="Search people" value={find} onChange={e => setFind(e.target.value)} />}
-      <select name={name} className={selectClass} value={val} required={!optional && !legacy} onChange={e => { setVal(e.target.value); onPick?.(e.target.value || null); }}>
+      <select name={name} className={selectClass} value={val} required={!optional && !legacy} onChange={e => { setPick(e.target.value); onPick?.(e.target.value || null); }}>
         <option value="">{optional ? "Nobody" : "Pick a person"}</option>
         {gone && <option value={id}>{current ?? "A person"} (no longer in OmniKrux, pick one)</option>}
         {shown.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}

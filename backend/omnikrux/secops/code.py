@@ -3,11 +3,13 @@ on a temporary copy of the files the scan already read. Hits go through `scanner
 that could not be checked is a Gap named "code", never a pass. The same pass records which
 images the files name (`CodeRef`) so a newer tag can be proposed as a fix."""
 
+import hashlib
 import json
 import logging
 import re
 import shutil
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -58,7 +60,12 @@ def wanted(path: str) -> bool:
     if any(part in SKIP_DIRS for part in p.parts[:-1]):
         return False
     name = p.name
-    if name in LOCKS or name.startswith(".env") or name.lower().startswith("docker-compose"):
+    if (
+        name in LOCKS
+        or name.startswith(".env")
+        or name.lower().startswith("docker-compose")
+        or re.fullmatch(r"compose(\..+)?\.ya?ml", name)
+    ):
         return True
     if name.endswith(SECRETY):
         return True
@@ -311,15 +318,66 @@ def _fixed_list(hs: list[CodeHit]) -> str:
     return shown + (f" and {len(hs) - 10} more" if len(hs) > 10 else "")
 
 
+def _line_hash(files: dict[str, str], h: CodeHit) -> str | None:
+    """A short hash of the source line of a secret (never the line itself): it tells two secrets
+    of one rule in one file apart when the file changes above them."""
+    lines = files.get(h.path, "").splitlines()
+    if not h.line or h.line > len(lines):
+        return None
+    return hashlib.sha256(lines[h.line - 1].encode()).hexdigest()[:16]
+
+
+def anchor(hits: list[Hit], stored: list[Finding]) -> list[Hit]:
+    """Secrets of one rule in one file are told apart by their order ("#2"). A new secret above
+    an accepted one must not take its place: a hit whose line hash equals a stored finding's
+    takes that finding's place, the others take the free numbers. Old rows without a hash match
+    by order, as before."""
+    out: list[Hit] = []
+    for (path, rule), group in groupby_secret(hits).items():
+        mine = [f for f in stored if f.path == path and (f.target or {}).get("rule") == rule]
+        taken: dict[int, str] = {}
+        claimed: set[str] = set()
+        for i, h in enumerate(group):
+            lh = (h.target or {}).get("lh")
+            mate = next((f for f in mine if lh and (f.target or {}).get("lh") == lh
+                         and f.place not in claimed), None)  # fmt: skip
+            if mate is not None:
+                taken[i] = mate.place
+                claimed.add(mate.place)
+        # a stored secret that changed or went away keeps its place: a new one must not inherit it
+        claimed |= {f.place for f in mine if (f.target or {}).get("lh") and f.place not in claimed}
+        n = 0
+        for i, h in enumerate(group):
+            if i not in taken:
+                while (place := rule if n == 0 else f"{rule} #{n + 1}") in claimed:
+                    n += 1
+                claimed.add(place)
+                taken[i] = place
+                n += 1
+        for i, h in enumerate(group):
+            old, new = h.place[len(rule) :], taken[i][len(rule) :]
+            out.append(h if h.place == taken[i] else replace(
+                h, place=taken[i], evidence=h.evidence.removesuffix(old) + new))  # fmt: skip
+    return out + [h for h in hits if not (h.check == "code.secret" and h.target)]
+
+
+def groupby_secret(hits: list[Hit]) -> dict[tuple[str, str], list[Hit]]:
+    groups: dict[tuple[str, str], list[Hit]] = {}
+    for h in hits:
+        if h.check == "code.secret" and h.target:
+            groups.setdefault((h.path, h.target["rule"]), []).append(h)
+    return groups
+
+
 def to_hits(raw: list[CodeHit], files: dict[str, str]) -> list[Hit]:
     """Trivy's rows as Security hits: one per package and lockfile, one per secret, one per
     misconfiguration. A secret's text is only ever its masked form."""
     out: list[Hit] = []
-    deps: dict[tuple[str, str, str], list[CodeHit]] = {}
+    deps: dict[tuple[str, str], list[CodeHit]] = {}
     seen: dict[tuple[str, str], int] = {}
     for h in sorted(raw, key=lambda h: (h.path, h.line or 0, h.check)):
         if h.kind == "dependency":
-            deps.setdefault((h.path, h.package, h.installed), []).append(h)
+            deps.setdefault((h.path, h.package), []).append(h)
             continue
         n = seen[(h.path, h.check)] = seen.get((h.path, h.check), 0) + 1
         suffix = "" if n == 1 else f" #{n}"
@@ -333,13 +391,17 @@ def to_hits(raw: list[CodeHit], files: dict[str, str]) -> list[Hit]:
             evidence, (),
             "Remove the secret from the file, revoke it where it was issued, and keep it in a secret store."
             if secret else "Change the setting as the rule describes.",
-            h.check + suffix, {"rule": h.check},
+            h.check + suffix, {"rule": h.check} | ({"lh": _line_hash(files, h)} if secret else {}),
         ))  # fmt: skip
-    for (path, package, installed), hs in sorted(deps.items()):
+    for (path, package), hs in sorted(deps.items()):
+        versions = sorted({h.installed for h in hs})  # a lockfile can hold several versions
+        installed = ", ".join(versions)
+        single = len(versions) == 1
         worst = min(hs, key=lambda h: SEV[h.severity]).severity
-        fixed = fix_version(installed, [h.fixed or "" for h in hs])
+        fixed = fix_version(versions[0], [h.fixed or "" for h in hs]) if single else None
         edit = bump_edit(path, files, package, installed, fixed) if fixed else None
-        vulns = [{"id": h.check, "severity": h.severity, "fixed": h.fixed, "title": h.title}
+        vulns = [{"id": h.check, "severity": h.severity, "fixed": h.fixed, "title": h.title,
+                  "installed": h.installed}
                  for h in sorted(hs, key=lambda h: (SEV[h.severity], h.check))]  # fmt: skip
         out.append(Hit(
             "code.dependency", worst, path, None,
@@ -441,6 +503,8 @@ async def scan_repo(state: Any, row: Repo, files: dict[str, str], paths, scan_id
             gap = None
             hits = to_hits(raw, files)
             async with state.sessionmaker() as session:
+                hits = anchor(hits, list(await session.scalars(select(Finding).where(
+                    Finding.repo_id == row.id, Finding.check_id == "code.secret"))))  # fmt: skip
                 hits, twins = await merge_twins(session, row.id, hits)
                 new_critical = await scanner.keep(
                     state, session, scan_id, row.id, hits, files, frozenset(paths),

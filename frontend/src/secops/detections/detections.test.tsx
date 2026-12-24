@@ -23,6 +23,7 @@ beforeEach(() => {
     const body: Record<string, unknown> = {
       "GET /api/secops/detections": { items, cursor: null },
       "GET /api/secops/detections/d1": { ...det, why: "A shell can run anything.", check: "Who opened it?", fields: { user: "root" } },
+      "GET /api/secops/detections/d9": { ...det, id: "d9", why: "A shell can run anything.", check: "Who opened it?", fields: { user: "root" } },
       "POST /api/secops/detections/d1/state": {},
       "GET /api/secops/detections/rules": [rule],
       "POST /api/secops/detections/falco/c1/plan": { plan_id: "p1", summary: ["Install Falco"], warnings: [], blocked: [], apply_label: "Install Falco" },
@@ -30,7 +31,7 @@ beforeEach(() => {
       "GET /api/secops/detections/sources": [{ key: "omnikrux", source: "omnikrux", place: "OmniKrux", state: "ok", last_read_at: "2026-12-15T03:00:00Z", error: null }, falcoRow],
     };
     if (failing && url.includes(failing) && init?.method === "POST") return { ok: false, status: 500, json: async () => ({ detail: "Disk full." }) } as Response;
-    return { ok: true, status: 200, json: async () => body[key] ?? {} } as Response;
+    return { ok: true, status: 200, json: async () => body[key] ?? (/^GET \/api\/secops\/detections\/g\d+$/.test(key) ? { ...det, why: "w", check: "c", fields: {} } : {}) } as Response;
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -91,6 +92,25 @@ describe("DetectionsScreen", () => {
     fireEvent.click(await screen.findByText("Dismiss"));
     expect((await screen.findByRole("alert")).textContent).toMatch(/2 of 3 were dismissed\. 1 was not: .*Try again\./);
     expect(screen.getByRole("button", { name: /Mark as looked at/ })).toBeTruthy();
+  });
+  it("keeps an opened group open when the same thing happens again", async () => {
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    expect(await screen.findByText("Mark as looked at")).toBeTruthy();
+    items = [{ ...det, id: "d9", time: "2026-12-15T02:12:00Z" }, det];
+    fireEvent.click(screen.getByText("Mark as looked at"));
+    await vi.waitFor(() => expect(screen.getByText("Found 2 times, newest shown")).toBeTruthy());
+    expect(screen.getByText("Mark as looked at")).toBeTruthy();
+  });
+  it("reads the lists again once, not once per event, after a group is changed", async () => {
+    items = Array.from({ length: 12 }, (_, n) => ({ ...det, id: `g${n}`, time: `2026-12-15T02:${String(10 - (n % 10)).padStart(2, "0")}:00Z` }));
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    const before = calls.filter(c => c === "GET /api/secops/detections").length;
+    fireEvent.click(await screen.findByText("Dismiss"));
+    await vi.waitFor(() => expect(calls.filter(c => c.endsWith("/state"))).toHaveLength(12));
+    await new Promise(r => setTimeout(r, 50));
+    expect(calls.filter(c => c === "GET /api/secops/detections").length - before).toBeLessThanOrEqual(2);
   });
   it("says 1 of 3 was dismissed in the singular", async () => {
     items = [det, { ...det, id: "d3", time: "2026-12-15T02:08:00Z" }, { ...det, id: "d4", time: "2026-12-15T02:06:00Z", finding_id: null }];

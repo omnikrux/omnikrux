@@ -267,8 +267,17 @@ async def push(send, dest: Dest, events: list[dict]) -> None:
         if len(events) == 1:
             raise Rejected("The receiver refused an event for being too big.") from None
         mid = len(events) // 2
-        await push(send, dest, events[:mid])
-        await push(send, dest, events[mid:])
+        refused: list[tuple[Rejected, int]] = []
+        for half in (
+            events[:mid],
+            events[mid:],
+        ):  # a refusal in the first half must not lose the second
+            try:
+                await push(send, dest, half)
+            except Rejected as exc:
+                refused.append((exc, exc.count or len(half)))
+        if refused:
+            raise Rejected(str(refused[0][0]), sum(n for _, n in refused))
 
 
 async def deliver(state: Any, row: SiemDestination) -> None:
@@ -310,6 +319,9 @@ async def deliver(state: Any, row: SiemDestination) -> None:
             await session.commit()
 
 
+IDLE_EVERY = timedelta(minutes=1)
+
+
 async def cycle(state: Any) -> None:
     """One pass: find the changes, queue them, trim, send what is due."""
     async with state.sessionmaker() as session:
@@ -320,8 +332,13 @@ async def cycle(state: Any) -> None:
                 audit = await audit_events(state, session)
             except Exception as exc:  # noqa: BLE001 (the hub may be down: the cursor stays, nothing is lost)
                 log.warning("The audit feed could not be read (%s)", type(exc).__name__)
-        findings = await finding_events(state, session)  # always: so the baseline is never stale
-        findings += await detections.detection_events(session, state.clock())
+        findings = []
+        last = getattr(state, "siem_idle_read", None)
+        # with nothing to send to, the baseline only needs to stay fresh, so once a minute is enough
+        if any(d.enabled for d in dests) or last is None or state.clock() - last >= IDLE_EVERY:
+            state.siem_idle_read = state.clock()
+            findings = await finding_events(state, session)  # so the baseline is never stale
+            findings += await detections.detection_events(session, state.clock())
         await enqueue(state, session, [d for d in dests if d.enabled], findings, audit)
         gone = SiemQueued.destination_id.not_in([d.id for d in dests])  # deleted while this ran
         await session.execute(delete(SiemQueued).where(gone))

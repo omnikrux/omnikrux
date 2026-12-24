@@ -311,11 +311,13 @@ class InstallAction:
         )):  # fmt: skip
             blocked.append(problem)
 
+        # A wrong size or other setting is named in `problems`; values are built from good ones.
         values = {
             r.release: values_for(
                 r.release, effective, namespace=namespace, cluster_name=cluster.name
             )
             for r in specs
+            if not problems
         }
         rendered: dict[str, Rendered] = {}
         if tools.available and not problems and render_problem is None:
@@ -338,7 +340,7 @@ class InstallAction:
                 r.release: {
                     "chart": r.chart,
                     "version": CHARTS[r.chart].version,
-                    "values": values[r.release],
+                    "values": values.get(r.release, {}),
                     **(
                         {
                             "objects": [

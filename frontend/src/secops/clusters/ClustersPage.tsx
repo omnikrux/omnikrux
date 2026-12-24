@@ -110,7 +110,7 @@ function Row({ f, d, open, canFix, busy, onToggle, onOpenFix }: { f: ClusterFind
 export function FixDetail({ id, d, fixable, canFix, busy, onOpenFix }: { id: string; d: ClusterDetail | null; fixable: boolean; canFix: boolean; busy: boolean; onOpenFix: (id: string) => void }) {
   return (
     <div className={c.det} id={`d-${id}`}>
-      {!d ? <p role="status">Loading...</p> : <>
+      {!d ? <p role="status">Loading...</p> : d.error ? <p role="alert">This could not be read: {d.error}</p> : <>
       <p>{d.why}</p>
       {d.edits.length > 0 ? d.edits.map((e, n) => (
         <div key={n}><p className={s.fpath}>{e.path}</p><div className={s.ba}><div><h4>Now</h4><pre className={s.code} data-k="old">{e.old}</pre></div><div><h4>After the fix</h4><pre className={s.code} data-k="new">{e.new}</pre></div></div></div>
