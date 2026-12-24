@@ -116,8 +116,7 @@ async def test_restore_needs_the_flag_and_keeps_the_old_database(tmp_path, hub):
 
 async def test_hub_restore_keeps_revocations(tmp_path, hub):
     database = hub.data_dir / "omnikrux.db"
-    token = "('t1', 'ci', 'h1', 'a', 'a', '2026-01-01', '2027-01-01', NULL, NULL)"
-    run(database, f"INSERT INTO hub_tokens VALUES {token}")
+    run(database, AGENT, "t1", "h1")
     made = await backed_up(hub, tmp_path / "out")
     run(database, "UPDATE hub_tokens SET revoked_at='2026-06-01 00:00:00' WHERE id='t1'")
     await backup.restore(hub, made, ACTOR, overwrite=True)
@@ -207,11 +206,12 @@ def test_no_database_is_said_plainly(tmp_path, capsys, monkeypatch):
     assert "no database" in capsys.readouterr().err
 
 
-async def test_an_app_backs_up_and_restores_through_the_hub(tmp_path, monkeypatch):
-    data = tmp_path / "email"
+@pytest.mark.parametrize("app", ["email", "compliance", "secops", "assistant"])
+async def test_an_app_backs_up_and_restores_through_the_hub(tmp_path, monkeypatch, app):
+    data = tmp_path / app
     data.mkdir()
     database = data / "omnikrux.db"
-    db.upgrade_file(database, db.EMAIL_CHAIN)
+    db.upgrade_file(database, getattr(db, f"{app.upper()}_CHAIN"))
     run(database, "CREATE TABLE marker (value TEXT)")
     written = []
 
@@ -231,14 +231,14 @@ async def test_an_app_backs_up_and_restores_through_the_hub(tmp_path, monkeypatc
     settings = settings_for(data, join_key="k" * 32, hub_url="http://hub.test")
 
     await backup.backup_command(settings, tmp_path / "out", ACTOR)
-    [made] = (tmp_path / "out").glob("email-*")
+    [made] = (tmp_path / "out").glob(f"{app}-*")
     run(database, "INSERT INTO marker VALUES ('after')")
     await backup.restore(settings, made, ACTOR, overwrite=True)
 
     assert rows(database, "SELECT * FROM marker") == []
     assert written == [
-        ["email", "backup", ACTOR, "succeeded"],
-        ["email", "restore", ACTOR, "succeeded"],
+        [app, "backup", ACTOR, "succeeded"],
+        [app, "restore", ACTOR, "succeeded"],
     ]
 
 
@@ -350,3 +350,34 @@ async def test_a_key_that_cannot_be_written_leaves_the_database_as_it_was(
     assert colour(hub) == [("after",)]
     assert not (hub.data_dir / "secret.key").exists()
     assert not list(hub.data_dir.glob("omnikrux.replaced-*"))
+
+
+AGENT = (
+    "INSERT INTO hub_tokens (id, name, hash, created_by, created_by_id, created_at, expires_at, "
+    "applies_since, asks_delete) VALUES (?, 'ci', ?, 'a', 'a', '2026-01-01', '2027-01-01', "
+    "'2026-02-01 00:00:00', 0)"
+)
+
+
+async def test_hub_restore_does_not_let_an_agent_apply_again(tmp_path, hub):
+    database = hub.data_dir / "omnikrux.db"
+    run(database, AGENT, "t1", "h1")
+    run(database, AGENT, "t2", "h2")
+    made = await backed_up(hub, tmp_path / "out")
+    run(database, "UPDATE hub_tokens SET applies_since=NULL, asks_delete=1 WHERE id='t1'")
+    await backup.restore(hub, made, ACTOR, overwrite=True)
+    got = rows(database, "SELECT id, applies_since, asks_delete FROM hub_tokens ORDER BY id")
+    assert got == [("t1", None, 1), ("t2", "2026-02-01 00:00:00", 0)]
+
+
+async def test_hub_restore_with_no_running_database_asks_again(tmp_path, hub):
+    database = hub.data_dir / "omnikrux.db"
+    run(database, AGENT, "t1", "h1")
+    made = await backed_up(hub, tmp_path / "out")
+    database.unlink()
+    await backup.restore(hub, made, ACTOR)
+    assert rows(database, "SELECT applies_since, asks_delete FROM hub_tokens") == [(None, 1)]
+
+
+def test_every_apps_database_can_be_backed_up():
+    assert set(backup.CHAINS.values()) == set(db._VERSION_TABLES)

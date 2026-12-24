@@ -3,6 +3,7 @@
 import json
 
 import httpx
+import pytest
 
 SLACK = "https://hooks.slack.com/services/T000/B000/planted-secret-value"
 
@@ -136,3 +137,31 @@ def test_metadata_addresses_are_refused(hub, monkeypatch):
         json={"kind": "webhook", "name": "W", "secrets": {"url": "https://rebind.example/h"}},
     )
     assert answer.json()["ok"] is False and "metadata" in answer.json()["message"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "body", "moved", "kept"),
+    [
+        (
+            "webhook",
+            {"secrets": {"url": "https://hooks.example.com/a", "bearer_token": "tok"}},
+            {"secrets": {"url": "https://other.example.net/a"}},
+            {"secrets": {"url": "https://hooks.example.com/b"}},
+        ),
+        (
+            "ntfy",
+            {"settings": {"server": "https://ntfy.sh", "topic": "a"}, "secrets": {"token": "tok"}},
+            {"settings": {"server": "https://ntfy.example.net"}},
+            {"settings": {"topic": "b"}},
+        ),
+    ],
+)
+def test_a_saved_token_does_not_follow_a_new_address(hub, kind, body, moved, kept):
+    added = _add(hub, kind=kind, name="N", **body).json()
+    url = f"/api/hub/channels/{added['id']}"
+    refused = hub.patch(url, json=moved)
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "secret_needed"
+    assert hub.patch(url, json=kept).status_code == 200
+    token = "bearer_token" if kind == "webhook" else "token"
+    again = moved | {"secrets": moved.get("secrets", {}) | {token: "tok"}}
+    assert hub.patch(url, json=again).status_code == 200

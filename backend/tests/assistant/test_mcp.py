@@ -68,7 +68,7 @@ async def test_initialize_names_the_client_and_the_rules(asst, agent):
     body = r.json()["result"]
     assert body["protocolVersion"] == "2025-06-18"
     assert body["serverInfo"]["name"] == "omnikrux"
-    assert "You cannot apply any change" in body["instructions"]
+    assert "never look for another way around a change" in body["instructions"].replace("\n", " ")
     assert (await rpc(client, "initialize", {"protocolVersion": "1999-01-01"})).json()[
         "result"]["protocolVersion"] == "2025-11-25"  # fmt: skip
     async with asst.state.sessionmaker() as session:

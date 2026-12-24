@@ -195,6 +195,11 @@ class Notice:
     link_hint: str | None
     dedup_key: str
 
+    @property
+    def has_ended(self) -> bool:
+        """Whether it tells of series that ended (what a late "resolved" is made of)."""
+        return any(i.ends_at is not None for i in self.instances)
+
 
 class DeliveryFailed(Exception):
     """A sender couldn't deliver. `message` is the copy: it names the contact point and never
