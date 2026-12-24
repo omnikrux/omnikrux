@@ -163,7 +163,19 @@ export const RuleForm = forwardRef<RuleFormHandle, RuleFormProps>(function RuleF
     try {
       const fresh = await getRule(base.id);
       setBase(fresh);
-      setCarried({ ...typed, base: fresh });
+      // Only what the person changed stays; the rest is the rule as it is now (a field changed
+      // somewhere else must not be written back over).
+      const now = draftOf(fresh, null, []);
+      const was = typed.start as Draft, mine = typed.draft as Draft;
+      const pick = <T extends object>(m: T, w: T, n: T): T => Object.fromEntries(
+        (Object.keys(n) as (keyof T)[]).map((k) => [k, JSON.stringify(m[k]) === JSON.stringify(w[k]) ? n[k] : m[k]]),
+      ) as T;
+      const draft: Draft = { ...pick(mine, was, now), cond: pick(mine.cond, was.cond, now.cond), details: pick(mine.details, was.details, now.details) };
+      // Who it is for, its source and its channel belong together: all the person's, or all the rule's.
+      const moved = JSON.stringify([mine.owner, mine.source]) !== JSON.stringify([was.owner, was.source]);
+      if (moved) { draft.owner = mine.owner; draft.source = mine.source; draft.details = { ...draft.details, channel: mine.details.channel }; }
+      const thresholdText = typed.thresholdText === numberText(was.cond.threshold) ? numberText(draft.cond.threshold) : typed.thresholdText;
+      setCarried({ base: fresh, draft, start: now, thresholdText });
       setGeneration((n) => n + 1);
     } catch (err) {
       setReloadError((err as AlertRequestError).code === "not_found" ? RULE_GONE : failure(err, "try again"));
