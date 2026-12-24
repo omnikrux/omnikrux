@@ -31,6 +31,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["secret_reveal", "Revealed a secret key"],
   ["cluster_add", "Added a cluster"],
   ["cluster_remove", "Removed a cluster"],
+  ["cluster_dismiss", "Hid a found cluster"],
   ["cluster_environment", "Set a cluster's environment"],
   ["cloud_account_add", "Connected a cloud account"],
   ["cloud_account_remove", "Removed a cloud account"],
@@ -377,6 +378,7 @@ const keepWords = (d: unknown) => (d === 0 ? "for ever" : `${String(d)} days`);
 
 /** The first word of a label (past tense) and what "could not ..." takes in its place. */
 export const VERBS: Record<string, string> = {
+  Hid: "hide",
   "Rolled back": "roll back", "Backed up": "back up", "Signed in": "sign in", "Joined from an invite": "join from an invite", "Port-forwarded": "port-forward", "Ran": "run", "Wrote": "write", "Made": "make", "Read": "read", "Sent": "send",
   "Undid": "undo", "Took": "take", "Chose": "choose", "Kept": "keep", "Set": "set", "Reset": "reset", "Deleted": "delete", "Saved": "save", "Created": "create", "Moved": "move",
   "Scaled": "scale", "Restarted": "restart", "Edited": "edit", "Installed": "install", "Uninstalled": "uninstall", "Asked": "ask", "Decided": "decide", "Requested": "request", "Suspended": "suspend",

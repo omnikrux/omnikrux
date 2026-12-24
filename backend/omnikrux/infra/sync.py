@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
@@ -160,6 +161,7 @@ class Syncer:
     async def sync(self, account: dict) -> None:
         now = self.state.clock()
         await self._touch(account, now)
+        self.state.hub_cloud.drop(account["id"])  # a scan asks the hub who is logged in now
         try:
             reader = self.state.readers[account["provider"]]
             collected = await asyncio.wait_for(reader.collect(self.ctx(account)), COLLECT_SECONDS)
@@ -182,7 +184,18 @@ class Syncer:
             await self._failed(account["id"], {"code": "unreadable", "message": message,
                                                "fix": "Try Refresh in a few minutes."})  # fmt: skip
             return
-        await self._store(account, collected, now)
+        try:
+            await self._store(account, collected, now)
+        except Exception:
+            log.exception("Saving Cloud account %s failed", account["id"])
+            error = {"code": "not_saved",
+                     "message": "OmniKrux read this cloud but could not save the result.",
+                     "fix": "Check the free disk space of OmniKrux, then Refresh."}  # fmt: skip
+            # shortcut: on a disk too full for one row this is only logged; keep it in memory
+            # and show it from there if that happens in use
+            with suppress(Exception):
+                await self._failed(account["id"], error)
+            return
         await self._grade(account["id"], now)
 
     async def _grade(self, account_id: str, now: datetime) -> None:

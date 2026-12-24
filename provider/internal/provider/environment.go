@@ -79,8 +79,8 @@ func (*environment) Schema(_ context.Context, _ resource.SchemaRequest, r *resou
 						"provider":   schema.StringAttribute{Required: true, Description: "aws, azure, gcp, hetzner, oci or digitalocean."},
 						"account_id": schema.StringAttribute{Required: true},
 						"region":     schema.StringAttribute{Optional: true},
-						"core":       schema.StringAttribute{Optional: true, Description: "JSON of the core values, such as size and image."},
-						"extras":     schema.StringAttribute{Optional: true, Description: "JSON of the extra arguments."},
+						"core":       schema.StringAttribute{Optional: true, Description: "JSON of the core values, such as size and image. Shown in the plan: never put a secret here."},
+						"extras":     schema.StringAttribute{Optional: true, Description: "JSON of the extra arguments. Shown in the plan: never put a secret here."},
 					},
 					Blocks: map[string]schema.Block{
 						"link": schema.ListNestedBlock{NestedObject: schema.NestedBlockObject{Attributes: map[string]schema.Attribute{

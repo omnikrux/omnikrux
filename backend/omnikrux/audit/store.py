@@ -67,6 +67,7 @@ Action = Literal[
     "secret_reveal",
     "cluster_add",
     "cluster_remove",
+    "cluster_dismiss",
     "cluster_environment",
     "cloud_account_add",
     "cloud_account_remove",

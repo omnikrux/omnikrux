@@ -31,10 +31,14 @@ mine = APIRouter(
 )
 
 
-def _may(request: Request, *roles: str) -> None:
+def _may(
+    request: Request,
+    *roles: str,
+    say: str = "The Access area needs Auditor or Admin on Compliance.",
+) -> None:
     who = identity_of(request)
     if not any(can(who, "compliance", r) for r in roles):
-        raise fail(403, "forbidden", "The Access area needs Auditor or Admin on Compliance.")
+        raise fail(403, "forbidden", say)
 
 
 async def _now_view(request: Request) -> tuple[dict, dict]:
@@ -138,16 +142,17 @@ class LinkIn(BaseModel):
 
 
 async def _relink(
-    session, held: dict, links: list[Link], area: str, subject: str, now
-) -> list[str]:
-    """After a hand link changes: whom each open review's undecided or self-decided item about
-    this subject is about, and who decides it. Nobody decides their own access: an item that
+    session, held: dict, links: list[Link], area: str, subject: str | None, now
+) -> tuple[list[str], list[str]]:
+    """After a hand link or a cluster prefix changes: whom each open review's undecided or
+    self-decided item about this subject (None: every subject of the area) is about, and who
+    decides it. Nobody decides their own access: an item that
     becomes the reviewer's own goes to an Admin, and a decision its decider made on their own
     access is cleared. Returns the "<review>/<item>" keys changed, and those of them nobody may
     decide now (every Admin is concerned: the review can only be cancelled)."""
     v = access.view(held["read"], links, held["prefixes"], now)
     rows = [r for r in v["_rows"] if r["area"] == area]
-    hit = {r["key"]: r for r in rows if r["subject"].get("id") == subject and not r["key"].startswith("m:")}  # fmt: skip
+    hit = {r["key"]: r for r in rows if (subject is None or r["subject"].get("id") == subject) and not r["key"].startswith("m:")}  # fmt: skip
     going = {r.id: r for r in held["reviews"] if not r.closed_at and r.area == area}
     if not hit or not going:
         return [], []
@@ -178,9 +183,8 @@ async def _relink(
         elif not i.decision and (i.decider is None or was & concerned):
             i.decider = "admin"
         i.not_by = sorted(concerned)
-        i.row = i.row | {
-            k: hit[i.key].get(k) for k in ("person", "match", "link", "service", "owner")
-        }
+        keys = ("person", "match", "link", "service", "owner", "members")
+        i.row = i.row | {k: hit[i.key].get(k) for k in keys if k in hit[i.key] or k in i.row}
         if (i.decider, i.decision, i.not_by, i.row) != before:
             changed.append(f"{i.review_id}/{i.key}")
             if i.decider == "admin" and not i.decision and all(a & concerned for a in admins):
@@ -269,25 +273,31 @@ async def set_prefix(cluster_id: str, body: PrefixIn, request: Request) -> Respo
     before matching; never guessed.
     shortcut: one prefix for users and groups, split it when a cluster sets them apart."""
     state = request.app.state
-    _, held = await _now_view(request)
+    v, held = await _now_view(request)
     if cluster_id not in ((held["read"] or {}).get("clusters") or {}):
         raise fail(404, "not_found", "That cluster is not in the latest read.")
+    area = f"cluster:{cluster_id}"
+    # open items follow the prefix only from a whole read: a part missing would unmatch people
+    if any(r.area == area and not r.closed_at for r in held["reviews"]) and not (
+        access.whole(v, area) and access.whole(v, "omnikrux")
+    ):
+        say = "This cluster has a review going and was not read whole: run the scan first."
+        raise fail(409, "not_whole", say)
     actor = actor_of(request)
+    made = AccessState(
+        key=f"prefix:{cluster_id}", value={"prefix": body.prefix}, at=state.clock(), by=actor
+    )
+    async with state.sessionmaker() as session:
+        then = held | {"prefixes": held["prefixes"] | {cluster_id: body.prefix}}
+        moved, stuck = await _relink(session, then, held["links"], area, None, state.clock())  # fmt: skip
 
-    async def work() -> None:
-        async with state.sessionmaker() as session:
-            await session.merge(
-                AccessState(
-                    key=f"prefix:{cluster_id}",
-                    value={"prefix": body.prefix},
-                    at=state.clock(),
-                    by=actor,
-                )
-            )
+        async def work() -> None:
+            await session.merge(made)
             await session.commit()
 
-    await scan.audited(state, actor, "compliance_access_prefix", "Cluster", cluster_id,
-                       {"prefix": body.prefix}, work)  # fmt: skip
+        await scan.audited(state, actor, "compliance_access_prefix", "Cluster", cluster_id,
+                           {"prefix": body.prefix, "reviews": moved[:50], "moved": len(moved),
+                            "nobody_decides": stuck[:50], "stuck": len(stuck)}, work)  # fmt: skip
     return Response(status_code=204)
 
 
@@ -347,6 +357,8 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
             "reviewer_unknown",
             "Name the reviewer by their email, as a person OmniKrux knew at the last scan. Someone added since needs a new scan first.",
         )
+    if people.by[reviewer]["email"].casefold() == _email(request):  # they would read every row
+        _may(request, "auditor", say="Only an Auditor or Admin can review an area themself.")
     actor = actor_of(request)
     found = Review(id=scan.new_id("rev"), area=area["id"], area_name=area["name"],
                    reviewer=people.by[reviewer]["email"], started_by=actor)  # fmt: skip

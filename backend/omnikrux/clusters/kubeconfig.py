@@ -253,13 +253,13 @@ def skips_tls(cluster: dict) -> bool:
 
 
 def plain_cluster(kubeconfig: dict, server: str) -> bool:
-    """Compliance mode: a cluster entry that skips certificate checks to a server not on this
-    machine."""
+    """Compliance mode: a cluster entry that skips certificate checks, or is not https (no scheme
+    counts: the client may use http), to a server not on this machine."""
     entries = kubeconfig.get("clusters") or []
     cluster = (entries[0].get("cluster") if entries else None) or {}
     host = (urlsplit(server).hostname or "").lower()
     local = host in LOOPBACK_HOSTS or host == "host.docker.internal" or host.endswith(".localhost")
-    return skips_tls(cluster) and not local
+    return not local and (skips_tls(cluster) or urlsplit(server).scheme.lower() != "https")
 
 
 def pasted_problem(cluster: dict, user: dict) -> str | None:

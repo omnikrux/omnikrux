@@ -130,3 +130,23 @@ async def test_fallback_skips_an_api_that_is_off_and_lists_the_rest():
     got = await gcp.collect(make_ctx(CREDS, FakeHttp(routes(CloudError("no", status=403)))))
     assert [r.name for r in got.resources] == ["bkt"]
     assert got.problems == ["Project p4: Grant Viewer (or Cloud Asset Viewer) on project p4."]
+
+
+async def test_every_page_of_an_aggregated_list_is_read():
+    def disk(name):
+        return {"items": {"zones/europe-west1-b": {"disks": [{"name": name}]}}}
+
+    disks = f"{COMPUTE}/aggregated/disks"
+    routes = {CRM: projects("p2"), ASSET.format("p2"): OFF,
+              disks: {**disk("one"), "nextPageToken": "t2"},
+              f"{disks}?pageToken=t2": disk("two")}  # fmt: skip
+    for kind in ("aggregated/instances", "global/networks", "global/firewalls",
+                 "global/sslCertificates", "aggregated/forwardingRules"):  # fmt: skip
+        routes[f"{COMPUTE}/{kind}"] = OFF
+    for url in ("https://storage.googleapis.com/storage/v1/b?project=p2",
+                "https://sqladmin.googleapis.com/v1/projects/p2/instances",
+                "https://container.googleapis.com/v1/projects/p2/locations/-/clusters",
+                "https://dns.googleapis.com/dns/v1/projects/p2/managedZones"):  # fmt: skip
+        routes[url] = {}
+    got = await gcp.collect(make_ctx(CREDS, FakeHttp(routes)))
+    assert sorted(r.name for r in got.resources) == ["one", "two"]
