@@ -433,3 +433,22 @@ async def test_a_description_is_sent_when_the_event_can_not_be_read_back(graph):
     provider._raw = real
     patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
     assert patch[3]["body"]["content"] == "Words"
+
+
+async def test_split_with_only_a_new_title_carries_the_html_body_and_a_new_text_replaces_it(graph):
+    provider, fake, _ = graph
+    html = {"contentType": "html", "content": f"<p><a href='https://x.example'>{LONG}</a></p>"}
+    fake.events["m1"] = _series(body=html, _html=LONG)
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    same = _from_day_4()
+    same.description = LONG
+    await provider.update("a", "m1_4", same, "following")
+    assert [c for c in fake.calls if c[0] == "POST"][-1][3]["body"] == html
+    fake.events["m1"] = _series(body=html, _html=LONG)
+    changed = _from_day_4()
+    changed.description = "New words"
+    await provider.update("a", "m1_4", changed, "following")
+    assert [c for c in fake.calls if c[0] == "POST"][-1][3]["body"] == {
+        "contentType": "text",
+        "content": "New words",
+    }

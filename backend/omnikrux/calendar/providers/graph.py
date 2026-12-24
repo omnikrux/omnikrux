@@ -404,9 +404,7 @@ class GraphCalendar:
             master_id = occurrence.get("seriesMasterId")
             if master_id:
                 # as stored (HTML kept): a split copies the series' own description
-                master = await self._raw(
-                    master_id, text=not (scope == "following" and data.keep_text)
-                )
+                master = await self._raw(master_id, text=scope != "following")
                 if master is None:
                     raise ProviderError("not_found", "This event is no longer in the calendar.")
                 if scope == "following" and master.get("recurrence"):
@@ -519,6 +517,10 @@ class GraphCalendar:
         body = self._body(data)
         if data.keep_text:  # the form's text may be partial: the series' own text goes along
             body |= {k: master[k] for k in ("subject", "body", "location") if k in master}
+        elif "body" in master and _same_text(
+            ((await self._raw(master["id"])) or {}).get("body"), data.description
+        ):  # an untouched description keeps its own (HTML) copy
+            body["body"] = master["body"]
         body |= {k: master[k] for k in PLAIN if k in master}
         edge_zone = None if all_day else (name if _zone(name) else data.zone)
         body["start"], body["end"] = _edge(data.start, edge_zone), _edge(data.end, edge_zone)

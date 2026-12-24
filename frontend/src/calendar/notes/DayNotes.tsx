@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
+import { SignedIn } from "../../api/session";
 import { ChangedNotice, isChanged } from "../../api/Changed";
 import { getNote, saveNote } from "../api/client";
 import type { TaskOut } from "../api/types";
@@ -20,7 +21,7 @@ function Box({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; n
   const client = useQueryClient();
   const saved = useQuery({ queryKey: ["calendar", "note", kind, noteKey], queryFn: () => getNote(kind, noteKey) });
   // Null until the person types: the box shows the stored text itself, so an untouched box can never save over it.
-  const id = `${kind}:${noteKey}`;
+  const id = `${useContext(SignedIn)?.id ?? ""}:${kind}:${noteKey}`; // the person is part of the key: the next one in this tab never sees these words
   const [draft, setDraft] = useState<string | null>(() => held.get(id)?.text ?? null);
   // The stamp of the note when typing began: a refresh behind the typed words must not move it.
   const base = useRef<string | undefined>(held.get(id)?.version);
