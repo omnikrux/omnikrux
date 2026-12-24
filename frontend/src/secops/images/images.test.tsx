@@ -10,7 +10,7 @@ import { ImagePage } from "./ImagePage";
 import { ImagesPage } from "./ImagesPage";
 import type { ImagesView } from "./model";
 import { RegistryForm } from "./RegistryForm";
-import { Registries } from "./screens";
+import { CodeScreen, Registries } from "./screens";
 import { SigningSettings } from "./SigningSettings";
 import { WherePage } from "./WherePage";
 
@@ -234,6 +234,26 @@ describe("Registries, dropped by the list while the form has text", () => {
     expect((screen.getByRole("button", { name: /^Save/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByLabelText("Name")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("CodeScreen", () => {
+  it("shows the findings it has when the repo list fails, and never that no repo was read", async () => {
+    const code = { findings: [{ id: "f9", check: "code.secret", severity: "high", title: "AWS access key", repo: { full_name: "acme/api" }, path: "a.py", line: 1, fixable: false, target: {} }], not_checked: [] };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/secops/code")
+      ? { ok: true, status: 200, json: async () => code }
+      : { ok: false, status: 500, json: async () => ({ detail: "boom" }), text: async () => "boom" }) as Response));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><CodeScreen operator /></QueryClientProvider>);
+    expect(await screen.findByText("Security did not answer")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "AWS access key" })).toBeTruthy();
+    // while the list is asked for again, the findings stay on the screen
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    await act(async () => { void client.refetchQueries(); await new Promise(r => setTimeout(r)); });
+    expect(screen.getByRole("button", { name: "AWS access key" })).toBeTruthy();
+    expect(screen.getByText("Security did not answer")).toBeTruthy();
+    expect(screen.queryByText("No repo read yet")).toBeNull();
     vi.unstubAllGlobals();
   });
 });

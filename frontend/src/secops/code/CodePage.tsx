@@ -5,7 +5,7 @@ import s from "../Secops.module.css";
 import i from "../images/Images.module.css";
 import { CODE_KINDS, type CodeKind, type CodeRow } from "../images/model";
 
-type Props = { rows: CodeRow[]; gaps?: string[]; cut?: string | null; reposRead: number; canFix: boolean; busy: boolean; onOpen: (id: string) => void; onOpenFix: (id: string) => void };
+type Props = { rows: CodeRow[]; gaps?: string[]; cut?: string | null; reposRead: number | null; canFix: boolean; busy: boolean; onOpen: (id: string) => void; onOpenFix: (id: string) => void };
 
 /** Code findings from the connected repos: one table, a kind switch and a repo filter. */
 export function CodePage({ rows, gaps = [], cut = null, reposRead, canFix, busy, onOpen, onOpenFix }: Props) {
@@ -14,7 +14,7 @@ export function CodePage({ rows, gaps = [], cut = null, reposRead, canFix, busy,
   const kinds = Object.keys(CODE_KINDS) as CodeKind[];
   const shown = rows.filter(r => kind === "all" || r.kind === kind).filter(r => repo === "all" || r.repo === repo)
     .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
-  const unchecked = gaps.length > 0 && gaps.length >= reposRead; // every repo has a gap: a 0 would mean "clean"
+  const unchecked = gaps.length > 0 && gaps.length >= (reposRead ?? 0); // every repo has a gap: a 0 would mean "clean"
   const repos = [...new Set(rows.map(r => r.repo))].sort();
   return (
     <>
@@ -23,7 +23,7 @@ export function CodePage({ rows, gaps = [], cut = null, reposRead, canFix, busy,
         <>
           <div className={i.strip}>
             {kinds.map(k => <div key={k}><b>{unchecked ? "Not checked" : rows.filter(r => r.kind === k).length}</b>{CODE_KINDS[k][0]}</div>)}
-            <div><b>{reposRead}</b>Repos read</div>
+            <div><b>{reposRead ?? "Not checked"}</b>Repos read</div>
           </div>
           {cut && <p className={s.tiny} role="status">{cut}</p>}
           {gaps.length > 0 && <div className={s.warnnote} role="status"><b>Not checked</b>{gaps.map(g => <span key={g}>{g}</span>)}</div>}

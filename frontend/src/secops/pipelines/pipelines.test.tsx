@@ -1,10 +1,12 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { duration, percent, type PipelineList, type PipelineRow } from "./api";
 import { PipelineDetailPage } from "./PipelineDetailPage";
 import { PipelinesPage } from "./PipelinesPage";
+import { PipelinesScreen } from "./PipelinesScreen";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const repo = { id: "r1", full_name: "acme/web", url: null, platform: "github" as const };
 const stats = { runs: 10, success_rate: 0.8, flaky_rate: 0.1, flaky_jobs: [{ job: "e2e", times: 3 }], p50_seconds: 95, p95_seconds: 400, queue_p50_seconds: 5, minutes: 120, slowest_steps: [{ job: "build", step: "install", p50_seconds: 70 }] };
 const row: PipelineRow = { repo, pipeline: "ci.yml", weekly: [1, null, 0.5], ...stats };
@@ -50,5 +52,17 @@ describe("Pipelines", () => {
     render(<PipelineDetailPage data={{ ...row, latest: [], findings: [{ id: "f1", title: "Cache poisoning", severity: "high", check: "x", fixable: true }] }} onBack={() => {}} onFinding={onFinding} />);
     fireEvent.click(screen.getByRole("button", { name: "Cache poisoning" }));
     expect(onFinding).toHaveBeenCalledWith("f1");
+  });
+});
+
+describe("PipelinesScreen", () => {
+  it("never says no findings or no gaps when they could not be read", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/pipelines?")
+      ? { ok: true, status: 200, json: async () => data }
+      : { ok: false, status: 500, json: async () => ({ detail: "boom" }), text: async () => "boom" }) as Response));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PipelinesScreen scanning={false} /></QueryClientProvider>);
+    expect(await screen.findByText("Security did not answer")).toBeTruthy();
+    expect(screen.getByText("ci.yml")).toBeTruthy();
+    expect(screen.queryByText("None open.")).toBeNull();
   });
 });

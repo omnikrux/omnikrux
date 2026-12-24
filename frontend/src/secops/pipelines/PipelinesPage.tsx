@@ -17,7 +17,7 @@ export interface PipelinesPageProps {
   days: 30 | 90;
   onDays: (d: 30 | 90) => void;
   gaps: Gap[];
-  findings?: (RunFinding & { repo: { full_name: string } | null })[];
+  findings?: (RunFinding & { repo: { full_name: string } | null })[] | null; // null: not read
   onFinding?: (id: string) => void;
   scanning?: boolean;
   onOpen: (row: PipelineRow) => void;
@@ -96,7 +96,7 @@ export function PipelinesPage({ data, days, onDays, gaps, findings = [], onFindi
       </section>
       <div className={s.side}>
         {rest.length > 0 && <NotChecked gaps={rest} />}
-        <section className={s.island} aria-labelledby="pl-find">
+        {findings && <section className={s.island} aria-labelledby="pl-find">
           <h2 id="pl-find">Findings from runs</h2>
           {findings.length === 0 ? <p className={s.muted}>None open.</p> : (
             <ul className={s.list}>{findings.map((f) => (
@@ -105,7 +105,7 @@ export function PipelinesPage({ data, days, onDays, gaps, findings = [], onFindi
                 <span className={s.sub}>{f.repo?.full_name}</span></li>
             ))}</ul>
           )}
-        </section>
+        </section>}
       </div>
     </div>
   );

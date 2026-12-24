@@ -38,7 +38,7 @@ export type ScanView =
 
 export type ConnectionView = {
   id: string; platform: string; label: string; mode: "all" | "chosen";
-  excludes: string[]; repos: { name: string; chosen: boolean }[];
+  excludes: string[]; repos: { name: string; chosen: boolean }[]; reposUnread?: string; // why the list is not there yet
   reads: string; error: string | null; // error: the platform's reason in plain words
 };
 

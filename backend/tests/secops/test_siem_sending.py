@@ -21,6 +21,7 @@ from omnikrux.secops.siem import sending
 from omnikrux.secops.siem.senders import sentinel
 from tests.hub.split import bind, serving
 from tests.secops import fakes
+from tests.secops.test_siem import link, wazuh  # noqa: F401 (fixture)
 
 NOW = dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.UTC)
 
@@ -601,3 +602,20 @@ def test_an_event_sent_again_is_stored_once_and_a_busy_item_still_retries():
     with pytest.raises(SendError) as busy:
         bulk_check(answer(201, 409, 429).encode(), "Elastic")
     assert "busy" in str(busy.value)
+
+
+async def test_removing_the_wazuh_link_keeps_the_place_of_sending(sec, app_for, receiver, wazuh):  # noqa: F811
+    admin = await app_for("admin")
+    await add(admin, *splunk(receiver), send={"findings": False, "audit": True})
+    await link(admin, wazuh)
+    rec = {"at": NOW.isoformat(), "app": "secops", "actor": "ada", "action": "unlink",
+           "target": {}, "outcome": "succeeded", "detail": {}}  # fmt: skip
+    hub, feed = sec.state.hub, NoHub([{"id": 1, **rec}])
+    sec.state.hub = feed
+    await sending.cycle(sec.state)  # the cursor moves to record 1
+    sec.state.hub = hub
+    assert (await admin.delete("/api/secops/siem/link")).status_code == 200
+    sec.state.hub = feed
+    feed.items.append({"id": 2, **rec})
+    await sending.cycle(sec.state)
+    assert [json.loads(x)["event"]["id"] for x in receiver.got[-1]["body"].splitlines()] == [2]
