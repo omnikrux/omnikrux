@@ -82,6 +82,13 @@ def test_no_google_gke_plugin_in_any_image():
     assert "COPY --from=plugins /out/kubelogin /usr/local/bin/" in text
 
 
+def test_pip_setuptools_ignore_covers_only_that_version():
+    # The "Python" path matches every image, so the entry also names the one package version.
+    text = (REPO / ".trivyignore.yaml").read_text(encoding="utf-8")
+    entry = text.split("- id: CVE-2025-47273")[1].split("\n  - id:")[0]
+    assert "- pkg:pypi/setuptools@70.3.0" in entry
+
+
 def test_every_image_ships_licences():
     ignore = (REPO / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert "!licenses" in ignore

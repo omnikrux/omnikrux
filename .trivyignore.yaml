@@ -8,6 +8,8 @@ vulnerabilities:
   - id: CVE-2025-47273
     paths:
       - Python
+    purls:
+      - pkg:pypi/setuptools@70.3.0
     expired_at: 2027-01-15
     statement: "pip lists setuptools 70.3.0 in its bundled bill of materials but vendors only pkg_resources; the vulnerable PackageIndex download code is not in the image"
   - id: CVE-2026-116587
