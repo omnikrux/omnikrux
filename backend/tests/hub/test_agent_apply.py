@@ -539,7 +539,7 @@ async def kubernetes_apply(tmp_path, environment, answered="succeeded"):
             s, Grant("operator", "assistant"), Grant("operator", "kubernetes")
         )
         token_id, told = await agent(s, user_id)
-        await s.hub.state.people.set_agent_switches(token_id, False, True)
+        await s.hub.state.people.set_agent_switches(token_id, False, False)
         args = {
             "action": "restart",
             "target": {"cluster_id": "c1", "kind_key": "deployments.apps", "name": "web"},
