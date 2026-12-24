@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { put } from "../features/shell/assistant";
 import type { Draft, TurnEvent } from "./api";
 import Body from "./Body";
+import { reset } from "./chat";
 import { fill, query } from "./review";
 
 let operator = true;
@@ -30,7 +31,7 @@ const draft = (id: string, extra: Partial<Draft> = {}): Draft => ({ id, app: "mo
 const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
 const body = () => render(<Body />, { wrapper: wrap });
 beforeEach(() => { shownProvider = provider; operator = true; served = []; history = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); write.mockReset(); marked.mockReset(); turns = []; put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
-afterEach(() => { cleanup(); put({ base: null, proposals: [] }); });
+afterEach(() => { cleanup(); reset(); put({ base: null, proposals: [] }); });
 
 it("starts with the cursor in the message box", async () => {
   body();

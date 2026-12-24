@@ -86,7 +86,7 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 
 // The bell loads after the first paint, so the startup bundle does not carry it.
 /** Apps that draw their own islands on the floor. The shell gives every other app one island (Settings, Email, Calendar, Cloud, Compliance and Security all do now). */
-const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops", "agents", "settings"]);
+const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops", "agents", "assistant", "settings"]);
 const loadPalette = () => import("../palette/CommandPalette");
 // Fetched once the shell is up, so the first Ctrl K finds it ready and keeps the letters typed at once.
 const CommandPalette = lazy(() => loadPalette().then(m => ({ default: m.CommandPalette })));
@@ -192,7 +192,7 @@ export function Shell() {
   // The hub refuses an app's files to anyone without a grant on it. Audit and Settings are the shell's own.
   const noAccess = current !== "today" && current !== "audit" && current !== "settings" && current !== "incidents" && !anyRole;
   // Cloud, Compliance and Security take no props from the shell.
-  const infra = current === "infra" || current === "compliance" || current === "secops" || current === "agents";
+  const infra = current === "infra" || current === "compliance" || current === "secops" || current === "agents" || current === "assistant";
   // The times each app answered "app not responding" lately. One answer keeps the page and shows a strip while the
   // hub list is read again (it blanks the page itself when the app really is down); three in 30 s blank it here.
   const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, readonly number[]>>(new Map());

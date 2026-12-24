@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { dashboardHash, exploreHash, hashFor, parseHash } from "../../route";
 import { equalMonitoringView, isZoomStep, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
 import { NO_FILTER } from "../territories/model";
-import { get, setWin } from "./assistant";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
 
 type Move<V> = V | ((view: V) => V);
@@ -48,7 +47,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
   const addressNow = useCallback(() => {
     const state = current.current;
     // Settings keeps its tab or section address, Email, Calendar, Cloud and Compliance the part after their own #/<app> (#/calendar/task/5): their own views or a link wrote them.
-    const own = (state.app === "settings" && (() => { const t = parseHash(location.hash); return !!t && "app" in t && t.app === "settings" && (t.settingsTab !== undefined || t.section !== undefined || t.missing !== undefined); })()) || (["email", "calendar", "infra", "compliance", "secops", "agents"].includes(state.app) && location.hash.startsWith(`#/${state.app}`));
+    const own = (state.app === "settings" && (() => { const t = parseHash(location.hash); return !!t && "app" in t && t.app === "settings" && (t.settingsTab !== undefined || t.section !== undefined || t.missing !== undefined); })()) || (["email", "calendar", "infra", "compliance", "secops", "agents", "assistant"].includes(state.app) && location.hash.startsWith(`#/${state.app}`));
     if (own) return location.hash;
     if (state.app === "monitoring") {
       const view = state.monitoring.tabs.find((t) => t.id === state.monitoring.active)?.view;
@@ -64,8 +63,6 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
   }, [addressNow]);
 
   const applyLink = useCallback(() => {
-    // #/assistant has no page: it opens the window (the Launcher may not be mounted yet), and replace() then puts the page address back.
-    if (/^#\/assistant(\/|$)/.test(location.hash)) { setWin({ mode: get("win").mode === "min" ? "normal" : get("win").mode }); return; }
     const target = parseHash(location.hash);
     const state = current.current;
     if (!target) return;

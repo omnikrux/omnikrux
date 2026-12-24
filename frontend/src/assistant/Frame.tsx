@@ -7,6 +7,7 @@ import { fitTo, FloatWindow, resizedTo, type Dir, type Geo, type Limits } from "
 import { chip } from "./chip";
 import { Icon } from "./Icon";
 import { useContext_ } from "./ctx";
+import { useChat } from "./chat";
 import s from "./Frame.module.css";
 
 const Body = lazy(() => import("./Body"));
@@ -18,12 +19,14 @@ const leave = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagatio
 
 export default function Frame({ phone }: { phone: boolean }) {
   const win = useAssistant("win"), hold = useAssistant("hold"), ctx = useContext_();
+  const conv = useChat("conv"), priv = useChat("priv");
   const title = ctx ? chip(ctx, appName(ctx.app)) : "";
   return (
     <FloatWindow win={win} setWin={setWin} limits={LIMITS} phone={phone} label="OmniKrux assistant" hidden={hold || win.mode === "min"} title={<><Icon name="assistant" />OmniKrux assistant</>}
       closeLabel="Close the window and put the pill back in the corner" onMin={() => setWin({ mode: "min" })}
       onClose={() => setWin({ mode: "min", x: undefined, y: undefined, w: undefined, h: undefined })} onKeyDown={leave}>
       {title && <p className={s.chip} title={title}><b>{title}</b></p>}
+      <a className={s.page} href={priv || !conv ? "#/assistant" : `#/assistant/${encodeURIComponent(conv)}`}>Open as a page</a>
       <div className={s.body}><Suspense fallback={<p className={s.quiet} role="status">Loading the assistant…</p>}><Body /></Suspense></div>
     </FloatWindow>
   );
