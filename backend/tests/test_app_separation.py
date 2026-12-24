@@ -176,3 +176,18 @@ def test_an_image_holds_all_its_app_imports(image):
         cwd=BACKEND,
     )
     assert run.returncode == 0, run.stderr[-1500:]
+
+
+KUBERNETES_PATHS = (
+    "actions", "exec", "logs", "metrics", "portforward", "resources", "watch",
+    "stream_sessions.py", "kube/source.py",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "image", [i for i in IMAGES if i not in ("kubernetes", "monitoring", "agents")]
+)
+def test_an_image_without_kubernetes_leaves_its_code_out(image):
+    stage = DOCKERFILE.split(f"FROM python AS {image}\n", 1)[1].split("\nFROM ", 1)[0]
+    left_out = re.findall(r"--exclude=(\S+)", stage)
+    assert [p for p in KUBERNETES_PATHS if p not in left_out] == []

@@ -29,7 +29,7 @@ from multidict import CIMultiDict
 
 from omnikrux.cloud.azure import AKS_SERVER_APP_ID, ARM_SCOPE, AZURE_CLI_CLIENT_ID
 from omnikrux.cloud.endpoints import CloudEndpoints, same_origin
-from omnikrux.cloud.gcp import GCP_SCOPE
+from omnikrux.cloud.gcp import GCP_SCOPE, GKE_EMAIL_SCOPE
 from omnikrux.cloud.types import GCP_PROJECT, CloudProvider
 from tests.e2e.cloudproxy import LoopbackThread
 
@@ -563,6 +563,7 @@ class FakeGcp:
     def __init__(self):
         self.refresh_tokens: dict[str, str] = {}
         self.service_accounts: dict[str, str] = {}
+        self.jwt_scopes: list[str] = []
         self.projects: dict[str, list[dict]] = {}
         self.missing_zones: dict[str, list[str]] = {}
         self.disabled_projects: set[str] = set()
@@ -669,10 +670,11 @@ class FakeGcp:
                 algorithm != "RS256"
                 or not isinstance(public_key, rsa.RSAPublicKey)
                 or claims["aud"] != CloudEndpoints.gcp_oauth
-                or claims["scope"] != GCP_SCOPE
+                or claims["scope"] not in (GCP_SCOPE, f"{GCP_SCOPE} {GKE_EMAIL_SCOPE}")
                 or not claims["iat"] <= time.time() < claims["exp"]
             ):
                 return False
+            self.jwt_scopes.append(claims["scope"])
             public_key.verify(
                 _decode_jwt_part(signature),
                 f"{header}.{payload}".encode("ascii"),

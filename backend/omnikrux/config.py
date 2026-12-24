@@ -69,7 +69,9 @@ class Settings(BaseSettings):
     # The hub serves every app's UI bundle from <ui_root>/<app id>/ (an app never serves its own).
     ui_root: Path = Path("/app/ui")
     # OMNIKRUX_DEBUG_IMAGE: the image for debug containers and node shells.
-    debug_image: str = "busybox:1.36"
+    debug_image: str = (
+        "busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+    )
     # OMNIKRUX_ALLOWED_HOSTS: comma-separated; "*" turns the Host check off.
     allowed_hosts: Annotated[list[str], NoDecode] = list(DEFAULT_ALLOWED_HOSTS)
     # OMNIKRUX_APP_HOSTS: extra host names an app may be reached at (apps run at their own service

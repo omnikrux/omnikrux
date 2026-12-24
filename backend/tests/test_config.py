@@ -48,7 +48,7 @@ def test_rewrite_loopback_follows_in_container_unless_set(monkeypatch):
 
 def test_debug_image_default_and_env(monkeypatch):
     monkeypatch.delenv("OMNIKRUX_DEBUG_IMAGE", raising=False)
-    assert Settings().debug_image == "busybox:1.36"
+    assert Settings().debug_image.startswith("busybox:1.36.1@sha256:")
     monkeypatch.setenv("OMNIKRUX_DEBUG_IMAGE", "registry.local/toolbox:2")
     assert Settings().debug_image == "registry.local/toolbox:2"
 

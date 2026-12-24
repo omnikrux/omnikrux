@@ -27,6 +27,17 @@ RUN set -eu; mkdir /ui; \
 FROM --platform=$BUILDPLATFORM ${ALPINE_IMAGE} AS fetch
 RUN apk add --no-cache curl coreutils
 
+FROM fetch AS pip-wheel
+# pip 26.3 (2026-11-02), the one wheel the agent terminal's pip is replaced with. The base
+# image ships 25.0.1, which has six known holes (fixed from 26.2). Hash from PyPI:
+# https://pypi.org/project/pip/26.3/#files
+ARG PIP_VERSION=26.3
+ARG PIP_SHA256=f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
+RUN set -eu; mkdir /out; \
+    curl -fsSL --retry 3 -o "/out/pip-${PIP_VERSION}-py3-none-any.whl" \
+        "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-${PIP_VERSION}-py3-none-any.whl"; \
+    echo "${PIP_SHA256}  /out/pip-${PIP_VERSION}-py3-none-any.whl" | sha256sum -c --strict -
+
 FROM fetch AS plugins
 ARG TARGETARCH
 # Azure kubelogin v0.2.22, from the release's linux archive .sha256 files:
@@ -34,32 +45,20 @@ ARG TARGETARCH
 ARG KUBELOGIN_VERSION=0.2.22
 ARG KUBELOGIN_AMD64_SHA256=716cbcb1880bca8f0e976b8917d06fcfe04de2c1e737eaaabbb26e2782330119
 ARG KUBELOGIN_ARM64_SHA256=306a31d80af443d06fb71e04d2feaf65a6c9cf2e7e806e87b895b77fe2093ea6
-# SDK 593.0.0, from Google's published component manifest:
-# https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json
-ARG GKE_PLUGIN_BUILD=20261030071842
-ARG GKE_PLUGIN_AMD64_SHA256=b8d3bf3ebce3aff0146d85457146869ea66da7dc62d291e176cb88b6e73dd452
-ARG GKE_PLUGIN_ARM64_SHA256=773ce0d886108cc47d19816449948b4187bc2b54bb26ec55729e2f34e3f45dcc
 WORKDIR /tmp/plugins
-# Both are static Go binaries, so they run on musl as they did on glibc.
+# A static Go binary, so it runs on musl as it did on glibc. Google's GKE plugin is not shipped:
+# the hub makes that token itself from the mounted Google login.
 RUN set -eu; \
     case "${TARGETARCH}" in \
-        amd64) \
-            kube_sha="$KUBELOGIN_AMD64_SHA256"; \
-            gke_arch=x86_64; gke_sha="$GKE_PLUGIN_AMD64_SHA256" ;; \
-        arm64) \
-            kube_sha="$KUBELOGIN_ARM64_SHA256"; \
-            gke_arch=arm; gke_sha="$GKE_PLUGIN_ARM64_SHA256" ;; \
+        amd64) kube_sha="$KUBELOGIN_AMD64_SHA256" ;; \
+        arm64) kube_sha="$KUBELOGIN_ARM64_SHA256" ;; \
         *) echo "Unsupported plugin architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     curl -fsSL --retry 3 -o kubelogin.zip \
         "https://github.com/Azure/kubelogin/releases/download/v${KUBELOGIN_VERSION}/kubelogin-linux-${TARGETARCH}.zip"; \
-    curl -fsSL --retry 3 -o gke-plugin.tar.gz \
-        "https://dl.google.com/dl/cloudsdk/channels/rapid/components/google-cloud-sdk-gke-gcloud-auth-plugin-linux-${gke_arch}-${GKE_PLUGIN_BUILD}.tar.gz"; \
-    printf '%s  %s\n' "$kube_sha" kubelogin.zip "$gke_sha" gke-plugin.tar.gz | sha256sum --strict -c -; \
+    printf '%s  %s\n' "$kube_sha" kubelogin.zip | sha256sum --strict -c -; \
     unzip -q kubelogin.zip; \
-    tar -xzf gke-plugin.tar.gz bin/gke-gcloud-auth-plugin; \
-    install -Dm755 "bin/linux_${TARGETARCH}/kubelogin" /out/kubelogin; \
-    install -Dm755 bin/gke-gcloud-auth-plugin /out/gke-gcloud-auth-plugin
+    install -Dm755 "bin/linux_${TARGETARCH}/kubelogin" /out/kubelogin
 
 FROM fetch AS monitoring-tools
 ARG TARGETARCH
@@ -97,8 +96,9 @@ RUN set -eu; \
     curl -fsSL --retry 3 -o "$alloy" \
         "https://github.com/grafana/helm-charts/releases/download/alloy-${ALLOY_CHART_VERSION}/alloy-${ALLOY_CHART_VERSION}.tgz"; \
     printf '%s  %s\n' "$helm_sha" helm.tar.gz "$KPS_CHART_SHA256" "$kps" "$LOKI_CHART_SHA256" "$loki" "$ALLOY_CHART_SHA256" "$alloy" | sha256sum --strict -c -; \
-    tar -xzf helm.tar.gz "linux-${TARGETARCH}/helm"; \
+    tar -xzf helm.tar.gz "linux-${TARGETARCH}/helm" "linux-${TARGETARCH}/LICENSE"; \
     install -Dm755 "linux-${TARGETARCH}/helm" /out/helm; \
+    install -Dm644 "linux-${TARGETARCH}/LICENSE" /out/licenses/helm/LICENSE; \
     install -Dm644 -t /out/charts "$kps" "$loki" "$alloy"
 
 FROM fetch AS cloud-tools
@@ -118,8 +118,9 @@ RUN set -eu; \
     curl -fsSL --retry 3 -o tofu.tar.gz \
         "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${TARGETARCH}.tar.gz"; \
     printf '%s  %s\n' "$tofu_sha" tofu.tar.gz | sha256sum --strict -c -; \
-    tar -xzf tofu.tar.gz tofu; \
-    install -Dm755 tofu /out/tofu
+    tar -xzf tofu.tar.gz tofu LICENSE; \
+    install -Dm755 tofu /out/tofu; \
+    install -Dm644 LICENSE /out/licenses/tofu/LICENSE
 
 FROM fetch AS security-tools
 ARG TARGETARCH
@@ -152,13 +153,16 @@ RUN set -eu; \
     curl -fsSL --retry 3 -o kyverno.tar.gz \
         "https://github.com/kyverno/kyverno/releases/download/v${KYVERNO_VERSION}/kyverno-cli_v${KYVERNO_VERSION}_linux_${kyverno_os}.tar.gz"; \
     printf '%s  %s\n' "$trivy_sha" trivy.tar.gz "$cosign_sha" cosign "$kyverno_sha" kyverno.tar.gz | sha256sum --strict -c -; \
-    tar -xzf trivy.tar.gz trivy; \
+    tar -xzf trivy.tar.gz trivy LICENSE; \
     install -Dm755 trivy /out/trivy; \
+    install -Dm644 LICENSE /out/licenses/trivy/LICENSE; \
     install -Dm755 cosign /out/cosign; \
-    tar -xzf kyverno.tar.gz kyverno; \
-    install -Dm755 kyverno /out/kyverno
+    tar -xzf kyverno.tar.gz kyverno LICENSE; \
+    install -Dm755 kyverno /out/kyverno; \
+    install -Dm644 LICENSE /out/licenses/kyverno/LICENSE
 
-# The Python dependencies, built once for all five images. uv and its cache never reach them.
+# The Python dependencies, built once for all the images. uv and its cache never reach them.
+# shortcut: one venv for all apps, split it when an app's dependencies bring a CVE the others do not need.
 FROM ${PYTHON_IMAGE} AS deps
 COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv UV_PYTHON_DOWNLOADS=never
@@ -169,7 +173,8 @@ COPY backend/pyproject.toml backend/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv set -eu; \
     apk add --no-cache binutils; \
     uv sync --frozen --no-dev --no-install-project; \
-    find /app/.venv -type f -name '*.so*' -exec strip --strip-unneeded {} +
+    find /app/.venv -type f -name '*.so*' -exec strip --strip-unneeded {} +; \
+    rm -f /app/.venv/.lock /app/.venv/.gitignore
 
 # The runtime base every image starts from. tini is PID 1: it forwards signals and reaps the
 # helm and cloud plugin child processes. pip is dropped: nothing installs at run time.
@@ -182,7 +187,10 @@ RUN set -eu; \
     rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip /usr/local/bin/pip*; \
     addgroup -g 10001 -S omnikrux; \
     adduser -u 10001 -G omnikrux -S -D -H -h /app -s /sbin/nologin omnikrux; \
-    install -d -o omnikrux -g omnikrux /data
+    install -d -o omnikrux -g omnikrux /data; \
+    rm -f /var/log/apk.log
+# The notices of what is bundled (THIRD_PARTY.md names every tool, its licence and its source).
+COPY licenses/ /usr/share/licenses/omnikrux/
 COPY --from=deps /app/.venv /app/.venv
 WORKDIR /app/backend
 ENV PATH="/app/.venv/bin:$PATH" \
@@ -217,7 +225,10 @@ CMD ["python", "-m", "omnikrux.kubernetes"]
 FROM python AS monitoring
 COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
 COPY --from=monitoring-tools /out/charts /app/charts
-COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+COPY --from=monitoring-tools /out/licenses/ /usr/share/licenses/
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
+    --exclude=logs --exclude=metrics --exclude=portforward --exclude=watch --exclude=kube/source.py \
+    backend/omnikrux ./omnikrux
 # The pack contract reads the hub's path tables (omnikrux/hub/__init__.py, constants only).
 COPY backend/omnikrux/hub/__init__.py ./omnikrux/hub/__init__.py
 COPY --from=frontend /ui/monitoring /app/static
@@ -235,7 +246,11 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.monitoring"]
 
 FROM python AS email
-COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
+    --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
+    --exclude=portforward --exclude=resources --exclude=watch \
+    --exclude=stream_sessions.py --exclude=kube/source.py \
+    backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/email /app/static
 LABEL org.opencontainers.image.title="omnikrux-email" \
       org.opencontainers.image.description="OmniKrux Email app"
@@ -268,10 +283,11 @@ CMD ["python", "-m", "omnikrux.calendar"]
 
 FROM python AS infra
 # For code kept in the person's own Git repository.
-RUN apk add --no-cache git
+RUN apk add --no-cache git && rm -f /var/log/apk.log
 # Providers are fetched on first use into /data/providers (the volume: /tmp is mounted noexec)
 # and reused from there.
 COPY --from=cloud-tools /out/tofu /usr/local/bin/tofu
+COPY --from=cloud-tools /out/licenses/ /usr/share/licenses/
 COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
@@ -310,6 +326,7 @@ CMD ["python", "-m", "omnikrux.compliance"]
 
 FROM python AS secops
 COPY --from=security-tools /out/trivy /out/cosign /out/kyverno /usr/local/bin/
+COPY --from=security-tools /out/licenses/ /usr/share/licenses/
 COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=infra --exclude=compliance --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
@@ -375,7 +392,21 @@ RUN set -eu; \
         nano vim jq less openssh-client make nodejs npm bash-completion unzip tar procps; \
     addgroup -g 10001 -S agent; \
     adduser -u 10001 -G agent -S -D -h /home/agent -s /bin/bash agent; \
-    chmod 700 /home/agent
+    chmod 700 /home/agent; \
+    rm -f /var/log/apk.log
+# pip stays (people use it in the terminal), at the pinned release. No 25.0.1 stays anywhere:
+# the old dist-info goes with the reinstall, and the wheel `python -m venv` seeds from is replaced.
+ARG PIP_VERSION=26.3
+COPY --from=pip-wheel /out/ /tmp/pip/
+RUN set -eu; \
+    whl="/tmp/pip/pip-${PIP_VERSION}-py3-none-any.whl"; \
+    python "$whl/pip" install --no-index --no-deps --force-reinstall --no-compile "$whl"; \
+    bundled=/usr/local/lib/python3.12/ensurepip; \
+    rm -f "$bundled"/_bundled/pip-*.whl; \
+    cp "$whl" "$bundled/_bundled/"; \
+    sed -i "s/^_PIP_VERSION = .*/_PIP_VERSION = \"${PIP_VERSION}\"/" "$bundled/__init__.py"; \
+    rm -rf /tmp/pip /root/.cache
+COPY licenses/ /usr/share/licenses/omnikrux/
 COPY backend/omnikrux/agents/server.py backend/omnikrux/agents/home.py backend/omnikrux/agents/bashrc /opt/agents/
 # The person's own `apk`: first on PATH, works on a folder in their home, never on the system.
 COPY --chmod=755 backend/omnikrux/agents/apk /opt/agents/bin/apk
@@ -398,7 +429,7 @@ CMD ["python", "-s", "/opt/agents/server.py"]
 
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub
-COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
+COPY --from=plugins /out/kubelogin /usr/local/bin/
 # Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
 COPY --exclude=agents --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
     --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \

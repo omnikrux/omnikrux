@@ -10,6 +10,7 @@ from omnikrux.cloud.aws import AwsProfileLogin, assume_role, eks_token
 from omnikrux.cloud.azure import AzureCliLogin, AzureCliMissing, AzureCliUnavailable
 from omnikrux.cloud.dirs import CloudDirs
 from omnikrux.cloud.endpoints import CloudEndpoints
+from omnikrux.cloud.gcp import GcpAdcLogin
 from omnikrux.cloud.http import CloudError, CloudHttp
 from omnikrux.cloud.oci import OciProfileLogin, oke_token
 from omnikrux.cloud.types import AWS_REGION
@@ -38,8 +39,9 @@ _AZURE_OPTIONS = {
     "--tenant-id": "tenant",
 }
 _AZURE_MODES = {"azurecli", "devicecode", "interactive"}
+_GKE = "gke-gcloud-auth-plugin"
 _ADC_FLAG = "--use_application_default_credentials"
-_CLOUD_COMMANDS = {"aws", "aws-iam-authenticator", "oci", "kubelogin", "gke-gcloud-auth-plugin"}
+_CLOUD_COMMANDS = {"aws", "aws-iam-authenticator", "oci", "kubelogin", _GKE}
 
 
 def _invalid_config(command: str) -> ClusterUnavailable:
@@ -138,7 +140,7 @@ class ExecBridge:
             # A real kubelogin with the Azure CLI beside it runs as-is; the bridge serves the rest.
             installed = self._which("kubelogin") is not None and self._which("az") is not None
             return self._azure(exec_cfg, bridge=not installed)
-        if name == "gke-gcloud-auth-plugin" and self._which("gcloud") is None:
+        if name == _GKE and self._which("gcloud") is None:
             return self._gke(exec_cfg)
         return RunPlugin(exec_cfg, cloud=name in _CLOUD_COMMANDS)
 
@@ -239,11 +241,26 @@ class ExecBridge:
 
         return self._native(fetch)
 
-    def _gke(self, config: dict) -> RunPlugin:
-        args = _args(config, "gke-gcloud-auth-plugin")
-        adc = self._dirs.gcloud / "application_default_credentials.json"
-        if not adc.is_file():
+    def _gke(self, config: dict) -> NativeToken:
+        args = _args(config, _GKE)
+        if args not in ([], [_ADC_FLAG]):
+            raise _unsupported(_GKE, (_ADC_FLAG,), "Google Cloud account")
+        if not (self._dirs.gcloud / "application_default_credentials.json").is_file():
             raise ClusterUnavailable(messages.no_adc())
-        if _ADC_FLAG not in args:
-            config = {**config, "args": [*args, _ADC_FLAG]}
-        return RunPlugin(config, env={"GOOGLE_APPLICATION_CREDENTIALS": str(adc)}, cloud=True)
+        login = GcpAdcLogin(self._dirs.gcloud, self._endpoints, for_gke=True)
+
+        async def fetch() -> BearerToken:
+            try:
+                return await login.token()
+            except CloudError as exc:
+                if exc.message != messages.WORKLOAD:  # a login type the console does not know
+                    raise
+                raise ClusterUnavailable(
+                    messages.failed_exec(
+                        _GKE,
+                        "the gcloud login is not a user or service account login. "
+                        "Run `gcloud auth application-default login` on this machine, then try again.",
+                    )
+                ) from None
+
+        return self._native(fetch)

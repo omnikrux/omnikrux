@@ -142,14 +142,24 @@ def _layer(files: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as t:
         for name, data in files.items():
+            data, mode = data if isinstance(data, tuple) else (data, 0o644)
             info = tarfile.TarInfo(name)
             info.size = len(data)
+            info.mode = mode
             t.addfile(info, io.BytesIO(data))
     return buf.getvalue()
 
 
-def _image(tmp_path, layers, user="10001:10001", env=()) -> str:
-    cfg = {"config": {"User": user, "Env": list(env), "Labels": {}}, "history": []}
+LABELS = {
+    "org.opencontainers.image.source": "https://github.com/omnikrux/omnikrux",
+    "org.opencontainers.image.licenses": "AGPL-3.0-only",
+    "org.opencontainers.image.title": "omnikrux-email",
+}
+NOTICES = {"usr/share/licenses/omnikrux/THIRD_PARTY.md": b"notices"}
+
+
+def _image(tmp_path, layers, user="10001:10001", env=(), labels=LABELS) -> str:
+    cfg = {"config": {"User": user, "Env": list(env), "Labels": labels}, "history": []}
     manifest = [{"Config": "cfg.json", "Layers": [f"l{i}.tar" for i in range(len(layers))]}]
     members = {"manifest.json": json.dumps(manifest).encode(), "cfg.json": json.dumps(cfg).encode()}
     members |= {f"l{i}.tar": _layer(files) for i, files in enumerate(layers)}
@@ -168,8 +178,71 @@ def _check(path):
 
 
 def test_clean_image_passes(tmp_path):
-    layers = [{"app/backend/omnikrux/a.py": b"print(1)", "etc/hosts": b""}]
+    layers = [{"app/backend/omnikrux/a.py": b"print(1)", "etc/hosts": b"", **NOTICES}]
     assert _check(_image(tmp_path, layers, env=["PATH=/bin"])) == []
+
+
+def _found(tmp_path, bad: dict, **kw) -> list[str]:
+    """The findings for a clean image plus one bad member."""
+    return _check(_image(tmp_path, [{"etc/hosts": b"", **NOTICES}, bad], **kw))
+
+
+@pytest.mark.parametrize(
+    ("bad", "want"),
+    [
+        ({"app/x": (b"", 0o4755)}, "setuid or setgid file: app/x"),
+        ({"app/w": (b"", 0o666)}, "world writable file: app/w"),
+        ({"usr/local/bin/uv": b"x"}, "tool that must not be in the image: usr/local/bin/uv"),
+        ({"app/.venv/bin/uvx": b"x"}, "tool that must not be in the image: app/.venv/bin/uvx"),
+        ({"usr/local/lib/python3.13/site-packages/pip/__init__.py": b"x"}, "tool that must not be in the image: usr/local/lib/python3.13/site-packages/pip/__init__.py"),
+        ({"usr/local/bin/pip3": b"x"}, "tool that must not be in the image: usr/local/bin/pip3"),
+        ({"AGENTS.md": b"x"}, "forbidden file: AGENTS.md"),
+        ({"app/." + "c" + "laude/s.json": b"x"}, "forbidden folder: app/." + "c" + "laude/s.json"),
+        ({"app/docs/superpowers/p.md": b"x"}, "package cache or internal notes: app/docs/superpowers/p.md"),
+        ({"app/ca.pem": b"x"}, "forbidden file: app/ca.pem"),
+        ({"app/backend/omnikrux/t.py": b"k = 'AIza" + b"a" * 35 + b"'"}, "secret like value: app/backend/omnikrux/t.py"),
+        ({"app/backend/omnikrux/j.py": b"eyJabcdefghij.eyJabcdefghij.abcdefghij"}, "secret like value: app/backend/omnikrux/j.py"),
+    ],
+)  # fmt: skip
+def test_each_new_rule_finds_its_one_bad_member(tmp_path, bad, want):
+    assert _found(tmp_path, bad) == [want]
+
+
+def test_what_a_later_layer_hides_is_not_on_the_final_file_system(tmp_path):
+    hidden = [
+        {"usr/local/bin/pip": b"x", "app/w": (b"", 0o666)},
+        {"usr/local/bin/.wh.pip": b"", "app/.wh.w": b""},
+    ]
+    layers = [{"etc/hosts": b"", **NOTICES}, *hidden]
+    assert _check(_image(tmp_path, layers)) == []
+
+
+def test_pip_is_allowed_only_in_the_agent_shell(tmp_path):
+    shell = LABELS | {"org.opencontainers.image.title": "omnikrux-agents-shell"}
+    assert _found(tmp_path, {"usr/local/bin/pip": b"x"}, labels=shell) == []
+
+
+def test_labels_and_licences_are_required(tmp_path):
+    layers = [{"usr/local/bin/helm": b"x", "app/static/index.html": b"x"}]
+    found = " ".join(_check(_image(tmp_path, layers, labels={"com.docker.compose.project": "p"})))
+    for want in (
+        "label missing: org.opencontainers.image.source",
+        "hand built image label: com.docker.compose.project",
+        "licence notices missing",
+        "licence of helm missing",
+        "licences of the web pages missing: app/static",
+    ):
+        assert want in found
+    layers = [
+        {
+            "usr/local/bin/helm": b"x",
+            "usr/share/licenses/helm/LICENSE": b"x",
+            "app/static/index.html": b"x",
+            "app/static/THIRD_PARTY_LICENSES.md": b"x",
+            **NOTICES,
+        }
+    ]
+    assert _check(_image(tmp_path, layers)) == []
 
 
 def test_planted_files_are_found_even_when_deleted_later(tmp_path):
