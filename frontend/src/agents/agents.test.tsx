@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeWebSocket } from "../features/logs/fakeWebSocket";
 
@@ -434,6 +435,30 @@ describe("tabs, panes and keys", () => {
     await waitFor(() => expect(groups()).toHaveLength(1));
     expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
     expect(tabNames()).toHaveLength(1);
+  });
+  it("puts a closed terminal back in its own pane with Undo, split and all", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    splitTo("right");
+    await waitFor(() => expect(groups()).toHaveLength(2));
+    press({ ctrlKey: true, shiftKey: true, key: "K", code: "KeyK" });
+    await waitFor(() => expect(groups()).toHaveLength(1));
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(groups()).toHaveLength(2));
+    expect(tabNames()).toHaveLength(2);
+  });
+  it("brings it back as a tab when the layout changed since", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    splitTo("right");
+    await waitFor(() => expect(groups()).toHaveLength(2));
+    press({ ctrlKey: true, shiftKey: true, key: "K", code: "KeyK" });
+    await waitFor(() => expect(groups()).toHaveLength(1));
+    press({ ctrlKey: true, shiftKey: true, key: "K", code: "KeyK" }); // the layout changed meanwhile
+    await waitFor(() => expect(groups()).toHaveLength(0));
+    await userEvent.click(await screen.findByRole("button", { name: "Undo all" }));
+    await waitFor(() => expect(groups()).toHaveLength(1)); // one pane and one tab, not the old split
+    expect(tabNames()).toHaveLength(2);
   });
   it("shows one centred block and only the controls that have something to act on when no tab is open", async () => {
     withSessions(sess()); show({ canWindow: true, onWhere: vi.fn() });

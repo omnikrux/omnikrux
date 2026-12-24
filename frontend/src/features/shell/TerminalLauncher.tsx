@@ -5,7 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import { AppEntry } from "./AppEntry";
 import { APPS } from "./apps";
-import { FloatWindow, type Limits, type Place } from "./FloatWindow";
+import { fitTo, FloatWindow, type Limits, type Place } from "./FloatWindow";
+import { useAssistantBox } from "./assistantBox";
 import type { HubApp } from "./hubApps";
 import { usePillRoom } from "./pillRoom";
 import { setTermWin, usePhone, useTermWin } from "./terminalWin";
@@ -18,6 +19,7 @@ const setPlace = setTermWin as (p: Partial<Place>) => void;
 
 export default function TerminalLauncher({ app, onRetry }: { app: HubApp; onRetry: () => void }) {
   const t = useTermWin(), phone = usePhone(), room = usePillRoom("--okx-term-pill");
+  const pillEl = useRef<HTMLButtonElement | null>(null), box = useAssistantBox();
   const win = t.where === "window" && !phone;
   const shown = win && (t.mode === "normal" || t.mode === "full");
   // Slow while the window is closed or a pill; the open window's own page logic reads the same status every 5 s.
@@ -45,8 +47,26 @@ export default function TerminalLauncher({ app, onRetry }: { app: HubApp; onRetr
     if (now && !was.current) setTimeout(() => { const sec = document.querySelector<HTMLElement>('section[aria-label="Agent terminal"]'); (sec?.querySelector<HTMLElement>("textarea.xterm-helper-textarea") ?? sec?.querySelector<HTMLElement>("input, button"))?.focus(); }, 50);
     was.current = now;
   }, [now]);
+  // The first time the window opens it starts beside the assistant's window when there is room; a place the person chose stays.
+  useEffect(() => {
+    if (!shown || !ready || !box || t.x !== undefined || t.mode !== "normal") return;
+    const g = fitTo({}, LIMITS), x = box.left - 12 - g.w;
+    if (x >= 8) setTermWin({ x, y: g.y, w: g.w, h: g.h });
+  }, [shown, ready, box, t.x, t.mode]);
+  // The pill never sits behind the assistant's window: left of it, or above it when the left has no room.
+  const hid = t.mode === "min" || (t.mode === "closed" && sessions > 0);
+  useEffect(() => {
+    const el = pillEl.current;
+    if (!el) return;
+    el.style.right = el.style.bottom = "";
+    if (!box) return;
+    const vw = innerWidth, vh = innerHeight, w = el.offsetWidth;
+    const right = vw - 20 - (parseFloat(document.documentElement.style.getPropertyValue("--okx-assist-pill")) || 0);
+    if (box.right < right - w || box.left > right || box.top > vh - 20 || box.bottom < vh - 64) return; // clear of it already
+    if (box.left - 8 - w >= 8) el.style.right = `${vw - box.left + 8}px`;
+    else el.style.bottom = `${vh - box.top + 8}px`;
+  }, [box, hid, shown, hold, sessions]);
   if (!ready) return null;
-  const pill = t.mode === "min" || (t.mode === "closed" && sessions > 0);
   return (<>
     {opened && (
       <FloatWindow win={t} setWin={setPlace} limits={LIMITS} phone={false} label="Agent terminal" title={<><Ico />Agent terminal</>} hidden={!shown || hold}
@@ -56,8 +76,8 @@ export default function TerminalLauncher({ app, onRetry }: { app: HubApp; onRetr
         </div>
       </FloatWindow>
     )}
-    {(pill || (shown && hold)) && (
-      <button type="button" ref={room} className={s.pill} title="Agent terminal" onClick={() => setTermWin({ mode: t.mode === "full" ? "full" : "normal" })}
+    {(hid || (shown && hold)) && (
+      <button type="button" ref={(el) => { pillEl.current = el; room(el); }} className={s.pill} title="Agent terminal" onClick={() => setTermWin({ mode: t.mode === "full" ? "full" : "normal" })}
         aria-label={`Open the agent terminal window, ${sessions} ${sessions === 1 ? "terminal" : "terminals"}`}>
         <Ico /><span className={s.count}>{sessions}</span>
       </button>

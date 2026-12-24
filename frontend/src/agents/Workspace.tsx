@@ -119,8 +119,9 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Leaving the screen (to the window, to another page) does not cancel an end the person asked for: its timer still fires.
+  const wasAt = useRef(new Map<string, { before: Layout; after: Layout }>()); // for Undo: the layout around the close
   const end = (t: Tab) => {
-    setLayout((l) => drop(l, t.id));
+    setLayout((l) => { const after = drop(l, t.id); wasAt.current.set(t.id, { before: l, after }); return after; });
     if (!live.has(t.id) || endedByServer.has(t.id)) { // already ended: close its tab, and let the server forget it
       if (live.has(t.id)) void run(() => act.end(t.id));
       setEnded((e) => e.filter((x) => x.id !== t.id));
@@ -129,10 +130,15 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
     setUndoing((u) => [...u, t]);
     timers.current.set(t.id, setTimeout(() => {
       timers.current.delete(t.id);
-      void run(() => act.end(t.id)).finally(() => { setUndoing((u) => u.filter((x) => x.id !== t.id)); setEnded((e) => e.filter((x) => x.id !== t.id)); });
+      wasAt.current.delete(t.id); void run(() => act.end(t.id)).finally(() => { setUndoing((u) => u.filter((x) => x.id !== t.id)); setEnded((e) => e.filter((x) => x.id !== t.id)); });
     }, UNDO_MS));
   };
-  const undo = (t: Tab) => { clearTimeout(timers.current.get(t.id)); timers.current.delete(t.id); setUndoing((u) => u.filter((x) => x.id !== t.id)); choose(t.id); };
+  const undo = (t: Tab) => { clearTimeout(timers.current.get(t.id)); timers.current.delete(t.id); setUndoing((u) => u.filter((x) => x.id !== t.id)); back(t.id); };
+  // Nothing else changed the layout since: the terminal returns to its own pane, split and all. Else it comes back as a tab.
+  const back = (id: string) => {
+    const was = wasAt.current.get(id); wasAt.current.delete(id); setSheet(false);
+    setLayout((l) => (was && JSON.stringify(l) === JSON.stringify(was.after) ? was.before : show(l, id)));
+  };
 
   // A key that cannot do what it says tells why, for a few seconds.
   const [note, setNote] = useState("");
