@@ -74,12 +74,14 @@ export default function Body() {
   const options = (providers.data?.providers ?? []).filter(p => p.enabled).flatMap(p => p.models.map(m => ({ p, v: modelId(p, m) })));
   const model = options.find(o => o.v === chosen) ?? options[0];
   // The box is disabled until a model is known, so focus waits for it.
-  useEffect(() => { if (model) box.current?.focus({ preventScroll: true }); }, [!!model]);
+  const open = useAssistant("win").mode !== "min"; // the window stays mounted while minimized
+  useEffect(() => { if (model && open) box.current?.focus({ preventScroll: true }); }, [!!model, open]);
   useEffect(() => () => stop.current?.abort(), []);
   // Follow the newest text, but never pull the page down when the person has scrolled up to read.
-  useEffect(() => { const p = panel.current; if (p && near.current) p.scrollTop = p.scrollHeight; }, [log, proposals.length]);
+  const hold = useAssistant("hold"); // a hidden window cannot scroll, so follow again once it shows
+  useEffect(() => { const p = panel.current; if (p && near.current) p.scrollTop = p.scrollHeight; }, [log, proposals.length, open, hold]);
   // A fresh look at the models each time the window opens, so a provider added a moment ago shows at once.
-  useEffect(() => { void qc.invalidateQueries({ queryKey: ["assistant", "providers"] }); }, [qc]);
+  useEffect(() => { if (open) void qc.invalidateQueries({ queryKey: ["assistant", "providers"] }); }, [qc, open]);
   useEffect(() => { if (conv) localStorage.setItem(KEY_CONV, conv); else localStorage.removeItem(KEY_CONV); }, [conv]);
 
   // The conversation comes from the server; a turn that just made its id already holds the log.
@@ -88,7 +90,10 @@ export default function Body() {
     const gone = new AbortController();
     setLoading(true);
     getJson<{ messages: Said[] }>(`/api/assistant/conversations/${encodeURIComponent(conv)}`, gone.signal)
-      .then(c => { setLog(c.messages.filter(m => m.text).flatMap(m => m.meta?.stopped ? [entry(m.role, m.text), entry("stopped", "This answer was stopped.")] : [entry(m.role, m.text)])); near.current = true; setLoading(false); }, e => { if (!gone.signal.aborted) { setLog(e instanceof HttpError && e.status === 404 ? [] : [entry("error", failure(e))]); setConv(null); setLoading(false); } }); // a remembered chat of another account or a deleted one is not an error
+      .then(c => { setLog(c.messages.flatMap(m => [
+        ...(m.text ? [entry(m.role, m.text), ...(m.meta?.stopped ? [entry("stopped", "This answer was stopped.")] : [])] : []),
+        ...(m.meta?.error ? [entry("error", m.meta.error)] : []),
+      ])); near.current = true; setLoading(false); }, e => { if (!gone.signal.aborted) { setLog(e instanceof HttpError && e.status === 404 ? [] : [entry("error", failure(e))]); setConv(null); setLoading(false); } }); // a remembered chat of another account or a deleted one is not an error
     return () => gone.abort();
   }, [conv]);
 
@@ -130,7 +135,7 @@ export default function Body() {
     if (ctl.signal.aborted) { if (stop.current === ctl) setLog(l => [...l, entry("stopped", "You stopped this answer.")]); }
     else if (!failed && (!sawDone || cut)) setLog(l => [...l, entry("error", "This answer is incomplete.")]);
     else if (!failed && !said) { setLog(l => [...l, entry("error", "The model sent no answer. Ask again, or pick another model.")]); setText(t => t || words); }
-    if (stop.current !== ctl) return;
+    if (stop.current !== ctl) { void refresh(); return; }
     setLog(l => l.filter(e => e.k !== "prep" && (e.id !== mine.id || e.text)));
     setBusy(false);
     void refresh();
@@ -141,7 +146,9 @@ export default function Body() {
 
   const submit = () => { if (busy || !model || !text.trim()) return; void send(text); };
   const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
-  const fresh_ = () => { stop.current?.abort(); fresh.current = null; setConv(null); setLog([]); setBusy(false); };
+  // The running turn is let go, so what it still has to say cannot land in the conversation opened next.
+  const leave = () => { stop.current?.abort(); stop.current = null; fresh.current = null; setBusy(false); };
+  const fresh_ = () => { leave(); setConv(null); setLog([]); };
   const remove = async (d: Draft) => { put({ proposals: get("proposals").filter(p => p.id !== d.id) }); try { await deleteEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}`); } catch { /* it expires anyway */ } };
   // Applied, not dismissed: the person's own agent reads which, and what was made (change_status).
   const onReview = async (d: Draft) => {
@@ -190,7 +197,7 @@ export default function Body() {
         {tabs.length > 1 && <div role="tablist" aria-label="Window mode" className={s.tabs}>{tabs.map(([m, label]) =>
           <button key={m} type="button" role="tab" id={`as-tab-${m}`} aria-selected={shown === m} aria-controls="as-panel" onClick={() => setMode(m)}>{label}</button>)}</div>}
         <div className={s.conv}>
-          <select aria-label="Conversation" value={conv ?? ""} onChange={e => { if (!e.target.value) fresh_(); else { stop.current?.abort(); fresh.current = null; setBusy(false); setConv(e.target.value); } }}>
+          <select aria-label="Conversation" value={conv ?? ""} onChange={e => { if (!e.target.value) fresh_(); else { leave(); setConv(e.target.value); } }}>
             <option value="">New conversation</option>
             {(convs.data ?? []).map(c => <option key={c.id} value={c.id}>{c.title} ({when(c.updated_at)}{c.answered === false ? ", no answer" : ""})</option>)}
           </select>

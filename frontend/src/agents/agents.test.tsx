@@ -37,6 +37,7 @@ let status: (typeof base) | null = base, connectFails = false, replaces: string 
 let calls: { method: string; url: string; body?: any }[] = [];
 
 beforeEach(() => {
+  fake.FakeTerminal.last = undefined as never;
   calls = []; status = { ...base, sessions: [] }; connectFails = false; replaces = null; programRefusal = false; seq = 0; sessionStorage.clear(); localStorage.clear();
   FakeWebSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeWebSocket);
@@ -57,7 +58,12 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const inSession = () => screen.findByRole("group", { name: /^Terminal: / });
+// The pane shows before its effects have made the terminal and opened the socket, which a loaded machine makes visible.
+const inSession = async () => {
+  const pane = await screen.findByRole("group", { name: /^Terminal: / }, { timeout: 4000 });
+  await waitFor(() => { expect(FakeWebSocket.instances.length).toBeGreaterThan(0); expect(fake.FakeTerminal.last?.handler).toBeTruthy(); });
+  return pane;
+};
 const show = (props: object = {}) => render(<QueryClientProvider client={new QueryClient()}><AgentsApp {...props} /></QueryClientProvider>);
 const withSessions = (...s: ReturnType<typeof sess>[]) => { status = { ...base, sessions: s }; };
 const openPrograms = async () => { fireEvent.click(await screen.findByRole("button", { name: "Choose what to open" })); fireEvent.click(await screen.findByRole("menuitem", { name: "Programs…" })); return screen.findByRole("dialog", { name: "Programs" }); };

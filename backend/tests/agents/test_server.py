@@ -3,6 +3,7 @@
 import asyncio
 import shutil
 import sys
+import time
 
 import pytest
 
@@ -141,3 +142,16 @@ async def test_a_program_that_ended_keeps_its_output_for_a_late_viewer(monkeypat
         for session in list(state.sessions.values()):
             await session.end()
         listening.close()
+
+
+async def test_a_viewer_dropped_for_being_slow_still_counts_as_watching_until_now():
+    from omnikrux.agents import server
+
+    session = server.Session("shell", ["true"])
+    session.left_at = 0.0
+    slow: asyncio.Queue = asyncio.Queue(maxsize=1)
+    slow.put_nowait(b"old")
+    session.viewers.add(slow)
+    before = time.monotonic()
+    session._push(b"new")
+    assert not session.viewers and session.left_at >= before

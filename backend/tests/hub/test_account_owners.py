@@ -249,3 +249,13 @@ def test_a_persons_own_agent_reaches_that_persons_mailbox_and_calendar_only(hub)
             headers = {KEY_HEADER: KEYS[app], HEADER: who.for_app(app).encode()}
             listed = hub.get(f"{INTERNAL}/internal/accounts?app={app}", headers=headers)
             assert [a["id"] for a in listed.json()["accounts"]] == expected
+
+
+def test_the_new_owner_leaves_the_share_list(hub):
+    account = _caldav(hub)["id"]
+    bo = _person(hub, "bo")
+    shares = {"shared_with": [{"kind": "user", "id": bo.id}, {"kind": "group", "id": "ops"}]}
+    hub.run(hub.app.state.accounts.store.set_people(account, **shares))
+    hub.run(hub.app.state.accounts.store.set_people(account, bo.id, owner_id=bo.id))
+    left = hub.run(hub.app.state.accounts.store.get(account)).shared_with
+    assert left == [{"kind": "group", "id": "ops"}]

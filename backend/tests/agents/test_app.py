@@ -1,14 +1,17 @@
 """The agent terminal end to end: the hub and the agents app on loopback ports, a fake shell
 server behind them. Each protection has a test that fails without it."""
 
+import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from types import SimpleNamespace
 
 import aiohttp
 import pytest
 
+from omnikrux.agents.app import settle
 from omnikrux.hub.agents import UNLOCK_HEADER
 from omnikrux.hub.apps import utcnow
 from omnikrux.hub.people.credentials import digest, totp_now
@@ -499,3 +502,17 @@ async def test_new_routes_need_the_owner_unlocked_and_the_same_origin(tmp_path, 
                 json=body,
             )
             assert status == 403, path
+
+
+async def test_two_settles_at_once_close_each_record_once():
+    closed = []
+
+    class Audit:
+        async def finish(self, record, *told):
+            await asyncio.sleep(0)
+            closed.append(record)
+
+    store = SimpleNamespace(open={"a": 1, "b": 2}, save=lambda: None)
+    state = SimpleNamespace(store=store, audit=Audit())
+    await asyncio.gather(settle(state, set()), settle(state, set()))
+    assert sorted(closed) == [1, 2] and not store.open

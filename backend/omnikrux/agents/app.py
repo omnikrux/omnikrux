@@ -189,7 +189,9 @@ async def settle(state, live: set[str]) -> None:
     """Close the audit record of every session the shell no longer runs."""
     gone = [sid for sid in state.store.open if sid not in live]
     for sid in gone:
-        await state.audit.finish(state.store.open.pop(sid), "ended", "The session ended.")
+        # Taken out before the wait: a status request and the loop may both settle one session.
+        if (record := state.store.open.pop(sid, None)) is not None:
+            await state.audit.finish(record, "ended", "The session ended.")
     if gone:
         state.store.save()
 
@@ -197,9 +199,13 @@ async def settle(state, live: set[str]) -> None:
 async def _settling(state) -> None:
     while True:
         await asyncio.sleep(SETTLE_SECONDS)
-        with contextlib.suppress(ShellUnreachable, ShellRefused):
+        try:
             answer = await state.shell.call("status")
             await settle(state, {s["id"] for s in answer["sessions"] if not s.get("ended")})
+        except (ShellUnreachable, ShellRefused):
+            pass
+        except Exception:  # this loop must outlive one bad write
+            log.exception("Closing the records of ended terminals failed.")
 
 
 # --- routes ----------------------------------------------------------------------------------
@@ -288,7 +294,8 @@ async def take_over(body: TakeOverIn, request: Request) -> dict:
             await state.audit.finish(record, "failed", "The agent shell did not answer.")
             raise _unreachable() from None
         for sid in list(state.store.open):
-            await state.audit.finish(state.store.open.pop(sid), "ended", "Taken over.")
+            if (open_one := state.store.open.pop(sid, None)) is not None:
+                await state.audit.finish(open_one, "ended", "Taken over.")
         state.store.programs = []
         state.store.tokens = {}  # the old home is gone; its tokens are the old owner's to remove
         state.store.owner = {"id": identity.id, "name": identity.name}
