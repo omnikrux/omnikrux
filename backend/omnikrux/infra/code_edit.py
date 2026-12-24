@@ -77,7 +77,7 @@ _RISKY = re.compile(
     r'(?:^|\*/)[ \t\r]*(?:provisioner|provider|module)(?:\s+|\s*(?="))(?:"[^"\n]*"|[\w-]+)|(?:^|\*/)[ \t\r]*terraform\s*\{'
     r'|(?:^|\*/)[ \t\r]*(?:data|resource)(?:\s+|\s*(?="))"?(?:external\b|http\b|local_\w*|null_\w*|archive_\w*'
     r'|terraform_\w*)"?'
-    r'|(?:^|\*/)[ \t\r]*(?:ovf_deploy|dynamic\s*"ovf_deploy")\s*\{'
+    r'|(?:^|\*/)[ \t\r]*(?:ovf_deploy\b|dynamic\s*"ovf_deploy")'
     rf"|\b(?:{READS}|nonsensitive)\s*\([^)\n]*"
     # with the path: a new one is new
     rf"|(?:^|\{{|\*/)[ \t\r]*(?:source|source_dir|source_file|filename|{FILE_ARGS})\s*=.*",

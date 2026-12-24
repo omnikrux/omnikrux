@@ -114,6 +114,12 @@ def test_code_that_already_holds_an_escape_or_a_provider_function_may_keep_it():
     assert code_edit.risky(other) - code_edit.risky(had)
 
 
+@pytest.mark.parametrize("head", ["ovf_deploy /**/ {", 'dynamic "ovf_deploy" /**/ {'])
+def test_a_comment_does_not_hide_an_ovf_deploy(head):
+    hidden = 'locals {\n  a = "x${ /* " */ 1 }y"\n}\n' + head + "\n}\n"
+    assert code_edit.risky({"main.tf": hidden})
+
+
 def test_accept_writes_the_cloud_value_into_a_map_a_list_or_an_argument():
     code = {"main.tf": MAIN}
     owner = accepted(code, "logs", "aws_s3_bucket", "tags.owner", "dev")
