@@ -21,7 +21,7 @@ class FakeHub:
     people: dict | None = None  # the hub's people read; None: the hub has no answer
     identity: dict | None = None  # the Cloud app's identity read through the relay
     infra: dict | None = None  # Cloud's security answer; None means the app is not installed
-    wazuh: dict[str, dict] = field(default_factory=dict)  # Kubernetes wazuh route to its answer
+    wazuh: dict[str, dict] | None = field(default_factory=dict)  # by route; None: no Kubernetes app
     machines: dict | None = None  # Cloud's machines read; None means the app is not installed
     agents_plan: dict = field(default_factory=dict)  # Cloud's answer to an agent plan
     team: list[dict] = field(default_factory=lambda: [
@@ -98,6 +98,8 @@ class FakeHub:
         async def wazuh(path: str, request: Request) -> dict:
             hub.calls.append({"path": f"wazuh/{path}", "body": await request.json(),
                               "person": request.headers.get(IDENTITY_HEADER)})  # fmt: skip
+            if hub.wazuh is None:
+                raise HTTPException(404, {"code": "app_not_installed"})
             return hub.wazuh.get(path, {"error": "not served"})
 
         @api.get("/internal/relay/kubernetes/images/{cluster}/{page}")

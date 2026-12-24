@@ -34,7 +34,9 @@ ROLES = role_check(
     "compliance",
     admin=frozenset({"/api/compliance/scans", "/api/compliance/tasks/{task_id}/attest",
                      "/api/compliance/risks", "/api/compliance/risks/{risk_id}/end",
-                     "/api/compliance/on"}),
+                     "/api/compliance/on", "/api/compliance/scans/plan",
+                     "/api/compliance/risks/plan", "/api/compliance/risks/{risk_id}/end/plan",
+                     "/api/compliance/policies/plan"}),
 )  # fmt: skip
 router = APIRouter(
     prefix="/api/compliance", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]

@@ -8,7 +8,7 @@ from tests.compliance.test_process import facts_are
 
 async def test_the_pack_is_valid_served_and_every_tool_is_a_get_route(comp, app_for):
     pack = validate_pack(PACK)
-    assert pack.changes == []
+    assert {c.kind for c in pack.changes} >= {"scan_start", "risk_accept"}
     served = {
         re.sub(r"\{[^}]+\}", "{}", p)
         for p, ops in comp.app.openapi()["paths"].items()

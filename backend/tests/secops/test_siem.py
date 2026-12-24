@@ -176,6 +176,13 @@ async def test_no_siem_shows_no_numbers(sec, app_for):
     assert (await client.get("/api/secops/siem/hosts")).json()["items"] == []
 
 
+async def test_looking_for_wazuh_names_the_missing_app(sec, app_for):
+    sec.hub.wazuh = None
+    got = await (await app_for("admin")).get("/api/secops/siem/found")
+    assert got.status_code == 409
+    assert got.json()["detail"]["message"] == "The Kubernetes app is not installed."
+
+
 async def test_logins_are_write_only_and_admin_only(sec, app_for, wazuh):
     admin = await app_for("admin")
     out = await link(admin, wazuh, enrollment_password="enroll-1", ca_pem=None)

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { setup } from "../assistant/mcpSetup";
+import { setup } from "../api/mcpSetup";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
 import { settingsHash } from "../route";
