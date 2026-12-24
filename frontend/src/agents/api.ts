@@ -11,7 +11,6 @@ export interface AgentsStatus {
   shell: "ready" | "unreachable";
   owner: { name: string } | null;
   mine: boolean;
-  unlocked: boolean;
   agents: Program[];
   sessions: AgentSession[];
   programs: CustomProgram[];
@@ -40,7 +39,6 @@ export function useActions() {
   const again = () => qc.invalidateQueries({ queryKey: STATUS_KEY });
   const done = async <T,>(p: Promise<T>) => { try { return await p; } finally { await again(); } };
   return {
-    unlock: (password: string, code: string) => done(postJson<{ unlocked_until: string }>("/api/agents/unlock", { password, code })),
     claim: () => done(postJson<unknown>("/api/agents/claim")),
     takeOver: (confirm: string) => done(postJson<unknown>("/api/agents/take-over", { confirm })),
     install: (id: string) => done(postJson<{ session: string }>(`/api/agents/${id}/install`).then((r) => r.session)),
@@ -68,6 +66,3 @@ export function useActions() {
     })()),
   };
 }
-
-/** The server said the password is wanted again (locked after 12 hours). */
-export const isLocked = (e: unknown) => e instanceof HttpError && e.code === "locked";

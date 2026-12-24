@@ -12,16 +12,13 @@ import aiohttp
 import pytest
 
 from omnikrux.agents.app import settle
-from omnikrux.hub.agents import UNLOCK_HEADER
 from omnikrux.hub.apps import utcnow
-from omnikrux.hub.people.credentials import digest, totp_now
 from omnikrux.hub.people.gate import SESSION_COOKIE
 from omnikrux.joinkey import HEADER as JOIN_HEADER
 from omnikrux.security.identity import HEADER, Grant, Identity
 from tests.agents.fakeshell import fake_shell
 from tests.hub.split import KEYS, split
 from tests.hub.test_split import call
-from tests.signin import PASSWORD, TOTP_KEY
 
 TYPED = "echo typed-words-never-kept-7f3a"
 ISSUER = "https://idp.example"
@@ -43,11 +40,6 @@ async def api(s, method: str, path: str, secret: str | None = None, **kwargs):
     return await call(method, f"{s.public}/api/agents/{path}", headers=browser(s, secret), **kwargs)
 
 
-async def unlock(s) -> tuple[int, object]:
-    body = {"password": PASSWORD, "code": totp_now(TOTP_KEY)}
-    return await api(s, "POST", "unlock", json=body)
-
-
 async def sso_person(s, role: str | None, sub: str = "u1", name: str = "Bo") -> str:
     """A single sign-on person with `role` on OmniKrux; their session secret."""
     people = s.hub.state.people
@@ -55,11 +47,6 @@ async def sso_person(s, role: str | None, sub: str = "u1", name: str = "Bo") -> 
     if role:
         await people.add_grant("user", user.id, Grant(role, "omnikrux"))
     return await people.start_session(user.id, "sso")
-
-
-def unlocked_at(s, secret: str, hours_ago: float = 0) -> None:
-    """As if this browser session gave its password `hours_ago`."""
-    s.hub.state.unlocks.give(digest(secret), utcnow() - timedelta(hours=hours_ago))
 
 
 def socket_url(s, sid: str) -> str:
@@ -95,23 +82,19 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
             "shell": "ready",
             "owner": None,
             "mine": False,
-            "unlocked": False,
             "agents": [],
             "sessions": [],
             "programs": [],
         }
-        assert (await api(s, "POST", "claim"))[1]["detail"]["code"] == "locked"
-        wrong = {"password": "not it", "code": totp_now(TOTP_KEY)}
-        assert (await api(s, "POST", "unlock", json=wrong))[0] == 401
-        status, out = await unlock(s)
-        assert status == 200 and out["unlocked_until"]
+        # No password step: the signed-in administrator claims at once, and nothing is left to unlock.
+        assert (await api(s, "POST", "unlock", json={}))[0] == 404
         status, out = await api(s, "POST", "claim")
         assert status == 201, out
         owner = out["owner"]["name"]
         assert (await api(s, "POST", "claim"))[1]["detail"]["code"] == "owned"
 
         status, out = await api(s, "GET", "status")
-        assert out["mine"] and out["unlocked"] and out["owner"] == {"name": owner}
+        assert out["mine"] and out["owner"] == {"name": owner}
         assert [a["id"] for a in out["agents"]] == ["codex", "opencode"]
 
         status, out = await api(s, "POST", "sessions", json={"agent": "shell"})
@@ -132,7 +115,7 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
         records = await audit_records(s)
         done = {(r.action, r.outcome) for r in records}
         assert {("agents_claim", "succeeded"), ("agents_session", "ended")} <= done
-        assert {("agents_unlock", "failed"), ("agents_unlock", "succeeded")} <= done
+        assert not {r.action for r in records} & {"agents_unlock"}
         assert all(TYPED not in repr(r) for r in records)
         assert TYPED not in caplog.text
         assert all(TYPED not in json.dumps(ask) for ask in shell.asks)
@@ -140,7 +123,6 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
 
 async def test_ten_sessions_at_most(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, _):
-        await unlock(s)
         await api(s, "POST", "claim")
         for _ in range(10):
             assert (await api(s, "POST", "sessions", json={"agent": "shell"}))[0] == 201
@@ -152,7 +134,6 @@ async def test_ten_sessions_at_most(tmp_path, monkeypatch):
 async def test_anyone_but_an_admin_is_refused(tmp_path, monkeypatch, role):
     async with agents(tmp_path, monkeypatch) as (s, _):
         secret = await sso_person(s, role)
-        unlocked_at(s, secret)
         for method, path, body in (
             ("GET", "status", None),
             ("GET", "instructions", None),
@@ -171,7 +152,7 @@ async def test_a_token_is_refused_even_with_admin(tmp_path, monkeypatch):
             "laptop", maker, utcnow() + timedelta(days=1), [Grant("admin", "omnikrux")]
         )
         bearer = {"Authorization": f"Bearer {secret}", "Origin": s.public}
-        for method, path in (("GET", "status"), ("POST", "claim"), ("POST", "unlock")):
+        for method, path in (("GET", "status"), ("POST", "claim")):
             status, out = await call(method, f"{s.public}/api/agents/{path}", headers=bearer)
             assert status == 403 and out["detail"]["code"] == "browser_only", path
 
@@ -189,7 +170,6 @@ async def test_the_page_shows_the_text_the_shell_writes(tmp_path, monkeypatch):
     from omnikrux.agents.home import INSTRUCTIONS
 
     async with agents(tmp_path, monkeypatch) as (s, _):
-        await unlock(s)
         status, out = await api(s, "GET", "instructions")
         assert status == 200 and out["text"] == INSTRUCTIONS
         assert out["files"] == {
@@ -200,7 +180,6 @@ async def test_the_page_shows_the_text_the_shell_writes(tmp_path, monkeypatch):
 
 async def test_claude_code_is_never_installed_started_or_connected(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, shell):
-        await unlock(s)
         await api(s, "POST", "claim")
         asked = len(shell.asks)
         calls = [
@@ -219,11 +198,9 @@ async def test_claude_code_is_never_installed_started_or_connected(tmp_path, mon
 
 async def test_another_admin_gets_nothing_until_taking_over(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, shell):
-        await unlock(s)
         owner = (await api(s, "POST", "claim"))[1]["owner"]["name"]
         sid = (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"]
         other = await sso_person(s, "admin", name="Bo")
-        unlocked_at(s, other)
 
         status, out = await api(s, "GET", "status", other)
         assert out["owner"] == {"name": owner} and not out["mine"]
@@ -255,42 +232,16 @@ async def test_another_admin_gets_nothing_until_taking_over(tmp_path, monkeypatc
         assert ("agents_session", "ended", "Taken over.") in done
 
 
-async def test_without_a_fresh_password_nothing_opens(tmp_path, monkeypatch):
-    async with agents(tmp_path, monkeypatch) as (s, _):
-        await unlock(s)
-        await api(s, "POST", "claim")
-        sid = (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"]
-        unlocked_at(s, s.session, hours_ago=13)  # the unlock has run out
-
-        assert (await api(s, "GET", "status"))[1]["unlocked"] is False
-        for path, body in (("sessions", {"agent": "shell"}), ("codex/install", None)):
-            status, out = await api(s, "POST", path, json=body)
-            assert status == 403 and out["detail"]["code"] == "locked", path
-        other = await sso_person(s, "admin")
-        status, out = await api(s, "POST", "take-over", other, json={"confirm": "admin"})
-        assert status == 403 and out["detail"]["code"] == "locked"
-        # A browser can't say it is unlocked: the hub drops the header and adds its own.
-        forged = browser(s) | {UNLOCK_HEADER: (utcnow() + timedelta(hours=1)).isoformat()}
-        status, out = await call("POST", f"{s.public}/api/agents/claim", headers=forged)
-        assert out["detail"]["code"] == "locked"
-        async with (
-            aiohttp.ClientSession() as http,
-            http.ws_connect(socket_url(s, sid), headers=browser(s)) as ws,
-        ):
-            assert await closed_code(ws) == 4403
-
-
-async def test_single_sign_on_people_cannot_unlock(tmp_path, monkeypatch):
+async def test_a_single_sign_on_admin_claims_and_opens_a_session(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, _):
         secret = await sso_person(s, "admin")
-        status, out = await api(s, "POST", "unlock", secret, json={"password": "x", "code": ""})
-        assert status == 403 and out["detail"]["code"] == "sso_account"
-        assert (await api(s, "POST", "claim", secret))[1]["detail"]["code"] == "locked"
+        assert (await api(s, "POST", "claim", secret))[0] == 201
+        status, out = await api(s, "POST", "sessions", secret, json={"agent": "shell"})
+        assert status == 201, out
 
 
 async def test_another_site_cannot_open_a_socket_or_write(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, _):
-        await unlock(s)
         await api(s, "POST", "claim")
         sid = (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"]
         evil = browser(s, origin="https://evil.example")
@@ -310,7 +261,6 @@ async def test_signing_out_or_losing_admin_closes_the_socket(tmp_path, monkeypat
         user = await people.sso_user(ISSUER, "u9", "ana@example.com", "Ana", [])
         grant = await people.add_grant("user", user.id, Grant("admin", "omnikrux"))
         ana = await people.start_session(user.id, "sso")
-        unlocked_at(s, ana)
         await api(s, "POST", "claim", ana)
         sid = (await api(s, "POST", "sessions", ana, json={"agent": "shell"}))[1]["id"]
         async with aiohttp.ClientSession() as http:
@@ -327,9 +277,6 @@ async def test_signing_out_or_losing_admin_closes_the_socket(tmp_path, monkeypat
                 signout = f"{s.public}/api/hub/signout"
                 assert (await call("POST", signout, headers=browser(s, ana)))[0] == 204
                 assert await closed_code(ws) == 4401
-        # Signing in again does not unlock: the password is asked for again.
-        again = await people.start_session(user.id, "sso")
-        assert (await api(s, "GET", "status", again))[1]["unlocked"] is False
 
 
 async def test_the_hubs_inside_port_refuses_a_shell_without_a_key(tmp_path, monkeypatch):
@@ -349,7 +296,6 @@ async def test_connect_hands_the_token_on_and_never_shows_it(tmp_path, monkeypat
     caplog.set_level(logging.DEBUG)
     token = "omk_" + "z" * 40
     async with agents(tmp_path, monkeypatch) as (s, shell):
-        await unlock(s)
         await api(s, "POST", "claim")
         status, out = await api(s, "POST", "codex/connect", json={"token": token})
         assert status == 200 and token not in json.dumps(out)
@@ -366,7 +312,6 @@ async def test_connect_again_names_the_old_token_only_after_the_new_one_is_writt
     tmp_path, monkeypatch
 ):
     async with agents(tmp_path, monkeypatch) as (s, shell):
-        await unlock(s)
         await api(s, "POST", "claim")
         first = await api(s, "POST", "codex/connect", json={"token": "a" * 20, "token_id": "t1"})
         assert first[0] == 200 and first[1]["replaces"] is None
@@ -387,7 +332,6 @@ async def test_connect_again_names_the_old_token_only_after_the_new_one_is_writt
 
 async def test_names_positions_and_numbers(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, _):
-        await unlock(s)
         await api(s, "POST", "claim")
         ids = [
             (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"] for _ in range(3)
@@ -408,7 +352,6 @@ async def test_names_positions_and_numbers(tmp_path, monkeypatch):
 
 async def test_own_programs(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, shell):
-        await unlock(s)
         await api(s, "POST", "claim")
         status, made = await api(
             s, "POST", "programs", json={"name": "Top", "command": "top-secret-cmd"}
@@ -447,7 +390,6 @@ async def test_own_programs(tmp_path, monkeypatch):
 )
 async def test_a_program_that_runs_claude_code_is_refused(tmp_path, monkeypatch, command):
     async with agents(tmp_path, monkeypatch) as (s, _):
-        await unlock(s)
         await api(s, "POST", "claim")
         status, out = await api(s, "POST", "programs", json={"name": "X", "command": command})
         assert status == 409 and out["detail"]["code"] == "claude_code_not_offered"
@@ -459,7 +401,6 @@ async def test_a_program_that_runs_claude_code_is_refused(tmp_path, monkeypatch,
 
 async def test_program_limits_and_checks(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, _):
-        await unlock(s)
         await api(s, "POST", "claim")
         for body in (
             {"name": "", "command": "ls"},
@@ -474,26 +415,24 @@ async def test_program_limits_and_checks(tmp_path, monkeypatch):
         assert (await api(s, "POST", "programs", json={"name": "P", "command": "ls"}))[0] == 409
 
 
-async def test_new_routes_need_the_owner_unlocked_and_the_same_origin(tmp_path, monkeypatch):
+async def test_new_routes_need_the_owner_and_the_same_origin(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, _):
-        await unlock(s)
         await api(s, "POST", "claim")
         sid = (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"]
         other = await sso_person(s, "admin", "u2", "Cy")
-        unlocked_at(s, other)
         calls = (
             ("PATCH", f"sessions/{sid}", {"name": "A"}),
             ("POST", "programs", {"name": "A", "command": "ls"}),
             ("PUT", "programs/abcd1234", {"name": "A", "command": "ls"}),
             ("DELETE", "programs/abcd1234", None),
+            ("POST", "sessions", {"agent": "shell"}),
+            ("POST", "codex/install", None),
+            ("POST", "codex/connect", {"token": "x" * 20}),
+            ("DELETE", f"sessions/{sid}", None),
         )
         for method, path, body in calls:
-            assert (await api(s, method, path, other, json=body))[0] == 403, path
-        s.hub.state.unlocks.give(digest(s.session), utcnow() - timedelta(hours=100))
-        for method, path, body in calls:
-            status, out = await api(s, method, path, json=body)
-            assert status == 403 and out["detail"]["code"] == "locked", path
-        await unlock(s)
+            status, out = await api(s, method, path, other, json=body)
+            assert status == 403 and out["detail"]["code"] == "not_owner", path
         for method, path, body in calls:
             status, _ = await call(
                 method,
@@ -502,6 +441,56 @@ async def test_new_routes_need_the_owner_unlocked_and_the_same_origin(tmp_path, 
                 json=body,
             )
             assert status == 403, path
+
+
+async def test_every_route_and_the_socket_refuse_a_member_a_token_and_a_stranger(
+    tmp_path, monkeypatch
+):
+    """Without the password step the administrator check alone guards each route."""
+    async with agents(tmp_path, monkeypatch) as (s, _):
+        await api(s, "POST", "claim")
+        sid = (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"]
+        people = s.hub.state.people
+        maker = await people.session_identity(s.session)
+        token, _ = await people.create_token(
+            "laptop", maker, utcnow() + timedelta(days=1), [Grant("admin", "omnikrux")]
+        )
+        calls = (
+            ("GET", "status", None),
+            ("GET", "instructions", None),
+            ("POST", "claim", None),
+            ("POST", "take-over", {"confirm": "x"}),
+            ("POST", "sessions", {"agent": "shell"}),
+            ("PATCH", f"sessions/{sid}", {"name": "A"}),
+            ("DELETE", f"sessions/{sid}", None),
+            ("POST", "codex/install", None),
+            ("POST", "codex/connect", {"token": "x" * 20}),
+            ("POST", "programs", {"name": "A", "command": "ls"}),
+            ("PUT", "programs/abcd1234", {"name": "A", "command": "ls"}),
+            ("DELETE", "programs/abcd1234", None),
+        )
+        for role in (None, "viewer", "member"):
+            secret = await sso_person(s, role, f"r{role}")
+            for method, path, body in calls:
+                status, _ = await api(s, method, path, secret, json=body)
+                assert status == 403, (role, path)
+            async with (
+                aiohttp.ClientSession() as http,
+                http.ws_connect(socket_url(s, sid), headers=browser(s, secret)) as ws,
+            ):
+                assert await closed_code(ws) == 4403, role
+        bearer = {"Authorization": f"Bearer {token}", "Origin": s.public}
+        for method, path, body in calls:
+            status, out = await call(
+                method, f"{s.public}/api/agents/{path}", headers=bearer, json=body
+            )
+            assert status == 403 and out["detail"]["code"] == "browser_only", path
+        async with aiohttp.ClientSession() as http:
+            try:
+                async with http.ws_connect(socket_url(s, sid), headers=bearer) as ws:
+                    assert await closed_code(ws) == 4403
+            except aiohttp.WSServerHandshakeError as exc:
+                assert exc.status in (401, 403)
 
 
 async def test_two_settles_at_once_close_each_record_once():

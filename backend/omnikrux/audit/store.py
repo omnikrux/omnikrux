@@ -280,7 +280,7 @@ Action = Literal[
     "assistant_consent_change",
     "assistant_setting_change",
     "assistant_connection_change",
-    "agents_unlock",  # X155: the agent terminal (what is typed is never recorded)
+    "agents_unlock",  # X155: no longer written (X205); old records must still read and verify
     "agents_claim",
     "agents_take_over",
     "agents_install",

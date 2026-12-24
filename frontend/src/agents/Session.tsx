@@ -46,7 +46,7 @@ export function Session({ id, label, size, current, find, hooks, onAgain, onEnde
       {s.state === "reconnecting" && <p className={css.note} role="status">{label}: the connection dropped. Reconnecting by itself; the program is still running.</p>}
       {s.state === "refused" && (
         <p className={css.note} role="alert">
-          {s.message ?? (s.locked ? "The terminal is locked. Reload the page and enter your password to open it again." : `${label} is gone. Start a new one.`)}
+          {s.message ?? (s.locked ? "This terminal is not open to you any more. Reload the page." : `${label} is gone. Start a new one.`)}
         </p>
       )}
       {s.state === "ended" && (
