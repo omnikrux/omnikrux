@@ -1,7 +1,7 @@
 """Elastic bulk into a data stream (ECS names for the common fields): config {url, data_stream,
 ca_pem?}, secret {api_key}."""
 
-from omnikrux.secops.siem.senders import Dest, bulk_check, jsonl, post
+from omnikrux.secops.siem.senders import Dest, bulk_check, doc_id, jsonl, post
 
 
 def ecs(e: dict) -> dict:
@@ -18,7 +18,7 @@ def ecs(e: dict) -> dict:
 
 async def send(dest: Dest, events: list[dict]) -> None:
     c = dest.config
-    rows = [r for e in events for r in ({"create": {}}, ecs(e))]
+    rows = [r for e in events for r in ({"create": {"_id": doc_id(e)}}, ecs(e))]
     answer = await post(c["url"].rstrip("/") + f"/{c['data_stream']}/_bulk",
                         headers={"Authorization": f"ApiKey {dest.secret['api_key']}",
                                  "Content-Type": "application/x-ndjson"},

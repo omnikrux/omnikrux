@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getJson, postJson } from "../../api/http";
+import { failure, getJson, postJson } from "../../api/http";
 import { KEY, useWrite } from "../api";
 import type { Severity } from "../model";
 import type { ClusterDetail, ClusterFinding, ClustersView, CisCluster, KyvSuggestion, KyvView, PolicyKind, Source, Topic, TurnOnBody } from "./model";
@@ -55,6 +55,9 @@ export const toDetail = (d: FullApi): ClusterDetail => ({
   why: d.why, steps: d.steps.split("\n").map(x => x.replace(/^\d+[.)]\s*/, "").trim()).filter(Boolean), edits: d.edits,
   pr: d.fix?.status === "open" ? pr(d.fix) : null,
 });
+/** What an opened row shows: the detail, the reason it could not be read, or nothing yet (still loading). */
+export const detailFor = (open: string | null, id: string, q: { data?: FullApi; error: unknown }): ClusterDetail | null =>
+  id !== open ? null : q.data ? toDetail(q.data) : q.error ? { why: "", steps: [], edits: [], pr: null, error: failure(q.error) } : null;
 const cis = (c: ClusterApi): CisCluster => {
   if (c.cis.state === "read") {
     const sum = (k: "pass" | "fail") => c.cis.sections.reduce((n, x) => n + x[k], 0);

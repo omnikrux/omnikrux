@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { IdentityPage } from "./IdentityPage";
+import { IdentityScreen } from "./screens";
 import type { IdentityApi } from "./api";
 import { detail, identity } from "./fixtures";
 
@@ -53,5 +55,17 @@ describe("IdentityPage", () => {
     const g = { kind: "gcp", id: "g", name: "gcp-core", read: false, read_at: null, reason: "no access", not_checked: [] };
     page({ ...identity, findings: [], topics: { ...identity.topics, no_mfa: 0 }, places: [...identity.places, g], unchecked: { no_mfa: ["g"] } });
     expect(tab("No MFA").textContent).toContain("0 (1 not read)");
+  });
+});
+
+describe("IdentityScreen", () => {
+  it("says so when an opened row cannot be read, instead of Loading for ever", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/findings/")
+      ? ({ ok: false, status: 500, json: async () => ({ detail: "Disk full." }), text: async () => "" }) as Response
+      : ({ ok: true, status: 200, json: async () => identity }) as Response));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IdentityScreen operator /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /User ana/ }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/could not be read/);
+    vi.unstubAllGlobals();
   });
 });

@@ -478,7 +478,7 @@ def finding_out(
            "repo": None if repo is None else {"id": repo.id, "full_name": repo.full_name,
                                               "url": repo.url,
                                               "default_branch": repo.default_branch},
-           "target": {"kind": f.target_kind, **f.target}, "place": f.place, "path": f.path, "line": f.line,
+           "target": {"kind": f.target_kind, **{k: v for k, v in f.target.items() if k != "lh"}}, "place": f.place, "path": f.path, "line": f.line,
            "status": f.status, "owner": f.owner, "owner_id": f.owner_id, "owner_by": f.owner_by,
            "due": iso(f.due), "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
            "closed_at": iso(f.closed_at), "accept_reason": f.accept_reason,

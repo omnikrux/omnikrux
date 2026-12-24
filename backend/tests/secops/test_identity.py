@@ -154,6 +154,9 @@ async def test_scan_is_done_only_after_every_part_ran(sec, app_for, monkeypatch)
     done = [await settled(admin, s["id"]) for s in answer.json()["scans"]]
     assert len(seen) == 2  # exposure still ran after images broke
     assert "failed" in {s["state"] for s in done}
+    assert any(
+        "images" in (s.get("error") or "") for s in done
+    )  # the sentence names the broken part
 
 
 async def test_unread_place_keeps_findings_and_says_why(sec, app_for):
