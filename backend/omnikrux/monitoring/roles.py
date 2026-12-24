@@ -61,7 +61,11 @@ OPERATOR = frozenset(
 )
 # Reads that probe a cluster for tools: part of setup.
 ADMIN_READS = frozenset(
-    {("GET", _API + "/discovery/{cluster_id}"), ("GET", _API + "/assistant/pod-data/{cluster_id}")}
+    {
+        ("GET", _API + "/discovery/{cluster_id}"),
+        ("GET", _API + "/assistant/pod-data/{cluster_id}"),
+        ("GET", _API + "/incidents/channels"),  # the settings page picks from them
+    }
 )
 
 

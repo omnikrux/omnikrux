@@ -1,0 +1,155 @@
+// One incident: its state, how long, how bad, what happened (as text, never HTML), who has it with
+// the buttons, a note box, how bad, and Close. A person without the Operator role reads the same
+// and sees one line saying why there are no buttons. A 409 "taken" says who has it now and never
+// takes it over by itself: the page reads the incident again and the person decides.
+
+import { useRef, useState } from "react";
+import { useCan } from "../../api/useCan";
+import { useSignedIn } from "../../api/session";
+import { failure } from "../../api/http";
+import { DeleteReviewDialog } from "../DeleteReviewDialog";
+import { ago } from "../../features/shell/NoticeBell";
+import { clockTime } from "../alerts/page/words";
+import {
+  useAddNote, useClose, useIncident, useSetSeverity, useTake, type IncidentDetail, type IncidentError, type Severity,
+} from "./api";
+import { EVENT_WORDS, NO_ROLE, SEVERITY_WORDS, stateWords, takeAction, timeWords } from "./words";
+import v from "../alerts/silences/Silences.module.css";
+import s from "./Incidents.module.css";
+
+export const NOTE_MAX = 2000;
+export const STILL_FIRING = "This alert is still firing. Closing the incident does not stop it, and it can open a new one.";
+export const GONE = "That incident is not there. Go back to the list.";
+
+export function IncidentPage({ id, back, ruleHref }: { id: string; back(): void; ruleHref(rule: string): string }) {
+  const query = useIncident(id);
+  const data = query.data;
+  const body = !data
+    ? query.isError
+      ? (
+        <div className={v.note} role="alert">
+          <p>{query.error.code === "not_found" ? GONE : `The incident couldn't be read. ${failure(query.error, "try again")}`}</p>
+          {query.error.code !== "not_found" && <div><button type="button" className={v.small} onClick={() => void query.refetch()}>Try again</button></div>}
+        </div>
+      )
+      : <p className={v.empty} role="status">Loading…</p>
+    : <Loaded i={data} stale={query.isError ? query.dataUpdatedAt : null} ruleHref={ruleHref} />;
+  return (
+    <section className={`${v.view} ${s.page}`} aria-label="Incident">
+      <button type="button" className={`${v.small} ${s.back}`} onClick={back}>All incidents</button>
+      {body}
+    </section>
+  );
+}
+
+function Loaded({ i, stale, ruleHref }: { i: IncidentDetail; stale: number | null; ruleHref(rule: string): string }) {
+  const operator = useCan("monitoring", "operator");
+  const me = useSignedIn()?.name ?? null;
+  const take = useTake();
+  const note = useAddNote();
+  const severity = useSetSeverity();
+  const close = useClose();
+  const [error, setError] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [closing, setClosing] = useState(false);
+  const [what, setWhat] = useState("");
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const now = Date.now();
+  const shown = (err: IncidentError) => setError(err.message);
+  const action = takeAction(i, me, operator);
+  const fixed = i.state === "fixed";
+
+  const doTake = () => { setError(null); take.mutate({ id: i.id, over: action === "over" ? i.taken_by : null }, { onError: shown }); };
+  const addNote = () => {
+    const t = text.trim();
+    if (!t) return;
+    setError(null);
+    note.mutate({ id: i.id, text: t }, { onSuccess: () => setText(""), onError: shown });
+  };
+  const doClose = () => {
+    setError(null);
+    close.mutate({ id: i.id, what: what.trim() || null }, { onSuccess: () => { setClosing(false); setWhat(""); }, onError: (e) => { setClosing(false); shown(e); } });
+  };
+
+  return (
+    <>
+      <h2 className={s.pageTitle}>{i.title}</h2>
+      <p className={s.facts}>
+        <span className={s.pill} data-state={i.state}>{stateWords(i)}</span>
+        <span>{timeWords(i, now)}</span>
+        <span>How bad: {SEVERITY_WORDS[i.severity]}</span>
+        {i.project_name && <span>{i.project_name}</span>}
+        {i.rule_id && <a className={s.link} href={ruleHref(i.rule_id)}>Alert rule</a>}
+      </p>
+      {stale !== null && <p className={v.problem} role="status">Couldn't refresh the incident. Showing what was read {ago(new Date(stale).toISOString())}.</p>}
+      {error && <p className={v.formError} role="alert">{error}</p>}
+      {i.what && <p className={s.reason}>{i.what}</p>}
+
+      <div className={s.section}>
+        <h3 className={s.sectionTitle}>Who has it</h3>
+        <div className={s.buttons}>
+          <span>{i.state === "taken" && i.taken_by ? i.taken_by : fixed ? "Closed" : "Nobody yet"}</span>
+          {action && (
+            <button type="button" className={action === "take" ? v.primary : v.secondary} aria-disabled={take.isPending || undefined}
+              onClick={() => { if (!take.isPending) doTake(); }}>
+              {take.isPending ? "Saving…" : action === "take" ? "I am on it" : "Take it over"}
+            </button>
+          )}
+          {operator && !fixed && (
+            <button ref={closeButton} type="button" className={v.secondary} onClick={() => { setError(null); setClosing(true); }}>Close incident…</button>
+          )}
+        </div>
+        {!operator && <p className={s.reason}>{NO_ROLE}</p>}
+      </div>
+
+      {operator && !fixed && (
+        <div className={s.inline}>
+          <label className={v.field}>
+            <span className={v.label}>How bad</span>
+            <select className={v.input} value={i.severity} aria-disabled={severity.isPending || undefined}
+              onChange={(e) => { setError(null); severity.mutate({ id: i.id, severity: e.target.value as Severity }, { onError: shown }); }}>
+              {(["critical", "warning", "info"] as const).map((x) => <option key={x} value={x}>{SEVERITY_WORDS[x]}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+
+      <div className={s.section}>
+        <h3 className={s.sectionTitle}>What happened</h3>
+        {i.events.length === 0 ? <p className={v.empty}>Nothing yet.</p> : (
+          <ol className={s.timeline} aria-label="What happened">
+            {i.events.map((e) => (
+              <li key={e.id} className={s.event}>
+                <p className={s.eventText}>{e.text}</p>
+                <p className={s.eventWhen}>{EVENT_WORDS[e.kind] ?? e.kind}, {clockTime(e.at)}{e.who ? `, ${e.who}` : ""}</p>
+              </li>
+            ))}
+          </ol>
+        )}
+        {operator && !fixed && (
+          <form className={s.noteForm} onSubmit={(e) => { e.preventDefault(); addNote(); }}>
+            <label className={v.field}>
+              <span className={v.label}>Add a note</span>
+              <textarea className={v.input} rows={2} maxLength={NOTE_MAX} value={text} onChange={(e) => setText(e.target.value)} />
+            </label>
+            <div className={s.buttons}>
+              <button type="submit" className={v.secondary} aria-disabled={note.isPending || !text.trim() || undefined}>{note.isPending ? "Saving…" : "Add note"}</button>
+              <span className={s.counter}>{text.length} / {NOTE_MAX}</span>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {closing && (
+        <DeleteReviewDialog title="Close this incident?" action="Close incident" busy={close.isPending} error={null} restoreFocusTo={closeButton}
+          onCancel={() => setClosing(false)} onConfirm={doClose}>
+          {i.firing === true && <p>{STILL_FIRING}</p>}
+          <label className={v.field}>
+            <span className={v.label}>What fixed it (optional)</span>
+            <input className={v.input} maxLength={500} value={what} onChange={(e) => setWhat(e.target.value)} />
+          </label>
+        </DeleteReviewDialog>
+      )}
+    </>
+  );
+}

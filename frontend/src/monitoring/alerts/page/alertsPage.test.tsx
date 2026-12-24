@@ -94,7 +94,7 @@ describe("the Alerts page", () => {
     ));
     expect(note.getAttribute("data-tone")).toBe("muted");
     const tabs = within(screen.getByRole("tablist", { name: "Alerts views" })).getAllByRole("tab");
-    expect(tabs.map((t) => [t.textContent, t.getAttribute("aria-keyshortcuts")])).toEqual([["Rules1", "1"], ["Silences", "2"], ["Contact points", "3"]]);
+    expect(tabs.map((t) => [t.textContent, t.getAttribute("aria-keyshortcuts")])).toEqual([["Rules1", "1"], ["Incidents", "2"], ["Silences", "3"], ["Contact points", "4"]]);
     const create = screen.getByRole("button", { name: "New alert rule" });
     expect(create.getAttribute("aria-disabled")).toBeNull();
     expect(create.getAttribute("title")).toBeNull();
@@ -192,17 +192,17 @@ describe("the Alerts page", () => {
     await waitFor(() => expect(document.activeElement).toBe(options()[2]));
   });
 
-  it("1 2 3 switch the views", async () => {
+  it("1 2 3 4 switch the views", async () => {
     const user = userEvent.setup();
     const { app } = open();
     await waitFor(() => expect(options()).toHaveLength(4));
     await user.click(options()[1]);
-    await user.keyboard("2");
+    await user.keyboard("3");
     const silences = screen.getByRole("tab", { name: "Silences" });
     await waitFor(() => expect(silences.getAttribute("aria-selected")).toBe("true"));
     expect(document.activeElement).toBe(silences);
     expect(view(app)).toEqual({ page: "alerts", tab: "silences", rule: "r2" });
-    await user.keyboard("3");
+    await user.keyboard("4");
     await waitFor(() => expect(screen.getByRole("tab", { name: "Contact points" }).getAttribute("aria-selected")).toBe("true"));
     await user.keyboard("1");
     await waitFor(() => expect(options()).toHaveLength(4));
@@ -453,7 +453,7 @@ describe("the Alerts page", () => {
   it("the Alerts group is in the ? sheet", () => {
     render(<AllShortcuts app="monitoring" onClose={() => {}} />);
     const group = screen.getByRole("region", { name: "Alerts" });
-    expect(group.textContent).toContain("Rules, Silences or Contact points");
+    expect(group.textContent).toContain("Rules, Incidents, Silences or Contact points");
     expect(group.textContent).toContain("In the rule list: move and show the rule");
     expect(group.textContent).toContain("Silence the selected alert");
     expect(group.textContent).toContain("In the rule list: go to the rule's details");

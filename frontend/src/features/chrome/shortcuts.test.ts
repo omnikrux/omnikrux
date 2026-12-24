@@ -204,7 +204,7 @@ describe("shortcut registry", () => {
     expect(allGroups("pods", "kubernetes").map(([t]) => t)).not.toContain("Alerts");
     const alerts = allGroups(undefined, "monitoring").find(([t]) => t === "Alerts")![1];
     expect(alerts.map((s) => [s.id, s.keys, s.label])).toEqual([
-      ["alertsViews", ["1–3"], "Rules, Silences or Contact points"],
+      ["alertsViews", ["1–4"], "Rules, Incidents, Silences or Contact points"],
       ["alertsMove", ["↑ ↓"], "In the rule list: move and show the rule"],
       ["alertSilence", ["s"], "Silence the selected alert"],
       ["alertsDetails", ["Enter"], "In the rule list: go to the rule's details"],

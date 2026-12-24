@@ -1,4 +1,4 @@
-// The Alerts page (A2): a bar with the views (Rules, Silences, Contact points) and New alert rule,
+// The Alerts page (A2): a bar with the views (Rules, Incidents, Silences, Contact points) and New alert rule,
 // the note on OmniKrux's own checks, then the rules: a list with what fires now pinned on top and
 // every rule under its project or group, and beside it the selected rule's details. The view's
 // `tab` and `rule` are written with `replace` (the keyboard stays where it is): Back leaves the
@@ -25,6 +25,7 @@ import {
   type AlertChangeOut, type AlertRequestError, type OverviewOut, type RuleChangeOut, type RuleOut,
 } from "../api";
 import { ContactPointsTab } from "../contacts/ContactPointsTab";
+import { IncidentsTab } from "../../incidents/IncidentsTab";
 import { SilencesTab, type SilenceAsk } from "../silences/SilencesTab";
 import { silencePrefill, type SilencePrefill } from "../silences/SilenceForm";
 import { endRuleForm, ruleFormSessions, startRuleForm, type RuleFormOpen } from "../rules/formSessions";
@@ -41,6 +42,7 @@ import s from "./AlertsPage.module.css";
 type Tab = NonNullable<AlertsView["tab"]>;
 const TABS: readonly { id: Tab; label: string }[] = [
   { id: "rules", label: "Rules" },
+  { id: "incidents", label: "Incidents" },
   { id: "silences", label: "Silences" },
   { id: "contacts", label: "Contact points" },
 ];
@@ -95,13 +97,15 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
   navRef.current = nav;
   const written = useRef(alerts);
   written.current = alerts;
-  const write = useCallback((patch: { tab?: Tab; rule?: string | null }) => {
+  const write = useCallback((patch: { tab?: Tab; rule?: string | null; incident?: string | null }) => {
     const base = written.current;
     const nextTab = "tab" in patch ? patch.tab : base.tab;
     const nextRule = "rule" in patch ? patch.rule : base.rule;
+    const nextIncident = "incident" in patch ? patch.incident : "tab" in patch ? null : base.incident;
     const next: AlertsView = { page: "alerts" };
     if (nextTab && nextTab !== "rules") next.tab = nextTab;
     if (nextRule) next.rule = nextRule;
+    if (nextIncident && nextTab === "incidents") next.incident = nextIncident;
     written.current = next;
     navRef.current.navigate(next, "replace");
   }, []);
@@ -232,6 +236,8 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
               setSilenceAsk((a) => ({ n: (a?.n ?? 0) + 1, prefill }));
               write({ tab: "silences" });
             }} />
+        ) : tab === "incidents" ? (
+          <IncidentsTab view={alerts} write={write} />
         ) : tab === "silences" ? (
           <SilencesTab ask={silenceAsk} onAskTaken={takeSilenceAsk} leaveRef={leaveForm} tabId={tabId} note={silenceNote} />
         ) : (

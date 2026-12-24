@@ -186,7 +186,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "exploreAdd", scope: "explore", keys: ["a"], match: ["a"] },
   { id: "exploreWindow", scope: "explore", keys: ["Shift ← →"], match: ["ArrowLeft", "ArrowRight"], shift: true },
   { id: "exploreShowAll", scope: "explore", keys: ["Esc"], match: ["Escape"] },
-  { id: "alertsViews", scope: "alerts", keys: ["1–3"], match: ["1", "2", "3"] },
+  { id: "alertsViews", scope: "alerts", keys: ["1–4"], match: ["1", "2", "3", "4"] },
   { id: "alertsMove", scope: "alerts", keys: ["↑ ↓"], match: ["ArrowUp", "ArrowDown"] },
   { id: "alertSilence", scope: "alerts", keys: ["s"], match: ["s"] },
   { id: "alertsDetails", scope: "alerts", keys: ["Enter"], match: ["Enter"] },

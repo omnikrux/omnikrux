@@ -45,6 +45,7 @@ def test_every_write_not_listed_needs_admin():
         ("POST", "/api/monitoring/sources", "admin"),
         ("GET", "/api/monitoring/incidents", "viewer"),
         ("GET", "/api/monitoring/incidents/settings", "viewer"),
+        ("GET", "/api/monitoring/incidents/channels", "admin"),
         ("POST", "/api/monitoring/incidents/i/take", "operator"),
         ("POST", "/api/monitoring/incidents/i/close", "operator"),
         ("PUT", "/api/monitoring/incidents/settings", "admin"),

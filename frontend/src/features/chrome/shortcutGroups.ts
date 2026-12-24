@@ -102,7 +102,7 @@ const LABELS: Record<ShortcutId, string> = {
   calendarToday: "Go to today",
   calendarStep: "Previous or next period",
   calendarNew: "New event",
-  alertsViews: "Rules, Silences or Contact points",
+  alertsViews: "Rules, Incidents, Silences or Contact points",
   alertsMove: "In the rule list: move and show the rule",
   alertSilence: "Silence the selected alert",
   alertsDetails: "In the rule list: go to the rule's details",

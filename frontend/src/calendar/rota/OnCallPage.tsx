@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
+import { useInstalled } from "../../features/shell/installedApps";
 import { addShifts, putOncallSettings, removeShift } from "../api/client";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
 import type { MaintenanceOut, OncallSettings, PersonOut, PtoOut, ShiftOut, WindowKind, WindowOut } from "../api/types";
@@ -56,6 +57,8 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
   const [error, setError] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const needs = useNeeds("calendar", "operator", "Calendar");
+  // Monitoring tells these two people when an alert opens an incident: the lanes say so only when it is installed.
+  const told = useInstalled().has("monitoring");
   const [adding, setAdding] = useState(false);
   const [said, setSaid] = useState("");
 
@@ -304,8 +307,8 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
                 </div>
               </div>
               <div style={{ position: "relative" }}>
-                <div className={css.tlrow}><span className={css.lab}>Primary<small>paged first</small></span>{roleLane(primary, true)}</div>
-                <div className={css.tlrow}><span className={css.lab}>Secondary<small>backup</small></span>{roleLane(secondary, false)}</div>
+                <div className={css.tlrow}><span className={css.lab}>Primary{told && <small>told first</small>}</span>{roleLane(primary, true)}</div>
+                <div className={css.tlrow}><span className={css.lab}>Secondary{told && <small>told next</small>}</span>{roleLane(secondary, false)}</div>
                 <div className={css.tlrow}>
                   <span className={css.lab}>Freezes and maintenance</span>
                   <div className={css.trk} style={{ minHeight: winLanes * ROW + 6 + (hiddenWins ? 24 : 0) }}>

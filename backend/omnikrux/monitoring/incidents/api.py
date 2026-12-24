@@ -121,6 +121,28 @@ async def list_incidents(
     )
 
 
+@router.get("/incidents/channels")
+async def channels(request: Request) -> dict:
+    """The channels set up in Settings, names only, for the settings page to pick from."""
+    hub = request.app.state.monitoring.hub
+    if hub is None:
+        return {"channels": []}
+    try:
+        known = await hub.call("GET", "/internal/channels")
+    except (HubUnreachable, HubAnswered):
+        raise _fail(
+            503, "channels_unknown", "OmniKrux couldn't read the channels now. Try again."
+        ) from None
+    keep = ("id", "kind", "name")
+    return {
+        "channels": [
+            {k: c.get(k) for k in keep}
+            for c in (known or {}).get("channels") or []
+            if isinstance(c, dict) and isinstance(c.get("id"), str)
+        ]
+    }
+
+
 @router.get("/incidents/settings")
 async def get_settings(request: Request) -> IncidentSettings:
     return await _store(request).settings()
