@@ -653,3 +653,12 @@ async def test_a_typed_new_address_without_its_secret_is_refused(monitoring_app,
         assert refused.json()["detail"] == AUTH_NEEDS["bearer"]
     # Nothing was sent anywhere with the saved token, and nothing changed.
     assert (await http.get(BASE)).json()[0]["url"] == fake_prometheus.url
+
+
+async def test_a_removed_header_is_not_sent_by_a_test(monitoring_app, fake_prometheus):
+    http, _ = monitoring_app
+    created = (await http.post(BASE, json=bearer_body(fake_prometheus.url))).json()
+    fake_prometheus.require = None
+    tested = await http.post(f"{BASE}/{created['id']}/test", json={"headers": []})
+    assert tested.status_code == 200, tested.text
+    assert "X-Scope-OrgID" not in fake_prometheus.requests[-1].headers

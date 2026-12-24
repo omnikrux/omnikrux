@@ -447,8 +447,15 @@ class AzureAdapter:
         return _guid(account.settings.get("subscription_id"), "subscription id").lower()
 
     def _cached_login(self, account: AccountConfig, subscription_id: str) -> _AccountLogin:
-        if account.id not in self._accounts:
+        cached = self._accounts.get(account.id)
+        # a CLI login changes outside OmniKrux (az login as somebody else), so it is read each time
+        if cached is None or account.source == "cli":
             login = self._login(account, subscription_id)
+            if cached and (cached.principal, cached.tenant_id) == (
+                login.principal,
+                login.tenant_id,
+            ):
+                return cached
             self._accounts[account.id] = login
             self._arm_tokens[account.id] = CachedToken(login.arm_token)
         return self._accounts[account.id]

@@ -87,7 +87,7 @@ func converge(c *client.Client, id, name string, protected bool, defs []client.D
 	}
 	if len(unseen) > 0 {
 		_ = c.Cancel(plan.ID)
-		return fmt.Errorf("OmniKrux's plan would %s, which terraform plan did not show. Nothing was applied; check the plan in OmniKrux, or give a replaced resource a new key", strings.Join(unseen, ", "))
+		return fmt.Errorf("OmniKrux's plan would %s, which terraform plan did not show. Nothing was applied; the new definitions stay saved as a draft in OmniKrux. Check the plan there, or give a replaced resource a new key", strings.Join(unseen, ", "))
 	}
 	if !changed {
 		_ = c.Cancel(plan.ID) // nothing to do; a plan that already ended is no failure

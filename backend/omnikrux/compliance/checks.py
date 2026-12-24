@@ -145,10 +145,10 @@ def _hardening(f: dict) -> tuple[bool, str]:
 def _plain(f: dict) -> tuple[bool, str]:
     if "plain_connections" not in f:
         raise Unread("The hub does not share which connections are unencrypted yet.")
-    found = [f"{c.get('kind')} {c.get('name')}" for c in f["plain_connections"]]
+    found = len([c["name"] for c in f["plain_connections"]])  # no names: every Viewer reads this
     return (
         not found,
-        f"Unencrypted: {', '.join(found)}." if found else "No unencrypted connections.",
+        f"Unencrypted connections: {found}." if found else "No unencrypted connections.",
     )
 
 
@@ -269,7 +269,8 @@ CHECKS: tuple[Check, ...] = (
           _hardening),
     Check("H16", "Every connection to mail and clusters is encrypted", "blocker",
           ("OPS-13", "OPS-16"),
-          _task("Switch each listed connection to TLS, or remove it."), _plain),
+          _task("Settings, Compliance, Plain connections lists them. Switch each to TLS, or remove it."),
+          _plain),
     Check("H19", "Your identity provider asks for a second factor", "blocker", ("ACC-8",),
           _task("Check that your identity provider asks everyone who can sign in to OmniKrux "
                 "for a second factor.",

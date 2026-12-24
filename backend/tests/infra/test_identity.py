@@ -3,6 +3,7 @@
 
 from datetime import UTC, datetime
 
+from omnikrux.infra import identity
 from omnikrux.infra.providers import aws
 from omnikrux.infra.providers.base import Found
 from tests.infra.conftest import NOW, FakeReader, served
@@ -109,3 +110,16 @@ async def test_the_route_for_azure_a_failing_account_and_other_clouds(tmp_path):
     assert accounts["B"]["read"] is False and "not read" in accounts["B"]["reason"]
     assert accounts["C"]["read"] is False and accounts["C"]["reason"]
     assert denied.status_code == 401
+
+
+async def test_the_limit_holds_across_accounts(tmp_path, monkeypatch):
+    monkeypatch.setattr(identity, "CAP", 3)
+    rows = [Found(f"pid-{n}", f"pid-{n}", "entra:user", None, "sub-1",
+                  cells={"roles": "Reader at /"}, ownership="elsewhere") for n in range(5)]  # fmt: skip
+    async with served(tmp_path, {"azure": FakeReader(rows)}) as it:
+        it.hub.accounts = [{"id": a, "provider": "azure", "name": a, "scope": "sub-1"}
+                           for a in ("one", "two")]  # fmt: skip
+        for a in ("one", "two"):
+            await it.synced(a)
+        body = (await it.client.get("/internal/identity")).json()
+    assert sum(len(a["principals"]) for a in body["accounts"]) == 3 and body["truncated"] is True

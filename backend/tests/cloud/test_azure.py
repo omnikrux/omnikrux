@@ -617,3 +617,17 @@ async def test_lend_gives_an_arm_token_for_the_subscription(adapter, entered_acc
     lent = await adapter.lend(entered_account)
     assert lent["kind"] == "bearer" and lent["token"]
     assert (lent["tenant_id"], lent["subscription_id"]) == (TENANT, SUBSCRIPTION)
+
+
+async def test_a_new_az_login_is_used_without_a_restart(
+    adapter, cli_folder, cli_account, azure_cloud
+):
+    await adapter.lend(cli_account)
+    write_azure_cli_login(
+        cli_folder,
+        subscriptions=[{"id": SUBSCRIPTION, "name": "Main", "tenantId": TENANT, "isDefault": True}],
+        refresh_token=REFRESH_TOKEN,
+        user="other@example.test",
+    )
+    await adapter.lend(cli_account)
+    assert len(azure_cloud.requests) == 2  # a token for the new user, not the cached one

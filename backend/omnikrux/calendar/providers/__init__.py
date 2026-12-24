@@ -400,16 +400,25 @@ def rule_never_matches(rule, start: datetime | date) -> bool:
         and all(d > longest.get(m, 31) for m in months for d in days)
     ):
         return True
+    if int((rule.get("INTERVAL") or [1])[0]) < 1 or len(rule.get("BYSETPOS") or []) > 10:
+        return True  # the first never ends, the second takes minutes; no calendar writes either
     freq = str((rule.get("FREQ") or [""])[0]).upper()
     fine = freq in ("SECONDLY", "MINUTELY", "HOURLY")
     if fine and any(rule.get(n) for n in ("BYMONTH", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO")):
         return False  # shortcut: too slow to walk; the step count in caldav.costly covers these
+    if fine and rule.get("BYSETPOS"):
+        return True  # no calendar writes these, and one that never matches walks for minutes
     zone = start.tzinfo if isinstance(start, datetime) and start.tzinfo else UTC
     first = _wall(start, zone)
     parsed = rrulestr(_wall_rule(rule, zone, whole_day=True), dtstart=first)
     cap = first + timedelta(days=31 if fine else 366 * 8)
-    # COUNT is dropped: a rule that never matches would otherwise walk to year 9999
-    parsed = parsed.replace(count=None, until=min(parsed._until or cap, cap))
+    until = min(parsed._until or cap, cap)
+    if until < first:
+        return True
+    # A rule with no match walks to year 9999 whatever `until` says, so the walk is made near
+    # that year: the Gregorian calendar repeats every 400 years.
+    late = first.replace(year=first.year + 400 * ((9980 - first.year) // 400))
+    parsed = parsed.replace(count=None, dtstart=late, until=late + (until - first))
     return next(iter(parsed), None) is None
 
 

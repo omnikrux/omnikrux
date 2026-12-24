@@ -47,6 +47,7 @@ from niquests.packages.urllib3.contrib.resolver.system import SystemResolver
 
 from omnikrux import blocked_hosts
 from omnikrux.calendar.accounts import HubAccounts
+from omnikrux.calendar.models import now
 from omnikrux.calendar.providers import (
     CERTAIN,
     DEFAULT_COLOUR,
@@ -806,7 +807,7 @@ class CalDavCalendar:
             ics.add("VERSION", "2.0")
             comp = icalendar.Event()
             comp.add("UID", data.uid or str(uuid.uuid4()))
-            comp.add("DTSTAMP", datetime.now(UTC))
+            comp.add("DTSTAMP", now())
             _text(comp, data)
             start, end = _utc(data.start), _utc(data.end)
             if data.repeat:
@@ -1034,7 +1035,7 @@ class CalDavCalendar:
                         _set_guests(comp, list(dict.fromkeys(kept + data.guests)), me, organizer)
             # every save says it is newer: guests' clients ignore an update that is not
             _set(target, "SEQUENCE", int(target.get("SEQUENCE", 0)) + 1)
-            _set(target, "DTSTAMP", datetime.now(UTC))
+            _set(target, "DTSTAMP", now())
             obj.save(precondition="etag", increase_seqno=False)
             return _event_of(href, target, me, _etag_of(obj))
 
