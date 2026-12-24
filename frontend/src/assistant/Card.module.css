@@ -1,5 +1,4 @@
 .card { display:grid; gap:8px; margin:10px 0; padding:12px 14px; border:1px solid var(--okx-border-strong); border-left:3px solid var(--okx-info); border-radius:12px; background:var(--surf-2); min-width:0; }
-.card[data-done] { border-left-color:var(--okx-success); }
 .card header { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .card header strong { flex:1; min-width:0; font-size:14px; overflow-wrap:anywhere; }
 .sub { margin:0; font-size:12.5px; color:var(--ink-3); line-height:1.45; }

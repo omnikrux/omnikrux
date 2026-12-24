@@ -8,7 +8,8 @@
 # secret store) or existingJoinKeySecret, or every sync makes new keys.
 joinKey: ""
 # Or name your own Secret, with one key per app: join-key-kubernetes, join-key-monitoring,
-# join-key-email, join-key-calendar, join-key-infra, join-key-compliance, join-key-secops and join-key-assistant (each at least 32 characters, all different).
+# join-key-email, join-key-calendar, join-key-infra, join-key-compliance, join-key-secops and join-key-assistant, plus join-key-agents when agents.enabled (each at least 32
+# characters, all different).
 existingJoinKeySecret: ""
 # With existingJoinKeySecret, change this text (any value) after you rotate the Secret: it is
 # part of the pod annotation, so every pod restarts and picks up the new keys.
@@ -100,6 +101,38 @@ assistant:
   resources:
     requests: {cpu: 20m, memory: 96Mi}
     limits: {memory: 256Mi}
+
+# Agent terminal: an OmniKrux admin runs Codex, OpenCode or a plain shell in the browser. Off
+# unless you turn it on. The app checks the person, audits and relays; the shell is a pod of its
+# own that holds the person's home and nothing of OmniKrux's (no join key, no token, none of
+# the global extraEnv). It reaches the hub's web port (through a headless Service of its own),
+# for the assistant's MCP address.
+# WARNING: the shell runs the person's own programs. Its network rules are in
+# networkPolicy: with networkPolicy.enabled=false, or on a cluster whose network plugin does not
+# enforce NetworkPolicy, a program in the shell can reach the whole cluster (the Kubernetes API,
+# every other pod, the cloud metadata address), and any pod can open terminals in it: the shell
+# has no sign-in, the rules are its only gate. Turn the rules on and check your plugin first.
+# With allowedHosts set, keep `localhost` in it: the shell reaches the hub as localhost.
+# DNS is allowed to kube-dns in kube-system only.
+# Kubernetes has no per-pod process limit in the pod spec (Compose caps it at 512): that is the
+# kubelet's podPidsLimit, set by whoever runs the cluster.
+agents:
+  enabled: false
+  image: {repository: omnikrux-agents, tag: dev, pullPolicy: IfNotPresent}
+  persistence: {size: 1Gi, storageClass: ""}
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 256Mi}
+  shell:
+    image: {repository: omnikrux-agents-shell, tag: dev, pullPolicy: IfNotPresent}
+    # The person's home: programs they install, their agents' sign-ins and work. Kept on uninstall.
+    persistence: {size: 10Gi, storageClass: ""}
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 4Gi, cpu: "2"}
+    # The shell reaches DNS, the hub's web port and the internet, never the rest of the cluster or
+    # a private range. Open single ranges here (CIDRs, for example a Git server: 10.20.0.5/32).
+    egressAllow: []
 
 # Allowed Host header values, comma separated, when you reach the hub by a name other than
 # localhost (for example through an Ingress you add yourself). Empty: the hub's defaults.
