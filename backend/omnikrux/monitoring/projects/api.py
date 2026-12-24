@@ -61,7 +61,7 @@ from omnikrux.monitoring.sources.rules import (
     new_source_of,
     refuse,
 )
-from omnikrux.monitoring.sources.store import SourceBrief
+from omnikrux.monitoring.sources.store import NewSource, SourceBrief
 from omnikrux.monitoring.sources.types import (
     FilterOrigin,
     NameTaken,
@@ -288,6 +288,16 @@ class SetupIn(BaseModel):
     kind: ProjectKind
     cluster_id: str | None = None
     sources: list[SetupSourceIn] = []
+
+
+class AddSourceIn(BaseModel):
+    """A new source for a project that exists, and the filter the project uses on it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: SourceIn
+    filter: str = ""
+    origin: FilterOrigin = "user"
 
 
 # --- Helpers -----------------------------------------------------------------------------------
@@ -1159,3 +1169,58 @@ async def set_up_project(body: SetupIn, request: Request) -> ProjectOut:
             await made(request, "source", source.id)
     await _reconcile(services, "project", project.id)
     return await _project_out(request, project)
+
+
+async def add_source_checked(
+    id: str, body: AddSourceIn, services: MonitoringServices, registry: ClusterRegistry
+) -> tuple[Project, NewSource, tuple[Matcher, ...], dict]:
+    """Every check of `POST /projects/{id}/sources`, with nothing stored or audited: the project,
+    the new source (its name made unique), the filter and the source's audit details."""
+    project = await _project(services, id)
+    matchers = _matchers(body.filter)
+    config = await config_from_in(body.source, registry)
+    check_certificates(config)
+    if body.source.name is None:
+        config = replace(config, name=await services.sources.unique_name(config.name))
+    return project, new_source_of(config), matchers, await details_of(registry, config)
+
+
+@router.post("/projects/{id}/sources", status_code=201)
+async def add_source(id: str, body: AddSourceIn, request: Request) -> ProjectOut:
+    """Save a new source and link it to the project, both or neither."""
+    services, registry = _services(request), _registry(request)
+    project, new, matchers, source_details = await add_source_checked(id, body, services, registry)
+    link_details = {
+        "linked": new.name,
+        "filter": render_matchers(matchers),
+        "change": (
+            f"Added {new.name} and linked it with the filter {render_matchers(matchers)}."
+            if matchers
+            else f"Added {new.name} and linked it with no filter."
+        ),
+    }
+    records = [await begin_change(request, "source_add", "source", new.name, source_details)]
+    try:
+        records.append(
+            await begin_change(request, "project_change", "project", project.name, link_details)
+        )
+    except HTTPException as exc:
+        await _finish_all(request, records, False, str(exc.detail))
+        raise
+    try:
+        saved = await services.projects.add_source(id, new, matchers, body.origin, services.sources)
+    except UnknownProject:
+        await _finish_all(request, records, False, PROJECT_GONE)
+        raise _gone(PROJECT_GONE) from None
+    except NameTaken as exc:  # a source of that name saved meanwhile
+        await _finish_all(request, records, False, str(exc))
+        raise _taken(exc) from None
+    except Exception:
+        await _finish_all(request, records, False, PROJECT_NOT_SAVED)
+        raise
+    await _finish_all(request, records, True)
+    for source in await services.sources.list():
+        if source.created_by_project_id == id and source.name == new.name:
+            await made(request, "source", source.id)
+    await _reconcile(services, "project", id)
+    return await _project_out(request, saved)
