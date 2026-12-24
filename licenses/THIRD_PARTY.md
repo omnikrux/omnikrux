@@ -10,9 +10,10 @@ Each tool is downloaded from its upstream release at the exact version below and
 |---|---|---|---|---|---|
 | kubelogin | 0.2.22 | MIT | https://github.com/Azure/kubelogin/tree/v0.2.22 | hub | `/usr/share/licenses/omnikrux/kubelogin/LICENSE` |
 | Helm | 4.3.2 | Apache-2.0 | https://github.com/helm/helm/tree/v4.3.2 | monitoring | `/usr/share/licenses/helm/LICENSE` |
-| kube-prometheus-stack chart | 93.1.1 | Apache-2.0 | https://github.com/prometheus-community/helm-charts/tree/kube-prometheus-stack-93.1.1 | monitoring | the chart archive in `/app/charts` |
-| Loki chart | 7.5.0 | Apache-2.0 | https://github.com/grafana/helm-charts/tree/helm-loki-7.5.0 | monitoring | the chart archive in `/app/charts` |
-| Alloy chart | 1.15.0 | Apache-2.0 | https://github.com/grafana/helm-charts/tree/alloy-1.15.0 | monitoring | the chart archive in `/app/charts` |
+| kube-prometheus-stack chart | 93.1.1 | Apache-2.0 | https://github.com/prometheus-community/helm-charts/tree/kube-prometheus-stack-93.1.1 | monitoring | `/usr/share/licenses/helm/LICENSE` (the charts are Apache-2.0, the same text) |
+| Loki chart | 7.5.0 | Apache-2.0 | https://github.com/grafana/helm-charts/tree/helm-loki-7.5.0 | monitoring | `/usr/share/licenses/helm/LICENSE` (the charts are Apache-2.0, the same text) |
+| Alloy chart | 1.15.0 | Apache-2.0 | https://github.com/grafana/helm-charts/tree/alloy-1.15.0 | monitoring | `/usr/share/licenses/helm/LICENSE` (the charts are Apache-2.0, the same text) |
+| pip | 26.3 | MIT (with its vendored libraries' licences in the same folder) | https://github.com/pypa/pip/tree/26.3 | agents-shell | `/usr/local/lib/python3.12/site-packages/pip-26.3.dist-info/licenses/LICENSE.txt` |
 | OpenTofu | 1.13.10 | MPL-2.0 | https://github.com/opentofu/opentofu/tree/v1.13.10 | infra | `/usr/share/licenses/tofu/LICENSE` |
 | Trivy | 0.76.2 | Apache-2.0 | https://github.com/aquasecurity/trivy/tree/v0.76.2 | secops | `/usr/share/licenses/trivy/LICENSE` |
 | cosign | 3.1.6 | Apache-2.0 | https://github.com/sigstore/cosign/tree/v3.1.6 | secops | `/usr/share/licenses/omnikrux/cosign/LICENSE` |

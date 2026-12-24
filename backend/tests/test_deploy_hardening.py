@@ -84,9 +84,11 @@ def test_every_image_ships_licences():
     # A tool's own licence from its archive, copied into the image that holds the tool.
     for tool in ("helm", "tofu", "trivy", "kyverno"):
         assert f"/out/licenses/{tool}/LICENSE" in dockerfile
-    assert dockerfile.count("COPY --from=") >= dockerfile.count(
-        "/out/licenses/ /usr/share/licenses/"
-    )
+    for name in ("monitoring", "infra", "secops"):
+        part = dockerfile[dockerfile.index(f"AS {name}\n") :].split("\nFROM ")[0]
+        assert "/out/licenses/ /usr/share/licenses/" in part, name
+    # pip in the agent shell: one release pinned by hash, the bundled copy replaced too.
+    assert "PIP_SHA256=" in dockerfile and "ensurepip" in shell and "_PIP_VERSION" in shell
     for tool in ("kubelogin", "cosign"):  # downloaded as a bare binary or without a licence
         assert (REPO / "licenses" / tool / "LICENSE").is_file()
     # A version bump without a notices update fails here.
@@ -94,7 +96,7 @@ def test_every_image_ships_licences():
     args = dict(re.findall(r"^ARG ([A-Z0-9_]+)=(\S+)\s*$", dockerfile, re.MULTILINE))
     tools = {"KUBELOGIN": "kubelogin", "HELM": "Helm", "TOFU": "OpenTofu", "TRIVY": "Trivy",
              "COSIGN": "cosign", "KYVERNO": "Kyverno CLI", "KPS_CHART": "kube-prometheus-stack chart",
-             "LOKI_CHART": "Loki chart", "ALLOY_CHART": "Alloy chart"}  # fmt: skip
+             "LOKI_CHART": "Loki chart", "ALLOY_CHART": "Alloy chart", "PIP": "pip"}  # fmt: skip
     for key, name in tools.items():
         assert re.search(
             rf"^\| {re.escape(name)} \| {re.escape(args[key + '_VERSION'])} \|", text, re.MULTILINE

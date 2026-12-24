@@ -27,6 +27,17 @@ RUN set -eu; mkdir /ui; \
 FROM --platform=$BUILDPLATFORM ${ALPINE_IMAGE} AS fetch
 RUN apk add --no-cache curl coreutils
 
+FROM fetch AS pip-wheel
+# pip 26.3 (2026-11-02), the one wheel the agent terminal's pip is replaced with. The base
+# image ships 25.0.1, which has six known holes (fixed from 26.2). Hash from PyPI:
+# https://pypi.org/project/pip/26.3/#files
+ARG PIP_VERSION=26.3
+ARG PIP_SHA256=f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
+RUN set -eu; mkdir /out; \
+    curl -fsSL --retry 3 -o "/out/pip-${PIP_VERSION}-py3-none-any.whl" \
+        "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-${PIP_VERSION}-py3-none-any.whl"; \
+    echo "${PIP_SHA256}  /out/pip-${PIP_VERSION}-py3-none-any.whl" | sha256sum -c --strict -
+
 FROM fetch AS plugins
 ARG TARGETARCH
 # Azure kubelogin v0.2.22, from the release's linux archive .sha256 files:
@@ -395,6 +406,18 @@ RUN set -eu; \
     adduser -u 10001 -G agent -S -D -h /home/agent -s /bin/bash agent; \
     chmod 700 /home/agent; \
     rm -f /var/log/apk.log
+# pip stays (people use it in the terminal), at the pinned release. No 25.0.1 stays anywhere:
+# the old dist-info goes with the reinstall, and the wheel `python -m venv` seeds from is replaced.
+ARG PIP_VERSION=26.3
+COPY --from=pip-wheel /out/ /tmp/pip/
+RUN set -eu; \
+    whl="/tmp/pip/pip-${PIP_VERSION}-py3-none-any.whl"; \
+    python "$whl/pip" install --no-index --no-deps --force-reinstall --no-compile "$whl"; \
+    bundled=/usr/local/lib/python3.12/ensurepip; \
+    rm -f "$bundled"/_bundled/pip-*.whl; \
+    cp "$whl" "$bundled/_bundled/"; \
+    sed -i "s/^_PIP_VERSION = .*/_PIP_VERSION = \"${PIP_VERSION}\"/" "$bundled/__init__.py"; \
+    rm -rf /tmp/pip /root/.cache
 COPY licenses/ /usr/share/licenses/omnikrux/
 COPY backend/omnikrux/agents/server.py backend/omnikrux/agents/home.py backend/omnikrux/agents/bashrc /opt/agents/
 # The person's own `apk`: first on PATH, works on a folder in their home, never on the system.

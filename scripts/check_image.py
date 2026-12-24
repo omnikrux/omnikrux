@@ -45,8 +45,8 @@ ALLOWED = [
     "*/botocore/cacert.pem",
 ]
 # On the final file system: never in any image, and never in an app image.
-NO_TOOLS = ["usr/local/bin/uv", "usr/local/bin/uvx"]
-NO_PIP_IN_APPS = "usr/local/bin/pip*"
+NO_TOOLS = ["*/bin/uv", "*/bin/uvx"]
+NO_PIP_IN_APPS = ["usr/local/bin/pip*", "*/site-packages/pip/__init__.py"]
 SHELL_TITLE = "omnikrux-agents-shell"  # the one image that keeps pip, on purpose (X173)
 # A tool in an image needs its licence text in the image (/usr/share/licenses/<tool>/ or .../omnikrux/<tool>/).
 TOOLS = ["kubelogin", "helm", "tofu", "trivy", "cosign", "kyverno"]
@@ -136,7 +136,7 @@ def final_findings(final: dict, shell: bool) -> list[str]:
             found.append(f"setuid or setgid file: {path}")
         if regular and mode & 0o002:
             found.append(f"world writable file: {path}")
-        if path in NO_TOOLS or (not shell and fnmatch.fnmatchcase(path, NO_PIP_IN_APPS)):
+        if match(path, NO_TOOLS + ([] if shell else NO_PIP_IN_APPS)):
             found.append(f"tool that must not be in the image: {path}")
     if NOTICES not in final:
         found.append(f"licence notices missing: {NOTICES}")

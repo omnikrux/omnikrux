@@ -193,6 +193,8 @@ def _found(tmp_path, bad: dict, **kw) -> list[str]:
         ({"app/x": (b"", 0o4755)}, "setuid or setgid file: app/x"),
         ({"app/w": (b"", 0o666)}, "world writable file: app/w"),
         ({"usr/local/bin/uv": b"x"}, "tool that must not be in the image: usr/local/bin/uv"),
+        ({"app/.venv/bin/uvx": b"x"}, "tool that must not be in the image: app/.venv/bin/uvx"),
+        ({"usr/local/lib/python3.13/site-packages/pip/__init__.py": b"x"}, "tool that must not be in the image: usr/local/lib/python3.13/site-packages/pip/__init__.py"),
         ({"usr/local/bin/pip3": b"x"}, "tool that must not be in the image: usr/local/bin/pip3"),
         ({"AGENTS.md": b"x"}, "forbidden file: AGENTS.md"),
         ({"app/." + "c" + "laude/s.json": b"x"}, "forbidden folder: app/." + "c" + "laude/s.json"),
