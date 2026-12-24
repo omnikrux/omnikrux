@@ -235,3 +235,12 @@ it("gives focus back to the page when a focused window is minimised", () => {
   rerender(win(true));
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "opener" }));
 });
+
+it("tells the page how wide its pill is, and takes it back when the pill goes", async () => {
+  const room = () => document.documentElement.style.getPropertyValue("--okx-assist-pill");
+  const { unmount } = launcher();
+  await screen.findByRole("button", { name: /Open the OmniKrux assistant/ });
+  expect(room()).toBe("8px"); // jsdom has no width: the gap alone
+  unmount();
+  expect(room()).toBe("");
+});

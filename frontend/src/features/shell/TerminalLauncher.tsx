@@ -7,6 +7,7 @@ import { AppEntry } from "./AppEntry";
 import { APPS } from "./apps";
 import { FloatWindow, type Limits, type Place } from "./FloatWindow";
 import type { HubApp } from "./hubApps";
+import { usePillRoom } from "./pillRoom";
 import { setTermWin, usePhone, useTermWin } from "./terminalWin";
 import s from "./TerminalLauncher.module.css";
 
@@ -15,8 +16,8 @@ const Ico = APPS.find((a) => a.id === "agents")!.Icon;
 interface Seen { shell: string; mine: boolean; sessions: unknown[] }
 const setPlace = setTermWin as (p: Partial<Place>) => void;
 
-export default function TerminalLauncher({ app, stack, onRetry }: { app: HubApp; stack: boolean; onRetry: () => void }) {
-  const t = useTermWin(), phone = usePhone();
+export default function TerminalLauncher({ app, onRetry }: { app: HubApp; onRetry: () => void }) {
+  const t = useTermWin(), phone = usePhone(), room = usePillRoom("--okx-term-pill");
   const win = t.where === "window" && !phone;
   const shown = win && (t.mode === "normal" || t.mode === "full");
   // Slow while the window is closed or a pill; the open window's own page logic reads the same status every 5 s.
@@ -56,9 +57,9 @@ export default function TerminalLauncher({ app, stack, onRetry }: { app: HubApp;
       </FloatWindow>
     )}
     {(pill || (shown && hold)) && (
-      <button type="button" className={s.pill} data-stack={stack || undefined} onClick={() => setTermWin({ mode: t.mode === "full" ? "full" : "normal" })}
+      <button type="button" ref={room} className={s.pill} title="Agent terminal" onClick={() => setTermWin({ mode: t.mode === "full" ? "full" : "normal" })}
         aria-label={`Open the agent terminal window, ${sessions} ${sessions === 1 ? "terminal" : "terminals"}`}>
-        <Ico /><span className={s.name}>Agent terminal</span><span className={s.count}>{sessions} {sessions === 1 ? "terminal" : "terminals"}</span>
+        <Ico /><span className={s.count}>{sessions}</span>
       </button>
     )}
   </>);

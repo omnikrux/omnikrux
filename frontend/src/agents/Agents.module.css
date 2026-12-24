@@ -82,7 +82,7 @@
 .tab[aria-selected="true"] { border: 0; }
 .tabWrap .x { height: 100%; min-height: 0; border: 0; border-radius: 0 var(--okx-radius-sm) var(--okx-radius-sm) 0; padding: 0 6px; opacity: .6; }
 .tabWrap:hover .x, .tabWrap[data-current] .x, .x:focus-visible { opacity: 1; }
-.tab:focus-visible, .tabWrap .x:focus-visible { outline-offset: -2px; }
+.tabWrap .tab:focus-visible, .tabWrap .tab[data-ring], .tabWrap .x:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: -2px; }
 .tabWrap[data-ended] .tab { font-style: italic; }
 .endedMark { font-size: 11px; margin-right: 4px; padding: 0 4px; border-radius: 3px; background: var(--okx-surface-3); }
 .rename { height: 26px; width: 130px; font: inherit; padding: 0 6px; background: var(--okx-surface-3); color: var(--okx-text); border: 1px solid var(--okx-accent); border-radius: var(--okx-radius-sm); }

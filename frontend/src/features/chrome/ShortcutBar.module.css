@@ -7,8 +7,8 @@
   background: var(--surf);
   color: var(--okx-text-muted);
   font-size: 12px;
-  /* The assistant pill floats over the bottom right corner: its room counts as taken, so "all shortcuts" never sits under it. */
-  padding-inline-end: 216px;
+  /* The floating pills cover the bottom right corner: their room counts as taken, so "all shortcuts" never sits under them. */
+  padding-inline-end: max(216px, calc(var(--okx-assist-pill, 0px) + var(--okx-term-pill, 0px) + 8px));
 }
 @media (max-width: 700px) { .keys { display: none; } }
 

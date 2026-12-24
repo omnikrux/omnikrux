@@ -71,7 +71,8 @@ export const Tabs = forwardRef<HTMLDivElement, Props>(function Tabs({ tabs, curr
             <button type="button" role="tab" aria-selected={t.id === current} tabIndex={t.id === current || (!current && t === tabs[0]) ? 0 : -1} className={css.tab}
               title={`${t.ended ? "The program ended" : t.shown ? "On screen" : "Not on screen"}. Double click or F2 renames.`}
               onClick={() => onChoose(t.id)} onDoubleClick={() => !t.ended && setEditing(t.id)} onKeyDown={(e) => key(e, t)}
-              onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onEnd(t.id); } }}>
+              onBlur={(e) => { if (document.activeElement !== e.currentTarget) delete e.currentTarget.dataset.ring; /* a window switch keeps it */ }}
+              onMouseDown={(e) => { delete e.currentTarget.dataset.ring; if (e.button === 1) e.preventDefault(); }} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onEnd(t.id); } }}>
               {t.ended && <span className={css.endedMark} aria-hidden="true">ended</span>}{t.label}
             </button>
           )}

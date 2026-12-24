@@ -305,6 +305,17 @@ describe("tabs, panes and keys", () => {
     expect(fake.FakeTerminal.last.handler!(e)).toBe(false);
     expect(e.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Terminal" }));
+    // Alt is not keyboard use to the browser, so the ring is asked for by name; a mouse press takes it away.
+    const tab = screen.getByRole("tab", { name: "Terminal" });
+    expect(tab.hasAttribute("data-ring")).toBe(true);
+    fireEvent.mouseDown(tab);
+    expect(tab.hasAttribute("data-ring")).toBe(false);
+    expect(fake.FakeTerminal.last.handler!(key({ altKey: true, key: "ArrowUp" }))).toBe(false);
+    fireEvent.blur(tab); // the window lost focus, the tab did not
+    expect(tab.hasAttribute("data-ring")).toBe(true);
+    tab.blur();
+    expect(tab.hasAttribute("data-ring")).toBe(false);
+    tab.focus();
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "Terminal 2" }).getAttribute("aria-selected")).toBe("true");
   });

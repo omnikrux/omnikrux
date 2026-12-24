@@ -10,6 +10,8 @@
 @media (max-width: 720px) { .main { padding-bottom:0; } }
 /* The dock or the key bar under the page ends above the pill, so the page needs no gap of its own. */
 .main[data-docked], .main[data-keys] { padding-bottom:0; }
+/* 721 to 767px: the assistant's pill stands higher (its phone place, 72px up), so everything, dock and key bar too, ends above it. */
+@media (min-width: 721px) and (max-width: 767px) { .island { padding-bottom:108px; } .main { padding-bottom:0; } }
 
 .saveProblem { flex-shrink:0; margin:0; padding:8px 20px; border-bottom:1px solid var(--rule); color:var(--warn); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
 

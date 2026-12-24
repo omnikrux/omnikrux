@@ -141,7 +141,12 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
     setTimeout(intoTerminal, 150);
   };
   const intoTerminal = () => (root.current?.querySelector<HTMLElement>("[data-current] .xterm-helper-textarea") ?? root.current?.querySelector<HTMLElement>("[data-current] button"))?.focus();
-  const toTabs = useCallback(() => tablist.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(), []);
+  const toTabs = useCallback(() => {
+    const tab = tablist.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!tab) return;
+    tab.dataset.ring = ""; // the browser does not count Alt as keyboard use, so :focus-visible stays off
+    tab.focus();
+  }, []);
   const doKey = (k: "right" | "down" | "next") => { if (k === "next") { setLayout(next); setTimeout(intoTerminal, 0); } else doSplit(k === "right" ? "row" : "col"); };
   const keys = (e: KeyboardEvent) => { const k = paneKey(e); if (k) { doKey(k); return true; } return false; }; // not memoized: Session reads it through a ref
   const sizeNow = useRef(size);
