@@ -5,6 +5,7 @@ and the saved plan never reach a disk, and it is removed when the run ends."""
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -73,6 +74,9 @@ class TofuFailed(Exception):
         self.message = message
         self.key = key
         self.code = code
+
+
+log = logging.getLogger(__name__)
 
 
 def key_of(address: str) -> str | None:
@@ -203,19 +207,33 @@ class Run:
         self.write(PLANFILE, planfile)
         try:
             await self._run(["apply", "-json", "-input=false", PLANFILE], APPLY_SECONDS)
-        finally:
-            await self._state_changed()
+        finally:  # the folder goes next: this save is the last chance
+            for _ in range(4):
+                try:
+                    await self._state_changed(last=True)
+                    break
+                except Exception:
+                    log.exception("Saving the state failed, trying again")
+                    await asyncio.sleep(2)
+            else:
+                await self._state_changed(last=True)
 
-    async def _state_changed(self) -> None:
+    async def _state_changed(self, last: bool = False) -> None:
         state = self.read(STATE)
         try:
             json.loads(state or b"null")
         except ValueError:
             return  # caught mid-write; the next save, at the latest after exit, has it whole
         if state and state != self.state:
-            self.state = state
             if self.on_state is not None:
-                await self.on_state(state)
+                try:
+                    await self.on_state(state)
+                except Exception:
+                    if last:
+                        raise
+                    log.warning("Saving the state failed, the next look tries again", exc_info=True)
+                    return
+            self.state = state  # only once saved
 
     def _env(self, args: list[str]) -> dict[str, str]:
         """After `init` (which needs the registry), a run whose logins all bring their own CA
