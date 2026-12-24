@@ -42,6 +42,7 @@ ALLOWED = [
     "usr/share/ca-certificates/*",
     "etc/ca-certificates/*",
     "*/certifi/cacert.pem",
+    "*/botocore/cacert.pem",
 ]
 # On the final file system: never in any image, and never in an app image.
 NO_TOOLS = ["usr/local/bin/uv", "usr/local/bin/uvx"]
