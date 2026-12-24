@@ -16,6 +16,7 @@ from omnikrux.monitoring.alerts.silences import (
     UnknownSilence,
     matches,
     nested_repetition,
+    pattern_problem,
     silenced_by,
     unbounded_count,
 )
@@ -213,3 +214,37 @@ async def test_prune_drops_silences_ended_a_week_ago(stores):
 )
 def test_unbounded_quantifiers_are_counted(pattern, count):
     assert unbounded_count(pattern) == count
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(a|a)" * 20 + "b",
+        "a?" * 20 + "b",
+        "a{0,1}" * 20 + "b",
+        "(a(?#()|a)" * 8 + "b",
+        "(?x)" + "(a#)\n|a)" * 10 + "b",
+        "a{,}a{,}a{,}b",
+        ".*.*a?a?a?a?a?a?(?:((a))){85}b",
+        "(.*)(.*)a?" + "(?=\\1)" * 20 + "b",
+    ],
+)
+def test_patterns_with_too_many_ways_are_refused(pattern):
+    assert pattern_problem("route", pattern) == SLOW_PATTERN
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(a|b)-(c|d)-(e|f)",
+        "a?b?c",
+        "a|b|c|d",
+        "(api|web|db|cache)-(eu|us|ap)-(1|2|3)",
+        "(?:x)?",
+        "(prod|staging|dev|qa|test)-(api|web|db|cache|auth)-(eu|us|ap|sa|af)",
+        "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        ".*-[a-z0-9]{10}-[a-z0-9]{5}",
+    ],
+)
+def test_patterns_with_few_ways_are_accepted(pattern):
+    assert pattern_problem("route", pattern) is None
