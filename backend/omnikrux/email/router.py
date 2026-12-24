@@ -538,7 +538,7 @@ async def thread(
     thread_id: str,
     request: Request,
     images: Annotated[list[str] | None, QueryParam()] = None,
-    ids: str | None = None,
+    ids: Annotated[list[str] | None, QueryParam()] = None,
     last: Annotated[int | None, QueryParam(ge=1, le=200)] = None,
 ) -> dict:
     """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit).
@@ -562,7 +562,7 @@ async def thread(
         )
     )
     # a search hit older than the cached mails of its conversation is read too
-    wanted = [i for i in dict.fromkeys((ids or "").split(",")) if i and i not in cached][:20]
+    wanted = [i for i in dict.fromkeys(ids or []) if i and i not in cached][:20]
     wanted = [i for i in wanted if not i.startswith(PENDING)]
     total = len(wanted) + len(cached)
     if not total:

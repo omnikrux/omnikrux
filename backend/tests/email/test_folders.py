@@ -181,3 +181,14 @@ async def test_a_deleted_folder_comes_back_after_the_grace_and_can_be_made_again
         monkeypatch.setattr(cache, "REMOVED_GRACE", -1.0)
         await client.email.state.sync.sync_account("acc_i")
         assert "OmniKrux test again" in await names(client)
+
+
+async def test_a_mail_in_a_folder_with_a_comma_in_its_name_opens(start_email, fake_hub):
+    async with FakeImap().serving() as imap, start_email() as client:
+        imap.boxes["Invoices, 2026"] = Box()
+        await imap_account(client, fake_hub, imap)
+        uids = [imap.add("Invoices, 2026", mail("Invoice")) for _ in range(2)]  # not synced yet
+        ids = [f"Invoices, 2026|{uid}" for uid in uids]
+        got = await client.get("/api/email/threads/acc_i/t", params={"ids": ids})
+        assert got.status_code == 200, got.text
+        assert [m["message_id"] for m in got.json()["messages"]] == ids
