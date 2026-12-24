@@ -327,7 +327,7 @@ def test_agents_on_renders_the_app_and_a_closed_in_shell():
     assert _env(app)["OMNIKRUX_AGENTS_SHELL"]["value"] == "x-omnikrux-agents-shell:7681"
     pod = shell["spec"]["template"]["spec"]
     [container] = pod["containers"]
-    # no join key, no OmniKrux data, no token, and the global extraEnv (it may hold secrets)
+    # no join key, no OmniKrux data, no token and none of the global extraEnv (it may hold secrets)
     assert [e["name"] for e in container["env"]] == ["AGENTS_HUB_HOST"]
     assert container["env"][0]["value"] == "x-omnikrux-hub"
     assert pod["automountServiceAccountToken"] is False and pod["enableServiceLinks"] is False
@@ -342,6 +342,7 @@ def test_agents_on_renders_the_app_and_a_closed_in_shell():
     assert set(volumes) == set(mounts.values())  # nothing else of the release is mounted
     # a fresh volume has no /home/agent: an init container makes it
     [init] = pod["initContainers"]
+    assert init["workingDir"] == "/"  # else the runtime makes /home/agent as root
     assert "/home/agent" in " ".join(init["command"])
     assert container["resources"]["limits"] == {"memory": "4Gi", "cpu": "2"}
     claim = _by(docs, "PersistentVolumeClaim", "-agents-shell-home")
@@ -384,6 +385,7 @@ def test_agents_shell_network_rules():
         "169.254.0.0/16",
     ):
         assert cidr in v4["except"]
+    assert "168.63.129.16/32" in v4["except"] and "100.100.100.200/32" in v4["except"]
     assert v4["cidr"] == "0.0.0.0/0" and v6["cidr"] == "::/0"
     assert {"fc00::/7", "fe80::/10"} <= set(v6["except"])
     assert "ports" not in net  # the internet on any port, as Compose
@@ -397,13 +399,7 @@ def test_agents_shell_network_rules():
     )
     internal = next(r for r in hub_spec["ingress"] if r["ports"] == [{"port": 8081}])
     assert "agents-shell" not in str(internal)
-    # the agents app reaches the shell
     apps = _by(docs, "NetworkPolicy", "-apps")["spec"]
-    assert any(
-        r["ports"] == [{"port": 7681, "protocol": "TCP"}]
-        and r["to"][0]["podSelector"]["matchLabels"]["omnikrux/component"] == "agents-shell"
-        for r in apps["egress"]
-    )
     # no other pod is allowed to reach the shell: the apps policy never lists it as a source
     assert "agents-shell" not in str(apps["ingress"])
 

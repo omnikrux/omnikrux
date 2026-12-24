@@ -29,6 +29,7 @@ spec:
         - name: home
           image: {{ $shell.image.repository }}:{{ $shell.image.tag }}
           imagePullPolicy: {{ $shell.image.pullPolicy }}
+          workingDir: /  # the image's own workdir would be made by the runtime, as root
           command: [sh, -c, "mkdir -p -m 700 /home/agent"]
           {{- include "omnikrux.containerSecurity" . | nindent 10 }}
           volumeMounts: [{name: home, mountPath: /home}]

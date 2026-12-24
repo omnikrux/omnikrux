@@ -110,7 +110,10 @@ assistant:
 # WARNING: the shell runs the person's own programs. Its network rules are in
 # networkPolicy: with networkPolicy.enabled=false, or on a cluster whose network plugin does not
 # enforce NetworkPolicy, a program in the shell can reach the whole cluster (the Kubernetes API,
-# every other pod, the cloud metadata address). Turn the rules on and check your plugin first.
+# every other pod, the cloud metadata address), and any pod can open terminals in it: the shell
+# has no sign-in, the rules are its only gate. Turn the rules on and check your plugin first.
+# With allowedHosts set, keep `localhost` in it: the shell reaches the hub as localhost.
+# DNS is allowed to kube-dns in kube-system only.
 # Kubernetes has no per-pod process limit in the pod spec (Compose caps it at 512): that is the
 # kubelet's podPidsLimit, set by whoever runs the cluster.
 agents:

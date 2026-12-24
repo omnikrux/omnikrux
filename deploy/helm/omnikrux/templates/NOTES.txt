@@ -15,7 +15,8 @@ The agent terminal is on. A program in its shell can reach DNS, the hub's web po
 internet{{ if .Values.networkPolicy.enabled }}, and, if your network plugin enforces NetworkPolicy,
 nothing else{{ else }}. networkPolicy.enabled is false, so it can reach the WHOLE cluster
 (the Kubernetes API, every pod, cloud metadata){{ end }}. Check that your network plugin enforces NetworkPolicy
-before you let anyone use it; the same holds if it does not.
+before you let anyone use it. The shell has no sign-in of its own: without enforced rules, any pod in
+the cluster can open terminals in it and read the person's agent sign-ins.
 {{- end }}
 {{- if .Values.existingJoinKeySecret }}
 

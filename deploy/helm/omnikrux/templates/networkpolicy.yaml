@@ -59,12 +59,6 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: hub}
       ports: [{port: 8081, protocol: TCP}]
-    {{- if .Values.agents.enabled }}
-    - to:
-        - podSelector:
-            matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: agents-shell}
-      ports: [{port: 7681, protocol: TCP}]
-    {{- end }}
     # every pod of the cluster, on any port (DNS, Prometheus, Loki): Cilium does not apply the
     # ipBlock rule below to pod or node addresses. The apps' ingress policy still admits the hub only.
     - to: [{namespaceSelector: {}}]
@@ -81,8 +75,10 @@ spec:
 # The agent terminal's shell runs the person's own programs: only the agents app reaches it, and
 # it reaches DNS, the hub's web port (8080, for MCP) and the internet, but no other pod, no private
 # range, no link-local or metadata address and never the hub's internal port. `agents.shell.egressAllow`
-# opens single ranges. shortcut: a cluster whose pod network uses public addresses lets the shell
-# reach them; list that range nowhere, or narrow `agents.shell.egressAllow`, when you meet one.
+# opens single ranges. networkPolicy.appEgressExcept is blocked here too.
+# shortcut: DNS is allowed only to kube-dns in kube-system (not NodeLocal DNS, Cloud DNS or
+# OpenShift): add a value for the DNS peers when a cluster needs it. A pod network that uses
+# public addresses is reachable: block it with appEgressExcept.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -109,7 +105,7 @@ spec:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8, 168.63.129.16/32{{ range .Values.networkPolicy.appEgressExcept }}, {{ . }}{{ end }}]
         - ipBlock:
             cidr: ::/0
             except: [fc00::/7, fe80::/10]
