@@ -1,5 +1,6 @@
 """The Access area: matching people to grants, the leaver and review checks, reviews end to end."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from omnikrux.compliance import access
@@ -241,6 +242,12 @@ def test_a_new_prefix_never_counts_as_a_removal_carried_out():
     for prefix in ({}, {"c1": "other:"}):
         access.settle(access.view(a_read(), [], prefix, NOW), [review], items, NOW)
         assert [i.gone_at for i in items] == [None] * len(items) and review.closed_at is None
+    # the cluster moved to a new prefix, so its subjects read other names: nobody lost anything
+    moved = json.loads(json.dumps(a_read()["clusters"]).replace("oidc:", "corp:"))
+    access.settle(
+        access.view(a_read(clusters=moved), [], {"c1": "corp:"}, NOW), [review], items, NOW
+    )
+    assert [i.gone_at for i in items] == [None] * len(items) and review.closed_at is None
     without = cluster(binding("devs", ("ServiceAccount", "builder", "dev")))
     access.settle(access.view(a_read(clusters={"c1": without}), [], {}, NOW), [review], items, NOW)
     assert [i.gone_at for i in items] == [NOW] * len(items)  # the binding itself is gone

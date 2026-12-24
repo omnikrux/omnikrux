@@ -21,6 +21,10 @@ ATTEST_DAYS = 365  # an attestation counts for a year, then it is asked again
 class Unread(Exception):
     """A fact the hub did not give, or gave as unknown."""
 
+    def __init__(self, said: str, anon: str | None = None) -> None:
+        super().__init__(said)
+        self.anon = anon or said  # the same without people's names
+
 
 def _value(facts: dict, part: str, key: str) -> Any:
     for item in facts.get(part) or []:

@@ -5,6 +5,7 @@ RBAC, IAM or the identity provider: removal goes through the app that owns the g
 
 import asyncio
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -649,16 +650,34 @@ def whole(v: dict, area: str) -> bool:
     )
 
 
-def _still_member(v: dict, present: set[str], item: ReviewItem) -> bool:
-    """A group member's row can go because the cluster's prefix changed: while the binding is there
-    and the person is still in the group the review found, nothing was removed."""
-    row = item.row or {}
-    if not item.key.startswith("m:") or row.get("group") not in present:
-        return False
-    aliases = v["_aliases"]
-    return any(
-        row["person"] in (k, *aliases.get(k, ())) for k in v["_members"](row["revoke"]["group"])
-    )
+def _held(v: dict, present: set[str]) -> Callable[[ReviewItem], bool]:
+    """Whether a cluster grant whose row is gone is still held. The row goes with a changed prefix
+    too: the same person still has the same role through the same binding (the cluster renamed the
+    subject), or the binding is there and they are still in the group the review found."""
+    aliases = v.get("_aliases", {})
+
+    def every(keys) -> set[str]:
+        return {x for k in keys for x in (k, *aliases.get(k, ()))}
+
+    same = {(r["area"], p, r["what"]) for r in v["_rows"]
+            if r["area"].startswith("cluster:") and r["person"] for p in every([r["person"]])}  # fmt: skip
+    groups: dict[str, set[str]] = {}
+
+    def held(item: ReviewItem) -> bool:
+        row = item.row or {}
+        person = row.get("person")
+        if not person:
+            return False
+        if (row.get("area"), person, row.get("what")) in same:
+            return True
+        if not item.key.startswith("m:") or row.get("group") not in present:
+            return False
+        name = row["revoke"]["group"]
+        if name not in groups:
+            groups[name] = every(v["_members"](name))
+        return person in groups[name]
+
+    return held
 
 
 def settle(
@@ -674,6 +693,7 @@ def settle(
             base = r["key"][: -len(r["person"]) - 1]
             present.update(f"{base}:{a}" for a in aliases.get(r["person"], ()))
     read_at = datetime.fromisoformat(v["read_at"]) if v["read_at"] else None
+    held = _held(v, present)
     by_review: dict[str, list[ReviewItem]] = {}
     for item in items:
         by_review.setdefault(item.review_id, []).append(item)
@@ -687,7 +707,7 @@ def settle(
                 whole(v, review.area) and (not item.key.startswith("m:") or whole(v, "omnikrux"))
             ):
                 continue
-            if item.key in present or _still_member(v, present, item):
+            if item.key in present or held(item):
                 item.gone_at = None
             elif (item.decision == "remove" and not item.gone_at and read_at and item.decided_at
                     and utc(item.decided_at) < read_at):  # fmt: skip
