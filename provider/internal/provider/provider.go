@@ -3,6 +3,8 @@ package provider
 
 import (
 	"context"
+	"net"
+	"net/url"
 	"os"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -49,6 +51,10 @@ func (*omnikrux) Configure(ctx context.Context, req provider.ConfigureRequest, r
 		r.Diagnostics.AddError("The provider is not configured",
 			"Set endpoint and token, or the OMNIKRUX_ENDPOINT and OMNIKRUX_TOKEN environment variables.")
 		return
+	}
+	if u, err := url.Parse(endpoint); err == nil && u.Scheme == "http" &&
+		u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() {
+		r.Diagnostics.AddWarning("The token is sent without encryption", "Use https for an OmniKrux on another machine.")
 	}
 	api := client.New(endpoint, token)
 	r.DataSourceData, r.ResourceData = api, api

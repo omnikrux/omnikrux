@@ -475,6 +475,9 @@ def test_a_quoted_true_skips_certificate_checks_too():
     assert plain_cluster(config(True), "https://far.example")
     assert not plain_cluster(config(False), "https://10.0.0.5:6443")
     assert not plain_cluster(config("true"), "https://127.0.0.1:6443")
+    assert plain_cluster(config(False), "http://10.0.0.5:6443")
+    assert plain_cluster(config(False), "10.0.0.5:6443")
+    assert not plain_cluster(config(False), "http://127.0.0.1:6443")
 
 
 def test_on_https_answers_carry_hsts(hub):

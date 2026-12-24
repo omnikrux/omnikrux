@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const maxAnswer = 32 << 20
+
 type Client struct {
 	endpoint string
 	token    string
@@ -109,7 +111,13 @@ func (c *Client) do(method, path string, in, out any) error {
 		return err
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(res.Body)
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxAnswer {
+		return fmt.Errorf("the answer from %s is too large to be an OmniKrux answer", c.endpoint)
+	}
 	if res.StatusCode >= 300 {
 		e := &Error{Status: res.StatusCode, Message: strings.TrimSpace(string(raw[:min(len(raw), 500)]))}
 		var wrapped struct {
