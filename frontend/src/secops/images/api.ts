@@ -80,10 +80,10 @@ export function toImageDetail(d: DetailApi): ImageDetail {
   };
 }
 const FIXES: Record<CodeKind, string> = { dependency: "Version bump in the lockfile", secret: "Revoke the secret, then remove it", config: "Change the setting" };
-export const codeGaps = (d: CodeApi): string[] => [
-  ...(d.total !== undefined && d.total > d.findings.length ? [`Showing the first ${d.findings.length.toLocaleString("en-US")} of ${d.total.toLocaleString("en-US")} findings.`] : []),
-  ...d.not_checked.map(g => `${g.repo.full_name}: ${g.need}`),
-];
+export const codeGaps = (d: CodeApi): string[] => d.not_checked.map(g => `${g.repo.full_name}: ${g.need}`);
+/** A cut list is not a gap: the page counts gaps against repos, so this line travels apart. */
+export const codeCut = (d: CodeApi): string | null =>
+  d.total !== undefined && d.total > d.findings.length ? `Showing the first ${d.findings.length.toLocaleString("en-US")} of ${d.total.toLocaleString("en-US")} findings.` : null;
 export const toCode = (d: CodeApi): CodeRow[] => d.findings.filter(f => f.check.replace("code.", "") in FIXES).map(f => {
   const kind = f.check.replace("code.", "") as CodeKind;
   return { id: f.id, kind, severity: f.severity, title: f.title, repo: f.repo?.full_name ?? "(repo gone)", path: f.path, line: f.line, check: f.target.rule ?? f.target.package ?? f.check, fix: f.fixable ? FIXES.dependency : kind === "dependency" ? "No fixed version yet" : FIXES[kind], fixable: f.fixable };
