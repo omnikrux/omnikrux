@@ -244,6 +244,40 @@ def test_kubelogin_for_another_server_id_is_refused():
     assert plugins.refusal({"command": "kubelogin", "args": KUBELOGIN}, AKS_SERVER) is None
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--authority-host", "https://login.example.test/"],
+        ["--authority-host=https://login.example.test/"],
+        ["--client-id", "--authority-host", "https://login.example.test/"],
+        ["--redirect-url", "https://login.example.test/"],
+    ],
+)
+def test_kubelogin_takes_no_flag_that_sends_the_login_elsewhere(extra):
+    cfg = {"command": "kubelogin", "args": [*KUBELOGIN, *extra]}
+    assert "other than a token" in plugins.refusal(cfg, AKS_SERVER)
+
+
+def test_what_convert_kubeconfig_writes_still_passes():
+    args = [
+        *["get-token", "-l", "spn", "--server-id", AKS_SERVER_ID, "--client-id", "c"],
+        *["-t", "t", "-e", "AzurePublicCloud", "--client-secret", "-s3cret", "--legacy"],
+        *["--pop-enabled", "--pop-claims", "u=x", "--disable-environment-override"],
+        *[
+            "--username=n",
+            "--password",
+            "p",
+            "--identity-resource-id",
+            "r",
+            "--subscription",
+            "s",
+            "--login-hint",
+            "u@example.test",
+        ],
+    ]
+    assert plugins.refusal({"command": "kubelogin", "args": args}, AKS_SERVER) is None
+
+
 def test_a_bad_server_url_is_refused_not_a_crash():
     assert plugins.refusal(AWS, "https://[bad") is not None
 

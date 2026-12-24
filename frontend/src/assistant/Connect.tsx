@@ -52,7 +52,7 @@ function Asks({ t, ask }: { t: Tok; ask: Ask }) {
   }
   return <>
     <label className={c.sw}><input type="checkbox" checked={asksApply} disabled={busy} onChange={e => void save(e.target.checked, asksDelete, e.target.checked ? null : `Let ${t.name} apply changes without asking?`)} />Ask me before applying changes
-      {!asksApply && <small>It applies what it prepares, as you. Production clusters and changes that need an approval still wait for you.</small>}</label>
+      {!asksApply && <small>It applies what it prepares, as you. Kubernetes changes on production clusters or that could give rights, and changes that need an approval, still wait for you.</small>}</label>
     {!asksApply && <label className={c.sw}><input type="checkbox" checked={asksDelete} disabled={busy} onChange={e => void save(false, e.target.checked, e.target.checked ? null : `Let ${t.name} delete without asking?`)} />Ask me before deleting</label>}
     {!!problem && <p role="alert" className={h.err}>{failure(problem)}</p>}
   </>;
@@ -159,7 +159,7 @@ export function Connect() {
   }
   const guide = made && setup(made.client, url, made.token);
 
-  return <SettingsSection id="as-connect" title="Connect your own agent" hint={<>Use an AI agent you already have, such as Claude Code or Codex. It keeps your role's limits, and what it prepares waits for your review here. Up to 10 agents. Check your AI provider's terms for how your plan may be used.</>}>
+  return <SettingsSection id="as-connect" title="Connect your own agent" hint={<>Use an AI agent you already have, such as Claude Code or Codex. It keeps your role's limits. While it asks you before applying changes, what it prepares waits for your review here. Up to 10 agents. Check your AI provider's terms for how your plan may be used.</>}>
     <RunInside />
     <SettingsCard footer={guide ? undefined : <><span className={pg.status}>{list.isSuccess && mine.length === 0 ? "No agent is connected." : ""}</span><button type="submit" className={pg.save} form="as-connect-form" disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button></>}>
       {guide ? <div role="status">

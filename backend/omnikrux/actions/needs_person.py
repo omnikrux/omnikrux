@@ -1,4 +1,4 @@
-"""Creates and edits an agent never applies by itself, whatever its owner turned off."""
+"""Creates, edits and rollbacks an agent never applies by itself, whatever its owner turned off."""
 
 # may go by themselves; every other kind asks, custom kinds too
 ALONE = {
@@ -11,6 +11,9 @@ PLAIN = {"name", "configMap", "emptyDir", "persistentVolumeClaim", "downwardAPI"
 
 
 def needs_person(action, group, kind, target, before, after) -> bool:
+    if action == "rollback":  # an edit of the pod template, which is all its before and after hold
+        action = "edit"
+        before, after = {"spec": {"template": before}}, {"spec": {"template": after}}
     if action not in ("create", "edit"):
         return False
     if (group, kind) not in ALONE or target.namespace in KUBE or target.name in KUBE:

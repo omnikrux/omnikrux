@@ -22,7 +22,7 @@ _REASON = re.compile(r"[A-Za-z]{1,64}")
 _FIELD = re.compile(r"[A-Za-z0-9_.\[\]-]{1,253}")
 _PATTERNS = (
     # Addresses first, so a credential inside a URL (userinfo, query) goes with it.
-    (re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+"), ADDRESS),
+    (re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{0,63}://[^\s\"'<>]+"), ADDRESS),
     (re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;)]+"), rf"\1 {REDACTED}"),
     (re.compile(r"k8s-aws-v1\.[A-Za-z0-9_=-]+"), REDACTED),
     (re.compile(r"eyJ[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*"), REDACTED),
@@ -48,7 +48,12 @@ def redact(text: str, *, secrets: Iterable[str] = (), hosts: Iterable[str] = ())
 def _text(value: object, limit: int, secrets: tuple[str, ...], hosts: tuple[str, ...]):
     if not isinstance(value, str) or not value:
         return None
-    return redact(value, secrets=secrets, hosts=hosts)[:limit]
+    # Cut first: an untrusted cluster's long text must not hold the one thread. The word cut in
+    # two goes too: half a secret matches nothing, and redacting can pull it into what is kept.
+    head = value[: 4 * limit]
+    if len(value) > len(head) and not value[len(head)].isspace():
+        head = "".join(head.rsplit(maxsplit=1)[:-1])
+    return redact(head, secrets=secrets, hosts=hosts)[:limit]
 
 
 def safe_status_body(
