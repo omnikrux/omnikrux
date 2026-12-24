@@ -12,7 +12,8 @@ import secrets
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm.attributes import set_committed_value
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
 from omnikrux.cloud.http import CloudError
@@ -453,8 +454,12 @@ class Runs:
             needs = ""  # what a token cloud asks of the token, said when a change is refused
 
             async def keep(state: bytes) -> None:
-                environment.state = self.state.box.encrypt(state)
-                await session.commit()
+                sealed = self.state.box.encrypt(state)
+                async with self.state.sessionmaker() as own:  # a failure leaves `session` usable
+                    this = Environment.id == plan.environment_id
+                    await own.execute(update(Environment).where(this).values(state=sealed))
+                    await own.commit()
+                set_committed_value(environment, "state", sealed)
 
             try:
                 if disks.unplaced(plan.definitions):
