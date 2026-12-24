@@ -159,6 +159,31 @@ describe("Compose", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("closing the box before the autosave timer saves what was typed", async () => {
+    const fake = installFakeEmailApi();
+    const view = render(<Compose init={{ account_id: "acc_1", mode: "new" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={() => {}} onSending={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "typed words" } });
+    view.unmount();
+    await waitFor(() => expect(fake.calls.filter((c) => c.method === "POST" && c.path === "/drafts").map((c) => (c.body as { body: string }).body)).toEqual(["typed words"]));
+  });
+
+  it("a Discard the server refuses keeps the box open and says why", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onClose = vi.fn();
+      const fake = installFakeEmailApi();
+      render(<Compose init={{ account_id: "acc_1", mode: "new" }} accounts={[account()]} templates={[]} onClose={onClose} onDone={() => {}} onSending={() => {}} />);
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: "text" } });
+      await vi.advanceTimersByTimeAsync(3100);
+      fake.failNext = undefined;
+      fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+      fake.failNext = { status: 502, code: "provider_unreachable", message: "The mail server did not answer." };
+      fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+      expect(await screen.findByText(/The draft was not deleted/)).toBeTruthy();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("with a file attached the autosave waits 30 s", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

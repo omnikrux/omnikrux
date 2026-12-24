@@ -263,12 +263,16 @@ class Notifier:
         target_id: str,
         ended: Sequence[InstanceRecord],
         now: datetime,
+        *,
+        still_firing: bool = False,
     ) -> Notice:
         """The notice for resolved instances, as the engine owes it in the transaction that drops
-        them (a crash before the delivery must not lose the resolve)."""
+        them (a crash before the delivery must not lose the resolve). While other series of the
+        target still fire, it is a "firing" notice that carries the ended ones: delivered late,
+        it must not close an incident that is still open."""
         ordered = sorted(ended, key=_by_labels)
         return Notice(
-            kind="resolved",
+            kind="firing" if still_firing else "resolved",
             rule_name=rule.name,
             project_name=project_name,
             severity=rule.severity,
@@ -401,12 +405,9 @@ class Notifier:
                 if ok:
                     self._backoff.pop((target_id, cp_id), None)
                     # A firing notice takes the owed resolve only when it carried those series.
-                    if not marks or any(i.ends_at is not None for i in notice.instances):
+                    if not marks or notice.has_ended:
                         await alerts.drop_owed(
-                            target_id,
-                            cp_id,
-                            notice.dedup_key,
-                            only_kind="resolved" if marks else None,
+                            target_id, cp_id, notice.dedup_key, only_ended=bool(marks)
                         )
                     if marks:
                         await self._mark_told(target_id, cp_id, marks, now)
@@ -417,7 +418,6 @@ class Notifier:
                         if gone:
                             part = replace(
                                 notice,
-                                kind="resolved",
                                 instances=gone,
                                 summary=RESOLVED_SUMMARY.format(count=len(gone)),
                             )
@@ -450,9 +450,17 @@ class Notifier:
             async with self._keyed(("order", row.target_id, row.contact_point_id)):
                 if not await alerts.owed_exists(row.id):  # taken or replaced while we waited
                     return
-                ok, message = await self._attempt(row.contact_point_id, row.notice)
+                notice = row.notice
+                if notice.has_ended and notice.kind in ("firing", "resolved"):
+                    # What the target needs now, not what it needed when this was owed.
+                    now_firing = any(
+                        i.state == "firing" and not i.silenced
+                        for i in await alerts.instances(row.target_id)
+                    )
+                    notice = replace(notice, kind="firing" if now_firing else "resolved")
+                ok, message = await self._attempt(row.contact_point_id, notice)
                 if message is not None or ok:
-                    await self._record(row.contact_point_id, row.target_id, row.notice, ok, message)
+                    await self._record(row.contact_point_id, row.target_id, notice, ok, message)
                 if ok or message is None:  # taken, or the contact point is gone
                     await alerts.owed_done(row.id)
                 else:

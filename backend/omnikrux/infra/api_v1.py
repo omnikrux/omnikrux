@@ -152,7 +152,8 @@ async def put_definitions(
 ) -> dict:
     """Saves the draft; nothing reaches a cloud until a plan of it is applied."""
     environment = await env.environment_or_404(session, environment_id)
-    if [d.model_dump() for d in body.definitions] == environment.definitions:
+    sent = [d.model_dump() for d in body.definitions]
+    if env.comparable(sent) == env.comparable(environment.definitions):
         return await env.put_definitions(environment_id, body, request, session)
     record = await env.begin(request, "infra_environment_change", "environment",
                              env.label(environment), {"definitions": len(body.definitions)})  # fmt: skip

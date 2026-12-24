@@ -189,8 +189,13 @@ class Jobs:
         except Exception:
             await self._undo_snooze(account_id, moved)
             raise
-        await update_cache(self.sessions, account_id, ids)
+        await update_cache(self.sessions, account_id, getattr(moved, "old", ids))
         self.state.sync.refresh(account_id)
+        if getattr(moved, "left", 0):
+            raise ProviderError(
+                "partly_moved",
+                f"{moved.left} of {len(ids)} mails could not be snoozed. Try again.",
+            )
         return jobs
 
     async def _undo_snooze(self, account_id: str, moved: list[str]) -> None:
@@ -292,7 +297,7 @@ class Jobs:
             pass
         return await self._add("send_later", account_id, draft_id, None, due, tz, note)
 
-    async def send_now(self, job_id: int) -> str:
+    async def send_now(self, job_id: int, *, actor) -> str:
         """`sent`, `gone` (no such job) or `running` (it is being sent already)."""
         async with self.sessions() as session:
             before = await session.get(JobRow, job_id)
@@ -312,7 +317,7 @@ class Jobs:
             return "gone"
         await self._set(job_id, "sending")
         try:
-            await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)
+            await send_draft(self.state, job.account_id, job.message_id, actor=actor)
         except SendBusy:
             await self._set(job_id, was)
             return "running"
@@ -363,11 +368,31 @@ class Jobs:
         # `unsure` may be cleared: discarding sends nothing
         if job.state in ("running", "sending"):
             return "running"
+        was = job.state
+        # only a pending or missed job can be sent by a tick: claim it first so the tick and this
+        # never both win; a failed or unsure one is never sent, so a crash must not revive it
+        claimed = was in ("pending", "missed")
+        if claimed and await self._claim(job_id, ("pending", "missed")) is None:
+            return "running"
+
+        async def put_back() -> None:
+            if claimed:
+                async with self.sessions() as session, session.begin():
+                    await session.execute(
+                        update(JobRow)
+                        .where(JobRow.id == job_id, JobRow.state == "running")
+                        .values(state=was)
+                    )
+
         try:
             await self.state.sync.use(job.account_id, lambda p: p.delete_draft(job.message_id))
         except ProviderError as error:
             if error.code != "not_found":
+                await put_back()
                 raise
+        except BaseException:
+            await put_back()
+            raise
         await self._drop(job_id)
         return "discarded"
 

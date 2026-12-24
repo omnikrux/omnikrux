@@ -107,6 +107,7 @@ class FakeImap:
         }
         self.caps = {"IMAP4rev1", "UIDPLUS", "IDLE", "MOVE"}
         self.hang = False
+        self.chatty = False  # an untagged line comes before every `+`, as on a busy mailbox
         self.max_line: int | None = None  # a longer command is answered BAD, like Dovecot
         self.copyuid = True  # False: COPY and MOVE do not say where the mail went
         self.stall: str | None = (
@@ -169,7 +170,7 @@ class FakeImap:
         line = (await reader.readline()).decode().rstrip("\r\n")
         literals = []
         while found := re.search(r"\{(\d+)\}$", line):
-            writer.write(b"+ go\r\n")
+            writer.write((b"* 5 EXISTS\r\n" if self.chatty else b"") + b"+ go\r\n")
             literals.append(await reader.readexactly(int(found.group(1))))
             line = (
                 line[: found.start()] + '"\x00"' + (await reader.readline()).decode().rstrip("\r\n")

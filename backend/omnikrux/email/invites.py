@@ -64,10 +64,11 @@ MAX_INVITE = 256_000
 
 def oversized_zone(ics: str) -> bool:
     """A VTIMEZONE with more than 50 rule parts: building it takes seconds, so it is not read."""
-    return any(
-        part.count("BEGIN:STANDARD") + part.count("BEGIN:DAYLIGHT") > 50
-        for part in ics.split("BEGIN:VTIMEZONE")[1:]
-    )
+    # as the library reads it: folded lines joined, any case, parameters allowed on BEGIN
+    ics = re.sub(r"(?:\r?\n)+[ \t]", "", ics).upper()
+    zones = re.split(r"^BEGIN(?:;[^\r\n]*)?:VTIMEZONE[ \t]*\r?$", ics, flags=re.MULTILINE)[1:]
+    part_line = r"^BEGIN(?:;[^\r\n]*)?:(?:STANDARD|DAYLIGHT)[ \t]*\r?$"
+    return any(len(re.findall(part_line, zone, re.MULTILINE)) > 50 for zone in zones)
 
 
 def request_event(ics: bytes, methods: tuple[str, ...] = ("REQUEST",)):
@@ -88,26 +89,34 @@ def read_invite(message: EmailMessage, own_addr: str) -> Invite | None:
     event = request_event(ics, ("REQUEST", "CANCEL")) if ics else None
     if event is None or "DTSTART" not in event:
         return None
-    start = event.decoded("DTSTART")
-    end = event.decoded("DTEND") if "DTEND" in event else start
-    organizer = event.get("ORGANIZER")
-    guests = attendees_of(event)
-    mine = next((g for g in guests if address_of(g).lower() == own_addr.lower()), None)
-    answered = str(mine.params.get("PARTSTAT", "")).upper() if mine is not None else ""
-    return {
-        "uid": str(event.get("UID", "")),
-        "title": str(event.get("SUMMARY", "")),
-        "start": moment(start),
-        "end": moment(end),
-        "tz": str(event["DTSTART"].params.get("TZID", "UTC")),
-        "location": str(event.get("LOCATION", "")),
-        "organizer_name": str(organizer.params.get("CN", "")) if organizer else "",
-        "organizer_addr": address_of(organizer) if organizer else "",
-        "guests": len(guests),
-        "attendee_addr": address_of(mine) if mine is not None else own_addr,
-        "answer": BACK.get(answered),
-        "cancelled": request_event(ics, ("CANCEL",)) is not None,
-    }
+    try:  # a part that is not quite valid (spam, old booking systems) shows the mail without a card
+        start = event.decoded("DTSTART")
+        if "DTEND" in event:
+            end = event.decoded("DTEND")
+        elif "DURATION" in event:
+            end = start + event.decoded("DURATION")
+        else:
+            end = start
+        organizer = event.get("ORGANIZER")
+        guests = attendees_of(event)
+        mine = next((g for g in guests if address_of(g).lower() == own_addr.lower()), None)
+        answered = str(mine.params.get("PARTSTAT", "")).upper() if mine is not None else ""
+        return {
+            "uid": str(event.get("UID", "")),
+            "title": str(event.get("SUMMARY", "")),
+            "start": moment(start),
+            "end": moment(end),
+            "tz": str(event["DTSTART"].params.get("TZID", "UTC")),
+            "location": str(event.get("LOCATION", "")),
+            "organizer_name": str(organizer.params.get("CN", "")) if organizer else "",
+            "organizer_addr": address_of(organizer) if organizer else "",
+            "guests": len(guests),
+            "attendee_addr": address_of(mine) if mine is not None else own_addr,
+            "answer": BACK.get(answered),
+            "cancelled": request_event(ics, ("CANCEL",)) is not None,
+        }
+    except (AttributeError, ValueError, TypeError, KeyError):
+        return None
 
 
 def ical_reply(

@@ -90,6 +90,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const [month, setMonth] = useState(today.slice(0, 7));
   const [pickEnd, setPickEnd] = useState(false);
   const [dropping, setDropping] = useState<PtoOut | null>(null);
+  const [dropError, setDropError] = useState<string | null>(null);
   const [oError, setOError] = useState<string | null>(null);
   const [offOpen, setOffOpen] = useState(false);
   const resetO = () => { setOffOpen(false); setKind("vacation"); setFrom(""); setTo(""); setNote(""); setPtoId(null); setPtoVersion(undefined); setPickEnd(false); setOError(null); setORefused(null); };
@@ -121,7 +122,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   };
   const livePto = ptoId ? pto.find(x => x.id === ptoId) : undefined;
   const oGone = !!ptoId && !livePto;
-  const dropO = async (p: PtoOut) => { try { await removePto(p.id); setDropping(null); if (ptoId === p.id) resetO(); onChanged("pto"); } catch (err) { setOError(failure(err)); } };
+  const dropO = async (p: PtoOut) => { setDropError(null); try { await removePto(p.id); setDropping(null); if (ptoId === p.id) resetO(); onChanged("pto"); } catch (err) { setDropError(failure(err)); } };
 
   // Balance
   const b = balance(mine, year, allowed ?? 0, today);
@@ -254,7 +255,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                         <td><span className={`okx-badge ${STATUS_TONE[st]}`}>{st}</span></td>
                         <td><span className={css.acts}>
                           <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} disabled={!!needs} title={needs ?? undefined} onClick={() => editO(p)}>{PEN}</button>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDropping(p)}>{BIN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} disabled={!!needs} title={needs ?? undefined} onClick={() => { setDropError(null); setDropping(p); }}>{BIN}</button>
                         </span></td>
                       </tr>
                     );
@@ -266,6 +267,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
             {dropping && (
               <div className={styles.dialog} role="alertdialog" aria-label="Remove days off" style={{ margin: "0 16px 16px" }}>
                 <span>Remove the {PTO_NAMES[dropping.kind].toLowerCase()} from {dayText(dropping.start_date)} to {dayText(dropping.end_date)}?</span>
+                {dropError && <p className={styles.err} role="alert">{dropError}</p>}
                 <div className={styles.row}>
                   <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void dropO(dropping)}>Yes, remove days off</button>
                   <button type="button" className={styles.btn} autoFocus onClick={() => setDropping(null)}>Keep days off</button>

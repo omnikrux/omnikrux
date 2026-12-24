@@ -37,7 +37,12 @@ ASKS = (
     f" switch). {WINDOW}"
 )
 DELETES = f'It deletes something and "Ask me before deleting" is on. {WINDOW}'
-PRODUCTION = f"It changes a production cluster, which always needs the person. {WINDOW}"
+PRODUCTION = (
+    "This cluster is production, or OmniKrux does not know what it is. "
+    "Apply it yourself in the assistant's window."
+)
+NEEDS_REASON = f"It needs a reason from the person. {WINDOW}"
+SECOND = "A second person must approve it: the request was made, and it waits in Kubernetes."
 APPROVAL = f"It needs a second person's approval. {WINDOW}"
 NEEDS_PERSON = (
     "This change can give more rights or open something up, so it always needs the person. "
@@ -225,16 +230,22 @@ async def _write(
     try:
         status, answer = await call(app, method, path, body, extra)
     except (aiohttp.ClientError, TimeoutError, ValueError):
+        status = None
+    if status is None or status >= 500:  # it may have written: never told as not done
         await people.settle_apply(d["id"], "failed")
-        return _answer(
-            "refused",
-            f"{app.title} did not answer; check there whether it changed, then ask again.",
-        )
+        return _answer("unknown", f"{app.title} did not answer.")
     if status >= 400:
         await people.settle_apply(d["id"], "refused")
         return _answer("refused", _said(answer, status))
     await people.settle_apply(d["id"], "applied")
-    return _answer("applied", f"Applied: {d.get('title')}.", _made(answer, made))
+    # the Kubernetes pipeline says whether it is done, started or only asked for
+    ran = answer.get("outcome") if app.id == "kubernetes" and isinstance(answer, dict) else None
+    if ran == "pending":
+        return _answer("waits", SECOND)
+    told = f"Applied: {d.get('title')}."
+    if ran == "started":
+        told = f"Started: {d.get('title')}. It is still running; check it in Kubernetes."
+    return _answer("applied", told, _made(answer, made))
 
 
 async def _kubernetes(people, call, app, extra, d, args, change, asks_delete) -> dict[str, Any]:
@@ -256,8 +267,10 @@ async def _kubernetes(people, call, app, extra, d, args, change, asks_delete) ->
     wait = None
     if plan.get("blocked"):
         wait = f"{' '.join(map(str, plan['blocked']))[:300]} {WINDOW}"
-    elif cluster.get("environment") == "production" or plan.get("needs_reason"):
+    elif cluster.get("environment") in (None, "production", "unknown"):
         wait = PRODUCTION
+    elif plan.get("needs_reason"):
+        wait = NEEDS_REASON
     elif plan.get("apply_label") == ASK_LABEL:
         wait = APPROVAL
     elif plan.get("needs_person") is not False:

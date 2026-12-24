@@ -109,7 +109,13 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
     if (inner) inner.querySelector<HTMLButtonElement>("button:last-of-type")?.click();
     else close();
   };
-  const submit = (e: FormEvent) => { e.preventDefault(); onSubmit(); };
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    // A date the box could not read is not the date the form holds: never save past it.
+    const unread = e.currentTarget.querySelector<HTMLElement>("[data-unread]:not(:disabled)");
+    if (unread) { unread.focus(); return; }
+    onSubmit();
+  };
 
   return (
     <>

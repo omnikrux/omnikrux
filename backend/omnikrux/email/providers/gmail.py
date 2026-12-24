@@ -4,7 +4,6 @@ import asyncio
 import base64
 from datetime import UTC, datetime
 from email.message import EmailMessage
-from email.utils import getaddresses, parseaddr
 from typing import Literal
 from urllib.parse import quote
 
@@ -17,7 +16,10 @@ from omnikrux.email.providers import (
     Header,
     ProviderError,
     Query,
+    address_of,
+    addresses_of,
     api,
+    recipient_count,
     term,
 )
 
@@ -87,15 +89,16 @@ class GmailProvider:
                     return None
                 raise
         headers = {h["name"].lower(): h["value"] for h in item["payload"]["headers"]}
-        name, address = parseaddr(headers.get("from", ""))
-        recipients = getaddresses([headers.get("to", ""), headers.get("cc", "")])
+        name, address = address_of(headers.get("from", ""))
+        # not strict: a cut header ends mid entry, which must not drop the whole list
+        recipients = addresses_of([headers.get("to", ""), headers.get("cc", "")], strict=False)
         label_ids = item.get("labelIds", [])
         return Header(
             message_id=item["id"],
             thread_id=item["threadId"],
             from_name=name or address,
             from_addr=address,
-            to_count=len([r for r in recipients if r[1]]),
+            to_count=recipient_count(headers.get("to", ""), headers.get("cc", "")),
             to_name=next((n or a for n, a in recipients if a), ""),
             subject=headers.get("subject", ""),
             sent_at=datetime.fromtimestamp(int(item["internalDate"]) / 1000, UTC),
@@ -141,22 +144,38 @@ class GmailProvider:
             params.append(("labelId", folder.folder_id))
         changed: set[str] = set()
         gone: set[str] = set()
+        deleted: set[str] = set()
+
+        def arrive(mail_id: str) -> None:
+            if mail_id not in deleted:
+                gone.discard(mail_id)
+                changed.add(mail_id)
+
+        def leave(mail_id: str) -> None:
+            changed.discard(mail_id)
+            gone.add(mail_id)
+
         newest = cursor
         more = False
         for _ in range(HISTORY_PAGES):
             page = await self._call("GET", "/history", params=params)
             records = page.get("history", [])
-            for record in records:
-                for key in ("messagesAdded", "labelsAdded"):
-                    for entry in record.get(key, []):
+            for record in records:  # the last event of a mail wins: archived, then back, is back
+                for entry in record.get("messagesAdded", []):
+                    arrive(entry["message"]["id"])
+                for entry in record.get("labelsAdded", []):
+                    if folder.folder_id in entry.get("labelIds", []):
+                        arrive(entry["message"]["id"])
+                    elif entry["message"]["id"] not in gone:
                         changed.add(entry["message"]["id"])
-                for entry in record.get("messagesDeleted", []):
-                    gone.add(entry["message"]["id"])
                 for entry in record.get("labelsRemoved", []):
                     if folder.folder_id in entry.get("labelIds", []):
-                        gone.add(entry["message"]["id"])
-                    else:
+                        leave(entry["message"]["id"])
+                    elif entry["message"]["id"] not in gone:
                         changed.add(entry["message"]["id"])
+                for entry in record.get("messagesDeleted", []):
+                    leave(entry["message"]["id"])
+                    deleted.add(entry["message"]["id"])
             if records:
                 newest = str(records[-1]["id"])  # if the pages run out here, go on from this record
             token = page.get("nextPageToken")

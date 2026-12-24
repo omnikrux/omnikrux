@@ -1,6 +1,7 @@
 """Reading one message and changing messages: the parts that go to the provider live."""
 
 import asyncio
+import logging
 import re
 from dataclasses import asdict
 from email import policy
@@ -17,6 +18,7 @@ from omnikrux.email.models import HeaderRow
 from omnikrux.email.providers import Header
 from omnikrux.email.safehtml import safe_html
 
+log = logging.getLogger(__name__)
 # A real mail has far fewer; a crafted one with more would freeze Email while it is read.
 MAX_BOUNDARY_LINES = 1000
 MAX_CONTAINERS = 200
@@ -29,6 +31,21 @@ class Unreadable(ValueError):
     pass
 
 
+class _Tolerant(policy.EmailPolicy):
+    """A stranger's header must never fail the request that reads it: a broken one is empty."""
+
+    def header_fetch_parse(self, name, value):
+        if name.lower().startswith("content-"):  # a huge one takes the library seconds to read
+            value = value[:10_000]  # never To or Cc: reply to all needs the whole list
+        try:
+            return super().header_fetch_parse(name, value)
+        except Exception:  # noqa: BLE001  # the library raises more than one kind on broken text
+            return super().header_fetch_parse(name, "")  # empty, with the fields callers read
+
+
+TOLERANT = _Tolerant()
+
+
 def parse(raw: bytes) -> EmailMessage:
     """Raises `Unreadable` for a mail built to be too costly to read."""
     lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")  # the parser also ends at a bare CR
@@ -39,14 +56,29 @@ def parse(raw: bytes) -> EmailMessage:
     ) > MAX_CONTAINERS:
         raise Unreadable(TOO_COMPLEX)
     try:
-        return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[return-value]
-    except RecursionError:
+        return BytesParser(policy=TOLERANT).parsebytes(raw)  # type: ignore[return-value]
+    except Exception:  # noqa: BLE001  # the library raises more than one kind on a broken mail
         raise Unreadable(TOO_COMPLEX) from None
 
 
 def parts_of(msg: EmailMessage) -> list[EmailMessage]:
     """Every leaf part, numbered by position: the number in `/parts/{n}` is index + 1."""
-    return [p for p in msg.walk() if not p.is_multipart()]
+
+    def leaves(part: EmailMessage) -> list[EmailMessage]:
+        # a mail attached to a mail is one attachment: its own parts are not this mail's
+        if part.get_content_type() == "message/rfc822" or not part.is_multipart():
+            return [part]
+        return [leaf for child in part.iter_parts() for leaf in leaves(child)]  # type: ignore[arg-type]
+
+    return leaves(msg)
+
+
+def data_of(part: EmailMessage) -> bytes:
+    """The bytes of a file part; for an attached mail, the mail itself."""
+    if part.get_content_type() == "message/rfc822":
+        inner = part.get_payload(0)
+        return inner.as_bytes() if inner is not None else b""
+    return part.get_payload(decode=True) or b""
 
 
 def cids_of(parts: list[EmailMessage]) -> dict[str, int]:
@@ -91,7 +123,8 @@ def read_message(
     """One message to show; a mail Email can't read safely comes back with only `error` set."""
     try:
         return shown(raw, account_id, message_id, allow_images, own_addr)
-    except (Unreadable, RecursionError):
+    except Exception as error:  # noqa: BLE001
+        log.warning("A mail could not be shown: %s", type(error).__name__)
         return {
             "message_id": message_id,
             "from_name": "",
@@ -113,6 +146,11 @@ def attachment_name(part: EmailMessage) -> str | None:
     """The name the reader and a draft resave both use for a file part; None for a body part."""
     if name := part.get_filename():
         return name
+    if part.get_content_type() == "message/rfc822":
+        inner = part.get_payload(0)
+        subject = str(inner["Subject"] or "") if inner is not None else ""
+        subject = "".join(c for c in subject[:80] if c.isprintable())
+        return f"{subject or 'mail'}.eml"
     return "attachment" if part.get_content_disposition() == "attachment" else None
 
 
@@ -123,7 +161,7 @@ def size_of(part: EmailMessage) -> int:
         if isinstance(text, str):
             letters = "".join(text.split())
             return max(len(letters) * 3 // 4 - letters[-2:].count("="), 0)
-    return len(part.get_payload(decode=True) or b"")
+    return len(data_of(part))
 
 
 def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_addr: str) -> dict:
@@ -184,7 +222,7 @@ def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_
 def part_of(raw: bytes, number: int) -> EmailMessage | None:
     try:
         parts = parts_of(parse(raw))
-    except (Unreadable, RecursionError):
+    except Exception:  # noqa: BLE001
         return None
     return parts[number - 1] if 1 <= number <= len(parts) else None
 
