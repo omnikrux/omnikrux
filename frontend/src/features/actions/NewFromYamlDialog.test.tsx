@@ -15,7 +15,7 @@ vi.mock("./lazyCodeMirror", () => ({
       area.setAttribute("aria-label", label);
       area.addEventListener("input", () => onChange(area.value));
       parent.append(area);
-      return { focus: () => area.focus(), destroy: () => area.remove() };
+      return { focus: () => area.focus(), destroy: () => area.remove(), setReadOnly: (on: boolean) => { area.readOnly = on; } };
     },
   }),
 }));
@@ -37,12 +37,12 @@ function server(rows: object[], failing: string[] = [], outcome = "succeeded") {
   return calls;
 }
 
-function open(from: KindInfo | null = null) {
+function open(from: KindInfo | null = null, clusters = [CLUSTER]) {
   const onOpen = vi.fn();
   const onClose = vi.fn();
   const view = render(
     <QueryClientProvider client={new QueryClient()}>
-      <NewFromYamlDialog clusters={[CLUSTER]} clusterId="a" namespace="shop" namespacesOf={() => []} from={from} onOpen={onOpen} onClose={onClose} />
+      <NewFromYamlDialog clusters={clusters} clusterId="a" namespace="shop" namespacesOf={() => []} from={from} onOpen={onOpen} onClose={onClose} />
     </QueryClientProvider>,
   );
   return { onOpen, onClose, view };
@@ -148,5 +148,20 @@ describe("New from YAML", () => {
     await screen.findByRole("heading", { name: "Created" });
     expect(vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith("/apply"))?.[1]?.body).toBe('{"reason":"ticket 42"}');
     expect(calls.filter((c) => c.includes("/apply"))).toHaveLength(1);
+  });
+});
+
+describe("New from YAML while the review is being read", () => {
+  it("locks the cluster, the namespace and the text, so the plan shown is for what is on screen", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((done) => { answer = done; })));
+    open(null, [CLUSTER, { ...CLUSTER, id: "b", name: "test-eu" }]);
+    await review();
+    expect(screen.getByLabelText("Cluster")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText(/Namespace for documents/)).toHaveProperty("disabled", true);
+    expect(screen.getByRole("textbox", { name: "YAML to create" })).toHaveProperty("readOnly", true);
+    answer(new Response(JSON.stringify({ detail: "No." }), { status: 422 }));
+    await waitFor(() => expect(screen.getByLabelText("Cluster")).toHaveProperty("disabled", false));
+    expect(screen.getByRole("textbox", { name: "YAML to create" })).toHaveProperty("readOnly", false);
   });
 });

@@ -1,9 +1,10 @@
-import { afterEach, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SignedIn, SignedInGrants, type Grant } from "../../api/session";
 import type { ResourceRow } from "../../api/types";
 import { CLUSTERS_QUERY_KEY } from "../../api/useClusters";
+import { ActionsProvider } from "../actions/ActionsProvider";
 import { toolsFor } from "../actions/tools";
 import { useTools } from "./Tools";
 
@@ -49,4 +50,32 @@ it("a CronJob offers the one of Suspend and Resume that applies, then Run now", 
   const cron = { ...pod, kind: "CronJob" };
   expect(toolsFor("cronjobs.batch", verbs, { ...cron, columns: { status: "Scheduled" } })).toEqual(["edit", "suspend", "run_now", "delete"]);
   expect(toolsFor("cronjobs.batch", verbs, { ...cron, columns: { status: "Suspended" } })).toEqual(["edit", "resume", "run_now", "delete"]);
+});
+
+it("reads the revisions again when the deployment changes, so Roll back comes on", async () => {
+  const revision = (n: number, current = false) => ({ revision: n, current, images: ["web:1"], created_at: null, replicas: 1, change_cause: null, name: `web-${n}` });
+  let list = [revision(1, true)];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(list))));
+  const deployment = (version: string, name: string): ResourceRow => ({ ...pod, kind: "Deployment", name, columns: { resource_version: version } });
+  function Deployment({ row }: { row: ResourceRow }) {
+    const tools = useTools({ row, kindKey: "deployments.apps", verbs: ["get", "update", "patch"], onEditing: () => {} });
+    return <div>{tools.buttons}</div>;
+  }
+  const client = new QueryClient();
+  client.setQueryData(CLUSTERS_QUERY_KEY, [{ id: "c1", name: "prod-eu", environment: "production" }]);
+  const tree = (version: string, name = "web") => <QueryClientProvider client={client}><SignedIn.Provider value={user}><SignedInGrants.Provider value={[{ app: "kubernetes", role: "admin", scope: null }]}><ActionsProvider><Deployment row={deployment(version, name)} /></ActionsProvider></SignedInGrants.Provider></SignedIn.Provider></QueryClientProvider>;
+  const view = render(tree("1"));
+  const button = () => screen.getByRole("button", { name: /Roll back/ }) as HTMLButtonElement;
+  await waitFor(() => expect(button().disabled).toBe(true));
+  // Another deployment is never judged by this one's revisions while its own are being read.
+  const answering = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}));
+  view.rerender(tree("1", "api"));
+  expect(button().disabled).toBe(false);
+  vi.mocked(fetch).mockImplementation(answering);
+  view.rerender(tree("1"));
+  list = [revision(2, true), revision(1)];
+  view.rerender(tree("2"));
+  await waitFor(() => expect(button().disabled).toBe(false));
+  vi.unstubAllGlobals();
 });

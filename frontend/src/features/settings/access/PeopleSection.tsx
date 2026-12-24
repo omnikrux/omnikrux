@@ -14,6 +14,7 @@ import { InviteDrawer, LinkResult } from "./InviteDrawer";
 import { GrantChip, GrantPicker, Summary } from "./GrantPicker";
 import { chips, choiceOf, emptyChoice, initials, plan, removalOrder, scopeWords, specs, type Chip, type Choice, type GrantRow, type Invite, type MadeInvite, type People, type Person, type SubjectKind } from "./model";
 import { madeBy } from "../../people/OwnerPicker";
+import { Stale } from "./Stale";
 
 type Row = { kind: SubjectKind; id: string; name: string; sub: string; grants: GrantRow[]; local?: boolean; password?: boolean; invite?: Invite };
 type Editing = { subject: Row | null; chip: Chip | null };
@@ -58,7 +59,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   const [inviting, setInviting] = useState(false);
   const [link, setLink] = useState<{ made: MadeInvite; words: string } | null>(null);
 
-  if (people.isError) return <p role="alert" className={h.err}>People and grants could not be read. {failure(people.error)}</p>;
+  if (people.isLoadingError) return <p role="alert" className={h.err}>People and grants could not be read. {failure(people.error)}</p>;
   if (!people.data) return <p className={s.notice} role="status">Reading who has access…</p>;
   const all = rows(people.data, invites.data ?? []);
   const match = (r: Row) => `${r.name} ${r.sub}`.toLowerCase().includes(find.trim().toLowerCase());
@@ -140,6 +141,8 @@ export function PeopleSection({ admin }: { admin: boolean }) {
       <div className={a.seg} role="group" aria-label="Show">{VIEWS.map(([id, words]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{words}</button>)}</div>
       <input className={a.find} aria-label="Find a person or group" placeholder="Find a person or group" value={find} onChange={e => setFind(e.target.value)} />
     </div>
+    <Stale q={people} />
+    {invites.isError && <p role="alert" className={h.err}>Open invites could not be read. {failure(invites.error)}</p>}
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {ended && <p role="status" className={h.sm}>{ended}</p>}
     <SettingsCard padded={false}>

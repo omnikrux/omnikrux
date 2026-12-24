@@ -1368,3 +1368,13 @@ it("opens the page the address names, not the page the shell saw last", () => {
   render(<SettingsView tab="kubernetes" kinds={KINDS.kinds} />);
   expect(location.hash).toBe("#/settings/look");
 });
+
+it("says why a cluster could not be checked again", async () => {
+  serve({
+    clusters: [{ ...fileCluster, state: "error", message: "no route" } as Cluster],
+    write: () => new Response(JSON.stringify({ detail: "The cluster did not answer." }), { status: 502 }),
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("The cluster did not answer.");
+});
