@@ -70,7 +70,15 @@ async def test_gmail():
 
 @pytest.mark.parametrize(
     ("status", "code"),
-    [(401, "auth_failed"), (403, "auth_failed"), (413, "too_large"), (503, "unreachable")],
+    [
+        (401, "auth_failed"),
+        (403, "auth_failed"),
+        (413, "too_large"),
+        (500, "unreachable"),
+        (503, "unreachable"),
+        (502, "unsure"),
+        (504, "unsure"),
+    ],
 )
 async def test_api_errors(status, code):
     http, _ = _client(lambda request: httpx.Response(status))
@@ -199,3 +207,43 @@ async def test_smtp_keeps_the_name_for_tls():
 
         name, peer = await asyncio.to_thread(opened)
     assert (name, peer) == ("smtp.rebind.test", "127.0.0.1")  # starttls checks `_host`
+
+
+async def test_smtp_that_takes_the_mail_and_goes_quiet_is_unsure(monkeypatch):
+    monkeypatch.setattr("omnikrux.mailsend.SEND_SECONDS", 0.5)
+    async with serve_fake_smtp() as smtp:
+        smtp.never_confirm_data = True
+        with pytest.raises(MailSendError) as caught:
+            await send_mail(_password(smtp.port), _message())
+    assert caught.value.code == "unsure"
+    assert "Check Sent" in caught.value.message
+    assert len(smtp.messages) == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (httpx.ReadTimeout("slow"), "unsure"),
+        (httpx.RemoteProtocolError("cut"), "unsure"),
+        (httpx.ConnectError("no route"), "unreachable"),
+        (httpx.ConnectTimeout("no route"), "unreachable"),
+    ],
+)
+async def test_api_that_breaks_after_the_request_is_unsure(error, code):
+    def broken(request):
+        raise error
+
+    http, _ = _client(broken)
+    with pytest.raises(MailSendError) as caught:
+        await send_mail(_oauth("microsoft"), _message(), http=http, endpoints=ENDPOINTS)
+    assert caught.value.code == code
+
+
+async def test_smtp_that_drops_at_rcpt_is_unreachable_not_unsure(monkeypatch):
+    monkeypatch.setattr("omnikrux.mailsend.SEND_SECONDS", 0.3)
+    async with serve_fake_smtp() as smtp:
+        smtp.stall_rcpt_seconds = 2
+        with pytest.raises(MailSendError) as caught:
+            await send_mail(_password(smtp.port), _message())
+    assert caught.value.code == "unreachable"
+    assert not smtp.messages
