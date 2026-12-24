@@ -309,7 +309,9 @@ export function ControlEvidence({ id }: { id: string }) {
   const q = useProcess();
   const v = q.data;
   const rows = v ? [...v.issues.map(i => ({ ...i, ok: false })), ...v.passed.map(p => ({ ...p, target: null, ok: true }))].filter(r => r.controls.includes(id)) : [];
-  if (!v?.scan) return <p className={s.hint}>No scan has run yet. <a href="#/compliance">Run the process</a> to keep evidence.</p>;
+  if (q.isError) return <div className={s.alert} role="alert"><div><b>The scan results could not be loaded</b>{failure(q.error)}</div></div>;
+  if (!v) return <p className={s.hint} role="status">Loading…</p>;
+  if (!v.scan) return <p className={s.hint}>No scan has run yet. <a href="#/compliance">Run the process</a> to keep evidence.</p>;
   if (rows.length === 0) return <p className={s.hint}>No OmniKrux check covers this control. Its evidence is your company’s own work.</p>;
   return <>
     <p className={s.hint}>From the <a href={scanHash(v.scan.id)}>scan of {when(v.scan.finished_at)}</a>.</p>
