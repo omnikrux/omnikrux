@@ -223,3 +223,14 @@ describe("plain words for what a server or Git would refuse", () => {
     expect(gitProblem("fatal: unable to access 'https://nope.invalid/x.git/': Could not resolve host: nope.invalid")).not.toMatch(/fatal|unable to access/);
   });
 });
+
+describe("drift when the environments can't be read", () => {
+  it("says so and does not say there is nothing to decide", async () => {
+    rows = [];
+    routes["GET /api/infra/environments"] = () => [500, { detail: { code: "x", message: "The list broke." } }];
+    open();
+    expect(await screen.findByText(/The list broke/)).toBeTruthy();
+    await screen.findByRole("button", { name: "Check now" });
+    expect(screen.queryByText(/Nothing to decide/)).toBeNull();
+  });
+});
