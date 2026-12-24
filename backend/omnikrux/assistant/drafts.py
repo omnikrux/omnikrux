@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, literal_column, or_, select
 
 from omnikrux.assistant import files, history
-from omnikrux.assistant.loop import draft_out, iso, purge, utcnow
+from omnikrux.assistant.loop import draft_out, iso, purge, reverse_of, utcnow
 from omnikrux.assistant.models import Conversation, Draft, File, Message, ProviderModel
 from omnikrux.assistant.router import fail, refuse_cross_origin, signed_in
 from omnikrux.assistant.wrapper import mask, mask_text
@@ -62,7 +62,9 @@ async def _settle(request: Request, draft_id: str, state: str, made: dict | None
             # where it happened in the conversation, so a reopened one still shows it there
             c = d.conversation_id and await session.get(Conversation, d.conversation_id)
             if state == "applied" and c:
-                meta = {"app": d.app, "kind": d.kind, "made": made}
+                # draft and values: for Undo, once the draft is gone
+                meta = {"app": d.app, "kind": d.kind, "made": made, "draft": d.id}
+                meta["values"] = reverse_of(d.title, d.plan)
                 session.add(Message(conversation_id=c.id, role="applied", text=d.title, meta=meta))
             await session.commit()
 

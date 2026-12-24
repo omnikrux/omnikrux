@@ -17,7 +17,7 @@ function Copy({ text }: { text: string }) {
   return <button type="button" onClick={() => { void navigator.clipboard?.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); }}><Ic n={done ? "check" : "copy"} size={15} />{done ? "Copied" : "Copy"}</button>;
 }
 
-export interface ThreadActions { model?: string; onEdit(e: Entry): void; onTry(e: Entry): void; onFork(e: Entry): void; onUndo(title: string): void; onAgain(e: Entry): void }
+export interface ThreadActions { model?: string; onEdit(e: Entry): void; onTry(e: Entry): void; onFork(e: Entry): void; onUndo(e: Entry): void; onAgain(e: Entry): void }
 
 export function Thread({ model, onEdit, onTry, onFork, onUndo, onAgain }: ThreadActions) {
   const log = useChat("log"), busy = useChat("busy"), upto = useChat("upto"), priv = useChat("priv");
@@ -35,7 +35,7 @@ export function Thread({ model, onEdit, onTry, onFork, onUndo, onAgain }: Thread
             {!priv && e.mid !== undefined && i === lastAnswer && <Tool n="retry" label="Try again" disabled={busy || !model} onClick={() => onTry(e)} />}
             {!priv && e.mid !== undefined && <Tool n="fork" label="New chat from here" disabled={busy} onClick={() => onFork(e)} />}</div>}</>
         : e.k === "applied" ? <><Ic n="check" size={16} /><span>Applied: {e.href ? <a href={e.href}>{e.text}</a> : e.text}</span>{e.at && <time dateTime={e.at}>{clock(e.at)}</time>}
-            {model && !priv && <button type="button" aria-label={`Undo ${e.text}`} disabled={busy} onClick={() => onUndo(e.text)}>Undo</button>}</>
+            {model && !priv && <button type="button" aria-label={`Undo ${e.text}`} disabled={busy} onClick={() => onUndo(e)}>Undo</button>}</>
         : e.k === "reads" ? <span className={s.did}><Ic n="check" size={16} />{e.reads!.length === 1 ? <ReadOne r={e.reads![0]} text={readLine(e.reads!)} /> : <details><summary>{readLine(e.reads!)}</summary><ul>{e.reads!.map((r, j) => <li key={j}><ReadOne r={r} text={r.words} /></li>)}</ul></details>}</span>
         : e.act === "usage" ? <><b>Usage limit reached</b> {e.text} <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer noopener">Manage usage</a></>
         : e.act === "signin" ? <>{e.text} <a href={settingsHash("assistant")}>Sign in again</a></>

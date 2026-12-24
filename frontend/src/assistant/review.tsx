@@ -49,15 +49,31 @@ export function query(apply: unknown): string {
 }
 /** A field's path in words ("time.from" is "Time from"); the raw path stays in the title attribute. */
 export function label(path: string): string {
-  const w = path.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[._\[\]\s]+/).filter(Boolean).join(" ").toLowerCase();
+  // "panels[p1].unit" is "Panel unit": the id in brackets is internal.
+  const w = path.replace(/ies\[[^\]]*\]/g, "y").replace(/s\[[^\]]*\]/g, "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[._\[\]\s]+/).filter(Boolean).join(" ").toLowerCase();
   return w ? w[0].toUpperCase() + w.slice(1) : path;
+}
+const empty = (v: unknown) => v == null || v === "" || (typeof v === "object" && Object.keys(v).length === 0);
+/** A change a person wants to read: nothing empty on both sides, and no internal id. */
+export const shownChange = (c: Change) => !(empty(c.before) && empty(c.after)) && !/\]\.id$/.test(c.path); // a list item's id; "source.id" says which source, so it stays
+/** A value in words, never JSON: a source by its name, kind and address; ids and empty fields left out. */
+export function words(v: unknown): string {
+  if (empty(v)) return "none";
+  if (Array.isArray(v)) return v.map(words).join(v.some(x => x && typeof x === "object") ? "\n" : ", ");
+  if (typeof v !== "object") return String(v);
+  const o = v as Record<string, unknown>, name = o.source; // only a project's sources carry this
+  if (typeof name === "string" && typeof o.type === "string") {
+    const where = [o.type[0].toUpperCase() + o.type.slice(1), o.address].filter(Boolean).join(", ");
+    return [`${name} (${where})`, o.filter && `filter ${o.filter}`, o.filter_note].filter(Boolean).join(". ");
+  }
+  return Object.entries(o).filter(([k, x]) => (k !== "id" || !(o.name || o.title)) && !empty(x)).map(([k, x]) => `${k.replace(/_/g, " ")}: ${words(x)}`).join(", ");
 }
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/;
 const utc = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" });
 /** A value as it reads best: several lines and lists or objects as a block, never one endless line of JSON. */
 function Value({ v }: { v: unknown }) {
   if (v == null) return <span className={s.sub}>(none)</span>;
-  if (typeof v === "object") return <pre className={s.block}>{JSON.stringify(v, null, 2)}</pre>;
+  if (typeof v === "object") return <pre className={s.block}>{words(v)}</pre>;
   if (typeof v === "string" && v.includes("\n")) return <pre className={s.block}>{v}</pre>;
   if (typeof v === "string" && ISO.test(v) && !Number.isNaN(Date.parse(v))) return <time className={s.text} dateTime={v} title={v}>{utc.format(Date.parse(v))} UTC</time>;
   return <span className={typeof v === "string" ? s.text : s.mono}>{String(v)}</span>;
@@ -72,7 +88,7 @@ const panelsOf = (doc: unknown): Panel[] | null => { const p = (doc as { panels?
 const shownOf = (p: Panel | undefined) => p && <><strong className={s.text}>{p.title || "Untitled panel"}</strong>{p.queries?.map((q, i) => <pre key={i} className={s.block}>{q.expr}</pre>)}</>;
 /** Every change as before and after; a dashboard's panels read as title and query, with the whole document one step away. */
 function Changes({ plan }: { plan: AppPlan }) {
-  const changes = plan.changes ?? [];
+  const changes = (plan.changes ?? []).filter(shownChange);
   const created = plan.before === null || (changes.length > 0 && changes.every(c => c.before == null));
   const now = panelsOf(plan.after), was = panelsOf(plan.before) ?? [];
   const byId = (list: Panel[]) => new Map(list.map((p, i) => [p.id ?? String(i), p]));
@@ -97,10 +113,10 @@ function Changes({ plan }: { plan: AppPlan }) {
 /** The server compares the plan made now with the one prepared (both masked alike); a failed call warns, as the safe side. */
 const differs = (d: Draft, body: { diff?: unknown; changes?: Change[] | null }) =>
   postJson<{ changed: string[] }>(`/api/assistant/proposals/${encodeURIComponent(d.id)}/changed`, body).then(r => r.changed.length > 0, () => true);
-function Origin({ d, diff }: { d: Draft; diff: unknown }) {
+function Origin({ d, diff, said }: { d: Draft; diff: unknown; said?: string[] }) {
   const [changed, setChanged] = useState(false);
   useEffect(() => { let on = true; void differs(d, { diff: diff && typeof diff === "object" ? diff : undefined }).then(c => on && setChanged(c)); return () => { on = false; }; }, [d, diff]);
-  return <WhyPrepared why={why(d)} sources={read(d)} changed={changed} />;
+  return <WhyPrepared why={why(d).filter(l => !said?.includes(l))} sources={read(d)} changed={changed} />;
 }
 /** Monitoring says who an alert reaches in counts; any other app's `affects` is shown as it came. */
 const affects = (a: unknown): [string, ReactNode] => {
@@ -138,7 +154,7 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
       if (!start) throw new Error("Changes to Kubernetes can only be reviewed inside the hub.");
       const a = d.args as { action: string; target: never; params?: Record<string, unknown> };
       const out = await start({ action: a.action, target: a.target, params: a.params ?? {}, origin: { assistant_proposal: d.id } } as never, {
-        origin: (plan: Plan) => <Origin d={d} diff={plan.diff} />,
+        origin: (plan: Plan) => <Origin d={d} diff={plan.diff} said={plan.summary} />,
       });
       return out && { message: out.message, at: new Date().toISOString() };
     }

@@ -98,7 +98,8 @@ _SOURCE_PICK = {
     "type": "object",
     "description": (
         "One of {source_id} (a saved source id from list_projects) or {tool:{type: prometheus"
-        "|loki|alertmanager, namespace, service, port}} copied from find_tools; optional "
+        "|loki|alertmanager, namespace, service, port}} copied from find_tools (port as text, "
+        'for example "3100"); optional '
         'filter: a label filter like cluster="a", left out it is the one the setup page '
         'suggests, "" for none'
     ),
@@ -380,7 +381,7 @@ PACK = {
                     "type": "object",
                     "description": (
                         "{type: prometheus|loki|alertmanager, namespace, service, port} "
-                        "copied from find_tools"
+                        'copied from find_tools, port as text, for example "3100"'
                     ),
                 },
                 "filter": {"type": "string"},

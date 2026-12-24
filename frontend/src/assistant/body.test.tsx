@@ -282,7 +282,7 @@ it("applies a third app's POST, PATCH and DELETE through the routes its pack nam
   expect(screen.getByText("What it affects")).toBeTruthy();
   const blocks = [...sheet.querySelectorAll("pre")].map(p => p.textContent);
   expect(blocks).toContain("first line\nsecond line");
-  expect(blocks).toContain(JSON.stringify(["a", "b"], null, 2));
+  expect(blocks).toContain("a, b");
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(marked).toHaveBeenCalledWith("/api/assistant/proposals/1/applied", { id: "t9", name: "New" }));
   expect(write).toHaveBeenCalledWith("POST", "/api/calendar/boards", { name: "New" });
@@ -421,11 +421,26 @@ it("shows a dashboard's panels by title and query, and keeps both sides of an ed
     changes: [{ path: "panels[p1].unit", before: "none", after: "s" }, { path: "panels[p2].id", before: null, after: "p2" }, { path: "panels[p2].title", before: null, after: "Memory" }, { path: "panels[p2].grid.x", before: null, after: 0 }],
   });
   expect(list.querySelectorAll("li")).toHaveLength(2);
-  expect(within(list).getByText("Panels p1 unit")).toBeTruthy();
+  expect(within(list).getByText("Panel unit")).toBeTruthy();
   expect(within(list).getByText("Memory")).toBeTruthy();
   expect(within(list).getByText("mem_bytes")).toBeTruthy();
   expect(within(list).getAllByLabelText("Before")).toHaveLength(2);
   expect(screen.getByText("Show the whole dashboard")).toBeTruthy();
+});
+
+it("shows a new project's sources by name, kind and address, never as JSON", async () => {
+  const sources = [{ source: "Metrics", type: "prometheus", address: "prometheus.monitoring:9090", new: true, filter: "namespace=shop", filter_note: null }, { source: "Logs", type: "loki", address: "http://loki:3100", new: false, filter: null, filter_note: null }];
+  const changes = [{ path: "name", before: null, after: "Shop" }, { path: "sources", before: null, after: sources }, { path: "variables", before: null, after: [] }, { path: "panels[p1].id", before: null, after: "p1" }];
+  planned({ before: null, changes });
+  put({ proposals: [draft("1", { changes })] });
+  body();
+  const card = await screen.findByLabelText("Changes");
+  const said = "Metrics (Prometheus, prometheus.monitoring:9090). filter namespace=shop\nLogs (Loki, http://loki:3100)";
+  expect(card.textContent).toBe(`Name: Shop\nSources: ${said}`);
+  fireEvent.click(screen.getByRole("button", { name: "Review change" }));
+  const list = await screen.findByRole("list", { name: "What changes" });
+  expect(list.querySelectorAll("li")).toHaveLength(2);
+  expect(list.querySelector("pre")?.textContent).toBe(said);
 });
 
 const lines = () => [...screen.getByRole("list", { name: "Conversation" }).children].map(li => li.querySelector("[data-line]")?.textContent ?? li.textContent);
@@ -440,6 +455,7 @@ it("offers Undo on an applied line only when a model is set up", async () => {
   await apply();
   fireEvent.click(await screen.findByRole("button", { name: "Undo Change 1" }));
   await waitFor(() => expect(turns[0]?.text).toBe("Prepare the reverse of the applied change: Change 1."));
+  expect((turns[0] as { undo?: string }).undo).toBe("1"); // the server reads the old values from that change
   cleanup();
   shownProvider = { ...provider, models: [] };
   put({ proposals: [draft("2")] });

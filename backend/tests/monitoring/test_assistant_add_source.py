@@ -47,7 +47,8 @@ async def test_the_whole_story_a_missing_prometheus_is_added_then_the_dashboard_
     refused = await http.post(f"{API}/dashboards/plan", json=_dashboard(pid))
     assert refused.status_code == 200, refused.text
     [why] = refused.json()["blocked"]
-    assert "Failed" in why and "prometheus" in why and "project_add_source" in why
+    assert "Failed" in why and "Prometheus" in why and "Add it first" in why
+    assert "project_add_source" not in why and "find_tools" not in why
 
     plan = await http.post(f"{API}/projects/{pid}/sources/plan", json={"tool": _tool()})
     assert plan.status_code == 200, plan.text
@@ -68,7 +69,8 @@ async def test_the_whole_story_a_missing_prometheus_is_added_then_the_dashboard_
 
     again = await http.post(f"{API}/projects/{pid}/sources/plan", json={"tool": _tool()})
     assert again.status_code == 422
-    assert "project_link_source" in again.json()["detail"]
+    said = again.json()["detail"]  # plain words for the person, the next step for the model
+    assert "project_link_source" not in said["message"] and "project_link_source" in said["hint"]
 
 
 async def test_a_saved_dashboard_with_the_problem_can_be_saved_without_adding_more(
@@ -110,7 +112,8 @@ async def test_setup_on_a_taken_name_says_which_project_and_what_to_use(
     pid = await _bare_project(http, kube_cluster)
     again = await http.post(f"{API}/setup/plan", json={"name": "pods", "cluster_id": kube_cluster})
     assert again.status_code == 409
-    assert pid in again.json()["detail"] and "project_add_source" in again.json()["detail"]
+    said = again.json()["detail"]
+    assert "Pods" in said and pid not in said and "project_add_source" not in said
     write = await http.post(
         f"{API}/setup", json={"name": "pods", "kind": "kubernetes", "cluster_id": kube_cluster}
     )
@@ -161,4 +164,19 @@ async def test_a_group_dashboard_is_refused_when_none_of_its_projects_links_the_
     assert group.status_code == 201, group.text
     body = _dashboard(group.json()["id"]) | {"owner_kind": "group"}
     got = await http.post(f"{API}/dashboards/plan", json=body)
-    assert "project_add_source" in got.json()["blocked"][0], got.text
+    assert "Add it first" in got.json()["blocked"][0], got.text
+
+
+async def test_a_port_sent_as_a_number_is_taken_and_true_is_not(
+    monitoring_app, fake_api, kube_cluster, fake_prometheus
+):
+    http, _ = monitoring_app
+    pid = await _bare_project(http, kube_cluster)
+    await _found(fake_api, fake_prometheus, ["kube_pod_info"])
+    url = f"{API}/projects/{pid}/sources/plan"
+    plan = await http.post(url, json={"tool": _tool() | {"port": int(_tool()["port"])}})
+    assert plan.status_code == 200, plan.text
+    [shown] = plan.json()["after"]["sources"]
+    assert shown["address"].endswith(f":{_tool()['port']}") and shown["type"] == "prometheus"
+    assert plan.json()["apply"]["source"]["port"] == _tool()["port"]
+    assert (await http.post(url, json={"tool": _tool() | {"port": True}})).status_code == 422

@@ -92,7 +92,7 @@ export default function Body() {
     const at = document.activeElement;
     if (!at || at === document.body || at === box.current) box.current?.focus({ preventScroll: true });
   }, [model]);
-  const send = (words: string, step?: string) => run(m => sendTurn(words, { step, model: m, qc }));
+  const send = (words: string, step?: string, undo?: string) => run(m => sendTurn(words, { step, undo, model: m, qc }));
   const submit = () => void run(m => submitBox(m, qc));
   const diffs = ordered.filter(p => p.kind.startsWith("dashboard") && p.after != null);
   const tabs: [Mode, string][] = [["chat", "Chat"], ...(ordered.length >= 2 ? [["changes", `Changes (${ordered.length})`] as [Mode, string]] : []), ...(diffs.length ? [["diff", "Before and after"] as [Mode, string]] : [])];
@@ -132,7 +132,7 @@ export default function Body() {
           <ul className={s.log} aria-busy={busy} aria-label="Conversation">
             {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <div className={an.an}><Md text={e.text} live={busy && e === lastAnswer} /></div> : <Waiting />)
               : e.k === "applied" ? <><span aria-hidden="true">✓</span><span data-line>Applied: {e.href ? <a href={e.href}>{e.text}</a> : e.text}</span>{e.at && <time dateTime={e.at}>{clock(e.at)}</time>}
-                {model && <button type="button" aria-label={`Undo ${e.text}`} disabled={busy} onClick={() => void send(`Prepare the reverse of the applied change: ${e.text}.`)}>Undo</button>}</>
+                {model && <button type="button" aria-label={`Undo ${e.text}`} disabled={busy} onClick={() => void send(`Prepare the reverse of the applied change: ${e.text}.`, undefined, e.undo)}>Undo</button>}</>
               : e.k === "reads" ? (e.reads!.length === 1 ? <ReadOne r={e.reads![0]} text={readLine(e.reads!)} /> : <details><summary>{readLine(e.reads!)}</summary><ul>{e.reads!.map((r, i) => <li key={i}><ReadOne r={r} text={r.words} /></li>)}</ul></details>)
               : e.act === "usage" ? <><b>Usage limit reached</b> {e.text} <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer noopener">Manage usage</a></> : e.act === "signin" ? <>{e.text} <a href={settingsHash("assistant")}>Sign in again</a></> : e.href ? <ReadOne r={e} text={e.text} /> : e.text}
               {e.again && model && <button type="button" className={s.again} disabled={busy} onClick={() => { const a = e.again!; setLog(l => l.filter(x => x.id !== e.id && x.id !== a.line)); void send(a.words, a.step); }}>Try again</button>}</li>)}
