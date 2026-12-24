@@ -61,6 +61,57 @@ def test_build_context_is_an_allow_list():
     rules = [line for line in lines if line and not line.startswith("#")]
     assert rules[0] == "*"
     assert "**/.env*" in rules
+    # Git-ignored files that a local build could copy, and never a real source file.
+    extra = rules[rules.index("frontend/coverage") + 1 :]
+    assert "**/secret.key" in extra and "**/*.sqlite" in extra and "**/.git" in extra
+    tracked = subprocess.run(
+        ["git", "ls-files", "backend/omnikrux", "frontend", "licenses"],
+        cwd=REPO, check=True, capture_output=True, text=True,
+    ).stdout.split()  # fmt: skip
+    for pattern in extra:  # `**/` is any number of folders, `*` stays inside one
+        regex = re.escape(pattern).replace(r"\*\*/", "(?:.*/)?").replace(r"\*", "[^/]*")
+        assert [f for f in tracked if re.fullmatch(regex, f)] == [], pattern
+
+
+def test_every_image_ships_licences():
+    ignore = (REPO / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert "!licenses" in ignore
+    dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    notices = "COPY licenses/ /usr/share/licenses/omnikrux/"
+    base = dockerfile[dockerfile.index("AS python\n") :].split("\nFROM ")[0]
+    shell = dockerfile[dockerfile.index("AS agents-shell") :].split("\nFROM ")[0]
+    assert notices in base and notices in shell
+    # A tool's own licence from its archive, copied into the image that holds the tool.
+    for tool in ("helm", "tofu", "trivy", "kyverno"):
+        assert f"/out/licenses/{tool}/LICENSE" in dockerfile
+    for name in ("monitoring", "infra", "secops"):
+        part = dockerfile[dockerfile.index(f"AS {name}\n") :].split("\nFROM ")[0]
+        assert "/out/licenses/ /usr/share/licenses/" in part, name
+    # pip in the agent shell: one release pinned by hash, the bundled copy replaced too.
+    assert "PIP_SHA256=" in dockerfile and "ensurepip" in shell and "_PIP_VERSION" in shell
+    for tool in ("kubelogin", "cosign"):  # downloaded as a bare binary or without a licence
+        assert (REPO / "licenses" / tool / "LICENSE").is_file()
+    # A version bump without a notices update fails here.
+    text = (REPO / "licenses" / "THIRD_PARTY.md").read_text(encoding="utf-8")
+    args = dict(re.findall(r"^ARG ([A-Z0-9_]+)=(\S+)\s*$", dockerfile, re.MULTILINE))
+    tools = {"KUBELOGIN": "kubelogin", "HELM": "Helm", "TOFU": "OpenTofu", "TRIVY": "Trivy",
+             "COSIGN": "cosign", "KYVERNO": "Kyverno CLI", "KPS_CHART": "kube-prometheus-stack chart",
+             "LOKI_CHART": "Loki chart", "ALLOY_CHART": "Alloy chart", "PIP": "pip"}  # fmt: skip
+    for key, name in tools.items():
+        assert re.search(
+            rf"^\| {re.escape(name)} \| {re.escape(args[key + '_VERSION'])} \|", text, re.MULTILINE
+        ), name
+
+
+def test_the_build_leaves_no_lock_file_or_apk_log():
+    assert (
+        "rm -f /app/.venv/.lock"
+        in (REPO / "Dockerfile").read_text(encoding="utf-8").split("AS python")[0]
+    )
+    dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    assert (
+        dockerfile.count("rm -f /var/log/apk.log") == 3
+    )  # the base, Cloud's git and the agent shell
 
 
 def _containers(docs: list[dict]) -> list[tuple[dict, dict]]:

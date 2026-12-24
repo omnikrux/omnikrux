@@ -77,6 +77,8 @@ def test_the_shell_image_holds_no_omnikrux_code_but_its_server():
     copies = [line for line in shell.splitlines() if line.startswith("COPY")]
     files = "server.py backend/omnikrux/agents/home.py backend/omnikrux/agents/bashrc"
     assert copies == [
+        "COPY --from=pip-wheel /out/ /tmp/pip/",
+        "COPY licenses/ /usr/share/licenses/omnikrux/",
         f"COPY backend/omnikrux/agents/{files} /opt/agents/",
         "COPY --chmod=755 backend/omnikrux/agents/apk /opt/agents/bin/apk",
     ]
