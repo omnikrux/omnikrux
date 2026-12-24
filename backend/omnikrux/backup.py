@@ -519,15 +519,17 @@ async def restore(
 
 
 def _readable(database: Path) -> bool:
-    """Whether what a restore keeps from the running database (revocations) can be read."""
+    """Whether what a restore keeps from the running database (revocations) can be trusted: both
+    tables are there and whole, their indexes too. An emptied file holds neither."""
+    wanted = ("hub_tokens", "hub_invites")
     try:
         with closing(sqlite3.connect(database, timeout=30)) as con:
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master")}
-            for table in tables & {"hub_tokens", "hub_invites"}:
-                con.execute(f"SELECT * FROM {table}").fetchall()
+            return tables.issuperset(wanted) and all(
+                con.execute(f"PRAGMA integrity_check({t})").fetchone()[0] == "ok" for t in wanted
+            )
     except sqlite3.DatabaseError:
         return False
-    return True
 
 
 async def _restore_hub(settings, backup, actor, database, staged, prepare, replace) -> str:
@@ -550,24 +552,22 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
             elif database.is_file():
                 # A revoked token or a used invite stays gone after a restore.
                 con.execute("ATTACH DATABASE ? AS now", (str(database),))
-                tables = {r[0] for r in con.execute("SELECT name FROM now.sqlite_master")}
-                if {"hub_tokens", "hub_invites"} <= tables:
+                con.execute(
+                    "UPDATE hub_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND id NOT IN "
+                    "(SELECT id FROM now.hub_tokens WHERE revoked_at IS NULL)",
+                    (datetime.now(UTC).isoformat(sep=" "),),
+                )
+                con.execute(
+                    "DELETE FROM hub_invites WHERE id NOT IN (SELECT id FROM now.hub_invites)"
+                )
+                columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
+                if {"applies_since", "asks_delete"} <= columns:
                     con.execute(
-                        "UPDATE hub_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND id NOT IN "
-                        "(SELECT id FROM now.hub_tokens WHERE revoked_at IS NULL)",
-                        (datetime.now(UTC).isoformat(sep=" "),),
+                        "UPDATE hub_tokens SET (applies_since, asks_delete) = "
+                        "(SELECT applies_since, asks_delete FROM now.hub_tokens n "
+                        "WHERE n.id = hub_tokens.id) "
+                        "WHERE id IN (SELECT id FROM now.hub_tokens)"
                     )
-                    con.execute(
-                        "DELETE FROM hub_invites WHERE id NOT IN (SELECT id FROM now.hub_invites)"
-                    )
-                    columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
-                    if {"applies_since", "asks_delete"} <= columns:
-                        con.execute(
-                            "UPDATE hub_tokens SET (applies_since, asks_delete) = "
-                            "(SELECT applies_since, asks_delete FROM now.hub_tokens n "
-                            "WHERE n.id = hub_tokens.id) "
-                            "WHERE id IN (SELECT id FROM now.hub_tokens)"
-                        )
                 con.commit()
                 con.execute("DETACH DATABASE now")
             con.commit()

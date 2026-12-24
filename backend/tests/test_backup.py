@@ -383,7 +383,28 @@ def test_every_apps_database_can_be_backed_up():
     assert set(backup.CHAINS.values()) == set(db._VERSION_TABLES)
 
 
-async def test_a_damaged_hub_database_can_be_restored_over(tmp_path, hub):
+def _junk(database):
+    database.write_bytes(bytes(range(256)) * 64)
+
+
+def _emptied(database):
+    database.write_bytes(b"")
+
+
+def _broken_index(database):
+    with closing(sqlite3.connect(database)) as con:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        page = con.execute("PRAGMA page_size").fetchone()[0]
+        [root] = con.execute(
+            "SELECT rootpage FROM sqlite_master WHERE name='sqlite_autoindex_hub_tokens_1'"
+        ).fetchone()
+    with open(database, "r+b") as file:
+        file.seek((root - 1) * page)
+        file.write(b"\xff" * page)
+
+
+@pytest.mark.parametrize("damage", [_junk, _emptied, _broken_index])
+async def test_a_damaged_hub_database_can_be_restored_over(tmp_path, hub, damage):
     database = hub.data_dir / "omnikrux.db"
     run(database, AGENT, "t1", "h1")
     run(
@@ -393,7 +414,7 @@ async def test_a_damaged_hub_database_can_be_restored_over(tmp_path, hub):
         "'2027-01-01')",
     )
     made = await backed_up(hub, tmp_path / "out")
-    database.write_bytes(bytes(range(256)) * 64)
+    damage(database)
     message = await backup.restore(hub, made, ACTOR, overwrite=True)
     assert "could not be read" in message
     assert colour(hub) == [("before",)]
