@@ -110,11 +110,13 @@ async def test_a_node_that_is_off_keeps_what_it_held(tmp_path):
         gaps = json.dumps(await get(it, "coverage"))
         web = (await rows(it, "pve:vm"))["web"]
         detail = await resource(it, "qemu/100")
+        by_ip = await get(it, "search?q=192.168.1.20")
         asked = [path for _, path in pve.requests if path.startswith("nodes/")]
     assert "web scsi0" in disks and "vmbr0 on pve1" in bridges
     assert not asked and "Node pve1 is off" in gaps
     assert web["cells"]["private_ip"] == "192.168.1.20" and web["cells"]["security_groups"] == "web"
     assert "local-lvm:vm-100-disk-0" in json.dumps(detail)
+    assert "web" in [r["name"] for g in by_ip["groups"] for r in g["resources"]]
 
 
 async def test_a_node_that_stops_answering_fails_only_its_reads(tmp_path):

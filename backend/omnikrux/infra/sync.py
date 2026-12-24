@@ -275,7 +275,7 @@ class Syncer:
                     "search_text": rules.search_text(
                         [found.name, found.native_id, found.type, found.kind, found.region,
                          found.scope, found.state, provider, account["name"]],
-                        found.tags, found.ips),
+                        found.tags, ips),
                     "tags_text": rules.tags_text(found.tags),
                     "ownership": status, "ownership_reason": reason, "environment_id": env_id,
                     "parent_id": rules.resource_id(account_id, parent.native_id) if parent else None,
