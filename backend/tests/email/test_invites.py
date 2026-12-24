@@ -1,3 +1,4 @@
+import time
 from email.message import EmailMessage
 from unittest.mock import AsyncMock, patch
 
@@ -221,6 +222,13 @@ def test_a_huge_zone_is_counted_by_its_lines():
         "BEGIN:STANDARD\r\nCOMMENT:BEGIN:VTIMEZONE\r\nEND:STANDARD\r\n",
     ]:
         assert oversized_zone("BEGIN:VTIMEZONE\r\n" + part * 60 + "END:VTIMEZONE\r\n"), part
+
+
+@pytest.mark.parametrize("end", ["\r\n", "\n"], ids=["crlf", "lf"])
+def test_many_blank_lines_do_not_hold_up_the_zone_check(end):
+    began = time.perf_counter()
+    assert not oversized_zone("BEGIN:VCALENDAR" + end * 128_000 + "x")
+    assert time.perf_counter() - began < 1
 
 
 def _with(old: str, new: str) -> bytes:
