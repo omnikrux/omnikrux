@@ -113,7 +113,8 @@ jobs:
   join:
     name: Publish ${{ matrix.target }}
     needs: [plan, build]
-    # Only when every check on both types passed (needs), and only for a release.
+    # Only when every check on both types passed (needs), and only for a release. A permission
+    # cannot depend on the event, and this job writes, so a rehearsal does not run it at all.
     if: github.event_name == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -129,6 +130,9 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       MOVING: ${{ needs.plan.outputs.moving }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Join both types under the version and the moving tag
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}

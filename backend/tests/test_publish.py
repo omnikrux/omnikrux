@@ -113,9 +113,17 @@ def test_manual_start_cannot_push():
         assert "docker push" not in step.get("run", "") or step["if"] == RELEASE_ONLY
 
 
+def test_a_job_that_runs_a_script_checks_out_first():
+    for name, job in WORKFLOW["jobs"].items():
+        steps = job["steps"]
+        for i, step in enumerate(steps):
+            if "scripts/" in step.get("run", ""):
+                assert any("actions/checkout" in s.get("uses", "") for s in steps[:i]), name
+
+
 def test_a_version_is_never_replaced():
     jobs = WORKFLOW["jobs"]
-    for name, step in (("plan", 2), ("build", 4), ("join", 0)):
+    for name, step in (("plan", 2), ("build", 4), ("join", 1)):
         assert "image-new.sh" in jobs[name]["steps"][step]["run"], name
     assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
     assert jobs["join"]["strategy"]["fail-fast"] is False
