@@ -92,6 +92,7 @@ class FakeSmtp:
         self.require_auth = False
         self.refuse_addresses: set[str] = set()
         self.stall_rcpt_seconds = 0.0
+        self.never_confirm_data = False  # keeps the mail, then says nothing until the client leaves
         self._tls = tls
         self._context: ssl.SSLContext | None = None
         self._writers: set[asyncio.StreamWriter] = set()
@@ -164,6 +165,9 @@ class FakeSmtp:
                     data = await _read_data(reader)
                     self.messages.append(ReceivedMail(sender, recipients, data))
                     sender, recipients = None, []
+                    if self.never_confirm_data:
+                        await reader.read()
+                        break
                     await say("250 2.0.0 OK queued")
                 elif verb == "RSET":
                     sender, recipients = None, []
