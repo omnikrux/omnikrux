@@ -153,6 +153,8 @@ export default defineConfig(({ mode, command }) => {
     ...(app ? { publicDir: false as const } : {}),
     build: {
       outDir: `dist/${app ?? "hub"}`,
+      // The licences of the bundled packages, next to the pages (the default .vite/ folder is refused by check-startup-bundle).
+      license: { fileName: "THIRD_PARTY_LICENSES.md" },
       // Per app: one entry module with a fixed name; the hub keeps index.html.
       ...(app ? { modulePreload: false as const, rollupOptions: { input: { entry: `src/apps/${app}/entry.tsx` }, preserveEntrySignatures: "strict" as const, output: { entryFileNames: "entry.js" } } } : { rollupOptions: { preserveEntrySignatures: "strict" as const } }),
     },

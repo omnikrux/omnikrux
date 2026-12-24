@@ -97,8 +97,9 @@ RUN set -eu; \
     curl -fsSL --retry 3 -o "$alloy" \
         "https://github.com/grafana/helm-charts/releases/download/alloy-${ALLOY_CHART_VERSION}/alloy-${ALLOY_CHART_VERSION}.tgz"; \
     printf '%s  %s\n' "$helm_sha" helm.tar.gz "$KPS_CHART_SHA256" "$kps" "$LOKI_CHART_SHA256" "$loki" "$ALLOY_CHART_SHA256" "$alloy" | sha256sum --strict -c -; \
-    tar -xzf helm.tar.gz "linux-${TARGETARCH}/helm"; \
+    tar -xzf helm.tar.gz "linux-${TARGETARCH}/helm" "linux-${TARGETARCH}/LICENSE"; \
     install -Dm755 "linux-${TARGETARCH}/helm" /out/helm; \
+    install -Dm644 "linux-${TARGETARCH}/LICENSE" /out/licenses/helm/LICENSE; \
     install -Dm644 -t /out/charts "$kps" "$loki" "$alloy"
 
 FROM fetch AS cloud-tools
@@ -118,8 +119,9 @@ RUN set -eu; \
     curl -fsSL --retry 3 -o tofu.tar.gz \
         "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${TARGETARCH}.tar.gz"; \
     printf '%s  %s\n' "$tofu_sha" tofu.tar.gz | sha256sum --strict -c -; \
-    tar -xzf tofu.tar.gz tofu; \
-    install -Dm755 tofu /out/tofu
+    tar -xzf tofu.tar.gz tofu LICENSE; \
+    install -Dm755 tofu /out/tofu; \
+    install -Dm644 LICENSE /out/licenses/tofu/LICENSE
 
 FROM fetch AS security-tools
 ARG TARGETARCH
@@ -152,13 +154,16 @@ RUN set -eu; \
     curl -fsSL --retry 3 -o kyverno.tar.gz \
         "https://github.com/kyverno/kyverno/releases/download/v${KYVERNO_VERSION}/kyverno-cli_v${KYVERNO_VERSION}_linux_${kyverno_os}.tar.gz"; \
     printf '%s  %s\n' "$trivy_sha" trivy.tar.gz "$cosign_sha" cosign "$kyverno_sha" kyverno.tar.gz | sha256sum --strict -c -; \
-    tar -xzf trivy.tar.gz trivy; \
+    tar -xzf trivy.tar.gz trivy LICENSE; \
     install -Dm755 trivy /out/trivy; \
+    install -Dm644 LICENSE /out/licenses/trivy/LICENSE; \
     install -Dm755 cosign /out/cosign; \
-    tar -xzf kyverno.tar.gz kyverno; \
-    install -Dm755 kyverno /out/kyverno
+    tar -xzf kyverno.tar.gz kyverno LICENSE; \
+    install -Dm755 kyverno /out/kyverno; \
+    install -Dm644 LICENSE /out/licenses/kyverno/LICENSE
 
-# The Python dependencies, built once for all five images. uv and its cache never reach them.
+# The Python dependencies, built once for all the images. uv and its cache never reach them.
+# shortcut: one venv for all apps, split it when an app's dependencies bring a CVE the others do not need.
 FROM ${PYTHON_IMAGE} AS deps
 COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv UV_PYTHON_DOWNLOADS=never
@@ -169,7 +174,8 @@ COPY backend/pyproject.toml backend/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv set -eu; \
     apk add --no-cache binutils; \
     uv sync --frozen --no-dev --no-install-project; \
-    find /app/.venv -type f -name '*.so*' -exec strip --strip-unneeded {} +
+    find /app/.venv -type f -name '*.so*' -exec strip --strip-unneeded {} +; \
+    rm -f /app/.venv/.lock /app/.venv/.gitignore
 
 # The runtime base every image starts from. tini is PID 1: it forwards signals and reaps the
 # helm and cloud plugin child processes. pip is dropped: nothing installs at run time.
@@ -182,7 +188,10 @@ RUN set -eu; \
     rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip /usr/local/bin/pip*; \
     addgroup -g 10001 -S omnikrux; \
     adduser -u 10001 -G omnikrux -S -D -H -h /app -s /sbin/nologin omnikrux; \
-    install -d -o omnikrux -g omnikrux /data
+    install -d -o omnikrux -g omnikrux /data; \
+    rm -f /var/log/apk.log
+# The notices of what is bundled (THIRD_PARTY.md names every tool, its licence and its source).
+COPY licenses/ /usr/share/licenses/omnikrux/
 COPY --from=deps /app/.venv /app/.venv
 WORKDIR /app/backend
 ENV PATH="/app/.venv/bin:$PATH" \
@@ -217,7 +226,10 @@ CMD ["python", "-m", "omnikrux.kubernetes"]
 FROM python AS monitoring
 COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
 COPY --from=monitoring-tools /out/charts /app/charts
-COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+COPY --from=monitoring-tools /out/licenses/ /usr/share/licenses/
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
+    --exclude=logs --exclude=metrics --exclude=portforward --exclude=watch --exclude=kube/source.py \
+    backend/omnikrux ./omnikrux
 # The pack contract reads the hub's path tables (omnikrux/hub/__init__.py, constants only).
 COPY backend/omnikrux/hub/__init__.py ./omnikrux/hub/__init__.py
 COPY --from=frontend /ui/monitoring /app/static
@@ -235,7 +247,11 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.monitoring"]
 
 FROM python AS email
-COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
+    --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
+    --exclude=portforward --exclude=resources --exclude=watch \
+    --exclude=stream_sessions.py --exclude=kube/source.py \
+    backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/email /app/static
 LABEL org.opencontainers.image.title="omnikrux-email" \
       org.opencontainers.image.description="OmniKrux Email app"
@@ -268,10 +284,11 @@ CMD ["python", "-m", "omnikrux.calendar"]
 
 FROM python AS infra
 # For code kept in the person's own Git repository.
-RUN apk add --no-cache git
+RUN apk add --no-cache git && rm -f /var/log/apk.log
 # Providers are fetched on first use into /data/providers (the volume: /tmp is mounted noexec)
 # and reused from there.
 COPY --from=cloud-tools /out/tofu /usr/local/bin/tofu
+COPY --from=cloud-tools /out/licenses/ /usr/share/licenses/
 COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
@@ -310,6 +327,7 @@ CMD ["python", "-m", "omnikrux.compliance"]
 
 FROM python AS secops
 COPY --from=security-tools /out/trivy /out/cosign /out/kyverno /usr/local/bin/
+COPY --from=security-tools /out/licenses/ /usr/share/licenses/
 COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=infra --exclude=compliance --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
@@ -375,7 +393,9 @@ RUN set -eu; \
         nano vim jq less openssh-client make nodejs npm bash-completion unzip tar procps; \
     addgroup -g 10001 -S agent; \
     adduser -u 10001 -G agent -S -D -h /home/agent -s /bin/bash agent; \
-    chmod 700 /home/agent
+    chmod 700 /home/agent; \
+    rm -f /var/log/apk.log
+COPY licenses/ /usr/share/licenses/omnikrux/
 COPY backend/omnikrux/agents/server.py backend/omnikrux/agents/home.py backend/omnikrux/agents/bashrc /opt/agents/
 # The person's own `apk`: first on PATH, works on a folder in their home, never on the system.
 COPY --chmod=755 backend/omnikrux/agents/apk /opt/agents/bin/apk
