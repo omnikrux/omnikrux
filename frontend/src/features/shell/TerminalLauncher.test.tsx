@@ -21,11 +21,11 @@ it("is a compact pill: the number only, the full name for the ear and as a toolt
 });
 
 // A stand-in for the open assistant window: a dialog in the bottom right corner of a 1600 x 900 screen.
-const assistantOpen = (left: number) => {
+const assistantOpen = (left: number, top = 300) => {
   Object.assign(window, { innerWidth: 1600, innerHeight: 900 });
   const el = document.createElement("section");
   el.setAttribute("aria-label", "OmniKrux assistant");
-  el.getBoundingClientRect = () => ({ left, top: 300, right: 1580, bottom: 880, width: 1580 - left, height: 580 }) as DOMRect;
+  el.getBoundingClientRect = () => ({ left, top, right: 1580, bottom: 880, width: 1580 - left, height: 880 - top }) as DOMRect;
   document.body.append(el);
   return el;
 };
@@ -40,10 +40,17 @@ it("keeps the pill out from behind the open assistant window: to its left, or ab
   await waitFor(() => expect(pill.style.right).toBe("508px")); // 1600 - 1100 + 8
   unmount(); win.remove();
   const wide = assistantOpen(40); // no room on its left
-  draw();
+  const { unmount: unmount2 } = draw();
   const again = await screen.findByRole("button", { name: /Open the agent terminal window/ });
   await waitFor(() => expect(again.style.bottom).toBe("608px")); // 900 - 300 + 8: above the window
-  wide.remove(); vi.restoreAllMocks();
+  wide.remove();
+  unmount2();
+  const full = assistantOpen(70, 64); // a full screen assistant: no room on the left, and above it is the top bar
+  draw();
+  const stay = await screen.findByRole("button", { name: /Open the agent terminal window/ });
+  await new Promise((r) => setTimeout(r, 100));
+  expect([stay.style.right, stay.style.bottom]).toEqual(["", ""]);
+  full.remove(); vi.restoreAllMocks();
 });
 
 it("opens the window beside the open assistant the first time, and never moves a place the person chose", async () => {
