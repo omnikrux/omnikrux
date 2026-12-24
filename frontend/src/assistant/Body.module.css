@@ -31,6 +31,17 @@
 .assistant { justify-self:start; background:var(--surf-2); border:1px solid var(--rule); }
 .tool, .prep, .stopped { justify-self:start; padding:2px 4px !important; font-size:12px; color:var(--ink-2); }
 .prep { color:var(--okx-info); }
+/* What happened, as quiet lines in the flow: the follow-up, the reads, and each applied change. */
+.next, .reads { justify-self:start; padding:2px 4px !important; font-size:12px; color:var(--ink-2); }
+.reads summary { cursor:pointer; }
+.reads ul { margin:4px 0 0; padding-left:20px; }
+.applied { justify-self:stretch; max-width:100% !important; display:flex; align-items:baseline; gap:6px; padding:4px !important; font-size:12.5px; color:var(--ink-2); }
+.applied > span[aria-hidden] { color:var(--okx-success); font-weight:700; }
+.applied > span[data-line] { flex:1; min-width:0; }
+.applied time { font-size:12px; color:var(--ink-3); }
+.applied button { flex:none; min-height:24px; padding:0 8px; border:1px solid var(--okx-border-strong); border-radius:var(--okx-radius-sm); background:none; color:var(--ink); font:500 12px var(--okx-font-ui); cursor:pointer; }
+.applied button:hover:not(:disabled) { background:var(--okx-hover); }
+.applied button:disabled { opacity:.4; cursor:default; }
 .error { justify-self:stretch; max-width:100% !important; background:var(--okx-danger-bg); color:var(--okx-danger); font-size:13px; }
 .dots { color:var(--ink-3); }
 .note { margin:0 0 8px; font-size:12.5px; line-height:1.5; color:var(--ink-3); }
@@ -63,10 +74,13 @@
 .composer .sub { text-wrap:balance; }
 /* A phone or a touch screen: thumb sized buttons, the model on its own row, Send beside the page switch. */
 @media (max-width:640px), (pointer:coarse) {
+  .applied { align-items:center; }
   .tabs button, .conv button, .row button, .row select, .again, .start button, .chk { min-height:44px; }
   .log :global(.md-code) button { min-height:36px; }
   .row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
   .row select { grid-column:1 / -1; }
   .row .grow { display:none; }
   .row .chk { display:flex; align-items:center; gap:8px; }
+  .applied button, .reads summary { min-height:44px; }
+  .reads summary { display:list-item; line-height:44px; }
 }
