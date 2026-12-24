@@ -141,7 +141,8 @@ describe("the Today page", () => {
     expect(within(card).getByText(/Nobody has it yet, critical, open since/)).toBeTruthy();
     expect(within(card).getByText(/Gus Hale is on it/)).toBeTruthy();
     expect(within(card).queryByText(/Incident i3/)).toBeNull();
-    expect(within(card).queryByRole("link")).toBeNull();
+    expect(within(card).queryByRole("link", { name: /Incident|Nobody|Gus/ })).toBeNull();
+    expect(within(card).getByRole("link", { name: "See all" }).getAttribute("href")).toBe("#/incidents");
   });
 
   it("shows no Incidents card when none is open, when it is off, or when Monitoring does not answer", async () => {

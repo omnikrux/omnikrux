@@ -286,3 +286,20 @@ it("an address #/assistant opens the assistant window and puts the page address 
  expect(location.hash).not.toMatch(/^#\/assistant/);
  put({ win: { mode: "min" } });
 });
+
+it("#/monitoring/incidents pushes from a dashboard, so Back returns to it, and replaces when Alerts is already shown", () => {
+ history.replaceState(null,"","#/monitoring");
+ const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);return {ws,nav:useTabNav(ws,dispatch)};});
+ const go=(hash:string)=>act(()=>{ history.replaceState(null,"",hash);window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ const tab=()=>result.current.ws.monitoring.tabs.find(t=>t.id===result.current.ws.monitoring.active)!;
+ go("#/monitoring/dashboard/d1");
+ expect(tab().view.page).toBe("dashboard");
+ go("#/monitoring/incidents");
+ expect(tab().view).toEqual({page:"alerts",tab:"incidents"});
+ // The dashboard is one step back in the tab, so Back returns to it.
+ expect(tab().back[tab().back.length-1]).toMatchObject({page:"dashboard",id:"d1"});
+ // Already on Alerts: the same address replaces and adds no step.
+ const steps=tab().back.length;
+ go("#/monitoring/incidents");
+ expect(tab().back.length).toBe(steps);
+});

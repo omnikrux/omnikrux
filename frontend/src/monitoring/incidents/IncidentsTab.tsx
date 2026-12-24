@@ -2,7 +2,7 @@
 // New incident for an Operator and the settings for an Admin. Read again every 15 seconds; a read that
 // fails keeps the last list and says how old it is.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
 import type { AlertsView } from "../shell/tabState";
@@ -10,7 +10,7 @@ import { staleWords } from "../alerts/page/words";
 import { listIncidents, useIncidentList, useOpenIncident, type Incident, type IncidentPage as Page, type Severity } from "./api";
 import { IncidentPage } from "./IncidentPage";
 import { IncidentSettings } from "./IncidentSettings";
-import { NO_INCIDENTS, SEVERITY_WORDS, stateWords, timeWords } from "./words";
+import { NOBODY_TOLD_OTHERS, NO_INCIDENTS, SEVERITY_WORDS, stateWords, timeWords } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "./Incidents.module.css";
 
@@ -24,7 +24,7 @@ const byOpen = (x: Incident, y: Incident) => Number(x.state === "taken") - Numbe
 function Row({ i, now, open }: { i: Incident; now: number; open(): void }) {
   return (
     <li className={s.row} data-state={i.state}>
-      <button type="button" className={s.open} onClick={open}>{i.title}</button>
+      <button type="button" className={s.open} data-incident={i.id} onClick={open}>{i.title}</button>
       <p className={s.meta}>
         {timeWords(i, now)}
         {i.project_name && <>, {i.project_name}</>}
@@ -81,6 +81,17 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
   const [older, setOlder] = useState<{ items: Incident[]; next: string | null; base: string | undefined } | null>(null);
   const [olderError, setOlderError] = useState<string | null>(null);
   const newRef = useRef<HTMLButtonElement>(null);
+  const headRef = useRef<HTMLHeadingElement>(null);
+  const settingsRef = useRef<HTMLDetailsElement>(null);
+  const was = useRef<string | undefined>(undefined);
+  // Back from an incident: focus its row, or the heading when it is gone.
+  useEffect(() => {
+    const last = was.current;
+    was.current = view.incident ?? undefined;
+    if (view.incident || !last) return;
+    const row = [...document.querySelectorAll<HTMLElement>("[data-incident]")].find((e) => e.dataset.incident === last);
+    (row ?? headRef.current)?.focus();
+  }, [view.incident]);
   const now = Date.now();
 
   if (view.incident) {
@@ -103,7 +114,9 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
   const failed = (q: { isError: boolean; data?: unknown }) => q.isError && q.data === undefined;
   const stale = (openList.isError && openList.data !== undefined) || (closedList.isError && closedList.data !== undefined);
   const staleAt = Math.min(...[openList, closedList].filter((q) => q.isError && q.data !== undefined).map((q) => q.dataUpdatedAt));
-  const told = (openList.data?.told ?? closedList.data?.told) === "on";
+  const toldState = openList.data?.told ?? closedList.data?.told;
+  const told = toldState === "on";
+  const nobodyTold = toldState === "off";
   const items = [...(openList.data?.items ?? [])].sort(byOpen);
   const open = (i: Incident) => () => write({ incident: i.id });
 
@@ -139,15 +152,18 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
   return (
     <section className={v.view} aria-label="Incidents">
       <div className={v.head}>
-        <h2 className={v.headTitle}>Incidents</h2>
+        <h2 ref={headRef} tabIndex={-1} className={v.headTitle}>Incidents</h2>
         <span className={v.spacer} />
         {operator && <button ref={newRef} type="button" className={v.secondary} aria-disabled={creating || undefined} onClick={() => setCreating(true)}>New incident</button>}
       </div>
       {stale && <p className={v.problem} role="status">{staleWords(staleAt)}</p>}
+      {nobodyTold && <p className={v.problem} role="status">{admin
+        ? <>Nobody is told yet. <button type="button" className={v.small} onClick={() => { if (settingsRef.current) settingsRef.current.open = true; settingsRef.current?.scrollIntoView?.({ block: "nearest" }); settingsRef.current?.querySelector<HTMLElement>("select, input")?.focus(); }}>Choose how</button></>
+        : NOBODY_TOLD_OTHERS}</p>}
       {operator && creating && <NewIncident told={told} done={(id) => { setCreating(false); if (id) write({ incident: id }); else newRef.current?.focus(); }} />}
       {body}
       {admin && (
-        <details className={v.fold}>
+        <details ref={settingsRef} className={v.fold}>
           <summary className={v.foldTitle}>Settings</summary>
           <IncidentSettings />
         </details>

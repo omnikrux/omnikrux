@@ -115,7 +115,7 @@ function Incidents({ seen }: { seen: string[] }) {
   const viewer = useCan("monitoring", "viewer");
   const items = (q.data?.state === "answered" ? q.data.items : []).filter((i) => i.state !== "fixed" && !seen.includes(`incident:${i.id}`));
   if (items.length === 0) return null;
-  return <Card title="Incidents" wide>
+  return <Card title="Incidents" wide extra={<a href="#/incidents" className={s.more}>See all</a>}>
     <ul className={s.feed}>{items.map((i) => <li key={i.id}>
       <time dateTime={i.since}>{ago(i.since)}</time>
       <span>{viewer ? <a href={`#/monitoring/incidents/${encodeURIComponent(i.id)}`}><b>{i.title}</b></a> : <b>{i.title}</b>}. {incidentWords(i, ago)}.</span>

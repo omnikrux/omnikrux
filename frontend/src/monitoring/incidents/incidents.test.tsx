@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SignedIn } from "../../api/session";
 import { grantsFixture } from "../../test/grants";
+import { bothRunning, hubApp, hubFixture } from "../../test/hubApps";
 import { IncidentsTab } from "./IncidentsTab";
 import { stateWords, takeAction, timeWords } from "./words";
 import type { IncidentDetail } from "./api";
@@ -120,4 +121,85 @@ describe("the incident settings", () => {
     await user.type(wait, "90");
     expect(screen.getByText("Use a whole number from 1 to 60.")).toBeTruthy();
   });
+});
+
+function listSetup(role: "viewer" | "operator" | "admin", told: "on" | "off") {
+  grantsFixture.current = [{ app: "monitoring", role, scope: null }];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (url.startsWith("/api/monitoring/incidents?state=open")) return Promise.resolve(json({ items: [inc()], next: null, told }));
+    if (url.startsWith("/api/monitoring/incidents?state=closed")) return Promise.resolve(json({ items: [], next: null, told }));
+    if (url === "/api/monitoring/incidents/i1") return Promise.resolve(json(inc()));
+    if (url === "/api/monitoring/incidents/settings" && method === "GET") return Promise.resolve(json({ open_for: "critical", channel_id: null, wait_minutes: 5, everybody: true }));
+    if (url === "/api/monitoring/incidents/channels") return Promise.resolve(json({ channels: [] }));
+    return Promise.resolve(json({ detail: { code: "not_found", message: "no" } }, 404));
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (incident?: string) => <QueryClientProvider client={client}><IncidentsTab view={{ page: "alerts", tab: "incidents", incident }} write={vi.fn()} /></QueryClientProvider>;
+  return { ...render(tree()), tree };
+}
+
+describe("nobody is told yet", () => {
+  it("shows at the top of the tab, and Choose how opens the settings for an Admin", async () => {
+    const user = userEvent.setup();
+    listSetup("admin", "off");
+    await user.click(await screen.findByRole("button", { name: "Choose how" }));
+    expect((document.querySelector("details") as HTMLDetailsElement).open).toBe(true);
+  });
+
+  it("tells everybody else that an admin can choose how", async () => {
+    listSetup("viewer", "off");
+    expect(await screen.findByText("Nobody is told yet. An admin can choose how.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Choose how" })).toBeNull();
+  });
+
+  it("says nothing when somebody is told", async () => {
+    listSetup("admin", "on");
+    await screen.findByText("Pods crash looping");
+    expect(screen.queryByRole("button", { name: "Choose how" })).toBeNull();
+  });
+});
+
+describe("keyboard focus", () => {
+  it("moves to the title on open and back to that incident's row on return", async () => {
+    const { rerender, tree } = listSetup("viewer", "on");
+    const row = await screen.findByRole("button", { name: "Pods crash looping" });
+    rerender(tree("i1"));
+    const title = await screen.findByRole("heading", { name: "Pods crash looping" });
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    rerender(tree());
+    await waitFor(() => expect((document.activeElement as HTMLElement).dataset.incident).toBe("i1"));
+    expect(row.isConnected || document.activeElement?.textContent === "Pods crash looping").toBe(true);
+  });
+
+  it("falls back to the list heading when the incident is gone", async () => {
+    const { rerender, tree } = listSetup("viewer", "on");
+    await screen.findByRole("button", { name: "Pods crash looping" });
+    rerender(tree("gone"));
+    await screen.findByText(/not there/);
+    rerender(tree());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Incidents" })));
+  });
+});
+
+describe("the On call link", () => {
+  it("opens the on-call page of Calendar, not the calendar", async () => {
+    const user = userEvent.setup();
+    hubFixture.current = { ...bothRunning(), apps: [...bothRunning().apps, hubApp("calendar")] };
+    grantsFixture.current = [{ app: "monitoring", role: "admin", scope: null }];
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === "/api/hub/me") return Promise.resolve(json({ setup: "done", user: null, grants: [{ app: "monitoring", role: "admin", scope: null }], sso: { configured: false, provider: null, label: null } }));
+      if (url.startsWith("/api/monitoring/incidents?")) return Promise.resolve(json({ items: [], next: null, told: "on" }));
+      if (url === "/api/monitoring/incidents/settings") return Promise.resolve(json({ open_for: "critical", channel_id: "c1", wait_minutes: 5, everybody: true }));
+      if (url === "/api/monitoring/incidents/channels") return Promise.resolve(json({ channels: [{ id: "c1", kind: "email", name: "Ops mail" }] }));
+      if (url.startsWith("/api/hub/across/agenda")) return Promise.resolve(json({ read_at: new Date().toISOString(), apps: [{ id: "calendar", title: "Calendar", state: "answered", why: null, partial: [], items: [] }] }));
+      return Promise.resolve(json({}, 404));
+    });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IncidentsTab view={{ page: "alerts", tab: "incidents" }} write={vi.fn()} /></QueryClientProvider>);
+    await screen.findByText(/No incidents/);
+    await user.click(screen.getByText("Settings"));
+    const link = await screen.findByRole("link", { name: "On call" });
+    expect(link.getAttribute("href")).toBe("#/calendar/on-call");
+    expect(screen.getByRole("link", { name: "Open the page" }).getAttribute("href")).toBe("#/incidents");
+  }, 15000);
 });

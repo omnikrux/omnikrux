@@ -126,3 +126,8 @@ describe("dashboard address", () => {
 it("an unknown settings page keeps its address and names the word", () => {
   expect(parseHash("#/settings/nonsense")).toEqual({ app: "settings", missing: "nonsense" });
 });
+
+it("#/incidents is a page of the hub, #/monitoring/incidents is the Alerts tab", () => {
+  expect(parseHash("#/incidents")).toEqual({ app: "incidents" });
+  expect(hashFor("incidents")).toBe("#/incidents");
+});

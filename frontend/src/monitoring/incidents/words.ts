@@ -6,6 +6,7 @@ import type { EventKind, Incident, Severity } from "./api";
 export const NO_INCIDENTS = "No incidents. One opens when a critical alert fires, or open one yourself.";
 export const NO_ROLE = "You can read incidents here. Taking one, adding a note or closing it needs the Operator role in Monitoring.";
 export const NOBODY_TOLD = "Nobody is told yet. Choose how.";
+export const NOBODY_TOLD_OTHERS = "Nobody is told yet. An admin can choose how.";
 
 export const SEVERITY_WORDS: Record<Severity, string> = { critical: "Critical", warning: "Warning", info: "Info" };
 

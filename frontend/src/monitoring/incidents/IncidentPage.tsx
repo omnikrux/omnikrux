@@ -3,7 +3,7 @@
 // and sees one line saying why there are no buttons. A 409 "taken" says who has it now and never
 // takes it over by itself: the page reads the incident again and the person decides.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCan } from "../../api/useCan";
 import { useSignedIn } from "../../api/session";
 import { failure } from "../../api/http";
@@ -18,7 +18,7 @@ import v from "../alerts/silences/Silences.module.css";
 import s from "./Incidents.module.css";
 
 export const NOTE_MAX = 2000;
-export const STILL_FIRING = "This alert is still firing. Closing the incident does not stop it, and it can open a new one.";
+export const STILL_FIRING = "This alert is still firing. Closing the incident does not stop it. A new one opens only if it goes back to OK and fires again.";
 export const GONE = "That incident is not there. Go back to the list.";
 
 export function IncidentPage({ id, back, ruleHref }: { id: string; back(): void; ruleHref(rule: string): string }) {
@@ -54,6 +54,8 @@ function Loaded({ i, stale, ruleHref }: { i: IncidentDetail; stale: number | nul
   const [closing, setClosing] = useState(false);
   const [what, setWhat] = useState("");
   const closeButton = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { titleRef.current?.focus(); }, []); // the pressed row is gone: focus lands on the title
   const now = Date.now();
   const shown = (err: IncidentError) => setError(err.message);
   const action = takeAction(i, me, operator);
@@ -73,7 +75,7 @@ function Loaded({ i, stale, ruleHref }: { i: IncidentDetail; stale: number | nul
 
   return (
     <>
-      <h2 className={s.pageTitle}>{i.title}</h2>
+      <h2 ref={titleRef} tabIndex={-1} className={s.pageTitle}>{i.title}</h2>
       <p className={s.facts}>
         <span className={s.pill} data-state={i.state}>{stateWords(i)}</span>
         <span>{timeWords(i, now)}</span>

@@ -99,6 +99,7 @@ const askAssistant = (what: "toggle" | "open") => window.dispatchEvent(new Custo
 const Assistant = lazy(() => import("../../assistant/Launcher"));
 const TerminalWindow = lazy(() => import("./TerminalLauncher"));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
+const IncidentsPage = lazy(() => import("../today/IncidentsPage").then(m => ({ default: m.IncidentsPage })));
 const TodayView = lazy(() => import("../today/TodayView").then(m => ({ default: m.TodayView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
 /** In Monitoring, Ctrl K and the top bar's box go to its Find (MonitoringApp listens; the same literal there). */
@@ -125,7 +126,7 @@ export function Shell() {
   const listedApp = (id: string) => railApps?.some(a => a.id === id) ?? false;
   // The first running app, in rail order, that the person has a role on.
   const fallback = APPS.find((a) => railApps?.some((h) => h.id === a.id && h.state === "running"))?.id;
-  const known = ["today", "audit", "settings"].includes(ws.app) || !hubApps || !!appById(ws.app);
+  const known = ["today", "audit", "settings", "incidents"].includes(ws.app) || !hubApps || !!appById(ws.app);
   // An address typed for an app that is not installed says so; a saved app that is gone still falls back quietly,
   // and so does an address the shell wrote itself (its history entry carries no `linked`).
   const typed = window.history.state?.omnikrux === undefined || window.history.state.linked;
@@ -189,7 +190,7 @@ export function Shell() {
   const calendar = current === "calendar" && !missingApp;
   const anyRole = useAnyGrant(current);
   // The hub refuses an app's files to anyone without a grant on it. Audit and Settings are the shell's own.
-  const noAccess = current !== "today" && current !== "audit" && current !== "settings" && !anyRole;
+  const noAccess = current !== "today" && current !== "audit" && current !== "settings" && current !== "incidents" && !anyRole;
   // Cloud, Compliance and Security take no props from the shell.
   const infra = current === "infra" || current === "compliance" || current === "secops" || current === "agents";
   // The times each app answered "app not responding" lately. One answer keeps the page and shows a strip while the
@@ -462,6 +463,10 @@ export function Shell() {
             ) : current === "today" ? (
               <ViewBoundary key="today" label="Today">
                 <TodayView />
+              </ViewBoundary>
+            ) : current === "incidents" ? (
+              <ViewBoundary key="incidents" label="incidents">
+                <IncidentsPage />
               </ViewBoundary>
             ) : current === "audit" ? (
               <ViewBoundary key="audit" label="the audit log">

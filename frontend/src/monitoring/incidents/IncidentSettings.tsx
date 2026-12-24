@@ -20,7 +20,7 @@ function NobodyOnCall() {
   const agenda = useAgenda(startOfDay(now), addDays(now, 2));
   const answered = agenda.data?.apps.find((a) => a.id === "calendar" && a.state === "answered");
   if (!installed || !answered || agendaParts(agenda.data!.apps, now).onCallNow.length > 0) return null;
-  return <p className={v.problem} role="status">Nobody is on call now, so nobody would be told. Set the rota in <a className={s.link} href="#/calendar">On call</a>.</p>;
+  return <p className={v.problem} role="status">Nobody is on call now, so nobody would be told. Set the rota in <a className={s.link} href="#/calendar/on-call">On call</a>.</p>;
 }
 
 export function IncidentSettings() {
@@ -67,7 +67,7 @@ export function IncidentSettings() {
       </label>
       <label className={s.check}>
         <input type="checkbox" checked={draft.everybody} onChange={(e) => set({ everybody: e.target.checked })} />
-        <span>Show open incidents to everybody who signs in (title, state, how bad, since, until, who has it and how it ended)</span>
+        <span>Show open incidents to everybody who signs in (title, state, how bad, since, until, who has it and how it ended) <a className={s.link} href="#/incidents">Open the page</a></span>
       </label>
       {save.isError && <p className={v.formError} role="alert">{save.error.message}</p>}
       <div className={v.actions}>

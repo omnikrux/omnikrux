@@ -118,7 +118,10 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       const page = target.tab;
       if (state.monitoring.tabs.some((t) => t.id === page)) move({ type: "activateTab", id: page });
       // A typed page address ("#/monitoring/sources") names a page, not a tab.
-      else if (page === "incidents") move({ type: "navigate", id: current.current.monitoring.active, view: { page: "alerts", tab: "incidents" }, mode: "replace" });
+      else if (page === "incidents") {
+        const { tabs, active: id } = current.current.monitoring;
+        move({ type: "navigate", id, view: { page: "alerts", tab: "incidents" }, mode: tabs.find((t) => t.id === id)?.view.page === "alerts" ? "replace" : "push" });
+      }
       else if (page === "sources" || page === "alerts" || page === "explore") {
         const { tabs, active } = current.current.monitoring;
         // The query is view state, so a push onto Explore would be ignored: a new query on an open Explore replaces.
