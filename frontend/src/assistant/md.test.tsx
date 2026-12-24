@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Md } from "./Md";
+import { Md, numeric, stateOf } from "./Md";
 
 describe("Md", () => {
   it("draws bold, code, lists and inside links", () => {
@@ -62,5 +62,32 @@ describe("Md lists, fences and tables", () => {
     expect(container.querySelector("td em")?.textContent).toBe("z");
     expect(container.querySelector("hr")).not.toBeNull();
     expect(container.textContent).toContain("foo | bar");
+  });
+  it("a short first paragraph already leads while the answer is still arriving", () => {
+    const { container } = render(<Md text="Two pods are failing." live />);
+    expect(container.querySelector("p.lead")?.textContent).toBe("Two pods are failing.");
+  });
+
+  it("leads with a short first paragraph only when more follows", () => {
+    const { container, rerender } = render(<Md text={"Two pods are failing.\n\nThe rest are fine."} />);
+    expect(container.querySelector("p.lead")?.textContent).toBe("Two pods are failing.");
+    rerender(<Md text="Only one paragraph." />);
+    expect(container.querySelector("p.lead")).toBeNull();
+    rerender(<Md text={`${"x".repeat(201)}\n\nMore.`} />);
+    expect(container.querySelector("p.lead")).toBeNull();
+  });
+  it("marks the source line, a number column and state words", () => {
+    const { container } = render(<Md text={"| Pod | Restarts | State |\n|---|---|---|\n| web | 12 | Running |\n| db | 3 | CrashLoopBackOff |\n| x | 1 | Unknown thing |\n\nRead from Kubernetes at 14:32 UTC."} />);
+    expect(container.querySelectorAll("td.n")).toHaveLength(3);
+    expect(container.querySelectorAll("td.n")[0].textContent).toBe("12");
+    expect([...container.querySelectorAll(".st")].map(e => e.getAttribute("data-s"))).toEqual(["ok", "bad"]);
+    expect(container.querySelector("p.src")?.textContent).toBe("Read from Kubernetes at 14:32 UTC.");
+  });
+  it("knows state words and number columns", () => {
+    expect(stateOf("**Running**")).toBe("ok");
+    expect(stateOf("Pending")).toBe("warn");
+    expect(stateOf("Running fine")).toBeUndefined();
+    expect(numeric(["1", "2.5", "40%", "3 ms"])).toBe(true);
+    expect(numeric(["1", "a"])).toBe(false);
   });
 });

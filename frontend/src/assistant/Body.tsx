@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Md } from "./Md";
+import an from "./Answer.module.css";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { deleteEmpty, failure, patchJson, postJson } from "../api/http";
+import { failure, patchJson, postJson } from "../api/http";
 import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
 import { useAssistant, type AssistantContext } from "../features/shell/assistant";
@@ -12,11 +13,14 @@ import { Card } from "./Card";
 import { appName } from "../features/shell/apps";
 import { useContext_ } from "./ctx";
 import { useChanges } from "./useChanges";
-import { chat, choose, remembered, entry, newChat, openChat, send as sendTurn, set as setChat, stopAnswer, useChat, type Entry } from "./chat";
+import { chat, remembered, entry, newChat, openChat, send as sendTurn, set as setChat, submit as submitBox, useChat, type Entry } from "./chat";
+import { Composer, type Opt } from "./page/Composer";
+import { ChatMenu } from "./page/ChatList";
+import { Ic } from "./page/ic";
 import s from "./Body.module.css";
 
 type Mode = "chat" | "changes" | "diff";
-const VIEW_ONLY = "You can view only, so I can explain but not prepare changes.";
+const NONE: never[] = [], nothing = () => {};
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -57,14 +61,15 @@ export default function Body() {
   const proposals = useAssistant("proposals") as Draft[];
   const [mode, setMode] = useState<Mode>("chat");
   // The chat itself lives in the store, so the page and this window show one chat and one running answer.
-  const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), announce = useChat("announce"), text = useChat("text"), busy = useChat("busy"), alone = useChat("alone"), chosen = useChat("chosen");
+  const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), announce = useChat("announce"), busy = useChat("busy"), alone = useChat("alone"), chosen = useChat("chosen");
+  const lastAnswer = log.reduce<Entry | undefined>((at, e) => e.k === "assistant" ? e : at, undefined);
   const [renaming, setRenaming] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLDivElement>(null), near = useRef(true);
   const [ask, confirm] = useConfirm();
   const setLog = (f: (l: Entry[]) => Entry[]) => setChat({ log: f(chat().log) });
 
-  const options = (providers.data?.providers ?? []).filter(p => p.enabled).flatMap(p => p.models.map(m => ({ p, v: modelId(p, m) })));
+  const options = (providers.data?.providers ?? []).filter(p => p.enabled).flatMap(p => p.models.map(m => ({ p, m, v: modelId(p, m), name: m.id }) as Opt));
   const model = options.find(o => o.v === chosen) ?? options[0];
   const { ordered, mine, onReview, remove, sheet } = useChanges(model?.v, qc);
   // The box is disabled until a model is known, so focus waits for it.
@@ -79,17 +84,16 @@ export default function Body() {
   useEffect(() => { const c = remembered(); if (c && !chat().conv && !chat().busy) openChat(c); }, []);
 
   // `step`: the window sends this turn by itself; the person sees the step, not the words, and gets none of them back.
-  const send = useCallback(async (words: string, step?: string) => {
+  const run = useCallback(async (go: (model: string) => Promise<unknown>) => {
     if (!model) return;
     near.current = true;
-    await sendTurn(words, { step, model: model.v, qc });
+    await go(model.v);
     // Focus returns to the box only when nothing else (a sheet, settings) holds it.
     const at = document.activeElement;
     if (!at || at === document.body || at === box.current) box.current?.focus({ preventScroll: true });
-  }, [model, qc]);
-
-  const submit = () => { if (busy || !model || !text.trim()) return; void send(text); };
-  const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
+  }, [model]);
+  const send = (words: string, step?: string) => run(m => sendTurn(words, { step, model: m, qc }));
+  const submit = () => void run(m => submitBox(m, qc));
   const diffs = ordered.filter(p => p.kind.startsWith("dashboard") && p.after != null);
   const tabs: [Mode, string][] = [["chat", "Chat"], ...(ordered.length >= 2 ? [["changes", `Changes (${ordered.length})`] as [Mode, string]] : []), ...(diffs.length ? [["diff", "Before and after"] as [Mode, string]] : [])];
   const shown = tabs.some(t => t[0] === mode) ? mode : "chat";
@@ -99,13 +103,6 @@ export default function Body() {
     if (!title.trim() || title === c.title) return;
     try { await patchJson(`/api/assistant/conversations/${encodeURIComponent(c.id)}`, { title: title.trim() }); } catch (e) { setLog(l => [...l, entry("error", failure(e))]); }
     void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] });
-  }
-  async function drop(c: Conversation) {
-    if (!await ask({ title: `Delete "${c.title}"?`, text: "The conversation is removed for good. Prepared changes stay.", confirmLabel: "Delete", danger: true })) return;
-    try { await deleteEmpty(`/api/assistant/conversations/${encodeURIComponent(c.id)}`); } catch (e) { setLog(l => [...l, entry("error", failure(e))]); return; }
-    if (c.id === conv) newChat();
-    void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] });
-    box.current?.focus({ preventScroll: true }); // the Delete button is gone, so focus would fall to the page
   }
   const current = convs.data?.find(c => c.id === conv);
 
@@ -121,7 +118,7 @@ export default function Body() {
           </select>
           {current && (renaming === current.id
             ? <input autoFocus aria-label="Conversation name" defaultValue={current.title} maxLength={80} onBlur={e => void rename(current, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }} />
-            : <><button type="button" onClick={() => setRenaming(current.id)}>Rename</button><button type="button" onClick={() => void drop(current)}>Delete</button></>)}
+            : <ChatMenu c={current} folders={[...new Set((convs.data ?? []).map(c => c.folder).filter((f): f is string => !!f))]} ask={ask} tell={x => setLog(l => [...l, entry("error", x)])} onRename={() => setRenaming(current.id)} onDeleted={() => { newChat(); box.current?.focus(); }} />)}
         </div>
       </div>
       <div id="as-panel" role="tabpanel" aria-labelledby={`as-tab-${shown}`} className={s.panel} tabIndex={-1} ref={panel} onScroll={e => { const p = e.currentTarget; near.current = p.scrollHeight - p.scrollTop - p.clientHeight < 48; }}>
@@ -133,7 +130,7 @@ export default function Body() {
             <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>
             <div className={s.start} role="group" aria-label="Suggestions">{suggestions(ctx, alone).map(q => <button key={q} type="button" onClick={() => void send(q)}>{q}</button>)}</div></>}
           <ul className={s.log} aria-busy={busy} aria-label="Conversation">
-            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <Md text={e.text} /> : <Waiting />)
+            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <div className={an.an}><Md text={e.text} live={busy && e === lastAnswer} /></div> : <Waiting />)
               : e.k === "applied" ? <><span aria-hidden="true">✓</span><span data-line>Applied: {e.href ? <a href={e.href}>{e.text}</a> : e.text}</span>{e.at && <time dateTime={e.at}>{clock(e.at)}</time>}
                 {model && <button type="button" aria-label={`Undo ${e.text}`} disabled={busy} onClick={() => void send(`Prepare the reverse of the applied change: ${e.text}.`)}>Undo</button>}</>
               : e.k === "reads" ? (e.reads!.length === 1 ? <ReadOne r={e.reads![0]} text={readLine(e.reads!)} /> : <details><summary>{readLine(e.reads!)}</summary><ul>{e.reads!.map((r, i) => <li key={i}><ReadOne r={r} text={r.words} /></li>)}</ul></details>)
@@ -153,19 +150,11 @@ export default function Body() {
           </section>;
         })}
       </div>
-      <form className={s.composer} onSubmit={e => { e.preventDefault(); submit(); }}>
-        {!can && <p className={s.note} role="status">{VIEW_ONLY}</p>}
-        <textarea ref={box} aria-label="Message the OmniKrux assistant" rows={2} value={text} maxLength={8000} placeholder={model ? "Ask the OmniKrux assistant" : "No model is ready yet"} disabled={!model} onChange={e => setChat({ text: e.target.value })} onKeyDown={key} />
-        <div className={s.row}>
-          <select aria-label="Model" value={model?.v ?? ""} onChange={e => choose(e.target.value)} disabled={options.length < 2}>
-            {options.map(o => <option key={o.v} value={o.v}>{o.p.name}: {o.v.slice(o.p.id.length + 1)}</option>)}
-          </select>
-          <label className={s.chk}><input type="checkbox" checked={alone} onChange={e => setChat({ alone: e.target.checked })} />Ask without this page</label>
-          <span className={s.grow} />
-          {busy ? <button type="button" onClick={stopAnswer}>Stop</button> : <button type="submit" className={s.go} disabled={!text.trim() || !model}>Send</button>}
-        </div>
+      <div className={s.boxwrap}>
+        <Composer options={options} model={model} missing={false} can={can} hasPage={false} editing={null} boxRef={box} qc={qc} kept={NONE} extra={[{ id: "alone", label: "Ask without this page", detail: alone ? "On: it cannot see the page you have open" : "Off: it can see the page you have open", icon: <Ic n="eye" size={16} />, checked: alone, onSelect: () => setChat({ alone: !alone }) }]}
+          onSubmit={submit} onEditLast={nothing} onCancelEdit={nothing} onDropKept={nothing} />
         {model && <p className={s.sub}>{model.p.kind === "chatgpt" && <b>Using ChatGPT plan. </b>}Sent to {model.p.name} ({model.p.local || model.p.on_network ? "on your network" : "remote"}){model.p.usage ? `. ${tokens(model.p.usage.used)} tokens used this month${model.p.usage.cap ? ` of ${tokens(model.p.usage.cap)}` : ""}.` : "."}</p>}
-      </form>
+      </div>
       {sheet}{confirm}
     </div>
   );

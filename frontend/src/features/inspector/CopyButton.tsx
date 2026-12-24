@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Swap } from "../../design/Swap";
 
 const SAID_FOR_MS = 1_500;
@@ -7,7 +7,7 @@ const SAID_FOR_MS = 1_500;
  * "Copy", then "Copied" for a moment. The text goes to the clipboard only: never logged or stored.
  * A browser that refuses the clipboard is said in words, on the button's title.
  */
-export function CopyButton({ text, className, label = "Copy" }: { text: string; className?: string; label?: string }) {
+export function CopyButton({ text, className, label = "Copy", icons }: { text: string; className?: string; label?: string; icons?: { idle: ReactNode; copied: ReactNode } }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -32,7 +32,8 @@ export function CopyButton({ text, className, label = "Copy" }: { text: string; 
       onClick={copy}
       title={state === "failed" ? "The browser didn't allow the clipboard. Select the text and copy it instead." : undefined}
     >
-      <span aria-live="polite"><Swap face={state} faces={{ idle: label, copied: "Copied", ...(state === "failed" ? { failed: "Couldn't copy" } : {}) }} /></span>
+      <span aria-live="polite" style={icons ? { position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" } : undefined}><Swap face={state} faces={{ idle: label, copied: "Copied", ...(state === "failed" ? { failed: "Couldn't copy" } : {}) }} /></span>
+      {icons && (state === "copied" ? icons.copied : icons.idle)}
     </button>
   );
 }

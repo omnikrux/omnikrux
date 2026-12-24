@@ -58,7 +58,7 @@ const madeLink = (app: string, kind: string, id?: string | null) => app !== "mon
 export const appliedLine = (title: string, app: string, kind: string, id: string | null | undefined, at?: string): Entry => ({ ...entry("applied", title), href: madeLink(app, kind, id), at });
 export const fromServer = (m: Said): Entry[] => {
   if (m.role === "applied") return [appliedLine(m.text, m.meta?.app ?? "", m.meta?.kind ?? "", m.meta?.made?.id, m.at)];
-  if (m.meta?.next) return [{ ...entry("next", `Next: ${m.meta.next}`), mid: m.id }];
+  if (m.meta?.next) return [{ ...entry("next", `Planned next: ${m.meta.next}`), mid: m.id }];
   return [
     ...(m.text ? [{ ...entry(m.role, m.text), mid: m.id, files: m.files, at: m.at, model: m.meta?.model }, ...(m.meta?.stopped ? [entry("stopped", "This answer was stopped.")] : [])] : []),
     ...(m.meta?.error ? [entry("error", m.meta.error)] : []),
@@ -118,7 +118,7 @@ export async function send(words: string, o: SendOpts): Promise<boolean> {
   if (!words.trim() || S.busy || !o.model) return false;
   const priv = S.priv, conv = S.conv, replacing = o.replaceFrom !== undefined;
   const mine = entry("assistant", "");
-  const line: Entry = o.step ? entry("next", `Next: ${o.step}`) : { ...entry("user", words), files: files.map(f => ({ id: "", name: f.name, type: f.type, size: f.size })), sent: priv ? files : undefined };
+  const line: Entry = o.step ? entry("next", `Planned next: ${o.step}`) : { ...entry("user", words), files: files.map(f => ({ id: "", name: f.name, type: f.type, size: f.size })), sent: priv ? files : undefined };
   const body = {
     conversation_id: priv ? undefined : conv ?? undefined, text: words, context: contextNow(), model_id: o.model, next: o.step, uses_apps: S.usesApps,
     files: files.map(({ name, type, data }) => ({ name, type, data })), replace_from: o.replaceFrom, keep_files: o.keepFiles?.length ? o.keepFiles : undefined,
@@ -130,7 +130,7 @@ export async function send(words: string, o: SendOpts): Promise<boolean> {
     if (begun) return; begun = true;
     const at = replacing ? S.log.findIndex(e => e.mid === o.replaceFrom) : -1;
     const keep = replacing ? (at < 0 ? S.log : S.log.slice(0, at)).concat(S.log.slice(at < 0 ? S.log.length : at).filter(e => e.k === "applied")) : S.log;
-    set({ log: [...keep, line, mine], text: S.text === words ? "" : S.text, files: [], upto: replacing && S.upto !== null && at >= 0 && S.log[at].mid !== undefined && S.log[at].mid! <= S.upto ? null : S.upto });
+    set({ log: [...keep, line, mine], text: S.text === words ? "" : S.text, files: S.files.filter(f => !o.files?.includes(f)), upto: replacing && S.upto !== null && at >= 0 && S.log[at].mid !== undefined && S.log[at].mid! <= S.upto ? null : S.upto });
   };
   if (!replacing) begin();
   answering = mine.id;
@@ -193,6 +193,14 @@ export async function refresh(qc?: SendOpts["qc"]) {
 
 /** One message waits its turn; Stop or an error gives it back to the box. */
 export const queue = (q: Queued | null) => set({ queued: q });
+
+/** The box is sent with its files, or queued while an answer runs. True when a replaced message was refused (see `send`). */
+export async function submit(model: string, qc?: SendOpts["qc"], more: Pick<SendOpts, "replaceFrom" | "keepFiles"> = {}): Promise<boolean> {
+  const { text, files, queued, busy } = S;
+  if (!text.trim()) return false;
+  if (busy) { if (!queued) { queue({ text, files, model }); set({ text: "", files: [] }); } return false; }
+  return send(text, { model, files, qc, ...more });
+}
 
 export async function shorten(model: string, qc?: SendOpts["qc"]): Promise<string | null> {
   if (!S.conv || S.shortening) return null;
