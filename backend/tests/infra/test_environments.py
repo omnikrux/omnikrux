@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from omnikrux.infra import codegen
 from omnikrux.infra.engine.runs import _forget_destroyed, scope_variables, sensitive_variables
-from omnikrux.infra.environments import live_definition, managed_ids
+from omnikrux.infra.environments import definitions_version, live_definition, managed_ids
 from omnikrux.infra.models import (
     Account,
     Environment,
@@ -816,3 +816,45 @@ async def test_a_plan_applies_while_the_price_list_is_down(build):
     assert cost["monthly_usd"] is None
     assert cost["reason"] == "the price list could not be reached"
     await applied(client, plan)
+
+
+async def test_disks_stored_without_a_place_keep_theirs_and_a_browser_cannot_set_one(build):
+    client = build.client
+    env = await new_env(client)
+
+    def disk(key, **extras):
+        return vm(key) | {"type": "disk", "provider": "proxmox", "extras": extras,
+                          "links": [{"to": "web", "kind": "attach"}]}  # fmt: skip
+
+    machine = vm("web") | {"provider": "proxmox"}
+    old = [machine, disk("b"), disk("data")]
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env["id"])
+        row.definitions, row.applied = old, old
+        await session.commit()
+    before = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+
+    saved = await define(client, env["id"], [machine, disk("data", _slot=1)])
+    stored = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert stored["definitions"][1]["extras"] == {}  # the place is the server's own
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env["id"])
+        assert row.definitions[1]["extras"] == {"_slot": 2}
+    assert saved["version"] == definitions_version([machine, disk("data")])
+    assert saved["version"] != before["version"]
+
+
+async def test_a_plan_from_before_disks_kept_their_places_is_not_applied(build):
+    client = build.client
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web", size="s")])
+    plan = await planned(client, env["id"])
+    old = vm("data") | {"type": "disk", "links": [{"to": "web", "kind": "attach"}]}
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Plan, plan["id"])
+        row.definitions = [*row.definitions, old]
+        await session.commit()
+    answer = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert answer.status_code == 200, answer.text
+    done = await ended(client, plan["id"], ("applied", "failed"))
+    assert done["status"] == "failed" and done["error"]["code"] == "old_plan", done

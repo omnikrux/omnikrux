@@ -6,6 +6,7 @@ from dataclasses import fields
 
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr, span
+from omnikrux.infra.codegen.disks import SLOT
 from omnikrux.infra.codegen.hcl import Ref
 
 SOURCE, VERSION = "hashicorp/aws", "6.73.0"
@@ -91,6 +92,9 @@ def vm(o: One) -> None:
     }, extras=True)  # fmt: skip
 
 
+_DEVICES = "fghijklmnop"  # what AWS keeps for data disks
+
+
 def disk(o: One) -> None:
     vm_ = o.one("attach", "vm")
     zone = f"aws_instance.{ident(vm_['key'])}.availability_zone" if vm_ else None
@@ -103,8 +107,11 @@ def disk(o: One) -> None:
         "tags": o.tags(Name=o.name()),
     }, extras=True, keep=("encrypted",))  # fmt: skip
     if vm_:
+        slot = (o.d.get("extras") or {}).get(SLOT) or 1
+        if slot > len(_DEVICES):
+            raise Broken(f"{o.key}: an AWS machine takes eleven data disks here")
         o.resource("aws_volume_attachment", {
-            "device_name": "/dev/sdf",  # shortcut: one data disk per VM, pick free names when needed
+            "device_name": f"/dev/sd{_DEVICES[slot - 1]}",
             "volume_id": Ref(f"{ref}.id"),
             "instance_id": Ref(f"aws_instance.{ident(vm_['key'])}.id"),
         })  # fmt: skip

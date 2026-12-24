@@ -17,7 +17,7 @@ from sqlalchemy import delete, func, select
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import history, snapshots
-from omnikrux.infra.codegen import aws
+from omnikrux.infra.codegen import aws, disks
 from omnikrux.infra.engine.changes import changes, destructive, kept_values
 from omnikrux.infra.engine.creds import (
     OCI_EXPIRED,
@@ -47,6 +47,7 @@ from omnikrux.infra.models import (
 )
 
 WAIT = timedelta(minutes=10)
+OLD_PLAN = "This plan was made before an update and could move a disk. Plan again."
 # Plan.live key of a plan made from an edit of written code: {kind, base, what} (code_edit.py)
 EDIT = "_edit"
 GOING = ("planning", "waiting", "applying")
@@ -439,6 +440,8 @@ class Runs:
                 await session.commit()
 
             try:
+                if disks.unplaced(plan.definitions):
+                    raise TofuFailed(OLD_PLAN, code="old_plan")
                 with self._run(plan, environment) as run:
                     run.on_state = keep
                     await self._env(run, plan, environment, write=True)
