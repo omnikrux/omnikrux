@@ -1710,3 +1710,73 @@ it("asks for no kinds when Kubernetes is not installed", async () => {
     expect((fetch as unknown as { mock: { calls: [string][] } }).mock.calls.some(([u]) => String(u).startsWith("/api/kinds"))).toBe(false);
   } finally { hubFixture.current = bothRunning(); }
 });
+
+// X190: an install with only some apps opens on one that works; the shell's own address is not one the person asked for.
+// The list arrives after the first paint, as it does in a browser.
+function renderLateList(apps: HubApp[]) {
+  hubFixture.current = undefined;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = () => <QueryClientProvider client={client}><Shell/></QueryClientProvider>;
+  const view = render(page());
+  expect(screen.queryByRole("heading", { name: /is not installed/ })).toBeNull();
+  hubFixture.current = { ...bothRunning(), apps };
+  view.rerender(page());
+}
+const firstPage = async (apps: HubApp[], grants: Grant[], title: string) => {
+  stubClusters([]);
+  // The role the shell sorts by comes from /api/hub/me.
+  const plain = fetch as unknown as (u: string) => Promise<Response>;
+  vi.stubGlobal("fetch", vi.fn((u: string) => String(u).startsWith("/api/hub/me")
+    ? Promise.resolve(new Response(JSON.stringify({ setup: "done", user: { id: "u1", kind: "user", name: "Ana", email: null, method: "sso", actor: "Ana" }, grants, sso: { configured: false } }), { status: 200, headers: { "content-type": "application/json" } }))
+    : plain(u)));
+  grantsFixture.current = grants;
+  renderLateList(apps);
+  await waitFor(() => expect(document.title).toBe(title));
+  expect(screen.queryByRole("heading", { name: /is not installed/ })).toBeNull();
+};
+const only = (app: string): Grant => ({ app, role: "admin", scope: {} });
+const named = (id: string, title: string) => hubApp(id, { title });
+afterEach(() => { hubFixture.current = bothRunning(); });
+it.each([["monitoring", "Monitoring"], ["email", "Email"], ["calendar", "Calendar"], ["infra", "Cloud"], ["compliance", "Compliance"], ["secops", "Security"]])(
+  "a new browser with only %s opens on it", async (id, title) => {
+    await firstPage([named(id, title)], [only(id)], `${title} · OmniKrux`);
+  });
+it("a new browser with only the hub opens on Today", async () => {
+  await firstPage([], [only("omnikrux")], "Today · OmniKrux");
+});
+it("a new browser with Kubernetes installed opens on Kubernetes, whatever else is there", async () => {
+  await firstPage([named("email", "Email"), named("kubernetes", "Kubernetes")], [only("kubernetes"), only("email")], "Kubernetes · OmniKrux");
+});
+it("a person with a role on the second app only opens on that one", async () => {
+  await firstPage([named("monitoring", "Monitoring"), named("email", "Email")], [only("email")], "Email · OmniKrux");
+});
+it("a reload on an address the shell wrote for an app that is gone falls back quietly", async () => {
+  const seeded = defaultWorkspace();
+  localStorage.setItem("omnikrux.workspace", JSON.stringify({ ...seeded, app: "monitoring" }));
+  history.replaceState({ omnikrux: 3, app: "monitoring" }, "", `#/monitoring/${seeded.monitoring.active}`);
+  await firstPage([named("email", "Email")], [only("email")], "Email · OmniKrux");
+});
+it("a reload of a typed address of a missing app still says so", async () => {
+  stubClusters([]);
+  const apps = [named("calendar", "Calendar")];
+  location.hash = "#/email";
+  renderLateList(apps);
+  expect(await screen.findByRole("heading", { name: "Email is not installed" })).toBeTruthy();
+  cleanup();
+  renderLateList(apps);
+  expect(await screen.findByRole("heading", { name: "Email is not installed" })).toBeTruthy();
+});
+it("the address follows the app the shell fell back to", async () => {
+  await firstPage([named("email", "Email")], [only("email")], "Email · OmniKrux");
+  await waitFor(() => expect(location.hash).toBe("#/email"));
+});
+it("an address of the saved, missing app typed into an open tab says so at once", async () => {
+  await firstPage([named("email", "Email")], [only("email")], "Email · OmniKrux");
+  location.hash = "#/kubernetes";
+  expect(await screen.findByRole("heading", { name: "Kubernetes is not installed" })).toBeTruthy();
+});
+it("an old kind link without Kubernetes says it is not installed", async () => {
+  location.hash = "#kind=pods";
+  renderLateList([named("email", "Email")]);
+  expect(await screen.findByRole("heading", { name: "Kubernetes is not installed" })).toBeTruthy();
+});
