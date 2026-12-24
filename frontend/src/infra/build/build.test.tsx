@@ -1131,8 +1131,8 @@ describe("copy and rebuild when the first account is gone", () => {
   const sent = () => {
     const bodies: { account_id?: string }[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/preview")) bodies.push(JSON.parse(String(init?.body)));
-      return ({ ok: true, status: 200, json: async () => ({ fields: [], not_carried: [], unresolved: [], accounts: [] }) }) as Response;
+      if (/\/(preview|rebuild)$/.test(url)) bodies.push(JSON.parse(String(init?.body)));
+      return ({ ok: true, status: 200, json: async () => ({ fields: [], not_carried: [], unresolved: [], accounts: [], environment: { id: "e1" }, plan: { id: "p1" } }) }) as Response;
     }));
     return bodies;
   };
@@ -1151,5 +1151,12 @@ describe("copy and rebuild when the first account is gone", () => {
     const bodies = sent();
     show(<RebuildPanel env={env} accounts={accounts} onClose={() => undefined} />);
     await waitFor(() => expect(bodies[0]?.account_id).toBe("a2"));
+  });
+
+  it("stays a rebuild in place while part of it still runs", () => {
+    const bodies = sent();
+    show(<RebuildPanel env={environment({ account_ids: ["gone"], all_vanished: false, vanished: ["orders-db"] })} accounts={accounts} onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild and review plan" }));
+    expect(bodies).toEqual([{ overrides: {} }]);
   });
 });
