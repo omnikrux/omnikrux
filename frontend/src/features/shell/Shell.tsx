@@ -433,7 +433,7 @@ export function Shell() {
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
-          <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-docked={(dockShown && dock.state.sessions.length > 0) || undefined} data-keys={keyBar || undefined}>
+          <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-docked={(dockShown && dock.state.sessions.length > 0) || undefined} data-keys={keyBar || undefined} data-flush={current === "assistant" || undefined}>
             {reconnecting && <p key={hits.at(-1)} className={s.reconnecting} role="status">Reconnecting…</p>}
             {missingApp ? <AppStop title={`${titleOf(missingApp)} is not installed`} text={isAdmin ? "Install it from Apps and versions." : "Ask an administrator to install it."}>
                 {isAdmin && <a className="okx-btn" href="#/settings/apps">Open Apps and versions</a>}</AppStop>

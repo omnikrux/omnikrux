@@ -9,7 +9,7 @@
 .main { padding-bottom:64px; }
 @media (max-width: 720px) { .main { padding-bottom:0; } }
 /* The dock or the key bar under the page ends above the pill, so the page needs no gap of its own. */
-.main[data-docked], .main[data-keys] { padding-bottom:0; }
+.main[data-docked], .main[data-keys], .main[data-flush] { padding-bottom:0; }
 /* 721 to 767px: the assistant's pill stands higher (its phone place, 72px up), so everything, dock and key bar too, ends above it. */
 @media (min-width: 721px) and (max-width: 767px) { .island { padding-bottom:108px; } .main { padding-bottom:0; } }
 

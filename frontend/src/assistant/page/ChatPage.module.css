@@ -29,6 +29,7 @@
 .sug button:last-child { border-bottom: 0; }
 .sug button:hover { color: var(--ink); background: var(--okx-hover); }
 .hint { color: var(--ink-3); font-size: 14px; margin: 8px 0; }
+.under { width: 100%; max-width: 828px; margin: 0 auto; padding: 0 24px 12px; box-sizing: border-box; }
 .err { color: var(--okx-danger); font-size: 14px; margin: 8px 0; }
 .link { font: inherit; color: var(--okx-info); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .toend { align-self: center; margin: 0 0 6px; flex: none; font: inherit; font-size: 13.5px; display: inline-flex; gap: 6px; align-items: center; height: 32px; padding: 0 14px; border-radius: 16px; background: var(--surf-2); border: 1px solid var(--okx-border-strong); color: var(--ink); cursor: pointer; }

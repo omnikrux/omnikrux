@@ -144,7 +144,7 @@ export default function ChatPage() {
           {!near && <button type="button" className={s.toend} onClick={() => { nearRef.current = true; thread.current?.scrollTo({ top: thread.current.scrollHeight }); setNear(true); }}><Ic n="end" size={15} />Go to the end</button>}
         </div>
         {providers.isError && <p role="alert" className={s.err}>The models could not be read. {failure(providers.error)}</p>}
-        {!providers.isPending && options.length === 0 && !providers.isError && <p className={s.hint}>{admin ? <>No model is connected yet. <a href={settingsHash("assistant")}>Connect a model</a></> : "No model is connected yet. Ask an admin."}</p>}
+        {!providers.isPending && options.length === 0 && !providers.isError && <p className={`${s.hint} ${s.under}`}>{admin ? <>No model is connected yet. <a href={settingsHash("assistant")}>Connect a model</a></> : "No model is connected yet. Ask an admin."}</p>}
         <Composer options={options} model={model} missing={missing} can={can} hasPage={!!last} editing={editing} boxRef={box} qc={qc} kept={kept}
           onSubmit={() => void submit()} onEditLast={editLast} onCancelEdit={() => { setEditing(null); setKept([]); set({ text: "", files: [] }); }} onDropKept={id => setKept(k => k.filter(f => f.id !== id))} />
       </section>
