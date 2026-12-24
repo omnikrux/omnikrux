@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -80,37 +81,66 @@ def test_bad_tags_stop(tag):
     assert code == 1 and not out
 
 
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+
+
+def _perm(name, key):
+    return WORKFLOW["jobs"][name].get("permissions", {}).get(key)
+
+
 def test_workflow_triggers_and_permissions():
     assert set(WORKFLOW[True]) == {"release", "workflow_dispatch"}  # YAML 1.1 reads `on` as True
     assert WORKFLOW[True]["release"] == {"types": ["published"]}
     assert WORKFLOW["permissions"] == {"contents": "read"}
-    for name, job in WORKFLOW["jobs"].items():
-        assert (job["permissions"].get("packages") == "write") == (name in {"build", "join"}), name
-    assert WORKFLOW["jobs"]["plan"]["permissions"]["packages"] == "read"
+    jobs = WORKFLOW["jobs"]
+    for name in jobs:
+        assert (_perm(name, "packages") == "write") == (name in {"push", "join"}), name
+        assert (_perm(name, "id-token") == "write") == (name == "join"), name
+        assert (_perm(name, "attestations") == "write") == (name == "join"), name
+    assert _perm("plan", "packages") == "read"
+    assert jobs["build"]["permissions"] == {"contents": "read"}
+    assert jobs["approve"]["permissions"] == {}
 
 
-def test_workflow_actions_are_pinned_and_tag_goes_through_env():
-    for line in WORKFLOW_FILE.read_text(encoding="utf-8").splitlines():
-        if "uses:" in line:
-            assert "uses: actions/" in line and len(line.split("@")[1].split()[0]) == 40, line
+def test_every_action_is_pinned_and_tag_goes_through_env():
+    for f in WORKFLOWS:
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if "uses:" in line:
+                assert "uses: actions/" in line or "uses: github/" in line, (f.name, line)
+                assert re.fullmatch(r"[0-9a-f]{40}", line.split("@")[1].split()[0]), (f.name, line)
     for job in WORKFLOW["jobs"].values():
         for step in job["steps"]:
             assert "${{" not in step.get("run", ""), step.get("name")
 
 
+def test_only_a_published_release_starts_anything_by_itself():
+    for f in WORKFLOWS:
+        triggers = set(yaml.safe_load(f.read_text(encoding="utf-8"))[True])
+        assert triggers <= {"workflow_dispatch"} | (
+            {"release"} if f.name == "publish.yml" else set()
+        ), f.name
+
+
 def test_manual_start_cannot_push():
-    # The version check logs in to read (plan has packages: read only); every write is release only.
-    assert WORKFLOW["jobs"]["plan"]["permissions"]["packages"] == "read"
-    writes = 0
-    for name in ("build", "join"):
-        job = WORKFLOW["jobs"][name]
-        for step in job["steps"]:
-            if "docker login" in step.get("run", ""):
-                writes += 1
-                assert RELEASE_ONLY in (step.get("if"), job.get("if")), (name, step.get("name"))
-    assert writes == 2  # the push, the join
-    for step in WORKFLOW["jobs"]["build"]["steps"]:
-        assert "docker push" not in step.get("run", "") or step["if"] == RELEASE_ONLY
+    jobs = WORKFLOW["jobs"]
+    for name in ("approve", "push", "join"):
+        assert jobs[name]["if"] == RELEASE_ONLY, name
+    for step in jobs["build"]["steps"]:
+        assert "docker login" not in step.get("run", "") and "docker push" not in step.get(
+            "run", ""
+        )
+    uploads = [s for s in jobs["build"]["steps"] if "upload-artifact" in s.get("uses", "")]
+    assert uploads and all(
+        s["if"] == RELEASE_ONLY and s["with"]["retention-days"] == 1 for s in uploads
+    )
+
+
+def test_one_approval_gates_every_push():
+    jobs = WORKFLOW["jobs"]
+    assert jobs["approve"]["environment"] == "release" and jobs["approve"]["needs"] == "build"
+    assert "strategy" not in jobs["approve"]
+    assert "environment" not in jobs["push"] and "environment" not in jobs["join"]
+    assert "approve" in jobs["push"]["needs"] and "build" in jobs["push"]["needs"]
 
 
 def test_a_job_that_runs_a_script_checks_out_first():
@@ -123,19 +153,83 @@ def test_a_job_that_runs_a_script_checks_out_first():
 
 def test_a_version_is_never_replaced():
     jobs = WORKFLOW["jobs"]
-    for name, step in (("plan", 2), ("build", 4), ("join", 1)):
+    for name, step in (("plan", 3), ("push", 3), ("join", 2)):
         assert "image-new.sh" in jobs[name]["steps"][step]["run"], name
     assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
     assert jobs["join"]["strategy"]["fail-fast"] is False
 
 
-def test_images_are_built_on_their_own_processor_type():
-    build = WORKFLOW["jobs"]["build"]
-    assert build["strategy"]["matrix"]["arch"] == ["amd64", "arm64"]
-    assert "ubuntu-24.04-arm" in build["runs-on"]
-    assert "--no-cache" in build["steps"][1]["run"]
-    assert "check-image.sh" in build["steps"][2]["run"]
-    assert WORKFLOW["jobs"]["join"]["needs"] == ["plan", "build"]
+def test_images_are_built_on_their_own_processor_type_and_pushed_as_checked():
+    jobs = WORKFLOW["jobs"]
+    for name in ("build", "push"):
+        assert jobs[name]["strategy"]["matrix"]["arch"] == ["amd64", "arm64"], name
+        assert "ubuntu-24.04-arm" in jobs[name]["runs-on"], name
+    assert "--no-cache" in jobs["build"]["steps"][1]["run"]
+    assert "check-image.sh" in jobs["build"]["steps"][2]["run"]
+    assert "image-pass.sh save" in jobs["build"]["steps"][4]["run"]
+    assert "image-pass.sh load" in jobs["push"]["steps"][2]["run"]
+    assert jobs["join"]["needs"] == ["plan", "push"]
+    # The join takes the pushed digests, never the -amd64 or -arm64 tags.
+    join_run = "".join(s.get("run", "") for s in jobs["join"]["steps"])
+    assert "-amd64" not in join_run and "-arm64" not in join_run and "@" in join_run
+    attest = jobs["join"]["steps"][3]
+    assert attest["with"]["push-to-registry"] is True
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+def _run_script(args, cwd=ROOT, stdin=""):
+    return subprocess.run(
+        [BASH, *args], cwd=cwd, input=stdin, capture_output=True, text=True, timeout=30, check=False
+    )
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash")
+def test_a_release_must_be_on_main(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "a@b.c")
+    _git(repo, "config", "user.name", "t")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "one")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    on_main = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    _git(repo, "checkout", "-q", "-b", "side")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "off main")
+    script = str(ROOT / "scripts" / "tag-on-main.sh")
+    assert _run_script([script, on_main, "origin/main"], repo).returncode == 0
+    off = _run_script([script, "HEAD", "origin/main"], repo)
+    assert off.returncode == 1 and "not on main" in off.stdout + off.stderr
+    assert _run_script([script, "nope", "origin/main"], repo).returncode == 2
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash")
+@pytest.mark.parametrize(
+    ("version", "existing", "want"),
+    [
+        ("1.0.0", "", "move"),
+        ("1.0.0", "1.0.1\n1.0.0\n", "keep"),
+        ("1.1.0", "1.0.1\n1.0.0\n", "move"),
+        ("1.0.0-alpha.10", "1.0.0-alpha.9\n", "move"),
+        ("1.0.0-alpha.1", "1.0.0-alpha.9\n", "keep"),
+        ("1.0.0-alpha.1", "1.0.0\n", "move"),  # alpha and latest compete only with their own kind
+        ("1.0.0", "1.1.0-alpha.1\n", "move"),
+    ],
+)
+def test_a_moving_tag_moves_only_to_the_highest_version(version, existing, want):
+    r = _run_script(["scripts/moving-tag.sh", version], stdin=existing)
+    assert r.returncode == 0 and r.stdout.strip() == want, r.stderr
+
+
+def test_ci_and_scan_install_uv_from_hashes():
+    req = (ROOT / "scripts" / "ci-uv.txt").read_text(encoding="utf-8")
+    assert "uv==0.13.7" in req and req.count("--hash=sha256:") >= 2
+    for name in ("ci.yml", "scan.yml"):
+        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert "pip install --require-hashes -r " in text and "ci-uv.txt" in text, name
+    assert "by hand only" in (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
 
 def _layer(files: dict[str, bytes]) -> bytes:
