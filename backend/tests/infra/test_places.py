@@ -686,3 +686,15 @@ async def test_a_move_a_restart_cut_off_is_said_failed(tmp_path):
         move = (await again.client.get("/api/infra/place-moves/m1")).json()
         assert move["status"] == "failed" and "restarted" in move["error"]["message"]
         assert "in b " in move["error"]["message"]  # the copy that may be left there
+
+
+# a string inside `${ }` that puts the comment remover out of step for the rest of the text
+OUT_OF_STEP = 'locals { a = "x${ /* " */ 1 }y" }\n'
+
+
+@pytest.mark.parametrize(
+    "name", ["source", "source_dir", "source_file", "filename", *tofu.FILE_ARGS.split("|")]
+)
+def test_a_comment_after_a_file_argument_is_not_planned_behind_a_misread_string(name):
+    block = f'resource "x_y" "f" {{\n  {name} /**/ = "/x"\n}}\n'
+    assert places_module.unsafe({**WRITTEN, "main.tf": OUT_OF_STEP + block}, WRITTEN)

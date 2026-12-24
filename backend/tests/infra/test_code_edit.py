@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from omnikrux.infra import code_edit, grade, rules
 from omnikrux.infra.code_edit import DROP, accepted, blocks, find, fmt_error, literal, with_fields
+from omnikrux.infra.engine import tofu
 from omnikrux.infra.environments import version_of
 from omnikrux.infra.models import Drift, Environment, Plan, Secret, SplitMember, SplitState
 from tests.infra.conftest import NOW
@@ -628,3 +629,39 @@ def test_an_edit_may_not_change_a_provider_or_terraform_block():
         new = old[:-2] + added
         edited = {"main.tf": had["main.tf"].replace(old, new)}
         assert code_edit.risky(edited) - code_edit.risky(had), added
+
+
+# a string inside `${ }` that puts the comment remover out of step for the rest of the text
+OUT_OF_STEP = 'locals { a = "x${ /* " */ 1 }y" }\n'
+
+
+@pytest.mark.parametrize(
+    "name", ["source", "source_dir", "source_file", "filename", *tofu.FILE_ARGS.split("|")]
+)
+def test_a_comment_after_a_file_argument_does_not_pass_an_edit(name):
+    for comment in ("/**/", "# c\n", "// c\n"):
+        block = f'resource "x_y" "f" {{\n  {name} {comment} = "/x"\n}}\n'
+        added = {"main.tf": MAIN + OUT_OF_STEP + block}
+        assert code_edit.risky(added) - code_edit.risky({"main.tf": MAIN}), comment
+
+
+@pytest.mark.parametrize("name", ["project", "compartment_id", "account_id", "import"])
+def test_a_comment_after_a_name_that_points_elsewhere_does_not_pass_an_edit(name):
+    line = "import /**/ {\n}\n" if name == "import" else f'locals {{\n  {name} /**/ = "other"\n}}\n'
+    added = {"main.tf": MAIN + OUT_OF_STEP + line}
+    assert code_edit._reach(added) - code_edit._reach({"main.tf": MAIN})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'output "o" {\n  value = nonsensitive /**/ (var.x)\n}\n',
+        'locals {\n  z = (provider\n/**/ ::aws::arn_parse("x"))\n}\n',
+        'locals {\n  z = 1/provider/**/::aws::arn_parse("x")\n}\n',
+        'resource "x_y" "f" {\n  dynamic /**/ "ovf_deploy" {\n  }\n}\n',
+        'resource "x_y" "f" {\n  dynamic ovf_deploy {\n  }\n}\n',
+    ],
+)
+def test_the_same_comment_trick_does_not_pass_an_edit_elsewhere(text):
+    added = {"main.tf": MAIN + OUT_OF_STEP + text}
+    assert code_edit.risky(added) - code_edit.risky({"main.tf": MAIN})

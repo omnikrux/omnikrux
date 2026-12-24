@@ -466,17 +466,6 @@ def strip_comments(text: str) -> str:
 
 # Functions that read a file of the server, or run a text that could.
 READS = r"file\w*|templatefile|templatestring|abspath|pathexpand"
-# A comment right after one of these words: only somebody hiding code writes that. Looked for
-# in the raw text, so it needs no reading of strings.
-_WORD_START = r"(?:(?<![\w./-])|(?<=\*/))"
-GLUED = re.compile(
-    _WORD_START + r"(?:module|provisioner|terraform|provider|resource|data|ephemeral)[ \t]*"
-    r'(?:(?:"[^"\n]*"|[\w-]+)[ \t]*)?(?:/\*|//|#)'
-    rf"|\b(?:{READS})\s*(?:/\*|//|#)"  # a function may follow - or /
-)
-PROVIDER_FUNCTION = re.compile(r"provider\s*::")
-# OpenTofu reads "\\u0061ws_s3_object" as that name, no check here would
-ESCAPED_LABEL = re.compile(r'(?<![\w.-])(?:resource|data|ephemeral|dynamic)\s*"[^"\n]*\\')
 # Arguments that name a file to read or upload, whatever the resource.
 FILE_ARGS = (
     "content_file|zip_deploy_file|zip_file|config_bundle|local_ovf_path"
@@ -485,6 +474,21 @@ FILE_ARGS = (
     "|import_custom_content_file|import_details_file|input_body_source_path"
     "|register_lookup_file|append_lookup_file|update_lookup_file"
 )
+# A comment right after one of these words: only somebody hiding code writes that. Looked for
+# in the raw text, so it needs no reading of strings.
+_WORD_START = r"(?:(?<![\w./-])|(?<=\*/))"
+GLUED = re.compile(
+    _WORD_START + r"(?:module|provisioner|terraform|provider|resource|data|ephemeral|dynamic)[ \t]*"
+    r'(?:(?:"[^"\n]*"|[\w-]+)[ \t]*)?(?:/\*|//|#)'
+    rf"|\b(?:{READS}|nonsensitive|provider)\s*(?:/\*|//|#)"  # a function may follow - or /
+    # an argument that names a file: a comment before its `=` hides it once a string is misread
+    r"|(?:^|\{|\*/)[ \t\r]*"
+    rf"(?:source|source_dir|source_file|filename|{FILE_ARGS})[ \t]*(?:/\*|//|#)",
+    re.MULTILINE,
+)
+PROVIDER_FUNCTION = re.compile(r"provider\s*::")
+# OpenTofu reads "\\u0061ws_s3_object" as that name, no check here would
+ESCAPED_LABEL = re.compile(r'(?<![\w.-])(?:resource|data|ephemeral|dynamic)\s*"[^"\n]*\\')
 # Types whose file argument can be an object key, written in too many ways to look for.
 FILE_TYPES = (
     "cloudflare_workers_script", "cloudflare_worker_version",
