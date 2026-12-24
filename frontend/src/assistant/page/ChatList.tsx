@@ -54,7 +54,7 @@ export function ChatMenu({ c, folders, ask, onRename, label }: { c: Conversation
   ];
   return (
     <>
-      <button type="button" ref={trigger} className={s.ico} aria-label={label ?? `More for ${c.title}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={e => setMenu(menu ? null : menuAnchor(e.currentTarget, undefined, { end: true, toggle: true }))}><Ic n="more" size={20} /></button>
+      <button type="button" ref={trigger} className={s.ico} aria-label={label ?? `More for ${c.title}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={e => setMenu(menu ? null : menuAnchor(e.currentTarget, undefined, { end: true }))}><Ic n="more" size={20} /></button>
       {menu && <ContextMenu roomy anchor={menu} label={c.title} items={items} onClose={() => setMenu(null)} />}
       {pick && <ContextMenu roomy anchor={pick} label="Folders" items={folderMenu} onClose={() => setPick(null)} />}
       {naming && <NameFolder onClose={() => { setNaming(false); trigger.current?.focus(); }} onName={n => { setNaming(false); void patch({ folder: n }); }} />}

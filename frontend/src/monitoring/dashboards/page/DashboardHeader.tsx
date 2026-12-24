@@ -1,10 +1,9 @@
 // The dashboard's header, one row: where it lives and its title, its views, the time range,
 // refreshing, Edit (or Copy to edit) and More actions; in edit mode, Undo, Discard and Save
 // dashboard, and the title becomes a field (inside the same h1, so the page's landings still work).
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { escapeCloses } from "../../focus";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { NEEDS_OPERATOR } from "../../needsOperator";
-import { closesOnLeave, menuKeys, POPUP, useCloseOutside } from "./popover";
+import { ContextMenu, menuAnchor, type MenuAnchor, type MenuItem } from "../../../features/chrome/ContextMenu";
 import s from "./DashboardPage.module.css";
 
 export type DashboardTab = "dashboard" | "json" | "versions";
@@ -36,41 +35,24 @@ export function ActionsMenu({ actions, buttonRef, label = "More actions", classN
 }) {
   const own = useRef<HTMLButtonElement>(null);
   const button = buttonRef ?? own;
-  const root = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const close = useCallback((restore: boolean) => {
-    setOpen(false);
-    if (!restore) return;
-    if (returnTo) returnTo();
-    else button.current?.focus();
-  }, [button, returnTo]);
-  const closeQuietly = useCallback(() => close(false), [close]);
-  useCloseOutside(open, root, closeQuietly);
-  useLayoutEffect(() => {
-    if (open) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [open]);
+  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
+  const close = useCallback(() => setAnchor(null), []);
+  // The house menu is drawn on the page, outside the tile and the scroll area, so nothing cuts or covers it.
+  const firstOff = actions.find((a) => !a.onSelect)?.label;
+  const items: MenuItem[] = actions.map((a) => ({
+    id: a.label, label: a.label, danger: a.danger, disabled: !a.onSelect,
+    note: a.label === firstOff ? note : undefined,
+    describedBy: !a.onSelect && note && a.label !== firstOff ? firstOff : undefined,
+    onSelect: () => a.onSelect?.(),
+  }));
   return (
-    <div ref={root} className={s.popAnchor}>
-      <button ref={button} type="button" className={className ?? s.iconButton} tabIndex={tabIndex} aria-label={label} aria-haspopup="menu" aria-expanded={open}
-        onClick={() => (open ? close(true) : setOpen(true))}>
+    <>
+      <button ref={button} type="button" className={className ?? s.iconButton} tabIndex={tabIndex} aria-label={label} aria-haspopup="menu" aria-expanded={anchor !== null}
+        onClick={(e) => (anchor ? close() : setAnchor(menuAnchor(e.currentTarget)))}>
         <span aria-hidden="true">⋯</span>
       </button>
-      {open && (
-        <div {...POPUP} className={`${s.popup} ${s.popupEnd}`} onKeyDown={escapeCloses(() => close(true))} onBlur={closesOnLeave(closeQuietly)}>
-          <div ref={menu} role="menu" aria-label={label} className={s.menu} onKeyDown={menuKeys}>
-            {actions.map((a) => (
-              <button key={a.label} type="button" role="menuitem" tabIndex={-1} className={s.menuItem}
-                data-danger={a.danger || undefined} aria-disabled={a.onSelect ? undefined : true}
-                onClick={() => { if (!a.onSelect) return; close(true); a.onSelect(); }}>
-                {a.label}
-              </button>
-            ))}
-          </div>
-          {note && <p className={s.menuNote}>{note}</p>}
-        </div>
-      )}
-    </div>
+      {anchor && <ContextMenu anchor={anchor} label={label} items={items} onClose={close} returnTo={returnTo} />}
+    </>
   );
 }
 

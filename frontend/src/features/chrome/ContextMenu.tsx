@@ -9,8 +9,6 @@ export interface MenuAnchor {
   /** Open above the trigger, and line the menu's right edge up with the trigger's (menus at the bottom or right of a page). */
   above?: boolean;
   end?: boolean;
-  /** The trigger button opens and closes the menu: its own press must not count as outside. */
-  toggle?: boolean;
 }
 
 export interface MenuItem {
@@ -38,7 +36,7 @@ export interface MenuItem {
   radio?: boolean;
 }
 
-export function menuAnchor(trigger: HTMLElement, point?: { clientX: number; clientY: number }, place?: { above?: boolean; end?: boolean; toggle?: boolean }): MenuAnchor {
+export function menuAnchor(trigger: HTMLElement, point?: { clientX: number; clientY: number }, place?: { above?: boolean; end?: boolean }): MenuAnchor {
   const bounds = trigger.getBoundingClientRect();
   return { trigger, x: point?.clientX ?? bounds.left, y: point?.clientY ?? bounds.bottom, ...place };
 }
@@ -47,19 +45,23 @@ export function isMenuKey(e: KeyboardEvent): boolean {
   return e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey);
 }
 
-export function ContextMenu({ anchor, label, items, onClose, roomy }: {
+export function ContextMenu({ anchor, label, items, onClose, returnTo, roomy }: {
   anchor: MenuAnchor;
   label: string;
   items: readonly MenuItem[];
   onClose(): void;
   /** The larger look (290px wide, 14.5px text) for menus that carry icons and second lines. */
   roomy?: boolean;
+  /** Where the keyboard goes when the menu closes by Esc or a choice; the trigger otherwise. */
+  returnTo?(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const uid = useId();
   const close = (restore: boolean) => {
     onClose();
-    if (restore && anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
+    if (!restore) return;
+    if (returnTo) returnTo();
+    else if (anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
   };
 
   useLayoutEffect(() => {
@@ -74,15 +76,26 @@ export function ContextMenu({ anchor, label, items, onClose, roomy }: {
     if (anchor.above) top = Math.max(8, box.top - 6 - menu.offsetHeight);
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
-    menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    // With every item off, the menu itself takes focus so Esc still works.
+    (menu.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? menu).focus({ preventScroll: true });
   }, [anchor]);
 
   useEffect(() => {
     const outside = (e: PointerEvent) => {
-      if (e.target instanceof Node && !ref.current?.contains(e.target) && !(anchor.toggle && anchor.trigger.contains(e.target))) onClose();
+      // The trigger toggles the menu itself: closing here would let its click reopen it.
+      if (e.target instanceof Node && !ref.current?.contains(e.target)
+        && !(anchor.trigger.hasAttribute("aria-haspopup") && anchor.trigger.contains(e.target))) onClose();
     };
     window.addEventListener("pointerdown", outside, true);
-    return () => window.removeEventListener("pointerdown", outside, true);
+    // The menu sits where it opened, so a scroll elsewhere or a resize would leave it floating: close it.
+    const moved = (e: Event) => { if (e.target instanceof Node && e.target.contains(anchor.trigger)) onClose(); };
+    window.addEventListener("scroll", moved, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("scroll", moved, true);
+      window.removeEventListener("resize", onClose);
+    };
   }, [onClose, anchor]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -109,7 +122,7 @@ export function ContextMenu({ anchor, label, items, onClose, roomy }: {
   };
 
   return createPortal(
-    <div ref={ref} role="menu" aria-label={label} className={s.menu} data-roomy={roomy || undefined} onKeyDown={onKeyDown}
+    <div ref={ref} role="menu" aria-label={label} tabIndex={-1} className={s.menu} data-roomy={roomy || undefined} onKeyDown={onKeyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onClose(); }}>
       {items.map((item) => (

@@ -9,9 +9,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import { useProjects } from "../../api/hooks";
 import { Across } from "../../../design/Across";
-import { escapeCloses } from "../../focus";
 import { DeleteReviewDialog } from "../../DeleteReviewDialog";
-import { closesOnLeave, menuKeys, POPUP, useCloseOutside } from "../../dashboards/page/popover";
+import { ContextMenu, menuAnchor, type MenuAnchor, type MenuItem as HouseItem } from "../../../features/chrome/ContextMenu";
 import type { MonitoringView } from "../../shell/tabState";
 import {
   alertsKeys, deleteRule, listTargetInstances, pauseRule, refreshAlerts, resumeRule, ruleDeleteReview, syncTarget,
@@ -139,38 +138,22 @@ interface MenuItem {
 }
 
 function MoreActions({ items, buttonRef }: { items: MenuItem[]; buttonRef: RefObject<HTMLButtonElement | null> }) {
-  const root = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const close = useCallback((restore: boolean) => {
-    setOpen(false);
-    if (restore) buttonRef.current?.focus();
-  }, [buttonRef]);
-  const closeQuietly = useCallback(() => close(false), [close]);
-  useCloseOutside(open, root, closeQuietly);
-  useLayoutEffect(() => {
-    if (open) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [open]);
+  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
+  const close = useCallback(() => setAnchor(null), []);
+  // The house menu is drawn on the page, so the details panel's scroll area never cuts it.
+  const menu: HouseItem[] = items.map((a) => ({
+    id: a.label, label: a.label, danger: a.danger, disabled: !a.onSelect,
+    note: a.onSelect ? undefined : a.why, describedBy: a.onSelect ? undefined : a.label,
+    onSelect: () => a.onSelect?.(),
+  }));
   return (
-    <div ref={root} className={s.popAnchor}>
-      <button ref={buttonRef} type="button" className={s.iconButton} aria-label="More actions" aria-haspopup="menu" aria-expanded={open}
-        onClick={() => (open ? close(true) : setOpen(true))}>
+    <>
+      <button ref={buttonRef} type="button" className={s.iconButton} aria-label="More actions" aria-haspopup="menu" aria-expanded={anchor !== null}
+        onClick={(e) => (anchor ? close() : setAnchor(menuAnchor(e.currentTarget)))}>
         <span aria-hidden="true">⋯</span>
       </button>
-      {open && (
-        <div {...POPUP} className={s.popup} onKeyDown={escapeCloses(() => close(true))} onBlur={closesOnLeave(closeQuietly)}>
-          <div ref={menu} role="menu" aria-label="More actions" className={s.menu} onKeyDown={menuKeys}>
-            {items.map((a) => (
-              <button key={a.label} type="button" role="menuitem" tabIndex={-1} className={s.menuItem}
-                data-danger={a.danger || undefined} aria-disabled={a.onSelect ? undefined : true} title={a.onSelect ? undefined : a.why}
-                onClick={() => { if (!a.onSelect) return; close(true); a.onSelect(); }}>
-                {a.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+      {anchor && <ContextMenu anchor={anchor} label="More actions" items={menu} onClose={close} />}
+    </>
   );
 }
 

@@ -238,11 +238,11 @@ describe("the Alerts page", () => {
     expect(document.querySelector("dl")!.textContent).toContain("NotifiesWherever its Alertmanager sends it");
     await user.click(screen.getByRole("button", { name: "More actions" }));
     const pause = screen.getByRole("menuitem", { name: "Pause" });
-    expect(pause.getAttribute("aria-disabled")).toBe("true");
-    expect(pause.getAttribute("title")).toBe("This rule runs in the tool, which keeps checking it. Silence it instead.");
+    expect((pause as HTMLButtonElement).disabled).toBe(true);
+    // The reason is drawn right above the item and describes it.
+    expect(document.getElementById(pause.getAttribute("aria-describedby")!)!.textContent).toBe("This rule runs in the tool, which keeps checking it. Silence it instead.");
     const attach = screen.getByRole("menuitem", { name: "Attach to a panel…" });
-    expect(attach.getAttribute("aria-disabled")).toBeNull();
-    expect(attach.getAttribute("title")).toBeNull();
+    expect((attach as HTMLButtonElement).disabled).toBe(false);
     await user.click(pause);
     expect(api.requests.some((r) => r.url.endsWith("/pause"))).toBe(false);
     // Silence is ready (its own tests are with the silences); Edit rule works for a tool's rule too.

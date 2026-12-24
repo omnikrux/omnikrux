@@ -497,57 +497,6 @@
   color: var(--ink-2);
 }
 
-.popAnchor {
-  position: relative;
-  display: inline-flex;
-}
-
-.popup {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 10;
-  min-width: 190px;
-  padding: 4px;
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  background: var(--surf-2);
-  box-shadow: 0 14px 32px color-mix(in srgb, var(--bg) 75%, transparent);
-}
-
-.menu {
-  display: grid;
-}
-
-.menuItem {
-  padding: 6px 10px 6px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.menuItem:hover,
-.menuItem:focus-visible {
-  outline: none;
-  background: color-mix(in srgb, var(--focus) 12%, transparent);
-  color: var(--ink);
-}
-
-.menuItem[data-danger] {
-  color: var(--bad);
-}
-
-.menuItem[aria-disabled="true"] {
-  color: var(--ink-3);
-  cursor: not-allowed;
-}
-
 /* A tool out of step with the rule, or what a fix answered: amber, never rose. */
 .toolBar {
   display: flex;

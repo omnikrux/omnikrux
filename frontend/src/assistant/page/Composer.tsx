@@ -20,7 +20,7 @@ function Models({ options, model, missing }: { options: Opt[]; model?: Opt; miss
   }));
   return (
     <>
-      <button type="button" className={s.cb} data-model aria-label={`Model: ${name}`} aria-haspopup="menu" aria-expanded={!!at} onClick={e => setAt(at ? null : menuAnchor(e.currentTarget, undefined, { above: true, end: true, toggle: true }))}><span className={s.mname}>{name}</span><Ic n="down" size={15} /></button>
+      <button type="button" className={s.cb} data-model aria-label={`Model: ${name}`} aria-haspopup="menu" aria-expanded={!!at} onClick={e => setAt(at ? null : menuAnchor(e.currentTarget, undefined, { above: true, end: true }))}><span className={s.mname}>{name}</span><Ic n="down" size={15} /></button>
       {at && <ContextMenu roomy anchor={at} label="Models" items={items.length ? items : [{ id: "none", label: "No model is connected", onSelect: () => {} }]} onClose={() => setAt(null)} />}
     </>
   );
@@ -100,7 +100,7 @@ export function Composer({ options, model, missing, can, hasPage, editing, boxRe
             {files.map((f, i) => <span key={i} className={s.file}><Ic n="text" size={14} />{f.name}, {kb(f.size)}<button type="button" className={s.ico} aria-label={`Remove ${f.name}`} onClick={() => set({ files: files.filter((_, j) => j !== i) })}><Ic n="x" size={13} /></button></span>)}</div>}
           <textarea ref={boxRef} className={s.txt} aria-label="Message the OmniKrux assistant" rows={2} maxLength={8000} value={text} placeholder={model ? (priv ? "Ask in private" : "Ask anything") : "No model is ready yet"} disabled={!model} onChange={e => set({ text: e.target.value })} onKeyDown={key} onPaste={paste} />
           <div className={s.crow}>
-            <button type="button" className={`${s.cb} ${s.icon}`} aria-label="Add to the message" aria-haspopup="menu" aria-expanded={!!plus} onClick={e => setPlus(plus ? null : menuAnchor(e.currentTarget, undefined, { above: true, toggle: true }))}><Ic n="plus" size={20} /></button>
+            <button type="button" className={`${s.cb} ${s.icon}`} aria-label="Add to the message" aria-haspopup="menu" aria-expanded={!!plus} onClick={e => setPlus(plus ? null : menuAnchor(e.currentTarget, undefined, { above: true }))}><Ic n="plus" size={20} /></button>
             {plus && <ContextMenu roomy anchor={plus} label="Add to the message" onClose={() => setPlus(null)} items={[
               { id: "files", label: "Add files or pictures", detail: "You can also drop or paste them", icon: <Ic n="clip" size={16} />, onSelect: () => input.current?.click() },
               { id: "instr", label: "Saved instructions", detail: "Your own words for every chat", icon: <Ic n="text" size={16} />, restoreFocus: false, onSelect: () => setInstr(true) },

@@ -519,11 +519,6 @@
   box-shadow: 0 14px 32px color-mix(in srgb, var(--bg) 75%, transparent);
 }
 
-.popupEnd {
-  left: auto;
-  right: 0;
-}
-
 .menu {
   display: grid;
 }
@@ -1141,15 +1136,6 @@
   color: var(--warn);
   font-size: 12px;
   line-height: 1.45;
-}
-
-.menuNote {
-  margin: 4px 0 0;
-  padding: 6px 10px 4px;
-  border-top: 1px solid var(--rule);
-  max-width: 260px;
-  color: var(--ink-2);
-  font-size: 12px;
 }
 
 /* More controls: only on a phone, in edit mode. */
