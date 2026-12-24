@@ -962,7 +962,13 @@ export const TerritoryTable = memo(function TerritoryTable({
       </div>
       {rowMenu && menuRow && menuItems.length > 0 && (
         <ContextMenu anchor={rowMenu.anchor} label={`Actions for ${menuRow.name}`} items={menuItems}
-          onClose={() => setRowMenu(null)} />
+          onClose={() => setRowMenu(null)}
+          // A row scrolled out of view cannot take the keyboard back: the table's own stop does.
+          returnTo={() => {
+            const view = scrollRef.current?.getBoundingClientRect();
+            const at = rowMenu.anchor.trigger.getBoundingClientRect();
+            restoreRowFocus(view && at.bottom > view.top + HEADER_HEIGHT && at.top < view.bottom ? rowMenu.anchor.trigger : undefined);
+          }} />
       )}
     </div>
   );
