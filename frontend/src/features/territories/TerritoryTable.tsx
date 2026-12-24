@@ -858,18 +858,7 @@ export const TerritoryTable = memo(function TerritoryTable({
   const table = (
     <div ref={scrollRef} className={s.scroll} tabIndex={-1} onKeyDown={onKeyDown} onContextMenu={onContextMenu}
       style={{ scrollPaddingBottom: endPadding }}
-      onScroll={(e) => {
-        onScroll?.(e.currentTarget.scrollTop);
-        if (!rowMenu) return;
-        const trigger = rowMenu.anchor.trigger;
-        const viewport = e.currentTarget.getBoundingClientRect();
-        const bounds = trigger.getBoundingClientRect();
-        if (!trigger.isConnected || bounds.bottom <= viewport.top + HEADER_HEIGHT || bounds.top >= viewport.bottom
-          || bounds.right <= viewport.left || bounds.left >= viewport.right) {
-          setRowMenu(null);
-          restoreRowFocus();
-        }
-      }}>
+      onScroll={(e) => onScroll?.(e.currentTarget.scrollTop)}>
       <div
         ref={gridRef}
         role="grid"

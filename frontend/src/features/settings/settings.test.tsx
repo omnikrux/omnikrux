@@ -1378,3 +1378,11 @@ it("says why a cluster could not be checked again", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
   expect((await screen.findByRole("alert")).textContent).toBe("The cluster did not answer.");
 });
+
+it("a second press on a pinned row's actions button closes its menu", async () => {
+  savePinned(localStorage, ["pods", "deployments.apps", "services"]);
+  render(<SettingsView tab="kubernetes" kinds={KINDS.kinds} />);
+  const u = userEvent.setup(); const more = screen.getByRole("button", { name: "Actions for Pods" });
+  await u.click(more); expect(screen.getByRole("menu", { name: "Pods actions" })).toBeTruthy();
+  await u.click(more); expect(screen.queryByRole("menu")).toBeNull();
+});

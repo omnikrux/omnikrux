@@ -52,6 +52,12 @@ export function ContextMenu({ anchor, label, items, onClose, returnTo }: {
     else if (anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
   };
 
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  // True from the press on the trigger to its release: the press blurs the menu, which must not close it
+  // before the click gets to toggle it.
+  const pressing = useRef(false);
+
   useLayoutEffect(() => {
     const menu = ref.current!;
     // Beside the pointer (4px below and right of it); at an edge the menu flips to the other side of it.
@@ -66,19 +72,30 @@ export function ContextMenu({ anchor, label, items, onClose, returnTo }: {
 
   useEffect(() => {
     const outside = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || ref.current?.contains(e.target)) return;
       // The trigger toggles the menu itself: closing here would let its click reopen it.
-      if (e.target instanceof Node && !ref.current?.contains(e.target)
-        && !(anchor.trigger.hasAttribute("aria-haspopup") && anchor.trigger.contains(e.target))) onClose();
+      // (A tab is no toggle: pressing it selects it, so it closes the menu as before.)
+      const toggles = anchor.trigger.hasAttribute("aria-haspopup") && anchor.trigger.getAttribute("role") !== "tab";
+      if (toggles && e.button === 0 && anchor.trigger.contains(e.target)) pressing.current = true;
+      else onClose();
     };
+    const released = () => { pressing.current = false; };
+    window.addEventListener("pointerup", released, true);
+    window.addEventListener("pointercancel", released, true);
     window.addEventListener("pointerdown", outside, true);
     // The menu sits where it opened, so a scroll elsewhere or a resize would leave it floating: close it.
-    const moved = (e: Event) => { if (e.target instanceof Node && e.target.contains(anchor.trigger)) onClose(); };
+    const moved = (e: Event) => {
+      if (e.target instanceof Node && e.target.contains(anchor.trigger)) closeRef.current(!!ref.current?.contains(document.activeElement));
+    };
+    const resized = () => closeRef.current(!!ref.current?.contains(document.activeElement));
     window.addEventListener("scroll", moved, true);
-    window.addEventListener("resize", onClose);
+    window.addEventListener("resize", resized);
     return () => {
       window.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("scroll", moved, true);
-      window.removeEventListener("resize", onClose);
+      window.removeEventListener("resize", resized);
+      window.removeEventListener("pointerup", released, true);
+      window.removeEventListener("pointercancel", released, true);
     };
   }, [onClose, anchor]);
 
@@ -108,7 +125,7 @@ export function ContextMenu({ anchor, label, items, onClose, returnTo }: {
   return createPortal(
     <div ref={ref} role="menu" aria-label={label} tabIndex={-1} className={s.menu} onKeyDown={onKeyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
-      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onClose(); }}>
+      onBlur={(e) => { if (!pressing.current && !e.currentTarget.contains(e.relatedTarget)) onClose(); }}>
       {items.map((item) => (
         <Fragment key={item.id}>
           {item.heading && <div className={s.heading} data-divider={item.divider || undefined}>{item.heading}</div>}
