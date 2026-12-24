@@ -50,8 +50,12 @@ class CloudDiscovery:
 
     def schedule(self, account_id: str) -> None:
         """Start a newly connected account's check under the same limit as other checks."""
+        def again(_=None) -> None:
+            self._broker.forget_account(account_id)  # it may have cached the old keys' login
+            self._start_check(account_id)
+
         if task := self._inflight.get(account_id):  # it read the old settings: check again after
-            task.add_done_callback(lambda _: self._start_check(account_id))
+            task.add_done_callback(again)
         else:
             self._start_check(account_id)
 
