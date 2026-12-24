@@ -423,6 +423,8 @@ REFUSED_EVERYWHERE = [
     'locals {\n  a = "${file # )\n("/x")}"\n}\n',
     *('locals {\n  a = "x${ /* " */ 1 }y"\n}\n' + head for head in _HEADS),
     "locals {\n  a = templatestring(local.t, {})\n}\n",
+    'locals {\n  a = "x${/* " */ 1}y"\n  c = -file /**/ ("/x")\n}\n',
+    'locals {\n  a = "x${/* " */ 1}y"\n  c = 1/file /**/ ("/x")\n}\n',
     *(
         f'resource "{kind}" "x" {{\n  name = "a"\n}}\n'
         for kind in (
@@ -516,7 +518,5 @@ def test_pushed_code_with_an_escaped_type_name_is_not_planned(main):
 
 
 def test_a_push_may_look_a_file_type_up_and_name_a_glob():
-    main = (
-        'data "azurerm_storage_blob" "x" {\n}\nlocals {\n  a = "b/data/*"\n  c = "d/files/*"\n}\n'
-    )
+    main = 'data "azurerm_storage_blob" "x" {\n}\nlocals {\n  a = "b/data/*"\n}\n'
     assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN) is None

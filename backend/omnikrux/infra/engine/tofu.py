@@ -431,7 +431,7 @@ _WORD_START = r"(?:(?<![\w./-])|(?<=\*/))"
 GLUED = re.compile(
     _WORD_START + r"(?:module|provisioner|terraform|provider|resource|data|ephemeral)[ \t]*"
     r'(?:(?:"[^"\n]*"|[\w-]+)[ \t]*)?(?:/\*|//|#)'
-    rf"|{_WORD_START}(?:{READS})\s*(?:/\*|//|#)"
+    rf"|\b(?:{READS})\s*(?:/\*|//|#)"  # a function may follow - or /
 )
 # Arguments that name a file to read or upload, whatever the resource.
 FILE_ARGS = (
