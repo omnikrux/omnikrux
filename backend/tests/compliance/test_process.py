@@ -1,8 +1,11 @@
 """The process through the API: scan, issues, tasks, attestations, the risk register, the daily
 re-scan, and an audit record for each change."""
 
+import asyncio
 import copy
 from datetime import UTC, date, datetime, timedelta
+
+import pytest
 
 from omnikrux.compliance import scan
 from tests.compliance.test_checks import FRESH
@@ -224,6 +227,28 @@ async def test_the_daily_scan_waits_for_the_first_and_a_day(comp, app_for):
     later = datetime.now(UTC) + timedelta(days=1, minutes=1)
     state.clock = lambda: later
     assert await scan.due(state) is True
+
+
+async def test_the_daily_scan_lets_the_other_apps_start_first(monkeypatch):
+    seen = []
+
+    async def sleep(seconds):
+        seen.append(seconds)
+        if len(seen) > 1:
+            raise asyncio.CancelledError  # one look is enough
+
+    async def due(state):
+        return True
+
+    async def run(state, actor):
+        seen.append(actor)
+
+    monkeypatch.setattr(scan.asyncio, "sleep", sleep)
+    monkeypatch.setattr(scan, "due", due)
+    monkeypatch.setattr(scan, "run", run)
+    with pytest.raises(asyncio.CancelledError):
+        await scan.daily(None)
+    assert seen == [scan.AFTER_START_SECONDS, scan.DAILY, scan.LOOK_EVERY_SECONDS]
 
 
 async def test_an_outage_between_two_scans_raises_no_old_blocker_as_new(comp, app_for):
