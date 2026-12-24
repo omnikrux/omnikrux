@@ -133,9 +133,13 @@ def _all_ports(s: Seen) -> bool | None:
         s.p.get("securityRules") or [], key=lambda x: pick(x, "properties.priority") or 0
     ):
         p = rule.get("properties") or {}
+        # one value and a list of them are two different fields; UDP alone is not "all ports"
+        sources = p.get("sourceAddressPrefixes") or [p.get("sourceAddressPrefix")]
+        ports = p.get("destinationPortRanges") or [p.get("destinationPortRange")]
         if (str(p.get("direction", "")).lower() == "inbound"
-                and str(p.get("sourceAddressPrefix", "")).lower() in ("*", "internet", "0.0.0.0/0", "::/0")
-                and p.get("destinationPortRange") == "*"):  # fmt: skip
+                and str(p.get("protocol") or "*").lower() in ("tcp", "*")
+                and {str(x).lower() for x in sources} & {"*", "internet", "0.0.0.0/0", "::/0"}
+                and {str(x) for x in ports} & {"*", "0-65535", "1-65535"}):  # fmt: skip
             first = str(p.get("access", "")).lower()
             break
     return first == "allow"
@@ -688,6 +692,8 @@ def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
                      and (c.service in ("cloud-asset", "resource-search") or c.service in r.types)]  # fmt: skip
         elif provider in ("proxmox", "vsphere"):
             needs = [rid for rid, reads in _PVE_READS.items() if c.service in reads]
+        elif provider in ("digitalocean", "cloudflare"):
+            needs = [r.id for r in RULES.values() if c.service in r.types]
         elif provider != "aws":
             continue
         else:
