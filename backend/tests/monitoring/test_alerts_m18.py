@@ -160,6 +160,28 @@ async def test_a_late_resolve_of_one_series_does_not_close_the_incident_of_anoth
     assert [a["ends_at"] is not None for a in body["alerts"]] == [True]
 
 
+async def test_a_sent_resolve_does_not_drop_another_series_still_owed(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(
+        ({"route": "/a"}, 0.9), ({"route": "/b"}, 0.9), ({"route": "/c"}, 0.9)
+    )
+    await env.add_rule(for_seconds=0)
+    await env.tick(T0)
+    env.webhook.mode = "error500"
+    env.prom.results[SENT] = vector(({"route": "/b"}, 0.9), ({"route": "/c"}, 0.9))
+    await env.tick(T0 + MIN)  # /a resolves, the delivery fails: owed
+    env.webhook.mode = "ok"
+    env.prom.results[SENT] = vector(({"route": "/c"}, 0.9))
+    await env.tick(T0 + 2 * MIN)  # /b resolves and is sent
+    assert await env.notifier.drain(10)
+    assert len(await _owed_rows(env)) == 1  # /a is still owed
+    sent = len(env.webhook.bodies())
+    await env.notifier.send_owed(T0 + HOUR)
+    assert await env.notifier.drain(10)
+    [body] = env.webhook.bodies()[sent:]
+    assert [a["labels"]["route"] for a in body["alerts"]] == ["/a"]
+
+
 async def test_an_owed_notice_takes_its_kind_from_what_fires_when_it_is_sent(engine_env):
     env = engine_env
     env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
