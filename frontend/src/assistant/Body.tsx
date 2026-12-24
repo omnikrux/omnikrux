@@ -59,6 +59,7 @@ export default function Body() {
   const [mode, setMode] = useState<Mode>("chat");
   // The chat itself lives in the store, so the page and this window show one chat and one running answer.
   const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), announce = useChat("announce"), text = useChat("text"), busy = useChat("busy"), alone = useChat("alone"), chosen = useChat("chosen");
+  const lastAnswer = log.reduce<Entry | undefined>((at, e) => e.k === "assistant" ? e : at, undefined);
   const [renaming, setRenaming] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLDivElement>(null), near = useRef(true);
@@ -134,7 +135,7 @@ export default function Body() {
             <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>
             <div className={s.start} role="group" aria-label="Suggestions">{suggestions(ctx, alone).map(q => <button key={q} type="button" onClick={() => void send(q)}>{q}</button>)}</div></>}
           <ul className={s.log} aria-busy={busy} aria-label="Conversation">
-            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <div className={an.an}><Md text={e.text} live={busy && e === log[log.length - 1]} /></div> : <Waiting />)
+            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <div className={an.an}><Md text={e.text} live={busy && e === lastAnswer} /></div> : <Waiting />)
               : e.k === "applied" ? <><span aria-hidden="true">✓</span><span data-line>Applied: {e.href ? <a href={e.href}>{e.text}</a> : e.text}</span>{e.at && <time dateTime={e.at}>{clock(e.at)}</time>}
                 {model && <button type="button" aria-label={`Undo ${e.text}`} disabled={busy} onClick={() => void send(`Prepare the reverse of the applied change: ${e.text}.`)}>Undo</button>}</>
               : e.k === "reads" ? (e.reads!.length === 1 ? <ReadOne r={e.reads![0]} text={readLine(e.reads!)} /> : <details><summary>{readLine(e.reads!)}</summary><ul>{e.reads!.map((r, i) => <li key={i}><ReadOne r={r} text={r.words} /></li>)}</ul></details>)

@@ -26,6 +26,7 @@ function Panel({ btn, label, onClose, children }: { btn: RefObject<HTMLButtonEle
     window.addEventListener("pointerdown", down, true); document.addEventListener("keydown", key, true);
     return () => { window.removeEventListener("pointerdown", down, true); document.removeEventListener("keydown", key, true); };
   }, [btn, onClose]);
+  useEffect(() => () => btn.current?.focus(), [btn]); // every way out, a pick too, returns the focus to the button
   return createPortal(<div ref={panel} className={s.panel} role="dialog" aria-label={label}>{children}</div>, document.body);
 }
 
@@ -39,7 +40,7 @@ function ModelSearch({ options, model, onClose }: { options: Opt[]; model?: Opt;
     <>
       <input className={s.psearch} type="search" aria-label="Search models" placeholder="Search models" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && shown.length) { e.preventDefault(); pick(shown[0]); } }} />
       <div className={s.plist} role="radiogroup" aria-label="Models">
-        {shown.map(o => <button key={o.v} type="button" role="radio" aria-checked={o.v === model?.v} className={s.popt} onClick={() => pick(o)}><span>{o.name}</span><small>{o.p.name}</small>{o.v === model?.v && <Ic n="check" size={16} />}</button>)}
+        {shown.map(o => <button key={o.v} type="button" role="radio" aria-checked={o.v === model?.v} className={s.popt} onClick={() => pick(o)}><span>{o.name}</span><small>{o.p.name}{o.p.local ? ", stays on this machine" : ""}</small>{o.v === model?.v && <Ic n="check" size={16} />}</button>)}
         {!shown.length && <p className={s.hint}>No model has "{q}" in its name.</p>}
       </div>
     </>

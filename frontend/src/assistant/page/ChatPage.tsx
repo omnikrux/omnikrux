@@ -74,8 +74,8 @@ export default function ChatPage() {
   useEffect(() => { const t = thread.current; if (t && nearRef.current) t.scrollTop = t.scrollHeight; }, [log, mine.length]);
   useEffect(() => { if (!pane && !sheet) return; if (!sheet && mine.length === 0) setPane(false); }, [pane, sheet, mine.length]);
 
-  const go = (id: string) => { setDrawer(false); if (location.hash === addressOf(id)) openChat(id); else location.hash = addressOf(id); };
-  const fresh = () => { setDrawer(false); newChat(); if (location.hash !== "#/assistant") location.hash = "#/assistant"; box.current?.focus(); };
+  const go = (id: string) => { setDrawer(false); setNote(""); if (location.hash === addressOf(id)) openChat(id); else location.hash = addressOf(id); };
+  const fresh = () => { setDrawer(false); setNote(""); newChat(); if (location.hash !== "#/assistant") location.hash = "#/assistant"; box.current?.focus(); };
   const submit = async () => {
     const { text, files, queued } = chat();
     if (!model || !text.trim()) return;
