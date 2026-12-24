@@ -5,9 +5,13 @@ import asyncio
 from dataclasses import replace
 from datetime import timedelta
 
+import pytest
+
 from omnikrux.secops import scanner
 from omnikrux.secops.platforms import PlatformError
 from tests.secops.conftest import connect, rescan, settled
+from tests.secops.rules.test_yaml_bounds import merges
+from tests.secops.test_clusters import APP
 
 DOCKER = "FROM node:latest\nRUN npm ci\n"
 WORKFLOW = "on: push\nenv:\n  PASSWORD=hunter2\n"
@@ -88,6 +92,20 @@ async def test_a_line_left_out_closes_nothing_in_its_file(sec, app_for):
     repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
     assert repo["state"] == "partly" and "Dockerfile has 1 line" in repo["note"]
     assert [f["status"] for f in await findings(admin, "?status=all")] == ["open"]
+
+
+@pytest.mark.parametrize("path", [".github/workflows/ci.yml", "argocd/app.yaml"])
+async def test_a_yaml_file_that_grows_too_much_is_partly_checked(sec, app_for, path):
+    sec.platform.files = {"acme/web": {path: WORKFLOW if path.startswith(".git") else APP}}
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    before = [f["status"] for f in await findings(admin, "?status=all")]
+    assert before and set(before) == {"open"}
+    sec.platform.files["acme/web"] = {path: merges(7)}
+    await rescan(admin, conn["id"])
+    repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
+    assert repo["state"] == "partly" and f"{path} repeats too much" in repo["note"]
+    assert [f["status"] for f in await findings(admin, "?status=all")] == before
 
 
 async def test_a_rate_limit_waits_and_resumes(sec, app_for):

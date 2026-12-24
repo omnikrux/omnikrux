@@ -8,6 +8,8 @@ from typing import Literal
 
 import yaml
 
+from omnikrux.secops import yamlread
+
 # Kinds the rules look at; anything else in a repo file is not ours.
 KINDS = frozenset(
     [
@@ -110,7 +112,7 @@ def from_yaml(repo_id: str, path: str, text: str) -> list[Obj]:
     out: list[Obj] = []
     if len(text) > MAX_BYTES:
         return []
-    loader = yaml.SafeLoader(text)
+    loader = yamlread.Loader(text)
     try:
         while loader.check_node():
             node = loader.get_node()

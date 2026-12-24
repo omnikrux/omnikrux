@@ -6,6 +6,8 @@ import re
 
 import yaml
 
+from omnikrux.secops import yamlread
+
 from .base import Hit, RepoFacts, find, hit, indent, register, repl, script_hits, untagged_image
 
 register(
@@ -68,7 +70,7 @@ def _includes(doc: dict) -> list[tuple[str, str]]:
     return out
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(yamlread.Loader):
     """Safe loader that also reads GitLab's own tags such as `!reference`."""
 
 

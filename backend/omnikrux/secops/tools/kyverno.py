@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 
+from omnikrux.secops import yamlread
 from omnikrux.secops.tools import ToolError, child_env, run, scrub
 
 KYVERNO = "kyverno"
@@ -47,7 +48,7 @@ def _files(folder: Path) -> list[Path]:
         try:
             if f.stat().st_size > MAX_BYTES:
                 continue
-            list(yaml.safe_load_all(f.read_text(encoding="utf-8")))
+            list(yaml.load_all(f.read_text(encoding="utf-8"), Loader=yamlread.Loader))
         except (OSError, ValueError, yaml.YAMLError):
             continue
         out.append(f)
