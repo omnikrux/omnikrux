@@ -11,8 +11,6 @@ docs/superpowers/
 docs/design/
 docs/apps/
 # Local tool and assistant settings, secrets and data that must never be committed.
-.claude/
-CLAUDE.md
 AGENTS.md
 .planning/
 .env
