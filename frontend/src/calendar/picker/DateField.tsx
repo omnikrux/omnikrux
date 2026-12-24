@@ -129,7 +129,7 @@ export function DateField({ id, mode, value, onChange, zone, disabled, partner, 
   return (
     <div className={styles.field} ref={root} data-open={open}>
       <div className={styles.box} data-invalid={invalid || bad || undefined}>
-        <input
+        <input data-unread={bad || undefined}
           id={id} ref={input} className={styles.text} role="combobox" aria-haspopup="dialog" aria-expanded={open} aria-controls={`${uid}-pop`}
           aria-invalid={invalid || bad || undefined} aria-describedby={[describedBy, bad ? `${uid}-bad` : ""].filter(Boolean).join(" ") || undefined}
           autoComplete="off" disabled={disabled} value={shown} placeholder={mode === "time" ? "9:00" : mode === "date" ? `${eg}, tomorrow` : `${eg} 09:00, tomorrow 9, +2h`}

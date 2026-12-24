@@ -75,7 +75,7 @@ async def test_lists_calendars_and_pages(graph):
     assert [e.id for e in got] == ["m1_8", "x", "y"]
     assert got[0].series_id == "m1"
     assert got[0].start == WEEK
-    assert fake.calls[-1][4]["prefer"] == 'outlook.timezone="UTC"'
+    assert fake.calls[-1][4]["prefer"] == 'outlook.timezone="UTC", outlook.body-content-type="text"'
 
 
 async def test_all_day_event_keeps_dates(graph):
@@ -331,3 +331,124 @@ async def test_split_copies_reminders_and_colour(graph):
     made = [c for c in fake.calls if c[0] == "POST"][-1][3]
     assert made["reminderMinutesBeforeStart"] == 15 and made["categories"] == ["Red category"]
     assert "attendees" not in made
+
+
+LONG = "Runbook line. " * 40  # well past the 255 characters of bodyPreview
+
+
+async def test_an_html_description_is_read_whole_and_a_title_change_leaves_it_alone(graph):
+    """CB-11: asked for text, Outlook gives the full description; an untouched one is not sent back."""
+    provider, fake, _ = graph
+    fake.events["h1"] = raw(
+        "h1",
+        9,
+        8,
+        body={"contentType": "html", "content": f"<html><body><p>{LONG}</p></body></html>"},
+        bodyPreview=LONG[:255],
+        _html=LONG,
+    )
+    event = await provider.get_event("a", "h1")
+    assert event.description == LONG
+    await provider.update(
+        "a",
+        "h1",
+        EventIn(
+            title="Renamed",
+            start=WEEK,
+            end=WEEK + timedelta(hours=1),
+            all_day=False,
+            description=LONG,
+        ),
+        "this",
+    )
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[3]["subject"] == "Renamed" and "body" not in patch[3]
+    assert fake.events["h1"]["body"]["content"].startswith("<html>")  # the HTML copy survived
+
+
+async def test_a_changed_description_is_sent(graph):
+    provider, fake, _ = graph
+    fake.events["h2"] = raw(
+        "h2", 9, 8, body={"contentType": "html", "content": f"<p>{LONG}</p>"}, _html=LONG
+    )
+    data = EventIn(
+        title="h2",
+        start=WEEK,
+        end=WEEK + timedelta(hours=1),
+        all_day=False,
+        description="New words",
+    )
+    await provider.update("a", "h2", data, "this")
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[3]["body"] == {"contentType": "text", "content": "New words"}
+
+
+async def test_split_keeps_the_html_description_of_the_series(graph):
+    provider, fake, _ = graph
+    html = f"<p>{LONG}</p>"
+    fake.events["m1"] = _series(body={"contentType": "html", "content": html}, _html=LONG)
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    data = _from_day_4()
+    data.keep_text = True
+    await provider.update("a", "m1_4", data, "following")
+    made = [c for c in fake.calls if c[0] == "POST"][-1][3]
+    assert made["body"] == {"contentType": "html", "content": html}
+
+
+async def test_a_series_description_that_is_unchanged_is_not_sent_back(graph):
+    provider, fake, _ = graph
+    fake.events["m1"] = _series(
+        body={"contentType": "html", "content": f"<p>{LONG}</p>"}, _html=LONG
+    )
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    data = EventIn(
+        title="Renamed",
+        start=datetime(2026, 12, 4, 9, tzinfo=UTC),
+        end=datetime(2026, 12, 4, 10, tzinfo=UTC),
+        all_day=False,
+        description=LONG,
+    )
+    await provider.update("a", "m1_4", data, "all")
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[1].endswith("/m1") and "body" not in patch[3]
+
+
+async def test_a_description_is_sent_when_the_event_can_not_be_read_back(graph):
+    provider, fake, _ = graph
+    data = EventIn(
+        title="x",
+        start=WEEK,
+        end=WEEK + timedelta(hours=1),
+        all_day=False,
+        description="Words",
+    )
+    fake.events["gone"] = raw("gone", 9, 8)
+    real = provider._raw
+
+    async def blind(event_id, *a, **k):
+        return None
+
+    provider._raw = blind
+    await provider.update("a", "gone", data, "this")
+    provider._raw = real
+    patch = [c for c in fake.calls if c[0] == "PATCH"][-1]
+    assert patch[3]["body"]["content"] == "Words"
+
+
+async def test_split_with_only_a_new_title_carries_the_html_body_and_a_new_text_replaces_it(graph):
+    provider, fake, _ = graph
+    html = {"contentType": "html", "content": f"<p><a href='https://x.example'>{LONG}</a></p>"}
+    fake.events["m1"] = _series(body=html, _html=LONG)
+    fake.events["m1_4"] = raw("m1_4", 9, 4, seriesMasterId="m1")
+    same = _from_day_4()
+    same.description = LONG
+    await provider.update("a", "m1_4", same, "following")
+    assert [c for c in fake.calls if c[0] == "POST"][-1][3]["body"] == html
+    fake.events["m1"] = _series(body=html, _html=LONG)
+    changed = _from_day_4()
+    changed.description = "New words"
+    await provider.update("a", "m1_4", changed, "following")
+    assert [c for c in fake.calls if c[0] == "POST"][-1][3]["body"] == {
+        "contentType": "text",
+        "content": "New words",
+    }

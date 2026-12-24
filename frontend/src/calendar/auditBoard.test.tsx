@@ -93,7 +93,7 @@ describe("Board", () => {
     expect(screen.getByText("Ops one")).toBeTruthy();
   });
 
-  it("sends the version it was opened with and reloads the task on a conflict", async () => {
+  it("keeps what was typed on a conflict and lets the person load the stored task or save over it", async () => {
     tasks = [mk("t1", "Old title", "todo", { version: 3 })];
     putTask = () => {
       tasks = [mk("t1", "Moved elsewhere", "done", { version: 4 })];
@@ -102,8 +102,28 @@ describe("Board", () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "Old title" }));
     await userEvent.click(screen.getByRole("button", { name: "Save task" }));
-    expect(await screen.findByText(/changed somewhere else/)).toBeTruthy();
+    expect(await screen.findByText(/changed by someone else/)).toBeTruthy();
     expect(calls.find(c => c.method === "PUT")!.body.version).toBe(3);
+    // what was typed is still there
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Old title");
+    putTask = () => ({ status: 200, body: mk("t1", "Old title", "todo", { version: 5 }) });
+    await userEvent.click(await screen.findByRole("button", { name: "Save mine over it" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save mine" }));
+    await waitFor(() => expect(calls.filter(c => c.method === "PUT").length).toBe(2));
+    expect(calls.filter(c => c.method === "PUT")[1].body.version).toBe(4);
+  });
+
+  it("loads the stored task on request after a conflict", async () => {
+    tasks = [mk("t1", "Old title", "todo", { version: 3 })];
+    putTask = () => {
+      tasks = [mk("t1", "Moved elsewhere", "done", { version: 4 })];
+      return { status: 409, body: { detail: { code: "task_changed", message: "This task was changed somewhere else." } } };
+    };
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Old title" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save task" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load the saved one" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load it" }));
     await waitFor(() => expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Moved elsewhere"));
     expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-pressed")).toBe("true");
   });
@@ -195,8 +215,8 @@ describe("Notes and settings", () => {
     const fetched = vi.fn(async () => answer({ text: "kept words", updated_at: "x" }));
     vi.stubGlobal("fetch", fetched);
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-    client.setQueryData(["calendar", "note", "day", "2026-12-03"], { text: "kept words", updated_at: "x" });
-    render(<QueryClientProvider client={client}><NoteBox kind="day" noteKey="2026-12-03" label="Notes" hint="h" /></QueryClientProvider>);
+    client.setQueryData(["calendar", "note", "day", "2026-12-04"], { text: "kept words", updated_at: "x" });
+    render(<QueryClientProvider client={client}><NoteBox kind="day" noteKey="2026-12-04" label="Notes" hint="h" /></QueryClientProvider>);
     const box = screen.getByLabelText("Notes") as HTMLTextAreaElement;
     expect(box.value).toBe("kept words");
     await userEvent.click(box);
@@ -208,12 +228,12 @@ describe("Notes and settings", () => {
     const fetched = vi.fn(async () => answer({ text: "", updated_at: null }));
     vi.stubGlobal("fetch", fetched);
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-    client.setQueryData(["calendar", "note", "day", "2026-12-03"], { text: "old", updated_at: "x" });
-    render(<QueryClientProvider client={client}><NoteBox kind="day" noteKey="2026-12-03" label="Notes" hint="h" /></QueryClientProvider>);
+    client.setQueryData(["calendar", "note", "day", "2026-12-05"], { text: "old", updated_at: "x" });
+    render(<QueryClientProvider client={client}><NoteBox kind="day" noteKey="2026-12-05" label="Notes" hint="h" /></QueryClientProvider>);
     const box = screen.getByLabelText("Notes") as HTMLTextAreaElement;
     await userEvent.type(box, "x{Backspace}");
     await userEvent.tab();
-    act(() => { client.setQueryData(["calendar", "note", "day", "2026-12-03"], { text: "newer", updated_at: "y" }); });
+    act(() => { client.setQueryData(["calendar", "note", "day", "2026-12-05"], { text: "newer", updated_at: "y" }); });
     await waitFor(() => expect(box.value).toBe("newer"));
     await userEvent.click(box);
     await userEvent.tab();

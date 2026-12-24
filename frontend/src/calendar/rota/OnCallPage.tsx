@@ -462,6 +462,7 @@ function Override({ shift, people, zone, now, onPeople, onBack, onDone }: { shif
   const [from, setFrom] = useState(soon > start && soon < stamp(shift.ends_at, zone) ? soon : start);
   const [to, setTo] = useState(stamp(shift.ends_at, zone));
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false); // a second click while the first is still on its way makes no second override
   const cover = people.find(p => p.id === who);
   const others = people.filter(p => p.id !== shift.person_id);
   const a = valid(from) ? instant(from, zone) : null, b = valid(to) ? instant(to, zone) : null;
@@ -471,10 +472,12 @@ function Override({ shift, people, zone, now, onPeople, onBack, onDone }: { shif
     if (!cover) return setError("Pick who covers.");
     if (!ok) return setError("The end must be after the start.");
     if (!inside) return setError("An override must fit inside the shift it covers.");
+    if (busy) return;
+    setBusy(true);
     try {
       const made = await addShifts({ person_ids: [cover.id], role: shift.role, override_of: shift.id, starts_at: a.toISOString(), ends_at: b.toISOString(), repeat: null });
       onDone(Array.isArray(made) ? made : [], `${cover.name} covers ${wkTime(a, zone)} to ${wkTime(b, zone)}.`);
-    } catch (err) { setError(failure(err)); }
+    } catch (err) { setError(failure(err)); } finally { setBusy(false); }
   };
   return (
     <form className={css.col} style={{ gap: 12 }} onSubmit={e => { e.preventDefault(); void add(); }}>
@@ -504,7 +507,7 @@ function Override({ shift, people, zone, now, onPeople, onBack, onDone }: { shif
       {error && <p className={styles.err} role="alert">{error}</p>}
       <div className={css.pa}>
         <button type="button" className={styles.btn} onClick={onBack}>Back</button>
-        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>Add override</button>
+        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Add override</button>
       </div>
     </form>
   );

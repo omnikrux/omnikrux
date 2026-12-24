@@ -84,7 +84,7 @@ describe("event panel", () => {
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0].body).toMatchObject({ etag: "v1", seen: { start: e.start, end: e.end }, event: { start: e.start, end: e.end } });
     expect((await screen.findByRole("alert")).textContent).toContain("changed in the calendar after you opened it");
-    await userEvent.click(screen.getByRole("button", { name: "Reload event" }));
+    await userEvent.click(screen.getByRole("button", { name: "Discard my changes and reload" }));
     expect(screen.queryByRole("dialog", { name: "Event" })).toBeNull();
   });
 
