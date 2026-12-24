@@ -160,7 +160,7 @@ async def test_a_bucket_is_not_public_only_with_uniform_access(uniform, public):
     http = FakeHttp({CRM: projects("p1"), ASSET.format("p1"): {"results": [asset]},
                      IAM.format("p1"): {"results": []}, OWNERS.format("p1"): {"results": []}})  # fmt: skip
     [logs] = (await gcp.collect(make_ctx(CREDS, http))).resources
-    assert logs.facts.get("public") is public and logs.cells.get("public") is public
+    assert logs.facts["public"] is public and logs.cells.get("public") is public
     assert "uniform_access" not in logs.facts
     b = "https://storage.googleapis.com/storage/v1/b/logs"
     http = FakeHttp({b: {"iamConfiguration": conf}, b + "/iam": {}})
@@ -168,4 +168,4 @@ async def test_a_bucket_is_not_public_only_with_uniform_access(uniform, public):
         make_ctx(CREDS, http),
         Stored(logs.native_id, "logs", "storage.googleapis.com/Bucket", "bucket", "p1", None),
     )
-    assert got.facts.get("public") is public
+    assert got.facts["public"] is public  # present, so it replaces an older answer

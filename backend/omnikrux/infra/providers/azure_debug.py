@@ -11,7 +11,17 @@ from urllib.parse import quote, urlsplit
 
 from omnikrux.cloud.endpoints import same_origin
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra.net import ALLOW, DENY, INTERNET, UNSURE, End, Layer, Route, Rule
+from omnikrux.infra.net import (
+    ALLOW,
+    DENY,
+    INTERNET,
+    UNSURE,
+    End,
+    Layer,
+    Route,
+    Rule,
+    public_over_ipv6_only,
+)
 from omnikrux.infra.providers import azure
 from omnikrux.infra.providers.base import (
     AUDIT_MAX_PAGES,
@@ -311,12 +321,15 @@ async def _vm_ends(ctx: Ctx, found: Stored) -> list[End]:
         addrs = [f"{ip}/32" for c in configs if (ip := pick(c, "properties.privateIPAddress"))]
         groups = {_asg(a["id"]) for c in configs
                   for a in pick(c, "properties.applicationSecurityGroups") or []}  # fmt: skip
-        public = any(pick(c, "properties.publicIPAddress.id") for c in configs)
+        publics = [c for c in configs if pick(c, "properties.publicIPAddress.id")]
+        public = bool(publics)
         ends.append(await _end(
             ctx, found, "vm", pick(configs, "0.properties.subnet.id"), addrs,
             nic_nsg=pick(nic, "properties.networkSecurityGroup.id"), groups=groups,
             internet=ALLOW if public else DENY,
             why="" if public else f"{found.name} has no public address."))  # fmt: skip
+        if public and all(pick(c, "properties.privateIPAddressVersion") == "IPv6" for c in publics):
+            public_over_ipv6_only(ends[-1])
     if not ends:
         raise Unsupported(f"{found.name} has no network interface OmniKrux can read.")
     return ends

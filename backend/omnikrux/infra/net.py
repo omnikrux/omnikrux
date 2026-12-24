@@ -235,8 +235,12 @@ _THROUGH = {"appliance": "a network appliance", "gateway": "a VPN or transit gat
 def public_ipv6(end: End, addresses: list) -> None:
     """For a network card with no public IPv4 address: a public IPv6 one makes the answer unsure."""
     if any(a and ipaddress.ip_address(a.split("/")[0]).is_global for a in addresses):
-        end.internet, end.ipv6_only = UNSURE, True
-        end.internet_why = f"{end.name} has a public IPv6 address, which this check does not read."
+        public_over_ipv6_only(end)
+
+
+def public_over_ipv6_only(end: End) -> None:
+    end.internet, end.ipv6_only = UNSURE, True
+    end.internet_why = f"{end.name} has a public IPv6 address, which this check does not read."
 
 
 def _route(a: End, b: End, addr: str, src: str) -> tuple[Hop, str]:

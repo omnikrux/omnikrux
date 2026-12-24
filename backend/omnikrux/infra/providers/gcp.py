@@ -359,10 +359,9 @@ async def collect(ctx: Ctx) -> Collected:
                     f.facts["public"] = f.cells["public"] = True
                 elif f.kind == "bucket":
                     # without uniform access a file can be public on its own: then not known
-                    if uniform:
-                        f.facts["public"] = False
-                    if "public" in f.facts:
-                        f.cells["public"] = f.facts["public"]
+                    # None is written, not left out: an older answer must not survive the merge
+                    f.facts.setdefault("public", False if uniform else None)
+                    f.cells["public"] = f.facts["public"]
         except CloudError as exc:
             if exc.code == "SERVICE_DISABLED":
                 del out[mark:]
@@ -663,8 +662,9 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
                 members = {m for b in bindings for m in b.get("members") or []}
                 if members & {"allUsers", "allAuthenticatedUsers"}:
                     facts["public"] = True
-                elif pick(raw, "iamConfiguration.uniformBucketLevelAccess.enabled"):
-                    facts["public"] = False
+                else:
+                    uniform = pick(raw, "iamConfiguration.uniformBucketLevelAccess.enabled")
+                    facts["public"] = False if uniform else None
             except CloudError as exc:
                 if exc.status not in (403, 404):
                     raise
