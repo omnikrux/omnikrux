@@ -362,6 +362,33 @@ async def test_a_push_waits_for_its_pull_and_unsafe_code_is_never_planned(places
     assert items[0]["plan_id"] is None and "external" in items[0]["why_not"]
 
 
+async def test_a_pushed_plan_is_refused_once_the_code_moved_on(places, tmp_path):
+    client, state = places.client, places.app.state
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# written\n"}
+        await session.commit()
+    _, url = bare(tmp_path)
+    await client.put("/api/infra/accounts/az1/repo", json={"url": url, "token": "tok-abcdef-1"})
+    await settled(places.app)
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", url, str(work))
+    (work / "shop/dev/main.tf").write_text("# pushed\n")
+    git(work, "commit", "-q", "-am", "A comment")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    plan = await ended(client, items[0]["plan_id"])
+    assert plan["status"] == "ready", plan
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# edited since\n"}
+        await session.commit()
+
+    answer = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"]["code"] == "changed"
+
+
 async def test_code_is_never_written_again_into_a_state_in_a_bucket(places):
     client, state = places.client, places.app.state
     env = await new_env(client)

@@ -69,6 +69,7 @@ from omnikrux.infra.environments import (
     plan_out,
     render_input,
     saving,
+    version_of,
 )
 from omnikrux.infra.models import Account, Environment, PlaceMove, Plan, Repo, Secret
 from omnikrux.infra.routes import Session, fail, iso
@@ -636,7 +637,7 @@ async def _take_pushed(state, session, repo: Repo, folder: Path, env, head: str)
                 folder, env, "log", "-1", "--format=%H%x1f%an%x1f%s%x1f%cI", head, "--", path
             )).strip().split("\x1f")  # fmt: skip
             item = {"sha": sha, "author": author[:200], "message": message[:500], "at": at,
-                    "plan_id": None}  # fmt: skip
+                    "plan_id": None, "base": version_of(environment.code)}  # fmt: skip
             why_not = unsafe(pushed, now or {}) if environment.code else (
                 "Built in OmniKrux: change it in Build. The push is not planned.")  # fmt: skip
             if why_not:
