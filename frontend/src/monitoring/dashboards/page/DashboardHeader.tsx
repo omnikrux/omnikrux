@@ -42,7 +42,7 @@ export function ActionsMenu({ actions, buttonRef, label = "More actions", classN
   const items: MenuItem[] = actions.map((a) => ({
     id: a.label, label: a.label, danger: a.danger, disabled: !a.onSelect,
     note: a.label === firstOff ? note : undefined,
-    describedBy: !a.onSelect && note && a.label !== firstOff ? firstOff : undefined,
+    describedBy: !a.onSelect && note ? firstOff : undefined,
     onSelect: () => a.onSelect?.(),
   }));
   return (

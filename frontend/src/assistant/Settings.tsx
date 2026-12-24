@@ -189,7 +189,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
       {mayEdit && <>{gpt && <a className={h.btn} href={USAGE} target="_blank" rel="noreferrer noopener">Manage usage</a>}
         {gpt && (bad || again.busy) && <button type="button" className={h.btn} disabled={again.busy || !onThisComputer()} onClick={() => void again.go()}>Sign in again</button>}
         <button type="button" className={h.btn} onClick={() => void run(() => postJson(`${api}/check`))}>Check again</button>
-        <button type="button" className={`${h.btn} ${x.more}`} aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={e => setMenu(menuAnchor(e.currentTarget))}>⋯</button></>}
+        <button type="button" className={`${h.btn} ${x.more}`} aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={e => setMenu(menu ? null : menuAnchor(e.currentTarget))}>⋯</button></>}
     </SettingsRow>
     {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} note={loaded.data?.notes[m.id]} />)}
     {(!bad || p.mail_consent) && <SettingsRow title="May read mail and calendar" hint={<>The text it quotes goes to {p.name}.{p.mail_consent && ` Allowed by ${p.mail_consent.by} ${ago(p.mail_consent.at, Date.now())}.`}</>}>
