@@ -1,7 +1,11 @@
+import sqlite3
+from contextlib import closing
+
 import pytest
+from alembic import op
 from sqlalchemy import inspect
 
-from omnikrux.db import MIGRATIONS_DIR, init_db, make_engine
+from omnikrux.db import HUB_CHAIN, MIGRATIONS_DIR, init_db, make_engine, upgrade_file
 
 
 async def test_init_db_creates_clusters_table(tmp_settings):
@@ -331,3 +335,56 @@ def test_a_chain_finds_its_version_table_however_its_path_is_spelled(tmp_path, m
     engine.dispose()
     assert "alembic_version_hub" in tables
     assert "alembic_version" not in tables
+
+
+def test_an_upgrade_that_stops_half_way_can_run_again(tmp_path, monkeypatch):
+    path = tmp_path / "hub.db"
+
+    def stop(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(op, "create_index", stop)
+        with pytest.raises(OSError):
+            upgrade_file(path, HUB_CHAIN)
+    upgrade_file(path, HUB_CHAIN)
+
+
+async def test_the_apps_own_upgrade_is_all_or_nothing(tmp_path, monkeypatch):
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'hub.db'}")
+
+    def stop(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(op, "create_index", stop)
+            with pytest.raises(OSError):
+                await init_db(engine, (HUB_CHAIN,))
+        await init_db(engine, (HUB_CHAIN,))
+    finally:
+        await engine.dispose()
+
+
+def test_a_table_rebuild_keeps_its_rows(tmp_path):
+    chain = tmp_path / "chain"
+    (chain / "versions").mkdir(parents=True)
+    (chain / "env.py").write_text("from omnikrux.db import run_chain\n\nrun_chain()\n")
+    step = "revision = '{}'\ndown_revision = {}\nfrom alembic import op\nimport sqlalchemy as sa\n"
+    (chain / "versions" / "a.py").write_text(
+        step.format("a", "None")
+        + "def upgrade():\n"
+        + "    op.execute('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)')\n"
+        + "    op.execute(\"INSERT INTO t VALUES (1, 'kept')\")\n"
+    )
+    path = tmp_path / "x.db"
+    upgrade_file(path, chain)
+    (chain / "versions" / "b.py").write_text(
+        step.format("b", "'a'")
+        + "def upgrade():\n"
+        + "    with op.batch_alter_table('t', recreate='always') as batch:\n"
+        + "        batch.add_column(sa.Column('extra', sa.Text))\n"
+    )
+    upgrade_file(path, chain)
+    with closing(sqlite3.connect(path)) as con:
+        assert con.execute("SELECT id, name, extra FROM t").fetchall() == [(1, "kept", None)]
