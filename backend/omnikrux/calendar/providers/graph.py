@@ -42,7 +42,9 @@ from omnikrux.calendar.providers import (
 )
 from omnikrux.calendar.providers.http import Bearer
 
-UTC_HEADER = {"Prefer": 'outlook.timezone="UTC"'}
+# Text bodies: an HTML description would otherwise come back as the first 255 characters only.
+TEXT_BODY = 'outlook.body-content-type="text"'
+UTC_HEADER = {"Prefer": f'outlook.timezone="UTC", {TEXT_BODY}'}
 # What a split copies into the new series; guests and meeting links are never copied.
 PLAIN = (
     "isReminderOn",
@@ -185,6 +187,13 @@ def _attendees(old: dict | None, wanted: list[str]) -> list[dict]:
     kept = [a for k, a in have.items() if a.get("type") == "resource" or k in wanted]
     new = [{"emailAddress": {"address": a}, "type": "required"} for a in wanted if a not in have]
     return kept + new
+
+
+def _same_text(stored: dict | None, sent: str | None) -> bool:
+    if not stored or stored.get("contentType") != "text":
+        return False  # an HTML copy that was not converted is never compared: keep it unless told otherwise
+    clean = lambda t: (t or "").replace("\r\n", "\n").strip()
+    return clean(stored.get("content")) == clean(sent)
 
 
 def parse_event(raw: dict, me: str | None = None) -> Event:
@@ -330,10 +339,11 @@ class GraphCalendar:
     def _event_url(self, event_id: str) -> str:
         return f"{self._base}/me/events/{quote(event_id, safe='')}"
 
-    async def _raw(self, event_id: str, zone: str = "UTC") -> dict | None:
+    async def _raw(self, event_id: str, zone: str = "UTC", text: bool = True) -> dict | None:
+        prefer = f'outlook.timezone="{zone}"' + (f", {TEXT_BODY}" if text else "")
         try:
             return await self._api.call(
-                "GET", self._event_url(event_id), headers={"Prefer": f'outlook.timezone="{zone}"'}
+                "GET", self._event_url(event_id), headers={"Prefer": prefer}
             )
         except ProviderError as exc:
             if exc.code == "not_found":
@@ -393,7 +403,8 @@ class GraphCalendar:
                 raise ProviderError("not_found", "This event is no longer in the calendar.")
             master_id = occurrence.get("seriesMasterId")
             if master_id:
-                master = await self._raw(master_id)
+                # as stored (HTML kept): a split copies the series' own description
+                master = await self._raw(master_id, text=scope != "following")
                 if master is None:
                     raise ProviderError("not_found", "This event is no longer in the calendar.")
                 if scope == "following" and master.get("recurrence"):
@@ -412,8 +423,13 @@ class GraphCalendar:
                 target = master_id
             elif data.repeat:  # a single event that starts to repeat
                 body["recurrence"] = _recurrence(data)
-        if data.guests is not None:
-            body["attendees"] = _attendees(await self._raw(target), data.guests)
+        if data.guests is not None or "body" in body:
+            current = await self._raw(target)
+            if data.guests is not None:
+                body["attendees"] = _attendees(current, data.guests)
+            # an untouched description is not sent back: Outlook keeps its own (HTML) copy
+            if "body" in body and current and _same_text(current.get("body"), data.description):
+                del body["body"]
         raw = await self._api.call("PATCH", self._event_url(target), json=body, headers=UTC_HEADER)
         return parse_event(raw, self._me)
 
@@ -501,6 +517,10 @@ class GraphCalendar:
         body = self._body(data)
         if data.keep_text:  # the form's text may be partial: the series' own text goes along
             body |= {k: master[k] for k in ("subject", "body", "location") if k in master}
+        elif "body" in master and _same_text(
+            ((await self._raw(master["id"])) or {}).get("body"), data.description
+        ):  # an untouched description keeps its own (HTML) copy
+            body["body"] = master["body"]
         body |= {k: master[k] for k in PLAIN if k in master}
         edge_zone = None if all_day else (name if _zone(name) else data.zone)
         body["start"], body["end"] = _edge(data.start, edge_zone), _edge(data.end, edge_zone)

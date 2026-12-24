@@ -193,6 +193,8 @@ class ImapConnection:
         await self._read_greeting()
         if self._security == "starttls":
             await self.run("STARTTLS")
+            if self._reader._buffer:  # sent in the clear: it must not be read as said over TLS
+                raise ImapError("BYE", "starttls")
             await asyncio.wait_for(
                 self._writer.start_tls(context, server_hostname=self._host), TIMEOUT
             )

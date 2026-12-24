@@ -384,7 +384,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const loadProblems = (lists: [string, { isError: boolean; data: unknown; error: unknown; refetch(): unknown }][]) => lists.filter(([, q]) => q.isError && q.data === undefined).map(([name, q]) => (
     <div key={name} className={styles.alert} data-tone="bad" role="alert"><div><b>{name} could not be loaded</b>{failure(q.error)}</div><button type="button" className={styles.btn} onClick={() => void q.refetch()}>Try again</button></div>
   ));
-  const rotaProblems = loadProblems([["On-call shifts", oncall], ["People", people]]);
+  const rotaProblems = loadProblems([["On-call shifts", oncall], ["Freezes and maintenance", allWindows], ["People", people]]);
+  const boardProblems = loadProblems([["Tasks", tasks]]);
+  const checklistProblems = loadProblems([["Checklists", checklists]]);
   const ptoProblems = loadProblems([["People", people], ["Days off", pto]]);
   const noticeBody = notice && (
     <>
@@ -434,7 +436,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
               {calendars.filter(c => c.state !== "ok").map(c => (
                 <CalendarProblem key={c.key} c={c} hasEvents={visible.some(e => e.calendar === c.key)} now={now} onOpenSettings={settings} />
               ))}
-              {loadProblems([["On-call shifts", oncall], ["Freezes and maintenance", windows], ["People", people], ["Days off", pto]])}
+              {loadProblems([["On-call shifts", oncall], ["Freezes and maintenance", windows], ["People", people], ["Days off", pto], ["Tasks", tasks]])}
               {events.isError && (
                 <div className={styles.alert} data-tone="bad" role="alert"><div><b>Events could not be loaded</b>{failure(events.error)}</div><button type="button" className={styles.btn} onClick={() => void events.refetch()}>Try again</button></div>
               )}
@@ -473,12 +475,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Board" && (
         <div className={`${styles.island} ${styles.main}`}>
           {work.notices.map(n => <p key={n} className={styles.hint} role="status" style={{ margin: "8px 18px 0" }}>{n}</p>)}
-          {tasks.isPending ? <div className={styles.scroll} aria-busy="true" aria-label="Loading tasks"><div className={styles.skeleton} style={{ width: "50%" }} /></div> : (
+          {boardProblems.length > 0 ? <div className={styles.alerts}>{boardProblems}</div> : tasks.isPending ? <div className={styles.scroll} aria-busy="true" aria-label="Loading tasks"><div className={styles.skeleton} style={{ width: "50%" }} /></div> : (
             <Board shifted={taskPanel !== null} work={work.items} onWork={w => swap(workPanel?.id === w.id, () => { setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(w); })} tasks={data.tasks} today={today} onOpen={t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column }))} onNew={column => swap(false, () => setTaskPanel({ task: null, column: column ?? "" }))} onMoved={() => void refresh()} />
           )}
         </div>
       )}
-      {tab === "Checklists" && <div className={`${styles.island} ${styles.main}`}><Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} /></div>}
+      {tab === "Checklists" && <div className={`${styles.island} ${styles.main}`}>{checklistProblems.length > 0 ? <div className={styles.alerts}>{checklistProblems}</div> : <Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} />}</div>}
       {tab === "On call" && (
         <div className={`${styles.island} ${styles.main}`}>
           {rotaProblems.length > 0 ? <div className={styles.alerts}>{rotaProblems}</div> : <OnCall rota={data.rota ?? []} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} settings={oncallSettings.data} today={today} now={now} zone={zone}

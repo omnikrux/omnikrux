@@ -3,11 +3,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from omnikrux.audit.store import LOCAL_ACTOR
 from omnikrux.email.providers import Endpoints
 from tests.email.fakegraph import FakeGraph
 from tests.email.fakehub import account, oauth_creds
 from tests.email.helpers import until
 from tests.email.test_send import draft
+from tests.signin import as_person
 
 ADDRESS = "ops@northwind.example.com"
 NINE = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
@@ -82,7 +84,7 @@ async def test_send_now_and_tick_send_once(app, clock):
     _, job = await schedule(app)
     clock.t = NINE
     jobs = app.email.state.jobs
-    await asyncio.gather(jobs.send_now(job), jobs.run_due())
+    await asyncio.gather(jobs.send_now(job, actor=LOCAL_ACTOR), jobs.run_due())
     assert len(app.graph.sent) == 1
 
 
@@ -352,9 +354,11 @@ async def test_send_now_unsure_stays_unsure(app, clock, monkeypatch):
     monkeypatch.setattr("omnikrux.email.send.send_mail", quiet)
     jobs = app.email.state.jobs
     with pytest.raises(MailSendError):
-        await jobs.send_now(job_id)
+        await jobs.send_now(job_id, actor=LOCAL_ACTOR)
     assert (await listed(app))[0].get("unsure") is True
-    assert await jobs.send_now(job_id) == "running"  # unsure is busy: no second try
+    assert (
+        await jobs.send_now(job_id, actor=LOCAL_ACTOR) == "running"
+    )  # unsure is busy: no second try
 
 
 async def test_a_job_whose_draft_is_gone_fails_at_once(app, clock, fake_hub):
@@ -517,7 +521,7 @@ async def test_a_failed_mail_stays_failed_when_try_again_fails(app, clock, monke
 
     monkeypatch.setattr("omnikrux.email.jobs.send_draft", boom)
     with pytest.raises(RuntimeError):
-        await app.email.state.jobs.send_now(job)
+        await app.email.state.jobs.send_now(job, actor=LOCAL_ACTOR)
     assert (await listed(app))[0]["state"] == "failed"
 
 
@@ -566,7 +570,7 @@ async def test_a_busy_job_that_frees_up_during_send_now_ends_pending(app, clock,
 
     monkeypatch.setattr(jobs, "_claim", freed)
     monkeypatch.setattr("omnikrux.email.jobs.send_draft", busy)
-    assert await jobs.send_now(job) == "running"
+    assert await jobs.send_now(job, actor=LOCAL_ACTOR) == "running"
     assert (await listed(app))[0]["state"] == "pending"
 
 
@@ -591,6 +595,14 @@ async def test_a_failure_after_unsure_never_puts_the_job_back(app, clock, monkey
         await jobs.run_due()
     assert len(calls) == 1
     assert (await listed(app))[0].get("unsure") is True
+
+
+async def test_send_now_is_recorded_under_the_person(app, fake_hub):
+    _, job_id = await schedule(app)
+    answer = await app.post(f"/api/email/scheduled/{job_id}/send-now", headers=as_person("email"))
+    assert answer.json() == {"result": "sent"}, answer.text
+    (record,) = [r for r in fake_hub.audits if r["action"] == "mail_send"]
+    assert record["actor"] == "u-ada"
 
 
 async def test_a_mail_being_discarded_is_not_sent_meanwhile(app, clock, monkeypatch):
