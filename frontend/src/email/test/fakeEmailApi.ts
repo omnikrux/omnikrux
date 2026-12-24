@@ -70,6 +70,7 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     // like the server: a thread the cache does not know (a scheduled draft asked by its own id) has no subject
     if (path.startsWith("/threads/")) return json({ subject: state.jobs?.some((j) => path.endsWith(`/${j.draft_id}`)) ? "" : "Subject 1", messages: state.messages });
     if (path.startsWith("/signatures/")) return json({ text: state.signature ?? "" });
+    if (method === "DELETE" && path.startsWith("/drafts/")) return new Response(null, { status: 204 });
     if (path === "/drafts") return json({ account_id: "acc_1", draft_id: `d${++state.draftCount}`, saved_at: new Date().toISOString() });
     if (path === "/messages/actions") {
       const { message_ids, action } = body as { message_ids: string[]; action: string };

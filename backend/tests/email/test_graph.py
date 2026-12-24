@@ -145,3 +145,30 @@ async def test_replacing_something_that_is_not_a_draft_is_refused(graph):
         await graph.provider.save_draft(message, mid)
     assert caught.value.code == "not_found" and mid in graph.messages
     assert not any(m.get("isDraft") for m in graph.messages.values())
+
+
+async def test_a_partial_move_says_which_mails_moved(graph):
+    inbox = next(f for f in await graph.provider.folders() if f.role == "inbox")
+    archive = next(f for f in await graph.provider.folders() if f.role == "archive")
+    mid = graph.add("inbox")
+    stuck = graph.add("inbox")
+    graph.fail_ids.add(stuck)
+    moved = await graph.provider.move([mid, stuck], archive)
+    assert len(moved) == 1 and moved.old == [mid] and moved.left == 1
+    assert inbox.folder_id != archive.folder_id
+
+
+async def test_a_mail_already_gone_counts_as_moved(graph):
+    archive = next(f for f in await graph.provider.folders() if f.role == "archive")
+    mid = graph.add("inbox")
+    moved = await graph.provider.move([mid, "ghost"], archive)
+    assert moved.old == [mid, "ghost"] and moved.left == 0
+
+
+async def test_an_expired_delta_link_starts_over_and_says_so(graph):
+    inbox = next(f for f in await graph.provider.folders() if f.role == "inbox")
+    first = await graph.provider.changes(inbox, None)
+    graph.add("inbox")
+    graph.gone_before = 10**6
+    again = await graph.provider.changes(inbox, first.cursor)
+    assert again.reset and len(again.upserts) == 1 and again.cursor

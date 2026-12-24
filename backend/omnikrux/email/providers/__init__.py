@@ -79,6 +79,19 @@ def term(key: str, value: str) -> str:
     return f'{key}:"{value}"' if len(value.split()) > 1 else f"{key}:{value}"
 
 
+class Found(list):
+    """Search hits; `complete` is False when the time ran out before every folder was searched."""
+
+    complete: bool = True
+
+
+class Moved(list):
+    """The new ids of the mails that moved. `old` are their ids before, `left` how many did not move."""
+
+    old: list[str]
+    left: int = 0
+
+
 class ProviderError(Exception):
     """`code`: auth_failed, throttled, unreachable, not_found or rejected; `message` is plain words and
     never the provider's own answer."""
