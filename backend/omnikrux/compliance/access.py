@@ -505,7 +505,8 @@ def _some(names: list[str]) -> str:
 
 def results(v: dict, reviews: list[Review], now: datetime) -> list[dict]:
     if not v["read_at"]:
-        return [_result(LEAVERS, "unread", "Who reaches what was not read yet.")]
+        words = "Who reaches what was not read yet."
+        return [_result(LEAVERS, "unread", words, anon=words)]
     gone = [p for p in v["people"] if p["key"] in v["leavers"]]
     why = _incomplete(v)
     if gone:
@@ -514,23 +515,15 @@ def results(v: dict, reviews: list[Review], now: datetime) -> list[dict]:
             + _some(sorted({r["what"] for r in p["rows"]}))
             for p in gone[:LISTED]
         )  # fmt: skip
-        out = [
-            _result(
-                LEAVERS,
-                "fail",
-                words + (f"; and {len(gone) - LISTED} more people" if len(gone) > LISTED else ""),
-            )
-        ]
+        anon = f"People gone from or disabled in the directory who still reach access: {len(gone)}."
+        more = f"; and {len(gone) - LISTED} more people" if len(gone) > LISTED else ""
+        out = [_result(LEAVERS, "fail", words + more, anon=anon)]
     elif why:
-        out = [_result(LEAVERS, "unread", "Not all was read: " + "; ".join(why) + ".")]
+        words = "Not all was read: " + "; ".join(why) + "."
+        out = [_result(LEAVERS, "unread", words, anon=words)]
     else:
-        out = [
-            _result(
-                LEAVERS,
-                "pass",
-                "Nobody gone from or disabled in the directory still holds a grant.",
-            )
-        ]
+        words = "Nobody gone from or disabled in the directory still holds a grant."
+        out = [_result(LEAVERS, "pass", words, anon=words)]
     since = now - timedelta(days=REVIEW_DAYS)
     for a in v["areas"]:
         if a["id"] == "cloud" or (a["kind"] == "cloud" and not a.get("iam")):
@@ -544,30 +537,17 @@ def results(v: dict, reviews: list[Review], now: datetime) -> list[dict]:
         if done:
             last = max(done, key=lambda r: utc(r.closed_at))
             words = f"Reviewed by {last.reviewer}, finished {utc(last.closed_at).date()}."
-            out.append(_result(REVIEWED, "pass", words, a["id"], title))
+            anon = f"A review was finished {utc(last.closed_at).date()}."
+            out.append(_result(REVIEWED, "pass", words, a["id"], title, anon))
         elif a["error"] or a["truncated"]:
             words = a["error"] or "Only part of the list was read."
-            out.append(_result(REVIEWED, "unread", words, a["id"], title))
+            out.append(_result(REVIEWED, "unread", words, a["id"], title, words))
         elif not items:
-            out.append(
-                _result(
-                    REVIEWED,
-                    "pass",
-                    "Nobody holds a grant here, so there is nothing to review.",
-                    a["id"],
-                    title,
-                )
-            )
+            words = "Nobody holds a grant here, so there is nothing to review."
+            out.append(_result(REVIEWED, "pass", words, a["id"], title, words))
         else:
-            out.append(
-                _result(
-                    REVIEWED,
-                    "fail",
-                    f"No finished review in the last {REVIEW_DAYS} days; {items} grants to review.",
-                    a["id"],
-                    title,
-                )
-            )
+            words = f"No finished review in the last {REVIEW_DAYS} days; {items} grants to review."
+            out.append(_result(REVIEWED, "fail", words, a["id"], title, words))
     return out
 
 

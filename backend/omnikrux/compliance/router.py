@@ -136,7 +136,7 @@ async def process(request: Request) -> dict:
             )
         }
     last = scans[0] if scans else None
-    results = last.results if last else []
+    results = checks.shown(last.results if last else [], identity_of(request))
     issues = [
         r
         | {
@@ -181,16 +181,10 @@ async def evidence(scan_id: str, request: Request) -> dict:
         found = await session.get(Scan, scan_id)
     if found is None:
         raise fail(404, "no_scan", "There is no such scan.")
-    facts, results = found.facts, found.results
+    facts = found.facts
     if not can(identity_of(request), "compliance", "auditor"):
-        facts = {k: v for k, v in facts.items() if k in OPEN_FACTS}
-        # a scan kept by an older version names the mail accounts in this result
-        results = [
-            r | {"found": "Unencrypted connections were found."}
-            if r["check"] == "H16" and r["status"] == "fail"
-            else r
-            for r in results
-        ]
+        facts = checks.no_names({k: v for k, v in facts.items() if k in OPEN_FACTS})
+    results = checks.shown(found.results, identity_of(request))
     return _scan(found) | {"facts": facts, "results": results}
 
 
