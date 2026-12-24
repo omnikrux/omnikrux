@@ -121,6 +121,7 @@ def create_app(
         state.spend_tasks = {}  # account id -> its running read of billing data
         state.size_misses = {}  # resource id -> when its size could not be read
         state.git_locks, state.place_tasks, state.git_protocols = {}, set(), "https"
+        await places.recover(state)
         state.sync_loop = sync_loop
         state.drift_asked, state.drift_round, state.drift_wake = False, False, asyncio.Event()
         loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None
