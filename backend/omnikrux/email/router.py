@@ -1141,6 +1141,18 @@ async def send(body: SendIn, request: Request) -> Response:
             "Not sent: OmniKrux could not write the audit record. Your draft is kept.",
         ) from None
     except MailSendError as error:
+        if error.code == "unsure":  # a schedule on this draft must not send it a second time
+            async with request.app.state.sessionmaker() as session, session.begin():
+                await session.execute(
+                    update(JobRow)
+                    .where(
+                        JobRow.account_id == body.account_id,
+                        JobRow.kind == "send_later",
+                        JobRow.message_id == body.draft_id,
+                        JobRow.state.in_(("pending", "missed", "failed")),
+                    )
+                    .values(state="unsure")
+                )
         raise fail(413 if error.code == "too_large" else 502, error.code, error.message) from None
     # 204 with a header: the mail went out, but its copy could not be filed in Sent
     return Response(status_code=204, headers={} if kept else {"X-Sent-Copy": "missing"})
@@ -1320,7 +1332,7 @@ def row_state(row: JobRow) -> dict:
     if row.state == "failed":
         why = "OmniKrux tried several times and could not send it."
     elif row.state == "unsure":
-        why = "OmniKrux restarted while sending it, so it may have gone out. Check Sent first."
+        why = "The send was not confirmed, so it may have gone out. Check Sent first."
     else:
         why = stored or "It was more than an hour late, so it was held back."
     out = {"state": "failed" if row.state == "failed" else "missed", "reason": why}

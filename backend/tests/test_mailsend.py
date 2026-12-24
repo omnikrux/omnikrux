@@ -237,3 +237,13 @@ async def test_api_that_breaks_after_the_request_is_unsure(error, code):
     with pytest.raises(MailSendError) as caught:
         await send_mail(_oauth("microsoft"), _message(), http=http, endpoints=ENDPOINTS)
     assert caught.value.code == code
+
+
+async def test_smtp_that_drops_at_rcpt_is_unreachable_not_unsure(monkeypatch):
+    monkeypatch.setattr("omnikrux.mailsend.SEND_SECONDS", 0.3)
+    async with serve_fake_smtp() as smtp:
+        smtp.stall_rcpt_seconds = 2
+        with pytest.raises(MailSendError) as caught:
+            await send_mail(_password(smtp.port), _message())
+    assert caught.value.code == "unreachable"
+    assert not smtp.messages

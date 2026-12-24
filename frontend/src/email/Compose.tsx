@@ -171,7 +171,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
     onSending(save().then(
       (id) => api.send(v.account, id, init.thread_id).then(
         (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
-        (e) => { throw Object.assign(new Error(`Not sent. ${words(e)} Your mail and its files are kept, and it is saved in Drafts.`), { reopen: { ...reopen, draft_id: id } }); },
+        (e) => { throw Object.assign(new Error(`${e instanceof EmailError && e.code === "unsure" ? "" : "Not sent. "}${words(e)} Your mail and its files are kept, and it is saved in Drafts.`), { reopen: { ...reopen, draft_id: id } }); },
       ),
       (e) => { throw Object.assign(new Error(`Not sent. ${words(e)} Your mail and its files are kept in this box.`), { reopen }); },
     ), { account_id: v.account, thread_id: init.thread_id, to: v.to, subject: v.subject, text: v.body });

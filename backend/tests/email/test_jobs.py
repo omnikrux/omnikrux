@@ -353,6 +353,7 @@ async def test_send_now_unsure_stays_unsure(app, clock, monkeypatch):
     jobs = app.email.state.jobs
     with pytest.raises(MailSendError):
         await jobs.send_now(job_id)
+    assert (await listed(app))[0].get("unsure") is True
     assert await jobs.send_now(job_id) == "running"  # unsure is busy: no second try
 
 
@@ -567,3 +568,26 @@ async def test_a_busy_job_that_frees_up_during_send_now_ends_pending(app, clock,
     monkeypatch.setattr("omnikrux.email.jobs.send_draft", busy)
     assert await jobs.send_now(job) == "running"
     assert (await listed(app))[0]["state"] == "pending"
+
+
+async def test_a_failure_after_unsure_never_puts_the_job_back(app, clock, monkeypatch):
+    from omnikrux.mailsend import MailSendError
+
+    await schedule(app)
+    clock.t = NINE
+    calls = []
+
+    async def quiet(*args, **kwargs):
+        calls.append(1)
+        raise MailSendError("unsure", "The mail may have gone out.")
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("hub notice failed")
+
+    monkeypatch.setattr("omnikrux.email.send.send_mail", quiet)
+    jobs = app.email.state.jobs
+    monkeypatch.setattr(jobs, "_say", broken)
+    for _ in range(3):
+        await jobs.run_due()
+    assert len(calls) == 1
+    assert (await listed(app))[0].get("unsure") is True
