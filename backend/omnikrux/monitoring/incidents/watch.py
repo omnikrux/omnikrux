@@ -98,7 +98,7 @@ class IncidentWatch:
             self._pruned_at = at
             await self._store.prune(at)
 
-    # -- what the targets do -------------------------------------------------------------------
+    # What the targets do
 
     async def _look(self):
         """Each target's state for incidents: firing, silenced (every firing series muted), ok,
@@ -217,7 +217,7 @@ class IncidentWatch:
             - {""}
         )
 
-    # -- telling who is on call ----------------------------------------------------------------
+    # Telling who is on call
 
     async def _tell(self, row: IncidentRow, at: datetime, settings: IncidentSettings) -> None:
         while (
