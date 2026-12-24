@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from omnikrux import team
 from omnikrux.appkit import HubAnswered, HubUnreachable
@@ -97,13 +97,14 @@ def _active(r: Risk, today: date) -> bool:
     return r.ended_at is None and r.expires >= today
 
 
-def _scan(s: Scan) -> dict:
+def _scan(s: Scan, unread=None) -> dict:
+    unread = s.facts.get("unread") if unread is None and hasattr(s, "facts") else unread
     return {
         "id": s.id,
         "started_at": utc(s.started_at).isoformat(),
         "finished_at": utc(s.finished_at).isoformat(),
         "started_by": s.started_by,
-        "unread": s.facts.get("unread"),
+        "unread": unread,
         "issues": sum(r["status"] != "pass" for r in s.results),
     }
 
@@ -114,9 +115,26 @@ async def process(request: Request) -> dict:
     state = request.app.state
     today = state.clock().date()
     async with state.sessionmaker() as session:
-        scans = list(
-            await session.scalars(select(Scan).order_by(Scan.finished_at.desc()).limit(30))
+        # the newest scan whole; the other 29 only as far as the list shows them (no facts)
+        newest = await session.scalar(select(Scan).order_by(Scan.finished_at.desc()).limit(1))
+        older = (
+            await session.execute(
+                select(
+                    Scan.id,
+                    Scan.started_at,
+                    Scan.finished_at,
+                    Scan.started_by,
+                    Scan.results,
+                    func.json_extract(Scan.facts, "$.unread").label("unread"),
+                )
+                .where(Scan.id != newest.id)
+                .order_by(Scan.finished_at.desc())
+                .limit(29)
+            )
+            if newest
+            else []
         )
+        scans = [newest] if newest else []
         # The lists show the latest 200; open tasks and active risks are read whole.
         tasks = list(
             await session.scalars(select(Task).order_by(Task.created_at.desc()).limit(200))
@@ -159,7 +177,7 @@ async def process(request: Request) -> dict:
         "passed": [{"check": r["check"], "title": r["title"], "found": r["found"], "controls": r["controls"]} for r in results if r["status"] == "pass"],
         "tasks": [_task(t) for t in tasks],
         "risks": [_risk(r, today) for r in risks],
-        "scans": [_scan(s) for s in scans],
+        "scans": [_scan(s) for s in scans] + [_scan(r, r.unread) for r in older],
     }  # fmt: skip
 
 

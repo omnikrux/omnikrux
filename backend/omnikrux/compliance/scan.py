@@ -247,9 +247,20 @@ async def _scan(state: Any, actor: str, started: datetime, progress: Progress) -
             await session.flush()
             await access.close_done(session, started)
             passed = {(r["check"], r["target"]) for r in results if r["status"] == "pass"}
+            # a cluster removed from OmniKrux has no result any more: its tasks end with it, but
+            # only when the cluster list was read, so an outage never closes a task
+            ids = {
+                c["id"] for c in clusters if isinstance(c, dict) and isinstance(c.get("id"), str)
+            }
+            known = {(r["check"], r["target"]) for r in results}
+            gone = isinstance(facts, dict) and isinstance(clusters, list)
             for task in await session.scalars(select(Task).where(Task.done_at.is_(None))):
                 if (task.check_id, task.target) in passed:
                     task.done_at, task.done_by = scan.finished_at, f"the scan {scan.id}"
+                elif (gone and task.target and task.check_id.startswith("K")  # K: the cluster checks
+                      and task.target not in ids and (task.check_id, task.target) not in known):  # fmt: skip
+                    task.done_at = scan.finished_at
+                    task.done_by = f"the scan {scan.id}: its target was removed"
             open_tasks = select(Task.check_id, Task.target).where(Task.done_at.is_(None))
             open_for = {tuple(row) for row in await session.execute(open_tasks)}
             for result in new if raise_new else ():

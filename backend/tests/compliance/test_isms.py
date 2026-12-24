@@ -2,9 +2,11 @@
 
 import io
 import json
+import re
 import zipfile
+from datetime import date
 
-from omnikrux.compliance import documents
+from omnikrux.compliance import documents, isms
 from tests.compliance.test_changes import change
 from tests.compliance.test_checks import FRESH
 
@@ -239,3 +241,42 @@ async def test_a_policy_names_the_placeholder_still_in_it(app_for):
     body = {"title": "Clean desk", "draft": "Lock [Company] screens.", "controls": ["GOV-1"]}
     made = (await admin.post("/api/compliance/policies", json=body)).json()
     assert made["placeholder"] is None  # a company's own words have no blanks of ours
+
+
+async def test_a_policy_with_a_lowercase_blank_still_in_it_is_not_published(app_for):
+    admin = await app_for("admin")
+    path = "/api/compliance/policies/incident-response"
+    template = next(p for p in documents.POLICIES if p.id == "incident-response").body
+    assert "[contact]" in template
+    await admin.put(path, json={"draft": template.replace("[Company]", "Acme")})
+    answer = await admin.post(f"{path}/publish")
+    assert answer.status_code == 409 and "[contact]" in answer.text
+
+
+async def test_coverage_reads_only_the_scans_of_the_period_and_no_facts(comp, app_for):
+    from datetime import datetime
+
+    from omnikrux.compliance.models import Scan
+
+    admin = await app_for("admin")
+    async with comp.app.state.sessionmaker() as session:
+        for i, day in enumerate(("2020-01-05", "2020-06-05", "2021-03-05")):
+            at = datetime.fromisoformat(f"{day}T10:00:00")
+            session.add(Scan(id=f"s{i}", started_at=at, finished_at=at, started_by="x",
+                             facts={"big": "x" * 50}, results=[]))  # fmt: skip
+        await session.commit()
+        got = await isms.gather(session, date(2020, 6, 1), date(2020, 6, 30), facts=False)
+    assert [s.id for s in got["scans"]] == ["s1"]
+    assert "facts" not in got["scans"][0].__dict__  # deferred: never loaded
+    seen = []
+    from sqlalchemy import event
+
+    engine = comp.app.state.sessionmaker.kw["bind"].sync_engine
+    hook = lambda conn, cur, stmt, *a: seen.append(stmt)
+    event.listen(engine, "before_cursor_execute", hook)
+    try:
+        assert (await admin.get("/api/compliance/process")).status_code == 200
+    finally:
+        event.remove(engine, "before_cursor_execute", hook)
+    bare = [s for s in seen if re.search(r"(?<!json_extract\()compliance_scans\.facts", s)]
+    assert len(bare) <= 1  # only the newest scan is read whole

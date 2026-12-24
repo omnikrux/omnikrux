@@ -459,3 +459,27 @@ async def test_a_running_scan_says_what_it_is_reading_and_clears_after(comp, app
     assert mid["total"] == 8 and mid["done"] >= 2  # the hub facts and the clusters are read first
     assert "Security settings" in mid["reading"]
     assert (await admin.get("/api/compliance/scans/running")).json() is None
+
+
+async def test_a_task_about_a_removed_cluster_is_closed_by_the_next_scan(comp, app_for):
+    from sqlalchemy import select
+
+    from omnikrux.compliance.models import Task
+
+    facts_are(comp, FRESH)
+    comp.hub.clusters = [{"id": "c1", "name": "prod"}]
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    async with comp.app.state.sessionmaker() as session:
+        session.add(Task(id="t-gone", check_id="K2", target="c1", title="Fix", created_by="x"))
+        session.add(Task(id="t-kept", check_id="K2", target="c9", title="Fix", created_by="x"))
+        await session.commit()
+
+    async def state_of(id: str):
+        async with comp.app.state.sessionmaker() as session:
+            return (await session.scalar(select(Task).where(Task.id == id))).done_by
+
+    comp.hub.clusters = [{"id": "c9", "name": "other"}]  # c1 was removed from OmniKrux
+    await admin.post("/api/compliance/scans")
+    assert "target was removed" in await state_of("t-gone")
+    assert "target was removed" not in (await state_of("t-kept") or "")
