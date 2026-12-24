@@ -343,17 +343,21 @@ async def test_network_detail_lists_its_peerings():
     assert got.sections[0]["rows"] == [["pcx-1", "vpc-2", "10.2.0.0/16", "active"]]
 
 
-@pytest.mark.parametrize("status,off", [(404, True), (500, False), (None, False)])
-async def test_only_a_missing_index_says_search_is_off(status, off):
+@pytest.mark.parametrize("status,said,off", [
+    (404, "not_enabled", True), (500, "failed", False), (None, "failed", False),
+    (403, "denied", True),
+])  # fmt: skip
+async def test_only_a_missing_or_refused_search_says_search_is_off(status, said, off):
     ctx = make_ctx(CREDS, aws=reads({
         ("resource-explorer-2", "list_resources"): CloudError("broken", status=status),
     }))  # fmt: skip
     got = await aws.collect(ctx)
     cov = {c["service"]: c["status"] for c in got.coverage}
-    assert cov["resource-explorer-2"] == ("not_enabled" if off else "failed")
+    assert cov["resource-explorer-2"] == said
     assert [n.code for n in got.notices] == (["search_off"] if off else [])
-    assert (got.only_read is None) is off
-    if not off:
+    # rows that only the search found are kept unless there is no index at all
+    assert (got.only_read is None) is (status == 404)
+    if status != 404:
         assert "ec2:instance" in got.only_read and "glue:job" not in got.only_read
 
 
@@ -381,3 +385,30 @@ async def test_every_queue_and_every_certificate_key_type_is_asked_for():
         {("sqs", "list_queues"): queues, ("acm", "list_certificates"): certs})))  # fmt: skip
     assert sorted(r.name for r in got.resources if r.type == "sqs:queue") == ["one", "two"]
     assert "arn:ec" in {r.native_id for r in got.resources}
+
+
+async def test_ecs_and_ecr_lists_are_read_past_the_first_page():
+    def pages(key, first, second):
+        def page(region, **params):
+            if params.get("nextToken") == "t2":
+                return {key: second}
+            return {key: first, "nextToken": "t2"}
+
+        return page
+
+    services = [f"arn:aws:ecs:eu-west-1:1:service/c/s{i}" for i in range(11)]
+    repos = [{"repositoryArn": f"arn:repo/{n}", "repositoryName": n} for n in ("a", "b")]
+
+    def described(region, services, **params):
+        return {"services": [{"serviceArn": a, "serviceName": a} for a in services]}
+
+    cluster = "arn:aws:ecs:eu-west-1:1:cluster/c"
+    got = await aws.collect(make_ctx(CREDS, aws=reads({
+        ("ecs", "list_clusters"): {"clusterArns": [cluster]},
+        ("ecs", "describe_clusters"): {"clusters": [{"clusterArn": cluster, "clusterName": "c"}]},
+        ("ecs", "describe_services"): described,
+        ("ecs", "list_services"): pages("serviceArns", services[:10], services[10:]),
+        ("ecr", "describe_repositories"): pages("repositories", repos[:1], repos[1:]),
+    })))  # fmt: skip
+    ids = {r.native_id for r in got.resources}
+    assert set(services) | {"arn:repo/a", "arn:repo/b"} <= ids

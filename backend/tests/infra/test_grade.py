@@ -2,6 +2,7 @@
 reads the scan missed are not checked, and a grading failure never fails the scan."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -225,6 +226,17 @@ async def test_reads_the_scan_missed_are_not_checked(infra):
     assert not any("ap-east-1" in reason for _, reason in why)
     assert body["score"] == 100  # the unknown bucket is not counted as passed or failed
     assert await _findings(infra) == []
+
+
+@pytest.mark.parametrize(
+    ("provider", "service"), [("digitalocean", "spaces:bucket"), ("cloudflare", "r2:bucket")]
+)
+def test_a_refused_read_is_named_for_the_small_clouds(provider, service):
+    row = SimpleNamespace(
+        service=service, region="global", status="denied", message=None, action=None
+    )
+    [gap] = grade._gaps(provider, [row])
+    assert "public-storage" in gap["rules"]
 
 
 async def test_a_read_that_failed_leaves_its_rows_not_checked(infra):

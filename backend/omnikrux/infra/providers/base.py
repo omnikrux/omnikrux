@@ -51,6 +51,7 @@ class Found:
     parent: str | None = None  # native id of the resource it belongs to
     ownership: str | None = None  # cloud_made or elsewhere; None is codable
     reason: str | None = None  # one line on why, with ownership
+    partial: bool = False  # listed but not read: the sync keeps what an earlier read saw
 
 
 @dataclass

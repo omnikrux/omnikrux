@@ -706,8 +706,24 @@ describe("the Alerts page", () => {
     await waitFor(() => expect(details().textContent).toBe("PodCrashLooping"));
     await user.click(await screen.findByRole("button", { name: "Show all (3)" }));
     expect(await screen.findByText("demo/crasher: firing")).toBeTruthy();
-    expect(api.requests.some((r) => r.url.includes("/alerts/targets/t-r1/instances?offset=0&limit=3"))).toBe(true);
+    expect(api.requests.some((r) => r.url.includes("/alerts/targets/t-r1/instances?offset=0&limit=200"))).toBe(true);
   });
+
+  it("Show all reads in pages of 200 so a target with 201 instances is listed whole", async () => {
+    const user = userEvent.setup();
+    const inst = (n: number) => ({ labels: { namespace: "demo", pod: `p${n}` }, state: "firing" as const, active_since: ago(12), fired_at: ago(12), value: 7, silenced: false, message: null });
+    const many = rule("r1", "PodCrashLooping", dev, {
+      state: "firing", firing_since: ago(12),
+      targets: [target("t-r1", dev, { state: "firing", state_since: ago(12), instances_total: 202, instances: Array.from({ length: 201 }, (_, n) => inst(n)) })],
+    });
+    const { api } = open({ rules: [many] });
+    await waitFor(() => expect(details().textContent).toBe("PodCrashLooping"));
+    await user.click(await screen.findByRole("button", { name: "Show all (202)" }));
+    expect(await screen.findByText("demo/p200: firing")).toBeTruthy();
+    const urls = api.requests.map((r) => r.url);
+    expect(urls.some((u) => u.includes("instances?offset=0&limit=200"))).toBe(true);
+    expect(urls.some((u) => u.includes("instances?offset=200&limit=200"))).toBe(true);
+  }, 20_000);
 
   describe("the rule list refresh", () => {
     afterEach(() => vi.useRealTimers());

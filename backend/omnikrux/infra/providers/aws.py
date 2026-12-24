@@ -574,7 +574,7 @@ async def _lambdas(s: _Step) -> None:
 
 
 async def _ecs(s: _Step) -> None:
-    arns = await s.list("list_clusters", "clusterArns")
+    arns = await s.list("list_clusters", "clusterArns", "nextToken")
     for start in range(0, len(arns), 100):
         reply = await s.call(
             "describe_clusters", clusters=arns[start : start + 100], include=["TAGS"]
@@ -584,7 +584,7 @@ async def _ecs(s: _Step) -> None:
                   tags=_tags(c.get("tags")), props=c)  # fmt: skip
 
     async def services(cluster):
-        listed = await s.list("list_services", "serviceArns", cluster=cluster)
+        listed = await s.list("list_services", "serviceArns", "nextToken", cluster=cluster)
         out = []
         for start in range(0, len(listed), 10):
             reply = await s.call("describe_services", cluster=cluster,
@@ -596,7 +596,9 @@ async def _ecs(s: _Step) -> None:
         for v in group:
             s.add(v["serviceArn"], v["serviceName"], "ecs:service", state=v.get("status"),
                   tags=_tags(v.get("tags")), created=v.get("createdAt"), props=v)  # fmt: skip
-    families = await s.list("list_task_definition_families", "families", status="ACTIVE")
+    families = await s.list(
+        "list_task_definition_families", "families", "nextToken", status="ACTIVE"
+    )
 
     async def latest(family):
         return await s.soft("describe_task_definition", taskDefinition=family, include=["TAGS"])
@@ -610,7 +612,7 @@ async def _ecs(s: _Step) -> None:
 
 
 async def _ecr(s: _Step) -> None:
-    for r in await s.list("describe_repositories", "repositories"):
+    for r in await s.list("describe_repositories", "repositories", "nextToken"):
         s.add(r["repositoryArn"], r["repositoryName"], "ecr:repository",
               created=r.get("createdAt"), props=r)  # fmt: skip
 
@@ -960,6 +962,7 @@ async def collect(ctx: Ctx) -> Collected:
                 ):
                     search["status"], search["message"] = "not_enabled", _RE_OFF.message
                     ctx.step("resource-explorer-2", "global", "not_enabled", None)
+                lost_search = search["status"] == "denied"  # it showed nothing either
                 notices.append(_RE_OFF)
             ctx.phase("Reading tags")
             ctx.step("s3", "global", "waiting", None)

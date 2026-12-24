@@ -2,8 +2,10 @@
 questions, and adopt one resource through the same pipeline (`codify.py` does the work)."""
 
 import json
+import re
 import uuid
 from contextlib import suppress
+from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, SecretStr
@@ -317,14 +319,40 @@ def _drop_written(env: Environment, address: str, box) -> None:
         raise fail(
             409, "not_changeable", "This resource's code could not be found to write it again."
         )
-    env.code = code
-    if env.state:
-        state = json.loads(box.decrypt(env.state))
+    state = json.loads(box.decrypt(env.state)) if env.state else None
+    env.code = _unlink(code, state, tf_type, name)
+    if state:
         state["resources"] = [r for r in state.get("resources", []) if not (
             r.get("mode") == "managed" and r.get("type") == tf_type and r.get("name") == name
         )]  # fmt: skip
         state["serial"] = state.get("serial", 0) + 1
         env.state = box.encrypt(json.dumps(state).encode())
+
+
+def _unlink(code: dict, state: dict | None, tf_type: str, name: str) -> dict:
+    """Code that names a dropped resource gets the id, ARN or link it stands for, or OpenTofu would
+    refuse the whole state. Any other use of it is refused."""
+    values = {}
+    for r in (state or {}).get("resources", []):
+        if (r.get("mode"), r.get("type"), r.get("name")) == ("managed", tf_type, name):
+            values = (r.get("instances") or [{}])[0].get("attributes") or {}
+    at = rf"(?<![\w.-]){re.escape(tf_type)}\.{re.escape(name)}"
+
+    def value(found):
+        known = values.get(found[1])
+        if not isinstance(known, str):
+            return found[0]
+        return json.dumps(known).replace("${", "$${").replace("%{", "%%{")
+
+    out = {}
+    for file, text in code.items():
+        if file != "imports.tf":  # written anew by every run
+            text = re.sub(rf"{at}\.(id|arn|self_link)(?![\w.\[-])", value, text)
+            if re.search(rf"{at}(?![\w-])", text):
+                raise fail(409, "not_changeable", "Other resources in this state use this one. "
+                           "Change the code in Code mode.")  # fmt: skip
+        out[file] = text
+    return out
 
 
 async def _apply_answer(request: Request, session, question_id: str, body: Answer, change=False):
@@ -354,6 +382,14 @@ async def _apply_answer(request: Request, session, question_id: str, body: Answe
         environment.id in request.app.state.runs.busy or request.app.state.codify.active
     ):  # fmt: skip
         raise fail(409, "run_going", RUN_GOING)
+    if change and environment is not None and environment.place:
+        raise fail(409, "state_in_bucket", "This state lives in a bucket. Move it back into "
+                   "OmniKrux to change its code here.")  # fmt: skip
+    written = None
+    if change and member.address and environment is not None:
+        # on a copy first: a refusal comes before any new secret is stored and audited
+        written = SimpleNamespace(code=environment.code, state=environment.state)
+        _drop_written(written, member.address, request.app.state.box)
     secret_id = body.secret_id
     if body.choice == "secret":
         if body.new_secret and not secret_id:
@@ -362,11 +398,8 @@ async def _apply_answer(request: Request, session, question_id: str, body: Answe
             raise fail(422, "invalid", "Pick an OmniKrux secret.")
     else:
         secret_id = None
-    if change and environment is not None and environment.place:
-        raise fail(409, "state_in_bucket", "This state lives in a bucket. Move it back into "
-                   "OmniKrux to change its code here.")  # fmt: skip
-    if change and member.address and environment is not None:
-        _drop_written(environment, member.address, request.app.state.box)
+    if written:
+        environment.code, environment.state = written.code, written.state
     record = await begin(request, "infra_codify_change" if change else "infra_codify_answer",
                          "resource", row.name if row else q.resource_id, {"choice": choice})  # fmt: skip
     q.answer = {"choice": body.choice, "secret_id": secret_id, "reason": reason}

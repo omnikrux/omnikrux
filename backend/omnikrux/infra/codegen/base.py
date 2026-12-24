@@ -63,6 +63,7 @@ class One:
         self.adopted = bool(definition.get("adopted_from"))
         self.region = definition.get("region") or ""
         self.main = ""  # the address of the resource that stands for the definition
+        self._records: dict[tuple[str, str], str] = {}
 
     def name(self, limit: int = 63, suffix: str = "") -> str:
         full = "-".join(filter(None, (self.doc.service, self.doc.env, self.key, suffix)))
@@ -85,6 +86,18 @@ class One:
 
     def password(self) -> Ref:
         return self.doc.variable(f"{self.n}__password", f"password:{self.key}", sensitive=True)
+
+    def record_suffix(self, typed: str, kind: str = "") -> str:
+        """The name part of a DNS record's address. "@" and "*" read the same, so the later one
+        of the two is spelled out; a record that is alone keeps the address it has."""
+        # shortcut: the order of the records decides which keeps the plain name, so deleting or
+        # adding the other one can plan a replace; remember the name per record if that bites
+        safe = typed.replace("*", "wildcard").replace(".", "_dot_")
+        for suffix in (typed, safe, f"{safe}_{hashlib.sha256(typed.encode()).hexdigest()[:6]}"):
+            label = re.sub(r"[^A-Za-z0-9_]", "_", suffix)
+            if self._records.setdefault((kind, label), typed) == typed:
+                return suffix
+        return typed
 
     def resource(
         self,
