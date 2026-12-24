@@ -308,3 +308,14 @@ async def test_a_partly_moved_batch_keeps_the_mails_that_stayed(graph_app):
     assert answer.status_code == 502 and answer.json()["detail"]["code"] == "partly_moved"
     assert "1 of 2" in answer.json()["detail"]["message"]
     assert {row.message_id for row in await cached(graph_app)} == {kept, stuck}
+
+
+def test_a_huge_content_header_is_cut_and_a_broken_one_keeps_its_fields():
+    many = ", ".join(f"a{i}@example.com" for i in range(1000))
+    raw = f"To: {many}\r\nContent-Disposition: inline; x={'a' * 20_000}\r\n\r\nhi".encode()
+    msg = mail.parse(raw)
+    assert len(msg["Content-Disposition"]) <= 10_000
+    assert len(mail.addresses(msg, "To")) == 1000
+    broken = mail.parse(b"Content-Disposition: " + b"(" * 5000 + b"\r\n\r\nhi")
+    assert broken.get_content_disposition() is None
+    assert not broken.is_attachment()
