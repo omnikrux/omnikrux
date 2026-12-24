@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure, getJson } from "../../api/http";
 
@@ -18,6 +18,7 @@ export function OwnerPicker({ name, label = "Owner", optional = false, id, curre
   const q = usePeople();
   const [find, setFind] = useState("");
   const [pick, setPick] = useState<string | null>(null); // only what the person picked: a changed owner on the page shows through
+  useEffect(() => setPick(null), [id]); // the owner on the page changed (a save, a colleague): what shows follows it
   const val = pick ?? id ?? "";
   const people = q.data?.people;
   const shown = useMemo(() => {
