@@ -114,6 +114,16 @@ A message that could not be delivered is tried again, also after a restart. An e
 
 A failed send is tried again (right away, after 5 and after 30 seconds) and recorded; the contact point shows its last result. A rule that runs in the tool is not sent by OmniKrux at all: that tool's Alertmanager sends it, so its contact points are only used in the projects where OmniKrux checks it instead (a project whose tool can't take the rule).
 
+## Incidents
+
+An incident is one problem that somebody should own. Open the **Incidents** tab on the Alerts page to see them.
+
+- **A critical alert opens one by itself**, one per alert target. An admin chooses in **Settings** on that tab what opens one: **Critical alerts** (the start), **Warning and critical alerts**, or **No alerts, only by hand**. A paused or deleted rule opens nothing.
+- **By hand.** An operator selects **New incident**. An operator can also select **I am on it** (or **Take it over** from someone), add notes (up to 2,000 characters), change how bad it is, and close it with **Close incident** and a line on what fixed it. When the alert still fires, the dialog says so: closing the incident does not stop the alert, and a new incident opens only after it goes back to OK and fires again. Viewers can read incidents.
+- **Who is told.** An admin picks a channel under **Tell the person on call by** in Settings. The person on call is the Primary in [Calendar](https://omnikrux.com/docs/user/calendar#on-call-and-windows); with an email channel they get a mail at their Calendar address, with a chat channel the message goes to the channel and names them. After **Minutes before the next person is told** (5 at first, 1 to 60) the Secondary is told, and after the same wait again a critical notice in the bell says nobody has answered. Taking the incident, closing it, the alert going back to OK, or a silence that covers every firing series stops the steps. Until a channel is chosen the tab says "Nobody is told yet". Without Calendar, incidents still open and the bell notice still comes, and the timeline says nobody on call could be told.
+- **Closed by itself.** An incident nobody took closes 30 minutes after the alert is back to OK, or its rule is deleted. Closed incidents are kept for a year.
+- **What is going on.** With **Show open incidents to everybody who signs in** on (admins set it in Settings), everybody with an account can read `#/incidents`, the page "What is going on": the open ones and the ones fixed in the last 7 days, each with its title, how bad, state, since, until, who has it and how it ended. Today shows an open incident in place of the alert behind it. The page says when an admin turned it off or when Monitoring is not installed or does not answer.
+
 ## Silences
 
 A **silence** mutes the notifications of what it matches; it never changes what the checks find (a silenced alert is still Firing, and its row says silenced). A silence carries the name of the person who made it, in OmniKrux and in Alertmanager (older ones say OmniKrux). Open **Silences** (or `2`) and press **New silence**.

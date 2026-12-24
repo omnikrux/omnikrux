@@ -3,7 +3,7 @@ title: "OmniKrux assistant"
 ---
 # OmniKrux assistant
 
-The OmniKrux assistant is a window you open from any app with Alt+A, or from the command palette. It knows the app you are in and what is on the page, and it can prepare changes for you. It never applies a change itself. Every change waits in the window until you review it and apply it.
+The OmniKrux assistant is a window you open from any app with Alt+A, or from the command palette. It knows the app you are in and what is on the page, and it can prepare changes for you. The window never applies a change itself. Every change waits there until you review it and apply it. Your own agent can apply changes only if you allow it. [What the assistant can do](https://omnikrux.com/docs/user/assistant-actions) lists, app by app, what it reads and prepares.
 
 It also knows these guides. Ask it how to do something in OmniKrux and it looks the answer up in the guides on its own copy, with no internet needed, tells you the menu path and links the page it used. The link shows under the answer as the source. If the guides do not cover your question, it says so instead of guessing. This works for everyone who can open the window, whatever apps they may read. Your own agent (see below) gets the same two read-only tools, `docs_search` and `docs_read`.
 
@@ -56,12 +56,14 @@ When the assistant prepares a change, a card appears. It shows the title, the ap
 - **Review and apply** opens the review sheet. It shows why the assistant prepared the change and what it read. Read it, then apply it or cancel. If the plan has changed since the assistant prepared it, the sheet says so. Read the changes again before you apply.
 - **Dismiss** removes the card.
 - **Production** marks a change to a production environment. **Deletes or removes** marks a change that removes something.
-- Changes that the window can apply (Kubernetes and Monitoring today) have **Review and apply**. Other cards show what would change without that button.
+- A change that the window can apply has **Review and apply**. A card without that button only shows what would change.
 - If you can only view, the card says **You can view only**. An operator or administrator can apply.
 - A change that is not reviewed within 24 hours expires.
 - Each person can have at most 50 changes waiting for review. At that limit the assistant asks you to review the waiting ones first.
 
-After you apply a change, the window shows what was done, with **Prepare the reverse change** to ask for the way back.
+When you apply a change, the conversation keeps one line where it happened: **Applied**, the change's name (a link to what it made, where there is a page for it), the time and **Undo**. **Undo** asks the assistant to prepare the reverse of an applied change from its old values. You review and apply it like any other change.
+
+A next step the assistant planned starts by itself and shows as **Planned next:**; if it could not start, select **Try again**. Reads are summed up in one line ("Read Monitoring 6 times, Kubernetes once") that opens to the list, and a read that failed stays on its own line. Answers say where the information comes from and when it was read.
 
 ## What leaves your network
 
@@ -92,6 +94,12 @@ A person whose role only reads sees **Prepare changes** off and disabled, becaus
 
 The personal token works only for the agent. It does not open the assistant window or any other part of the assistant.
 
-A change from your agent never applies itself. It appears as a card in the window, and its **Prepared after reading** line names the agent. Review and apply it there, like any other change. With no model connected, the pill still says how many changes wait and opens the window with the cards and their **Review and apply** buttons; only the question box stays off. The window stays open after the last change until you close it.
+A change from your agent waits for you unless you turn off **Ask me before applying changes** (see [when an agent applies changes](https://omnikrux.com/docs/user/assistant-actions#ask-me-before-applying-changes)). A waiting change appears as a card in the window, and its **Prepared after reading** line names the agent. Review and apply it there, like any other change. With no model connected, the pill still says how many changes wait and opens the window with the cards and their **Review and apply** buttons; only the question box stays off. The window stays open after the last change until you close it.
+
+For a bigger screen, the same assistant is also a full page: see [Chat](https://omnikrux.com/docs/user/chat).
 
 To remove a connection, select **Remove**. Its token is revoked at once, and the agent stops working.
+
+## Agent terminal
+
+The agent terminal runs Codex or a plain shell for you inside your OmniKrux install, already connected to OmniKrux. It has its own page: [Agent terminal](https://omnikrux.com/docs//user/agent-terminal).

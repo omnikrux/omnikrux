@@ -3,7 +3,7 @@ title: "Backup and restore"
 ---
 # Backup and restore
 
-Each app keeps its own database on its own volume: the hub, Monitoring, Email, Calendar and Cloud. Back up each one. The Kubernetes app keeps no data.
+Each app keeps its own database on its own volume: the hub, Monitoring, Email, Calendar, Cloud, Compliance, Security and Assistant. Back up each one. The Kubernetes app keeps no data.
 
 A backup is made while the app runs. It is a folder such as `hub-20261213T020000000000Z` with the database and a short description of it. It does not contain the secret key.
 
@@ -13,7 +13,7 @@ Every backup, restore, restore test and key export is written to the [audit log]
 
 ## Back up
 
-With Compose, for each app you run (`hub`, `monitoring`, `email`, `calendar`, `infra` for Cloud):
+With Compose, for each app you run (`hub`, `monitoring`, `email`, `calendar`, `infra` for Cloud, `compliance`, `secops` for Security, `assistant`):
 
 ```bash
 docker compose exec -T hub python -m omnikrux.backup backup /data/backups
@@ -42,7 +42,7 @@ OmniKrux has no schedule of its own. Use cron or your scheduler, for example eve
 
 ## The secret key
 
-Without the key, the stored credentials in a backup cannot be read. Export it once for each app that has one (the hub, Monitoring and Cloud), and again if you change it:
+Without the key, the stored credentials in a backup cannot be read. Export it once for each app that has one (the hub, Monitoring, Cloud, Compliance, Security and Assistant), and again if you change it:
 
 ```bash
 docker compose exec -T hub python -m omnikrux.backup export-key > hub.key.new && mv hub.key.new hub.key
@@ -88,7 +88,9 @@ docker compose start hub
 After restoring the hub:
 
 - Everyone is signed out.
+- Agent connections ask you again before applying and before deleting. A connection keeps "Ask me before applying changes" and "Ask me before deleting" off only if the replaced database had them off.
 - Grants removed, people disabled and service tokens revoked after the backup are back. Review them.
+- If the replaced database can't be read, all access tokens and open invites are cancelled, and the answer says so. Make new ones.
 - Audit records written after the backup are only in the replaced database. Keep it, or export before you restore.
 - The backup's own audit record shows as interrupted, because it was still open when the copy was made.
 

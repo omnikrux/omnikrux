@@ -82,7 +82,7 @@ Logs and shells open in the dock at the bottom of the page. The dock is one row 
 
 ### Shells
 
-- `s` on a Pod opens a shell in one of its containers. If a container cannot run a shell, start a debug container next to it. Debug containers and node shells use `busybox:1.36` unless you set `-e OMNIKRUX_DEBUG_IMAGE=your/image:tag` (the image needs a shell). An ephemeral debug container stays in the Pod until the Pod is deleted.
+- `s` on a Pod opens a shell in one of its containers. If a container cannot run a shell, start a debug container next to it. Debug containers and node shells use `busybox:1.36.1`, pinned by its digest, unless you set `-e OMNIKRUX_DEBUG_IMAGE=your/image:tag` (the image needs a shell). An ephemeral debug container stays in the Pod until the Pod is deleted.
 - `s` on a node opens a node shell. It creates a privileged Pod in the `default` namespace on that node, with full access to the node. OmniKrux deletes the Pod when you close the session. If the session is never closed, the Pod stops by itself after one hour but is not deleted; remove it with `kubectl -n default delete pod <name>`.
 - A shell that gets no input for 30 minutes is closed, and says so. A node shell's Pod is deleted when that happens.
 - Every open of a shell, debug container or node shell is written to the [audit log](https://omnikrux.com/docs/user/audit-and-settings#audit).

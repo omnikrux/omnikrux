@@ -14,7 +14,7 @@ Data leaves your install only toward systems you connect or features you use. Th
 | All | Your identity provider | Single sign-on is set up | Sign-in requests; it returns names, emails and groups |
 | All | Slack, Microsoft Teams, ntfy, a webhook address, or a mail account | You add a notification channel | The notification text. The ntfy channel uses `ntfy.sh` unless you name your own server |
 | Kubernetes | Your clusters' API servers | A cluster is added | Reads and the changes you make |
-| Kubernetes | The registry your cluster pulls from | You open a debug container or a node shell | Your cluster pulls the debug image (`busybox:1.36` unless you set `OMNIKRUX_DEBUG_IMAGE`) |
+| Kubernetes | The registry your cluster pulls from | You open a debug container or a node shell | Your cluster pulls the debug image (`busybox:1.36.1`, pinned by its digest, unless you set `OMNIKRUX_DEBUG_IMAGE`) |
 | Monitoring | Your Prometheus, Loki, Grafana and alerting tools | You add them | Queries, and the dashboards, rules and silences you write |
 | Monitoring | Slack, Microsoft Teams, PagerDuty, email or a webhook | You add a contact point | Alert text and labels |
 | Email | Gmail, Microsoft 365, or your IMAP and SMTP servers | You add a mail account | Your mail |

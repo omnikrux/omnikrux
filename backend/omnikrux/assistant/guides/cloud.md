@@ -110,7 +110,7 @@ Review what was found under **Discovered clusters** on Kubernetes Home. In Pods,
 | Dismissed | You dismissed it |
 | Can't add: ... | Not addable, with the reason (for example a private API endpoint, or an AKS cluster that uses local accounts instead of Microsoft Entra ID) |
 
-Tick clusters (up to 50 at a time) and choose **Add N clusters**. Clusters that fail to add are listed with the reason; the rest are added. **Dismiss** hides new clusters you do not want. A cluster the last check no longer found says "Not found at the last check" and cannot be added until it is found again; if it stays gone for 30 days and was never added, it leaves the list. A cluster whose details the cloud sends unreadable is skipped with a note naming it, and the rest of the account is still checked. If OmniKrux can no longer read an account's stored credentials, its check is shown as failed.
+Tick clusters (up to 50 at a time) and choose **Add N clusters**. Clusters that fail to add are listed with the reason; the rest are added. **Dismiss** hides new clusters you do not want, and the audit log records who did it. A cluster the last check no longer found says "Not found at the last check" and cannot be added until it is found again; if it stays gone for 30 days and was never added, it leaves the list. A cluster whose details the cloud sends unreadable is skipped with a note naming it, and the rest of the account is still checked. If OmniKrux can no longer read an account's stored credentials, its check is shown as failed.
 
 Private clusters (an API endpoint the console cannot reach directly) cannot be added yet.
 
