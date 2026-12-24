@@ -278,7 +278,8 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
             if b.get("type") == "tool_use"
             else b
             for i, b in sorted(blocks.items())
-            if b.get("type") != "text" or b.get("text")  # an empty text block is refused
+            if b.get("type") != "text"
+            or (b.get("text") or "").strip()  # a blank text block is refused
         ]
     yield "round", out
 

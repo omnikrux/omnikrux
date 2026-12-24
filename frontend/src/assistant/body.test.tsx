@@ -310,7 +310,10 @@ it("leaves the new conversation empty when an answer is still streaming", async 
   fireEvent.change(box, { target: { value: "hi" } });
   fireEvent.keyDown(box, { key: "Enter" });
   await screen.findByRole("button", { name: "Stop" });
+  const asked = vi.mocked((await import("../api/http")).getJson);
+  asked.mockClear();
   await act(async () => { fireEvent.change(screen.getByRole("combobox", { name: "Conversation" }), { target: { value: "" } }); });
+  expect(asked.mock.calls.map(c => c[0])).toContain("/api/assistant/proposals"); // the lists are read again
   expect(screen.queryByText("You stopped this answer.")).toBeNull();
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 });

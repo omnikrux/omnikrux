@@ -274,6 +274,20 @@ async def test_anthropic_thinking_goes_back_with_the_tool_call(asst, as_role):
     assert sent[3]["input"] == {"cluster": "c1", "name": "web"}
 
 
+async def test_anthropic_blank_text_is_not_sent_back(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin, kind="anthropic", key="sk-ant-test-LEAK")
+    asst.llm.script = [
+        {"thinking": "Let me look.", "text": "\n\n",
+         "calls": [{"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1", "name": "web"}}]},
+        {"text": "All good."},
+    ]  # fmt: skip
+    await turn(admin, f"{pid}/fake-big")
+    sent = asst.llm.seen[-1]["body"]["messages"][-2]["content"]
+    assert [b["type"] for b in sent] == ["thinking", "redacted_thinking", "tool_use"]
+
+
 async def test_text_of_two_rounds_is_two_paragraphs(asst, as_role):
     serve(asst)
     admin = await as_role()

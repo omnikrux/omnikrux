@@ -6,6 +6,7 @@ import { useContext_ } from "./ctx";
 import { chip } from "./chip";
 import Frame, { fit, MIN_H, MIN_W, resized } from "./Frame";
 import Launcher from "./Launcher";
+import { FloatWindow } from "../features/shell/FloatWindow";
 import { parseHash } from "../route";
 
 let status: { configured: boolean } | Error = { configured: true };
@@ -223,4 +224,14 @@ it("opens from #/assistant when no model is connected and a change waits", async
   status = { configured: false }; admin = false; waiting = [one]; location.hash = "#/assistant";
   launcher();
   expect(await screen.findByRole("dialog", { name: "OmniKrux assistant" })).toBeTruthy();
+});
+
+it("gives focus back to the page when a focused window is minimised", () => {
+  const win = (hidden: boolean) => <><button type="button">opener</button><FloatWindow win={{ mode: "normal" }} setWin={() => {}} limits={{ w: 400, h: 500, minW: 300, minH: 300 }} phone={false} label="W" title="W" closeLabel="Close" onMin={() => {}} onClose={() => {}} hidden={hidden}><input aria-label="inside" /></FloatWindow></>;
+  const { rerender } = render(win(true));
+  screen.getByRole("button", { name: "opener" }).focus();
+  rerender(win(false));
+  screen.getByRole("textbox", { name: "inside" }).focus();
+  rerender(win(true));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "opener" }));
 });

@@ -78,7 +78,8 @@ export default function Body() {
   useEffect(() => { if (model && open) box.current?.focus({ preventScroll: true }); }, [!!model, open]);
   useEffect(() => () => stop.current?.abort(), []);
   // Follow the newest text, but never pull the page down when the person has scrolled up to read.
-  useEffect(() => { const p = panel.current; if (p && near.current) p.scrollTop = p.scrollHeight; }, [log, proposals.length]);
+  const hold = useAssistant("hold"); // a hidden window cannot scroll, so follow again once it shows
+  useEffect(() => { const p = panel.current; if (p && near.current) p.scrollTop = p.scrollHeight; }, [log, proposals.length, open, hold]);
   // A fresh look at the models each time the window opens, so a provider added a moment ago shows at once.
   useEffect(() => { if (open) void qc.invalidateQueries({ queryKey: ["assistant", "providers"] }); }, [qc, open]);
   useEffect(() => { if (conv) localStorage.setItem(KEY_CONV, conv); else localStorage.removeItem(KEY_CONV); }, [conv]);
@@ -134,7 +135,7 @@ export default function Body() {
     if (ctl.signal.aborted) { if (stop.current === ctl) setLog(l => [...l, entry("stopped", "You stopped this answer.")]); }
     else if (!failed && (!sawDone || cut)) setLog(l => [...l, entry("error", "This answer is incomplete.")]);
     else if (!failed && !said) { setLog(l => [...l, entry("error", "The model sent no answer. Ask again, or pick another model.")]); setText(t => t || words); }
-    if (stop.current !== ctl) return;
+    if (stop.current !== ctl) { void refresh(); return; }
     setLog(l => l.filter(e => e.k !== "prep" && (e.id !== mine.id || e.text)));
     setBusy(false);
     void refresh();
