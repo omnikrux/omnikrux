@@ -8,6 +8,7 @@ import re
 
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr
+from omnikrux.infra.codegen.disks import slots
 from omnikrux.infra.codegen.hcl import Ref
 
 SOURCE, VERSION = "bpg/proxmox", "0.124.0"
@@ -32,19 +33,18 @@ def _tags(o: One) -> list[str] | None:
 
 def _data_disks(o: One) -> list[dict]:
     """A disk lives inside its VM, so the disks attached here are blocks of this resource."""
-    mine = [
-        d
-        for d in o.doc.defs.values()
-        if d.get("type") == "disk"
-        and any(x.get("kind") == "attach" and x.get("to") == o.key for x in d.get("links") or [])
-    ]
+    mine = sorted(
+        (slot, o.doc.defs[key])
+        for (machine, key), slot in slots(o.doc.defs.values()).items()
+        if machine == o.key
+    )
     return [
         {
             "interface": f"scsi{number}",
             "size": (d.get("core") or {}).get("size_gb"),
             "file_format": (d.get("core") or {}).get("disk_type"),
         }
-        for number, d in enumerate(sorted(mine, key=lambda d: d["key"]), 1)
+        for number, d in mine
     ]
 
 

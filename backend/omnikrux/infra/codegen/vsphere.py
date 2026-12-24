@@ -6,6 +6,7 @@ by Split and Write the code (check.py refuses adoption)."""
 
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident
+from omnikrux.infra.codegen.disks import slots
 from omnikrux.infra.codegen.hcl import Ref
 from omnikrux.infra.codegen.proxmox import SIZE
 
@@ -32,16 +33,9 @@ def vm(o: One) -> None:
     disks = [{"label": "disk0", "unit_number": 0,
               "size": o.core.get("disk_gb") or Ref(f"{template}.disks[0].size"),
               "thin_provisioned": Ref(f"{template}.disks[0].thin_provisioned")}]  # fmt: skip
+    places = slots(o.doc.defs.values())
     mine = sorted(
-        (
-            d
-            for d in o.doc.defs.values()
-            if d.get("type") == "disk"
-            and any(
-                x.get("kind") == "attach" and x.get("to") == o.key for x in d.get("links") or []
-            )
-        ),
-        key=lambda d: d["key"],
+        (slot, o.doc.defs[key]) for (machine, key), slot in places.items() if machine == o.key
     )
     disks += [
         {
@@ -49,7 +43,7 @@ def vm(o: One) -> None:
             "unit_number": number + (number >= 7),  # 7 is the SCSI controller's own
             "size": (d.get("core") or {}).get("size_gb"),
         }
-        for number, d in enumerate(mine, 1)
+        for number, d in mine
     ]
     o.resource("vsphere_virtual_machine", {
         "name": o.name(80),
