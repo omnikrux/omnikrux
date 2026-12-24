@@ -218,6 +218,9 @@ jobs:
         with:
           persist-credentials: false
       # Exact names: a pattern for agents would also match agents-shell.
+      # Before any login: a bad download stops the job before anything is joined.
+      - name: Get cosign
+        run: bash scripts/get-cosign.sh "$RUNNER_TEMP/cosign-bin"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: digest-${{ matrix.target }}-amd64
@@ -252,6 +255,18 @@ jobs:
           subject-digest: ${{ steps.join.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
+      # Keyless cosign signature beside the attestation, by digest; --recursive signs each processor
+      # type's image too. Verified before the version tag exists. Check an image with:
+      # cosign verify --certificate-identity-regexp '^https://github\.com/omnikrux/omnikrux/\.github/workflows/publish\.yml@refs/tags/' --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/omnikrux/omnikrux-<target>:<version>
+      - name: Sign with cosign
+        env:
+          DIGEST: ${{ steps.join.outputs.digest }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          export PATH="$RUNNER_TEMP/cosign-bin:$PATH"
+          cosign sign --yes --recursive "$IMAGE@$DIGEST"
+          cosign verify --certificate-identity "https://github.com/$WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$IMAGE@$DIGEST"
       - name: Give the signed image its version
         env:
           DIGEST: ${{ steps.join.outputs.digest }}

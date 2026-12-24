@@ -409,3 +409,65 @@ def test_compose_names():
         clean | {"OMNIKRUX_IMAGES": "ghcr.io/omnikrux/omnikrux", "OMNIKRUX_TAG": "alpha"}
     )
     assert "ghcr.io/omnikrux/omnikrux-agents-shell:alpha" in ready and len(ready) == len(today)
+
+
+def test_cosign_signs_by_digest_after_attest_and_before_the_version():
+    steps = WORKFLOW["jobs"]["join"]["steps"]
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    attest = next(i for i, n in enumerate(names) if n.startswith("actions/attest"))
+    sign = names.index("Sign with cosign")
+    assert names.index("Get cosign") < names.index("Join both types") and "login" not in "".join(
+        steps[names.index("Get cosign")]["run"]
+    )
+    assert attest < sign < names.index("Give the signed image its version")
+    run = steps[sign]["run"]
+    assert 'cosign sign --yes --recursive "$IMAGE@$DIGEST"' in run
+    assert 'cosign verify --certificate-identity "https://github.com/$WORKFLOW_REF"' in run
+    assert "token.actions.githubusercontent.com" in run and "$VERSION" not in run
+    assert _perm("join", "id-token") == "write"
+    assert (
+        "cosign"
+        not in WORKFLOW_FILE.read_text(encoding="utf-8").split("  push:")[1].split("  join:")[0]
+    )
+
+
+def _fake_cosign(tmp_path, content=b"#!/bin/sh\necho fake\n", sha=None):
+    import hashlib
+
+    rel = tmp_path / "rel"
+    rel.mkdir()
+    machine = subprocess.check_output([BASH, "-c", "uname -m"], text=True).strip()
+    arch = "arm64" if machine in ("aarch64", "arm64") else "amd64"
+    (rel / f"cosign-linux-{arch}").write_bytes(content)
+    sha = sha or hashlib.sha256(content).hexdigest()
+    df = tmp_path / "Dockerfile"
+    df.write_text(
+        f"ARG COSIGN_VERSION=9.9.9\nARG COSIGN_AMD64_SHA256={sha}\nARG COSIGN_ARM64_SHA256={sha}\n"
+    )
+    return df, {"COSIGN_BASE_URL": rel.as_uri()}
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash")
+def test_cosign_script_takes_version_and_checksum_from_the_dockerfile(tmp_path):
+    df, env = _fake_cosign(tmp_path)
+    out = tmp_path / "bin"
+    r = subprocess.run(
+        [BASH, "scripts/get-cosign.sh", str(out), str(df)],
+        cwd=ROOT, env=os.environ | env, capture_output=True, text=True, timeout=30, check=False,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert os.access(out / "cosign", os.X_OK)
+    # the real Dockerfile has what the script reads
+    real = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^ARG COSIGN_VERSION=\d+\.\d+\.\d+$", real, re.MULTILINE)
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash")
+def test_cosign_script_refuses_a_file_with_the_wrong_checksum(tmp_path):
+    df, env = _fake_cosign(tmp_path, sha="0" * 64)
+    out = tmp_path / "bin"
+    r = subprocess.run(
+        [BASH, "scripts/get-cosign.sh", str(out), str(df)],
+        cwd=ROOT, env=os.environ | env, capture_output=True, text=True, timeout=30, check=False,
+    )  # fmt: skip
+    assert r.returncode == 1 and not (out / "cosign").exists()
