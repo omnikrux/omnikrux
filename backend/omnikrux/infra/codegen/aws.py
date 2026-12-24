@@ -300,7 +300,7 @@ def dns_zone(o: One) -> None:
             "name": o.core.get("domain") if apex else r.get("name"),
             "type": r.get("type"),
             **answer,
-        }, suffix=f"{r.get('name') or 'root'}_{r.get('type')}")  # fmt: skip
+        }, suffix=o.record_suffix(f"{r.get('name') or 'root'}_{r.get('type')}"))  # fmt: skip
 
 
 def load_balancer(o: One) -> None:
