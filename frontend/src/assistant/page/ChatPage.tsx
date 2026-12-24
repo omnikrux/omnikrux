@@ -12,17 +12,23 @@ import { useChanges } from "../useChanges";
 import { ChatList, ChatMenu } from "./ChatList";
 import { Composer, type Editing, type Opt } from "./Composer";
 import { Thread } from "./Thread";
-import { Ic } from "./ic";
+import { Ic, type IcName } from "./ic";
 import s from "./ChatPage.module.css";
 
 const idOf = () => { const m = /^#\/assistant\/([^/?#]+)/.exec(location.hash); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
 const addressOf = (id: string) => `#/assistant/${encodeURIComponent(id)}`;
-const STARTS = ["What can you help me with?", "What needs my attention right now?"];
+// The ones that read an app only show while the chat uses the apps.
+const STARTS: { q: string; n: IcName; apps?: boolean }[] = [
+  { q: "What can you help me with?", n: "chat" },
+  { q: "What needs my attention right now?", n: "pulse", apps: true },
+  { q: "What is running in my clusters?", n: "cube", apps: true },
+  { q: "How do I set up OmniKrux?", n: "gear" },
+];
 
 export default function ChatPage() {
   const me = useMe().data, qc = useQueryClient(), providers = useProviders(), convs = useConversations();
   const can = canDo(me?.grants ?? [], "assistant", "operator"), admin = canDo(me?.grants ?? [], "omnikrux", "admin");
-  const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), busy = useChat("busy"), gone = useChat("gone"), priv = useChat("priv"), chosen = useChat("chosen"), last = useChat("last"), announce = useChat("announce");
+  const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), busy = useChat("busy"), gone = useChat("gone"), priv = useChat("priv"), chosen = useChat("chosen"), last = useChat("last"), announce = useChat("announce"), usesApps = useChat("usesApps");
   const [ask, confirm] = useConfirm(), [drawer, setDrawer] = useState(false), [pane, setPane] = useState(false), [editing, setEditing] = useState<Editing | null>(null), [kept, setKept] = useState<Stored[]>([]);
   const [renaming, setRenaming] = useState(false), [near, setNear] = useState(true), box = useRef<HTMLTextAreaElement>(null), thread = useRef<HTMLDivElement>(null), nearRef = useRef(true);
 
@@ -128,7 +134,7 @@ export default function ChatPage() {
               {gone && <p className={s.hint} role="status">This chat no longer exists. <button type="button" className={s.link} onClick={fresh}>New chat</button></p>}
               {empty && <div className={s.hello}>
                 <p className={s.hey}>{priv ? "This chat is private. It is gone when you close it." : "What do you need?"}</p>
-                {model && <div className={s.sug} role="group" aria-label="Suggestions">{STARTS.map(q => <button key={q} type="button" onClick={() => void send(q, { model: model.v, qc })}>{q}</button>)}</div>}
+                {model && <div className={s.sug} role="group" aria-label="Suggestions">{STARTS.filter(x => usesApps || !x.apps).slice(0, 3).map(x => <button key={x.q} type="button" onClick={() => void send(x.q, { model: model.v, qc })}><Ic n={x.n} size={18} />{x.q}</button>)}</div>}
               </div>}
               <Thread model={model?.v} onEdit={edit} onTry={tryAgain} onFork={a => void fork(a)} onAgain={again} onUndo={t => model && void send(`Prepare the reverse of the applied change: ${t}.`, { model: model.v, qc })} />
               <p className={s.sr} role="status">{announce}</p>

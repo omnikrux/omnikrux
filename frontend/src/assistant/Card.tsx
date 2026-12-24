@@ -55,9 +55,12 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
   const left = changed ? more(changed.removed, changed.added) : text ? more(text) : lines ? more(lines) : 0;
   return (
     <article className={s.card} aria-label={draft.title}>
-      <header><strong>{draft.title}</strong>
-        {draft.production && <span className={s.prod}>Production</span>}{draft.destructive && <span className={s.bad}>Deletes or removes</span>}</header>
-      <p className={s.sub}>{appName(draft.app)}{at && <> on <span className={s.mono}>{at}</span></>}</p>
+      <header>
+        <div className={s.head}><strong>{draft.title}</strong>
+          <p className={s.sub}>{appName(draft.app)}{at && <>, <span className={s.mono}>{at}</span></>}. Nothing changes until you apply it.</p></div>
+        {draft.production && <span className={s.prod}>Production</span>}{draft.destructive && <span className={s.bad}>Deletes or removes</span>}
+        {canReview(draft) && <button type="button" className={s.go} disabled={!canApply || busy} onClick={() => void run()}>{busy ? "Planning again…" : "Review change"}</button>}
+      </header>
       {what && <p className={s.what}>{what}</p>}
       {changed ? <div className={s.diff}>
           {changed.at && <p className={s.sub}>At <span className={s.mono}>{changed.at}</span></p>}
@@ -68,11 +71,10 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
         : lines ? <pre className={s.new} aria-label="Changes">{lines.slice(0, SHOWN).join("\n")}</pre> : null}
       {left > 0 && <p className={s.sub}>and {left} more changed {left === 1 ? "line" : "lines"}, see them all in Review</p>}
       {draft.warnings?.map(w => <p key={w} className={s.warn}>{w}</p>)}
-      {draft.then && <p className={s.next}>Next: {draft.then}</p>}
+      {draft.then && <p className={s.next}>After this: {draft.then}</p>}
       {draft.prepared_after.length > 0 && <p className={s.sub}>Prepared after reading {draft.prepared_after.map((p, i) => <span key={i}>{i > 0 && ", "}{readWords(p.source)} <time dateTime={p.at}>{ago(p.at, Date.now())}</time></span>)}</p>}
       {problem && <p role="alert" className={s.warn}>{problem}</p>}
       <footer>
-        {canReview(draft) && <button type="button" className={s.go} disabled={!canApply || busy} onClick={() => void run()}>{busy ? "Planning again…" : "Review and apply"}</button>}
         <button type="button" onClick={() => onDismiss(draft)}>Dismiss</button>
         {!canApply && <span className={s.sub}>You can view only.</span>}
       </footer>

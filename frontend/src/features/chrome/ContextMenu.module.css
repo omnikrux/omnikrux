@@ -79,3 +79,14 @@
   margin-top: 0;
   border-top: 0;
 }
+
+/* Optional parts of an item: icon, second line, tick. Menus without them look as before. */
+.icon { display: inline-flex; align-self: center; flex: none; margin-right: -12px; color: var(--ink-2); }
+.text { display: grid; flex: 1; min-width: 0; gap: 1px; line-height: 1.35; }
+.text small { color: var(--ink-2); font-size: 12.5px; }
+.tick { align-self: center; color: var(--okx-accent); font-weight: 700; }
+.menu[data-roomy] { width: 290px; max-width: calc(100vw - 16px); padding: 6px; font-size: 14.5px; }
+.menu[data-roomy] button { gap: 12px; align-items: flex-start; padding: 9px 10px; border-radius: 9px; line-height: 1.35; }
+.menu[data-roomy] .icon { margin-right: 0; margin-top: 1px; }
+.menu[data-roomy] button[data-divider] { margin-top: 6px; border-top: 0; position: relative; }
+.menu[data-roomy] button[data-divider]::before { content: ""; position: absolute; left: 4px; right: 4px; top: -4px; border-top: 1px solid var(--okx-border-strong); }

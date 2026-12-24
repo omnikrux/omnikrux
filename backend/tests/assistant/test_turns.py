@@ -868,3 +868,10 @@ def test_the_rules_speak_the_apps_words():
     assert "Never list tool names" in rules and "Say which tools you used" not in rules
     assert '"fix it"' in rules and "ask one short question" in rules
     assert "say so; never guess a value" in " ".join(rules.split())
+
+
+def test_the_rules_say_how_an_answer_looks():
+    rules = " ".join(loop.BASE_RULES.split())
+    assert "start with one short sentence that answers on its own" in rules
+    assert "Never write a raw #/ address" in rules and "Read from <app> at <time> UTC." in rules
+    assert "numbered steps" in " ".join(loop.JUST_CHAT.split())

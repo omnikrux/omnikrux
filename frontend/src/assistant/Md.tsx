@@ -1,6 +1,9 @@
-import type { ReactNode } from "react";
+import { cloneElement, type ReactElement, type ReactNode } from "react";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { parseHash } from "../route";
+import { Ic } from "./page/ic";
+
+const COPY = { idle: <Ic n="copy" size={15} />, copied: <Ic n="check" size={15} /> };
 
 // Only headings, bold, code (inline and fenced, with Copy), lists, quotes, tables and links are drawn; everything else stays text, and React escapes it, so no HTML gets in.
 const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]*)\)|\*([^*\s][^*]*)\*/g;
@@ -22,6 +25,18 @@ function inline(text: string): ReactNode[] {
   return out;
 }
 
+/** A cell that is only a known state word gets a dot beside the word; any other word gets none, never a guess. */
+const STATES: Record<string, "ok" | "warn" | "bad"> = {
+  running: "ok", ready: "ok", healthy: "ok", succeeded: "ok", completed: "ok", active: "ok", bound: "ok", good: "ok", passing: "ok",
+  pending: "warn", warning: "warn", degraded: "warn", progressing: "warn",
+  failed: "bad", error: "bad", crashloopbackoff: "bad", oomkilled: "bad", imagepullbackoff: "bad", errimagepull: "bad", evicted: "bad", critical: "bad", bad: "bad",
+};
+export const stateOf = (cell: string) => STATES[cell.trim().replace(/^(\*\*|`)+|(\*\*|`)+$/g, "").toLowerCase()];
+const NUMBER = /^[-+]?\d[\d.,]*\s*(%|[a-zA-Zµ]{1,3})?$/;
+/** A column of only numbers is right aligned; a column with any other word is not. */
+export const numeric = (col: string[]) => col.length > 0 && col.every(c => NUMBER.test(c.trim()));
+/** The first paragraph leads (large) when it is short and more follows; one answer line stays normal. */
+export const LEAD_MAX = 200;
 // An escaped pipe stays inside its cell.
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
 // A table needs a rule line with pipes and as many columns as the line above it, so "a | b" over "---" stays text.
@@ -44,8 +59,9 @@ function list(items: Item[], at: number, key: number): [ReactNode, number] {
 export function Md({ text }: { text: string }) {
   const blocks: ReactNode[] = [];
   let items: Item[] = [], para: string[] = [], quote: string[] = [];
+  const raw = new Map<number, string>(); // the plain text of each paragraph, by block, for the lead and the source line
   const flush = () => {
-    if (para.length) blocks.push(<p key={blocks.length}>{inline(para.join("\n"))}</p>);
+    if (para.length) { raw.set(blocks.length, para.join("\n")); blocks.push(<p key={blocks.length}>{inline(para.join("\n"))}</p>); }
     if (quote.length) blocks.push(<blockquote key={blocks.length}>{inline(quote.join("\n"))}</blockquote>);
     for (let i = 0; i < items.length;) { const [node, next] = list(items, i, blocks.length); blocks.push(node); i = next; }
     para = []; items = []; quote = [];
@@ -60,7 +76,7 @@ export function Md({ text }: { text: string }) {
       const code: string[] = [];
       while (++n < lines.length && !/^\s*```/.test(lines[n])) code.push(lines[n]);
       const body = code.join("\n");
-      const box = <div key={`c${n}`} className="md-code"><pre tabIndex={0}><code>{body}</code></pre><CopyButton text={body} label="Copy code" /></div>;
+      const box = <div key={`c${n}`} className="md-code"><pre tabIndex={0}><code>{body}</code></pre><CopyButton text={body} label="Copy code" icons={COPY} /></div>;
       if (inList) items[items.length - 1].extra.push(box); else blocks.push(box);
       continue;
     }
@@ -69,8 +85,10 @@ export function Md({ text }: { text: string }) {
       const head = cells(line), rows: string[][] = [];
       n++;
       while (n + 1 < lines.length && lines[n + 1].includes("|") && lines[n + 1].trim()) rows.push(cells(lines[++n]));
-      blocks.push(<div key={blocks.length} className="md-table" tabIndex={0} role="region" aria-label="Table"><table><thead><tr>{head.map((h, i) => <th key={i}>{inline(h)}</th>)}</tr></thead>
-        <tbody>{rows.map((r, i) => <tr key={i}>{head.map((_, j) => <td key={j}>{inline(r[j] ?? "")}</td>)}</tr>)}</tbody></table></div>);
+      const num = head.map((_, j) => numeric(rows.map(r => r[j] ?? "")));
+      const cell = (t: string, j: number) => { const st = stateOf(t); return <td key={j} className={num[j] ? "n" : undefined}>{st ? <span className="st" data-s={st}>{inline(t)}</span> : inline(t)}</td>; };
+      blocks.push(<div key={blocks.length} className="md-table" tabIndex={0} role="region" aria-label="Table"><table><thead><tr>{head.map((h, i) => <th key={i} className={num[i] ? "n" : undefined}>{inline(h)}</th>)}</tr></thead>
+        <tbody>{rows.map((r, i) => <tr key={i}>{head.map((_, j) => cell(r[j] ?? "", j))}</tr>)}</tbody></table></div>);
       continue;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line), q = /^\s*>\s?(.*)$/.exec(line);
@@ -84,5 +102,10 @@ export function Md({ text }: { text: string }) {
     else { if (items.length || quote.length) flush(); para.push(line); }
   }
   flush();
+  const mark = (at: number, className: string) => { blocks[at] = cloneElement(blocks[at] as ReactElement<{ className?: string }>, { className }); };
+  const first = raw.get(0);
+  if (first !== undefined && blocks.length > 1 && first.length <= LEAD_MAX) mark(0, "lead");
+  const end = blocks.length - 1, last = raw.get(end);
+  if (last?.startsWith("Read from ") && end > 0) mark(end, "src");
   return <>{blocks}</>;
 }

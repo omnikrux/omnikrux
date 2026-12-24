@@ -58,3 +58,22 @@ it("Alt N starts a new chat and an unknown address says the chat no longer exist
   act(() => { fireEvent.keyDown(window, { key: "n", code: "KeyN", altKey: true }); });
   expect(location.hash).toBe("#/assistant");
 });
+
+it("opens the chat menu and the plus menu outside the list and the box, and Escape gives the focus back", async () => {
+  list = [conv("c1", { title: "Pods" })];
+  render(<ChatPage />, { wrapper: wrap });
+  const more = await screen.findByRole("button", { name: "More for Pods" });
+  fireEvent.click(more);
+  const menu = await screen.findByRole("menu");
+  expect(menu.closest("aside")).toBeNull();
+  expect(menu.parentElement).toBe(document.body);
+  expect(screen.getByRole("menuitem", { name: /Delete/ })).toBeTruthy();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(document.activeElement).toBe(more);
+  const plus = await screen.findByRole("button", { name: "Add to the message" });
+  fireEvent.click(plus);
+  const add = await screen.findByRole("menu", { name: "Add to the message" });
+  expect(add.closest("[class*=comp]")).toBeNull();
+  expect(screen.getByText("You can also drop or paste them")).toBeTruthy();
+});

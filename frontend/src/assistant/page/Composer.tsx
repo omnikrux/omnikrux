@@ -1,9 +1,10 @@
-import { useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { attach, choose, queue, set, setUsesApps, shorten, stopAnswer, useChat } from "../chat";
 import type { ModelInfo, Prov, Stored } from "../api";
 import { Ic } from "./ic";
 import { Instructions } from "./Instructions";
-import { arrows, usePop } from "./pop";
+import { createPortal } from "react-dom";
+import { ContextMenu, menuAnchor, type MenuAnchor, type MenuItem } from "../../features/chrome/ContextMenu";
 import s from "./ChatPage.module.css";
 
 export interface Opt { p: Prov; m: ModelInfo; v: string; name: string }
@@ -11,39 +12,54 @@ export interface Editing { mid: number; keep: Stored[]; applied: boolean }
 const kb = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 
 function Models({ options, model, missing }: { options: Opt[]; model?: Opt; missing: boolean }) {
-  const { open, set: setOpen, ref } = usePop(), [q, setQ] = useState("");
-  const shown = options.filter(o => `${o.p.name} ${o.name}`.toLowerCase().includes(q.trim().toLowerCase())), groups = [...new Set(shown.map(o => o.p.id))];
+  const [at, setAt] = useState<MenuAnchor | null>(null);
+  const name = missing || !model ? "Pick a model" : model.name;
+  const items: MenuItem[] = options.map((o, i) => ({
+    id: o.v, label: o.name, checked: o.v === model?.v, radio: true, heading: i === 0 || options[i - 1].p.id !== o.p.id ? o.p.name : undefined, divider: i > 0 && options[i - 1].p.id !== o.p.id,
+    detail: o.p.local ? "Your text stays on this machine" : undefined, onSelect: () => choose(o.v),
+  }));
   return (
-    <div className={s.menuWrap} ref={ref}>
-      <button type="button" className={s.quiet} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(!open); setQ(""); }}>{missing || !model ? "Pick a model" : model.name}<Ic n="down" size={14} /></button>
-      {open && <div className={`${s.pop} ${s.up} ${s.right}`} role="menu" aria-label="Models" onKeyDown={arrows}>
-        <label className={s.find}><Ic n="search" size={15} /><input aria-label="Search models" placeholder="Search models" value={q} onChange={e => setQ(e.target.value)} /></label>
-        {groups.map(g => { const l = shown.filter(o => o.p.id === g); return <div key={g} role="group" aria-label={l[0].p.name}><p className={s.gname}>{l[0].p.name}</p>
-          {l.map(o => <button key={o.v} type="button" role="menuitemradio" aria-checked={o.v === model?.v} onClick={() => { choose(o.v); setOpen(false); }}>
-            <span>{o.name}{o.p.local && <small>Your text stays on this machine</small>}</span>{o.v === model?.v && <Ic n="check" size={16} />}</button>)}</div>; })}
-        {!shown.length && <p className={s.hint}>No model matches.</p>}
-      </div>}
-    </div>
+    <>
+      <button type="button" className={s.cb} data-model aria-label={`Model: ${name}`} aria-haspopup="menu" aria-expanded={!!at} onClick={e => setAt(at ? null : menuAnchor(e.currentTarget, undefined, { above: true, end: true }))}><span className={s.mname}>{name}</span><Ic n="down" size={15} /></button>
+      {at && <ContextMenu roomy anchor={at} label="Models" items={items.length ? items : [{ id: "none", label: "No model is connected", disabled: true, onSelect: () => {} }]} onClose={() => setAt(null)} />}
+    </>
   );
 }
 
+/** How full the chat is: a small bar with the number; its panel opens above, placed like a menu, so nothing clips it. */
 function Meter({ model, qc }: { model?: Opt; qc: Parameters<typeof shorten>[1] }) {
-  const room = useChat("room"), priv = useChat("priv"), busy = useChat("busy"), shortening = useChat("shortening"), { open, set: setOpen, ref } = usePop(), [bad, setBad] = useState("");
+  const room = useChat("room"), priv = useChat("priv"), busy = useChat("busy"), shortening = useChat("shortening"), [open, setOpen] = useState(false), [bad, setBad] = useState("");
+  const btn = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const p = panel.current, b = btn.current;
+    if (!open || !p || !b) return;
+    const r = b.getBoundingClientRect();
+    p.style.left = `${Math.max(8, Math.min(r.right - p.offsetWidth, window.innerWidth - p.offsetWidth - 8))}px`;
+    p.style.top = `${Math.max(8, r.top - 8 - p.offsetHeight)}px`;
+    p.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => { if (e.target instanceof Node && !panel.current?.contains(e.target) && !btn.current?.contains(e.target)) setOpen(false); };
+    const key = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); btn.current?.focus(); } };
+    window.addEventListener("pointerdown", down, true); document.addEventListener("keydown", key, true);
+    return () => { window.removeEventListener("pointerdown", down, true); document.removeEventListener("keydown", key, true); };
+  }, [open]);
   if (!room) return null;
   const pct = Math.min(100, Math.round(room.percent));
   const go = async () => { setBad(""); const e = await shorten(model!.v, qc); if (e) setBad(e); else setOpen(false); };
   return (
-    <div className={s.menuWrap} ref={ref}>
-      <button type="button" className={s.ico} aria-label={`Chat is ${pct}% full`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" strokeWidth="2.6" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke="var(--rule)" /><circle cx="10" cy="10" r="7.5" stroke={pct >= 85 ? "var(--okx-danger)" : "var(--okx-accent)"} strokeDasharray={`${(pct / 100) * 47.1} 47.1`} transform="rotate(-90 10 10)" /></svg></button>
-      {open && <div className={`${s.pop} ${s.up} ${s.right} ${s.txt}`} role="dialog" aria-label="How full this chat is">
+    <>
+      <button type="button" ref={btn} className={s.cb} aria-label={`Chat is ${pct}% full`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className={s.mbar} data-hot={pct >= 85 || undefined}><i style={{ width: `${pct}%` }} /></span><span className={s.pct}>{pct}%</span></button>
+      {open && createPortal(<div ref={panel} className={s.panel} role="dialog" aria-label="How full this chat is">
         <b>This chat is {pct}% full</b>
-        <div className={s.meter} role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="How full this chat is"><i style={{ width: `${pct}%` }} /></div>
+        <div className={`${s.mbar} ${s.wide}`} role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="How full this chat is"><i style={{ width: `${pct}%` }} /></div>
         <p>When it gets full, the oldest messages no longer reach the model. Shorten it and they become a summary. You can still read them here.</p>
-        {!priv && <button type="button" className={s.btn} disabled={busy || shortening || !model} onClick={() => void go()}>{shortening ? "Shortening…" : "Shorten this chat"}</button>}
+        {!priv && <button type="button" className={s.shorten} disabled={busy || shortening || !model} onClick={() => void go()}>{shortening ? "Shortening…" : "Shorten this chat"}</button>}
         {bad && <p role="alert" className={s.err}>{bad}</p>}
-      </div>}
-    </div>
+      </div>, document.body)}
+    </>
   );
 }
 
@@ -53,7 +69,7 @@ export interface ComposerProps {
 }
 export function Composer({ options, model, missing, can, hasPage, editing, boxRef, qc, onSubmit, onEditLast, onCancelEdit, onDropKept, kept }: ComposerProps) {
   const text = useChat("text"), files = useChat("files"), busy = useChat("busy"), queued = useChat("queued"), usesApps = useChat("usesApps"), priv = useChat("priv"), withPage = useChat("withPage");
-  const plus = usePop(), [problem, setProblem] = useState(""), [instr, setInstr] = useState(false), input = useRef<HTMLInputElement>(null), [over, setOver] = useState(false);
+  const [plus, setPlus] = useState<MenuAnchor | null>(null), [problem, setProblem] = useState(""), [instr, setInstr] = useState(false), input = useRef<HTMLInputElement>(null), [over, setOver] = useState(false);
   const add = async (list: File[]) => {
     const pdf = list.find(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
     const ok = list.filter(f => f !== pdf);
@@ -71,7 +87,7 @@ export function Composer({ options, model, missing, can, hasPage, editing, boxRe
   const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); void add([...e.dataTransfer.files]); };
     return (
     <div className={s.compw}>
-      <div className={s.col}>
+      <div className={s.colin}>
         {queued && <div className={s.queue}><span>Next</span><b>{queued.text}</b><button type="button" className={s.ico} aria-label="Remove the waiting message" onClick={() => { set({ text: chatText(text, queued.text), files: files.length ? files : queued.files }); queue(null); }}><Ic n="x" size={15} /></button></div>}
         {editing && <div className={s.editing} role="status">Editing a message. {editing.applied && <b>The changes you applied stay applied. </b>}<button type="button" className={s.link} onClick={onCancelEdit}>Cancel</button></div>}
         {problem && <p role="alert" className={s.err}>{problem}</p>}
@@ -84,21 +100,19 @@ export function Composer({ options, model, missing, can, hasPage, editing, boxRe
             {files.map((f, i) => <span key={i} className={s.file}><Ic n="text" size={14} />{f.name}, {kb(f.size)}<button type="button" className={s.ico} aria-label={`Remove ${f.name}`} onClick={() => set({ files: files.filter((_, j) => j !== i) })}><Ic n="x" size={13} /></button></span>)}</div>}
           <textarea ref={boxRef} className={s.txt} aria-label="Message the OmniKrux assistant" rows={2} maxLength={8000} value={text} placeholder={model ? (priv ? "Ask in private" : "Ask anything") : "No model is ready yet"} disabled={!model} onChange={e => set({ text: e.target.value })} onKeyDown={key} onPaste={paste} />
           <div className={s.crow}>
-            <div className={s.menuWrap} ref={plus.ref}>
-              <button type="button" className={s.ico} aria-label="Add to the message" aria-haspopup="menu" aria-expanded={plus.open} onClick={() => plus.set(!plus.open)}><Ic n="plus" size={20} /></button>
-              {plus.open && <div className={`${s.pop} ${s.up}`} role="menu" onKeyDown={arrows}>
-                <button type="button" role="menuitem" onClick={() => { plus.set(false); input.current?.click(); }}><Ic n="clip" size={16} /><span>Add files or pictures<small>You can also drop or paste them</small></span></button>
-                <button type="button" role="menuitem" onClick={() => { plus.set(false); setInstr(true); }}><Ic n="text" size={16} /><span>Saved instructions<small>Your own words for every chat</small></span></button>
-                {hasPage && !priv && <button type="button" role="menuitemcheckbox" aria-checked={withPage} onClick={() => { set({ withPage: !withPage }); plus.set(false); }}><Ic n="eye" size={16} /><span>The page I came from<small>{withPage ? "On: it can see the page you had open" : "What you had open before the chat"}</small></span>{withPage && <Ic n="check" size={16} />}</button>}
-              </div>}
-              <input ref={input} type="file" multiple hidden aria-hidden="true" tabIndex={-1} onChange={e => { void add([...(e.target.files ?? [])]); e.target.value = ""; }} />
-            </div>
-            <button type="button" className={s.quiet} aria-pressed={usesApps} aria-label={usesApps ? "Uses my apps" : "Just chat"} title="On: it reads your apps and can prepare changes. Off: it only talks." onClick={() => setUsesApps(!usesApps)}><Ic n={usesApps ? "apps" : "chat"} size={16} /><span>{usesApps ? "Uses my apps" : "Just chat"}</span></button>
+            <button type="button" className={`${s.cb} ${s.icon}`} aria-label="Add to the message" aria-haspopup="menu" aria-expanded={!!plus} onClick={e => setPlus(plus ? null : menuAnchor(e.currentTarget, undefined, { above: true }))}><Ic n="plus" size={20} /></button>
+            {plus && <ContextMenu roomy anchor={plus} label="Add to the message" onClose={() => setPlus(null)} items={[
+              { id: "files", label: "Add files or pictures", detail: "You can also drop or paste them", icon: <Ic n="clip" size={16} />, onSelect: () => input.current?.click() },
+              { id: "instr", label: "Saved instructions", detail: "Your own words for every chat", icon: <Ic n="text" size={16} />, restoreFocus: false, onSelect: () => setInstr(true) },
+              ...(hasPage && !priv ? [{ id: "page", label: "The page I came from", detail: withPage ? "On: it can see the page you had open" : "What you had open before the chat", icon: <Ic n="eye" size={16} />, checked: withPage, onSelect: () => set({ withPage: !withPage }) }] : []),
+            ]} />}
+            <input ref={input} type="file" multiple hidden aria-hidden="true" tabIndex={-1} onChange={e => { void add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+            <button type="button" className={`${s.cb} ${usesApps ? s.sel : ""}`} aria-pressed={usesApps} aria-label={usesApps ? "Uses my apps" : "Just chat"} title="On: it reads your apps and can prepare changes. Off: it only talks." onClick={() => setUsesApps(!usesApps)}><Ic n={usesApps ? "apps" : "chat"} size={16} /><span>{usesApps ? "Uses my apps" : "Just chat"}</span></button>
             <span className={s.grow} />
             <Meter model={model} qc={qc} />
             <Models options={options} model={model} missing={missing} />
-            {busy ? <button type="button" className={`${s.send} ${s.stop}`} aria-label="Stop" onClick={stopAnswer}><Ic n="stop" size={16} fill /></button>
-              : <button type="button" className={s.send} aria-label="Send" disabled={!text.trim() || !model} onClick={onSubmit}><Ic n="up" size={18} /></button>}
+            {busy ? <button type="button" className={`${s.cb} ${s.send} ${s.stop}`} aria-label="Stop" onClick={stopAnswer}><Ic n="stop" size={16} fill /></button>
+              : <button type="button" className={`${s.cb} ${s.send}`} aria-label="Send" disabled={!text.trim() || !model} onClick={onSubmit}><Ic n="up" size={18} /></button>}
           </div>
         </div>
       </div>

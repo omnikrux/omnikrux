@@ -1,0 +1,40 @@
+/* How an answer looks, in one place: the page and the small window both wrap what Md draws in `.an`.
+   Sizes are in em, so the window sets --an-size smaller and everything follows. */
+.an { font-size: var(--an-size, 16px); line-height: 1.65; color: var(--ink); overflow-wrap: anywhere; min-width: 0; }
+.an > :first-child { margin-top: 0; }
+.an p { margin: 0; white-space: pre-wrap; }
+.an p + p, .an :global(.lead) + p { margin-top: .75em; }
+.an :global(.lead) { font-size: 1.1875em; line-height: 1.48; font-weight: 600; letter-spacing: -.004em; text-wrap: pretty; margin-bottom: .55em; }
+.an h4 { margin: 1.6em 0 .5em; font-size: 1.03em; font-weight: 650; line-height: 1.4; }
+.an code { padding: .14em .4em; border-radius: 6px; background: var(--surf-3); font: .875em var(--okx-font-code); }
+.an a { color: var(--okx-info); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--okx-info) 40%, transparent); text-underline-offset: 3px; }
+.an a:hover { text-decoration-color: currentColor; }
+.an strong { font-weight: 650; }
+.an blockquote { margin: 1em 0; padding: .1em 0 .1em 1em; border-left: 3px solid var(--okx-border-strong); color: var(--ink-2); white-space: pre-wrap; }
+.an hr { border: 0; border-top: 1px solid var(--rule); margin: 1.4em 0; }
+.an ul { margin: .75em 0; padding-left: 1.4em; }
+.an ul li { padding: 0 0 .3em .2em; }
+.an ul li::marker { color: var(--ink-3); }
+.an ol { list-style: none; counter-reset: step; margin: .9em 0; padding: 0; }
+.an ol > li { counter-increment: step; position: relative; padding: 0 0 .7em 2.1em; min-height: 1.4em; }
+.an ol > li::before { content: counter(step); position: absolute; left: 0; top: .15em; width: 1.4em; height: 1.4em; border-radius: 7px; background: var(--surf-3); color: var(--ink-2); font-size: .8em; font-weight: 600; display: grid; place-items: center; line-height: 1; }
+.an ol ul, .an ol ol { margin: .4em 0 0; }
+.an li > :global(.md-code) { margin: .7em 0 .2em; }
+.an :global(.md-code) { position: relative; margin: 1em 0; border: 1px solid var(--rule); border-radius: 12px; background: var(--bg); }
+.an :global(.md-code) pre { margin: 0; padding: 13px 52px 13px 16px; overflow: auto; font: .844em/1.65 var(--okx-font-code); max-width: 100%; }
+.an :global(.md-code) pre code { padding: 0; background: none; font: inherit; }
+.an :global(.md-code) > button { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; min-width: 0; padding: 0; display: grid; place-items: center; border-radius: 8px; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; }
+.an :global(.md-code) > button:hover { background: var(--okx-hover); color: var(--ink); }
+.an :global(.md-table) { margin: 1em 0; overflow-x: auto; }
+.an table { width: 100%; border-collapse: collapse; font-size: .94em; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.an th { text-align: left; font-weight: 600; font-size: .94em; color: var(--ink-2); padding: 0 1.1em .5em 0; border-bottom: 1px solid var(--okx-border-strong); white-space: nowrap; }
+.an td { padding: .65em 1.1em .65em 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.an tr:last-child td { border-bottom: 0; }
+.an td:first-child { white-space: nowrap; }
+.an :global(.n) { text-align: right; padding-right: 1.1em; }
+.an :global(.st)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--c); }
+.an :global(.st)[data-s="ok"] { --c: var(--okx-success); }
+.an :global(.st)[data-s="warn"] { --c: var(--okx-warning); }
+.an :global(.st)[data-s="bad"] { --c: var(--okx-danger); }
+.an :global(.src) { margin-top: 1.1em; font-size: .875em; color: var(--ink-3); }
+.an :global(.md-table):focus-visible, .an pre:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

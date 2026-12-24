@@ -89,7 +89,7 @@ it("says when the plan made now differs from the one that was prepared", async (
   put({ proposals: [draft("1")] });
   post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: ["title"] } : { title: "Change 1", changes: [{ path: "title", before: "a", after: "OTHER" }] });
   body();
-  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review change" }));
   expect(await screen.findByText(/This changed since it was prepared/)).toBeTruthy();
   expect(post).toHaveBeenCalledWith("/api/monitoring/dashboards/d1/plan", { title: "x" });
   expect(post).toHaveBeenCalledWith("/api/assistant/proposals/1/changed", { changes: [{ path: "title", before: "a", after: "OTHER" }] });
@@ -99,7 +99,7 @@ it("does not say it changed when the plan is the same", async () => {
   put({ proposals: [draft("1")] });
   post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: [] } : { title: "Change 1", changes: [{ path: "title", before: "a", after: "b" }] });
   body();
-  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review change" }));
   await waitFor(() => expect(screen.getByText("Why the OmniKrux assistant prepared it")).toBeTruthy());
   expect(screen.queryByText(/This changed since it was prepared/)).toBeNull();
 });
@@ -225,7 +225,7 @@ it("says so when the model ends without any answer, and keeps the question", asy
 
 const planned = (extra: Record<string, unknown> = {}) => post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: [] } : { title: "Plan", changes: [{ path: "name", before: "Old", after: "New" }], ...extra });
 const via = (method: "POST" | "PATCH" | "DELETE", path: string) => ({ route: { plan: `${path}/plan`, method, path } });
-const apply = async (name = "Review and apply") => { fireEvent.click(await screen.findByRole("button", { name })); fireEvent.click(await screen.findByRole("button", { name: "Apply" })); };
+const apply = async (name = "Review change") => { fireEvent.click(await screen.findByRole("button", { name })); fireEvent.click(await screen.findByRole("button", { name: "Apply" })); };
 
 it("fills a route only inside the draft's own app, each value one quoted segment", () => {
   expect(fill("calendar", "/api/calendar/t/{id}", { id: "a b", name: "n" })).toEqual({ path: "/api/calendar/t/a%20b", rest: { name: "n" } });
@@ -245,7 +245,7 @@ it("applies a third app's POST, PATCH and DELETE through the routes its pack nam
   write.mockResolvedValue({ id: "t9", title: "New", secret: "never relayed" });
   put({ proposals: [draft("1", { app: "calendar", kind: "board_create", args: { name: "New" }, ...via("POST", "/api/calendar/boards") })] });
   body();
-  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review change" }));
   expect(post).toHaveBeenCalledWith("/api/calendar/boards/plan", { name: "New" });
   const sheet = await screen.findByRole("list", { name: "What changes" });
   expect(screen.getByText("What it affects")).toBeTruthy();
@@ -268,7 +268,7 @@ it("applies a third app's POST, PATCH and DELETE through the routes its pack nam
   planned({ apply: { version: 4, source_id: "s 1&x", force: false } });
   put({ proposals: [draft("3", { app: "calendar", kind: "task_delete", destructive: true, confirm: "Old", args: { board: "b1", task: "t1" }, ...via("DELETE", "/api/calendar/boards/{board}/tasks/{task}") })] });
   body();
-  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review change" }));
   const go = await screen.findByRole("button", { name: "Apply" }) as HTMLButtonElement;
   expect(go.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Type Old to confirm"), { target: { value: "Ol" } });
@@ -293,7 +293,7 @@ it("offers no apply for another app's path, a value that leaves its segment, or 
   ] });
   body();
   expect(await screen.findAllByRole("article")).toHaveLength(3);
-  expect(screen.queryByRole("button", { name: "Review and apply" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Review change" })).toBeNull();
 });
 
 it("shows the error a saved turn ended with", async () => {
@@ -326,7 +326,7 @@ it("carries on once after an applied draft with a next step", async () => {
   write.mockResolvedValue({ id: "b7", name: "Launch" });
   put({ proposals: [draft("1", { app: "calendar", title: "Make the board", then: "Add the first task to it.", args: { name: "Launch" }, ...via("POST", "/api/calendar/boards") })] });
   body();
-  expect(await screen.findByText("Next: Add the first task to it.")).toBeTruthy();
+  expect(await screen.findByText("After this: Add the first task to it.")).toBeTruthy();
   await apply();
   await waitFor(() => expect(turns).toHaveLength(1));
   expect(turns[0].text).toBe('The change "Make the board" was applied. It made "Launch", id b7. The next step you planned, in your words: "Add the first task to it." Prepare only that step, and only if it still fits what I asked for.');
@@ -341,13 +341,13 @@ it("never carries on after a dismiss, a failed apply, or for another conversatio
   put({ proposals: [draft("1", { ...next, title: "A" }), draft("2", { ...next, title: "B" }), draft("3", { ...next, title: "C", conversation_id: "c2" })] });
   body();
   fireEvent.click(within(await screen.findByRole("article", { name: "A" })).getByRole("button", { name: "Dismiss" }));
-  fireEvent.click(within(screen.getByRole("article", { name: "B" })).getByRole("button", { name: "Review and apply" }));
+  fireEvent.click(within(screen.getByRole("article", { name: "B" })).getByRole("button", { name: "Review change" }));
   fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
   expect(await screen.findByText("The board name is taken.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   write.mockResolvedValue({ id: "x" });
   fireEvent.click(await screen.findByRole("tab", { name: /Changes/ }));
-  fireEvent.click(within(screen.getByRole("article", { name: "C" })).getByRole("button", { name: "Review and apply" }));
+  fireEvent.click(within(screen.getByRole("article", { name: "C" })).getByRole("button", { name: "Review change" }));
   fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
   await waitFor(() => expect(marked).toHaveBeenCalledWith("/api/assistant/proposals/3/applied", { id: "x" }));
   expect(marked).toHaveBeenCalledTimes(1);
@@ -359,7 +359,7 @@ it("applies a Monitoring dashboard save as before, through PUT", async () => {
   planned({ title: "Change 1", affects: { alerts: 2, rules: [1] } });
   write.mockResolvedValue({ id: "d1", title: "x" });
   body();
-  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review change" }));
   expect(await screen.findByText("2 firing alerts, 1 rules")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(write).toHaveBeenCalledWith("PUT", "/api/monitoring/dashboards/d1", { title: "x" }));
@@ -370,7 +370,7 @@ const reviewed = async (plan: Record<string, unknown>) => {
   post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: [] } : { title: "Plan", ...plan });
   put({ proposals: [draft("1")] });
   body();
-  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review change" }));
   return screen.findByRole("list", { name: "What changes" });
 };
 
@@ -427,7 +427,7 @@ it("puts the applied line where it happened, before what comes next, and keeps a
   put({ proposals: served as ReturnType<typeof draft>[] });
   body();
   await waitFor(() => expect(lines()).toContain("Prepared."));
-  fireEvent.click(within(await screen.findByRole("article", { name: "Make the board" })).getByRole("button", { name: "Review and apply" }));
+  fireEvent.click(within(await screen.findByRole("article", { name: "Make the board" })).getByRole("button", { name: "Review change" }));
   fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
   await waitFor(() => expect(lines()).toContain("On it."));
   expect(lines()).toEqual(["make a board", "Prepared.", "Applied: Make the board", "Next: Add a panel.", "On it."]);
