@@ -2,35 +2,27 @@ name: Publish images
 
 # Runs when a GitHub release is published (a prerelease too): builds the image the tag names, checks
 # it, and pushes it to ghcr.io/omnikrux/omnikrux-<target>. Never on a push, a pull request or a
-# schedule. "Run workflow" is a rehearsal: it builds and checks and never pushes (it logs in to read).
+# schedule, never by hand: no GitHub tag, no image. The image tag is the tag's number, nothing else.
 # The tag is app-v<version>: scripts/publish-plan.sh says which images and which tags.
 # Order for a release: plan (the tag's commit must be on main), build (read only: builds, checks,
 # starts once, saves the checked image), approve (one yes in the "release" environment, after every
 # build passed), push (loads the same image, pushes <version>-<arch>), join (joins by digest, signs
-# the joined image's digest, then moves latest or alpha when this version is the highest).
+# the joined image's digest with GitHub's attestation and with cosign, then gives it the version tag).
 on:
   release:
     types: [published]
-  workflow_dispatch:
-    inputs:
-      app:
-        description: Rehearsal only (nothing is pushed). The app whose image to build and check.
-        required: true
-        type: choice
-        options: [kubernetes, monitoring, email, calendar, cloud, compliance, security, assistant, hub, agents]
 
 permissions:
   contents: read
 
 # Two runs for the same tag never overlap; a re-run of one job meets the version check again.
 concurrency:
-  group: publish-${{ github.event.release.tag_name || github.run_id }}
+  group: publish-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io/omnikrux/omnikrux
-  # A rehearsal uses a made-up tag, so the same rules and the same code run.
-  TAG: ${{ github.event.release.tag_name || format('{0}-v0.0.0-alpha.0', inputs.app) }}
+  TAG: ${{ github.event.release.tag_name }}
 
 jobs:
   plan:
@@ -42,24 +34,21 @@ jobs:
       packages: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
-      moving: ${{ steps.plan.outputs.moving }}
       targets: ${{ steps.plan.outputs.targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      # Only reviewed code is published: the tag's commit must be on main. A rehearsal skips this.
+      # Only reviewed code is published: the tag's commit must be on main.
       # The repository is public, so main is fetched without credentials.
       - name: Tag must be on main
-        if: github.event_name == 'release'
         run: |
           git fetch --no-tags origin main:refs/remotes/origin/main
           bash scripts/tag-on-main.sh HEAD origin/main
       - id: plan
         run: bash scripts/publish-plan.sh "$TAG" >> "$GITHUB_OUTPUT"
       # A version is never replaced: stop before building when its tag is already in the registry.
-      # Read only, so a rehearsal runs it too.
       - name: Version must be new
         env:
           TARGETS: ${{ steps.plan.outputs.targets }}
@@ -112,10 +101,8 @@ jobs:
           [ "$state" = running ] || { echo "::error::$TARGET did not stay running ($state)"; exit 1; }
       # Release only: the checked image and its ID go to the push job as an artifact, kept a week (an approval can wait that long).
       - name: Save the checked image
-        if: github.event_name == 'release'
         run: bash scripts/image-pass.sh save "omnikrux-$TARGET:check" "$RUNNER_TEMP/image"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'release'
         with:
           name: image-${{ matrix.target }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/image/
@@ -128,7 +115,6 @@ jobs:
   approve:
     name: Approve the release
     needs: build
-    if: github.event_name == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -140,7 +126,6 @@ jobs:
   push:
     name: Push ${{ matrix.target }} ${{ matrix.arch }}
     needs: [plan, build, approve]
-    if: github.event_name == 'release'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     permissions:
@@ -187,15 +172,12 @@ jobs:
           if-no-files-found: error
 
   # Joins by the digests that push made, never by the -amd64 and -arm64 tags (a tag can move).
-  # A failed step never moves alpha or latest: they move last, after the version is signed.
+  # A failed step never makes the version tag: it comes last, after the signatures.
   join:
     name: Publish ${{ matrix.target }}
     needs: [plan, push]
-    # Only for a release; a permission cannot depend on the event, and this job writes and signs.
-    if: github.event_name == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Two releases of one image never read the version list at the same time.
     concurrency:
       group: join-${{ matrix.target }}
       cancel-in-progress: false
@@ -211,7 +193,6 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.plan.outputs.version }}
-      MOVING: ${{ needs.plan.outputs.moving }}
       IMAGE: ghcr.io/omnikrux/omnikrux-${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,20 +256,4 @@ jobs:
             [ "$have" = "$DIGEST" ] || { echo "::error::$VERSION already exists with another digest ($have)"; exit 1; }
           else
             docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
-          fi
-      # Last: latest or alpha moves only when this version is the highest of its kind in the registry.
-      - name: Move ${{ needs.plan.outputs.moving }} when this is the highest version
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DIGEST: ${{ steps.join.outputs.digest }}
-        run: |
-          org="${REGISTRY#ghcr.io/}"; org="${org%%/*}"
-          tags="$(gh api --paginate "/orgs/$org/packages/container/${REGISTRY##*/}-$TARGET/versions" \
-            --jq '.[].metadata.container.tags[]')"
-          # An unreadable or incomplete list must not move anything: this version is in it by now.
-          printf '%s\n' "$tags" | grep -qx "$VERSION" || { echo "::error::$VERSION is not in the version list"; exit 1; }
-          if [ "$(printf '%s\n' "$tags" | bash scripts/moving-tag.sh "$VERSION")" = move ]; then
-            docker buildx imagetools create -t "$IMAGE:$MOVING" "$IMAGE@$DIGEST"
-          else
-            echo "$VERSION is not the highest published version: $MOVING stays where it is"
           fi
