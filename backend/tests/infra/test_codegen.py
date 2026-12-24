@@ -326,6 +326,25 @@ def test_a_firewall_that_would_not_apply_is_refused(cloud):
     assert "links" in [p["field"] for p in codegen.validate(definition)]
 
 
+@pytest.mark.parametrize(
+    ("cloud", "scheme", "protocol", "fits"),
+    [("gcp", "tcp", "http", False), ("gcp", "http", "https", True), ("gcp", "tcp", "udp", False),
+     ("oci", "tcp", "udp", False), ("oci", "tcp", "https", True)],
+)  # fmt: skip
+def test_a_listener_the_cloud_cannot_make_is_refused(cloud, scheme, protocol, fits):
+    core = {"scheme": scheme, "listeners": [{"port": 80, "protocol": protocol}]}
+    definition = make(cloud, "front", "load_balancer", core, ("net", "network"))
+    assert ("core.listeners" not in [p["field"] for p in codegen.validate(definition)]) is fits
+
+
+def test_a_private_google_database_needs_a_network():
+    core = {"engine": "postgres", "version": "16", "size": "db-f1-micro"}
+    lone = make("gcp", "db", "database", core)
+    assert "links" in [p["field"] for p in codegen.validate(lone)]
+    lone["core"]["public"] = True
+    assert "links" not in [p["field"] for p in codegen.validate(lone)]
+
+
 def test_names_read_back_to_the_key():
     environment = everything("aws")
     keys = {d["key"] for d in environment["definitions"]}

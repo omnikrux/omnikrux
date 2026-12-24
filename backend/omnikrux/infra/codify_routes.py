@@ -2,6 +2,7 @@
 questions, and adopt one resource through the same pipeline (`codify.py` does the work)."""
 
 import json
+import re
 import uuid
 from contextlib import suppress
 
@@ -317,14 +318,40 @@ def _drop_written(env: Environment, address: str, box) -> None:
         raise fail(
             409, "not_changeable", "This resource's code could not be found to write it again."
         )
-    env.code = code
-    if env.state:
-        state = json.loads(box.decrypt(env.state))
+    state = json.loads(box.decrypt(env.state)) if env.state else None
+    env.code = _unlink(code, state, tf_type, name)
+    if state:
         state["resources"] = [r for r in state.get("resources", []) if not (
             r.get("mode") == "managed" and r.get("type") == tf_type and r.get("name") == name
         )]  # fmt: skip
         state["serial"] = state.get("serial", 0) + 1
         env.state = box.encrypt(json.dumps(state).encode())
+
+
+def _unlink(code: dict, state: dict | None, tf_type: str, name: str) -> dict:
+    """Code that names a dropped resource gets the id or ARN it stands for, or OpenTofu would
+    refuse the whole state. Any other use of it is refused."""
+    values = {}
+    for r in (state or {}).get("resources", []):
+        if (r.get("mode"), r.get("type"), r.get("name")) == ("managed", tf_type, name):
+            values = (r.get("instances") or [{}])[0].get("attributes") or {}
+    at = rf"(?<![\w.-]){re.escape(tf_type)}\.{re.escape(name)}"
+
+    def value(found):
+        known = values.get(found[1])
+        if not isinstance(known, str):
+            return found[0]
+        return json.dumps(known).replace("${", "$${").replace("%{", "%%{")
+
+    out = {}
+    for file, text in code.items():
+        if file != "imports.tf":  # written anew by every run
+            text = re.sub(rf"{at}\.(id|arn)(?![\w.\[-])", value, text)
+            if re.search(rf"{at}(?![\w-])", text):
+                raise fail(409, "not_changeable", "Other resources in this state use this one. "
+                           "Change the code in Code mode.")  # fmt: skip
+        out[file] = text
+    return out
 
 
 async def _apply_answer(request: Request, session, question_id: str, body: Answer, change=False):
