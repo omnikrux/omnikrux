@@ -113,8 +113,8 @@ def deployment_row(obj: dict, cluster_id: str) -> ResourceRow:
         _status(row, "Scaled to 0", "done")
     elif _conditions(obj).get("Available") == "False":
         _status(row, "Unavailable", "bad")
-    elif updated < desired or available < desired:
-        _status(row, "Updating", "warn")
+    elif updated < desired or available < desired or _num(st.get("replicas")) > updated:
+        _status(row, "Updating", "warn")  # old pods still there: the rollout is not finished
     else:
         _status(row, "Available", "ok")
     return row

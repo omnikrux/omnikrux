@@ -137,7 +137,8 @@ class CreateAction:
             if exc.status == 409:
                 raise ActionError(409, EXISTS.format(kind=spec.kind, where=where)) from None
             # The cluster's words can quote what it refused, and this message is audited.
-            if is_secret_resource(spec):  # a webhook may refuse with any status
+            # A webhook may refuse with any status; a gateway's says nothing about the Secret.
+            if is_secret_resource(spec) and exc.status not in (502, 504):
                 raise ActionError(422, SECRET_REFUSED) from None
             raise
         return Applied(f"Created {spec.kind} {where}.")

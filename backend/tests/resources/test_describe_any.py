@@ -997,3 +997,21 @@ def test_hpa_zero_wanted_is_not_worked_out_unless_scaling_is_disabled():
         _hpa_replicas_for({**base, "desiredReplicas": 3, "conditions": cond("False", "X")})
         == "1 now, 3 wanted"
     )
+
+
+def test_unread_replica_sets_are_not_no_pods():
+    d = describe_resource(
+        KINDS["deployments.apps"],
+        deployment(),
+        [],
+        {"pods": [pod("web-new-a", "u-rs2")]},
+        related_errors={"replicasets.apps": "Not allowed to list replica sets"},
+    )
+    assert section(d, "Pods").note == "Not allowed to list replica sets"
+
+
+def test_a_rule_for_one_protocol_does_not_read_all_ports():
+    from omnikrux.resources.describe_any import _port_text
+
+    assert _port_text({"protocol": "UDP"}) == "All UDP ports"
+    assert _port_text({}) == "All ports"

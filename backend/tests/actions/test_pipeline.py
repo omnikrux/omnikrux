@@ -4,7 +4,9 @@ for the test, against fake Kubernetes APIs (one per cluster)."""
 import asyncio
 import copy
 import json
+from unittest.mock import MagicMock
 
+import aiohttp
 import pytest
 import yaml
 from fastapi.routing import APIRoute
@@ -25,7 +27,9 @@ from omnikrux.actions.pipeline import (
 )
 from omnikrux.audit.store import AuditUnavailable
 from omnikrux.config import Settings
+from omnikrux.kube.client import _cloud_transport_errors
 from omnikrux.kube.http import read_json
+from omnikrux.kube.tokens import CloudAnswerLost, CloudClusterUnavailable
 from omnikrux.main import create_app
 from omnikrux.resources.yaml_out import DIFF_LIMIT, diff_text, to_yaml
 from omnikrux.web_security import WRITE_METHODS
@@ -758,7 +762,7 @@ async def test_a_failed_audit_keeps_the_reviewed_plan_for_another_try(env, scale
 
 async def test_an_unexpected_error_is_logged_and_recorded_as_failed(env, scale, caplog):
     async def explode(ctx):
-        raise TimeoutError("client timeout")  # not an ApiException
+        raise ValueError("bad answer")  # not an ApiException
 
     scale.during_apply = explode
     r = await apply(env, (await plan(env)).json()["plan_id"])
@@ -868,3 +872,37 @@ def test_a_change_hidden_by_the_review_is_named_without_its_content():
     assert said == HIDDEN_CHANGE
     assert "secret" not in said
     assert LAST_APPLIED in said
+
+
+@pytest.mark.parametrize(
+    "error, status, outcome",
+    [
+        (TimeoutError(), 504, "unknown"),
+        (aiohttp.ServerDisconnectedError(), 504, "unknown"),
+        (aiohttp.ClientConnectorError(MagicMock(), OSError(111, "refused")), 502, "failed"),
+        (CloudAnswerLost("The connection to the cluster failed."), 504, "unknown"),
+        (ApiException(status=504), 504, "unknown"),
+        (ApiException(status=500), 502, "failed"),
+    ],
+)
+async def test_a_lost_answer_is_not_recorded_as_failed(env, scale, error, status, outcome):
+    scale.error = error
+    r = await apply(env, (await plan(env)).json()["plan_id"])
+
+    assert r.status_code == status
+    [record] = await records(env)
+    assert (record.outcome, record.message) == (outcome, r.json()["detail"])
+    assert ("may or may not" in r.json()["detail"]) is (outcome == "unknown")
+
+
+@pytest.mark.parametrize(
+    "error, lost",
+    [
+        (aiohttp.ServerDisconnectedError(), True),
+        (aiohttp.ClientConnectorError(MagicMock(), OSError(111, "refused")), False),
+    ],
+)
+def test_a_cloud_connection_tells_a_lost_answer_from_one_never_sent(error, lost):
+    with pytest.raises(CloudClusterUnavailable) as raised, _cloud_transport_errors():
+        raise error
+    assert isinstance(raised.value, CloudAnswerLost) is lost

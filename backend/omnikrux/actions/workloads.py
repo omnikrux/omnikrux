@@ -25,7 +25,7 @@ from omnikrux.actions.pipeline import (
     json_patch,
 )
 from omnikrux.kube.connections import kube_error_message
-from omnikrux.kube.http import call_json
+from omnikrux.kube.http import KUBE_ERRORS, call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.resources.describe_any import match_labels
 from omnikrux.resources.kinds import KindSpec
@@ -93,8 +93,10 @@ async def _hpa_warnings(api: ApiClient, spec: KindSpec, target: Target) -> list[
     path = f"/apis/autoscaling/v2/namespaces/{target.namespace}/horizontalpodautoscalers"
     try:
         hpas = (await call_json(api, "GET", path, timeout=REQUEST_TIMEOUT)).get("items") or []
-    except ApiException as exc:
-        if exc.status == 404:  # the cluster serves no autoscaling/v2: nothing to warn about
+    except KUBE_ERRORS as exc:
+        if (
+            isinstance(exc, ApiException) and exc.status == 404
+        ):  # the cluster serves no autoscaling/v2: nothing to warn about
             return []
         return [
             kube_error_message(exc, f"check for HorizontalPodAutoscalers in {target.namespace}")

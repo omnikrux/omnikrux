@@ -61,8 +61,14 @@ async def metrics(kind: Literal["pods", "nodes"], request: Request) -> MetricsOu
         await asyncio.wait(tasks.values(), timeout=ANSWER_WAIT_SECONDS)
     out: dict[str, ClusterMetrics] = {}
     for cid, task in tasks.items():
-        if task.done() and not task.cancelled() and task.exception() is None:
-            out[cid] = found = task.result()
+        found = None
+        if not task.done():
+            task.cancel()  # the cache shields its own fetch from this
+            found = cache.recent(cid, kind)
+        elif not task.cancelled() and task.exception() is None:
+            found = task.result()
+        if found is not None:
+            out[cid] = found
             if not authz.sees(identity, cid, None):  # only the namespaces seen, no node sizes
                 items = {
                     k: v
@@ -71,8 +77,6 @@ async def metrics(kind: Literal["pods", "nodes"], request: Request) -> MetricsOu
                 }
                 out[cid] = found.model_copy(update={"items": items, "nodes": {}})
             continue
-        if not task.done():
-            task.cancel()  # the cache shields its own fetch from this
         out[cid] = ClusterMetrics(state="unavailable", message=STILL_READING)
     return MetricsOut(kind=kind, clusters=out)
 
