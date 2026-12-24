@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { ContextMenu, menuAnchor, type MenuAnchor } from "../features/chrome/ContextMenu";
 import type { Conversation, MailAccount, MailFolder } from "./api";
 import { FolderDialog, type FolderJob } from "./FolderDialogs";
 import { isExpired } from "./AccountAlerts";
@@ -43,20 +44,8 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
   const now = useNow(30000);  // "Updated N min ago" ticks here only, so the list and the reader do not re-render often
   const unread = accounts.reduce((n, a) => n + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0);
   const [job, setJob] = useState<FolderJob | null>(null);
-  const [menu, setMenu] = useState<string | null>(null);  // "account|folder" of the open folder menu
+  const [menu, setMenu] = useState<{ key: string; anchor: MenuAnchor } | null>(null);  // the open folder menu, by "account|folder"
   const [over, setOver] = useState<string | null>(null);  // the folder a drag is over
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: Event) => { if (!(e.target as Element).closest?.("[data-folder-menu]")) setMenu(null); };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setMenu(null);
-      // focus goes back to the options button the menu opened from
-      (document.activeElement as Element | null)?.closest?.("[data-folder-menu]")?.querySelector<HTMLElement>("[data-opts]")?.focus();
-    };
-    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
-  }, [menu]);
   // a drop is only taken on a folder of the account the mail is in; elsewhere the pointer shows "not allowed"
   const target = (a: MailAccount, f: MailFolder | undefined) => {
     const key = f ? `${a.id}|${f.folder_id}` : "";
@@ -74,24 +63,19 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
     const key = `${a.id}|${f.folder_id}`;
     const v: View = { kind: "folder", account: a.id, folder: f.folder_id };
     return (
-      <div key={key} className={s.folderRow} data-folder-menu onContextMenu={isUserFolder(f) ? (e) => { e.preventDefault(); setMenu(key); } : undefined}>
+      <div key={key} className={s.folderRow} data-folder-menu onContextMenu={isUserFolder(f) ? (e) => { e.preventDefault(); setMenu({ key, anchor: menuAnchor(e.currentTarget.querySelector<HTMLElement>("[data-opts]") ?? e.currentTarget, e) }); } : undefined}>
         <button type="button" className={`${s.nav} ${cls}`} style={depth ? { paddingLeft: 20 + depth * 14 } : undefined} title={f.name} aria-current={sameView(view, v) ? "page" : undefined} onClick={() => onView(v)} {...target(a, f)}>
           <span className={s.name}>{f.name}</span>{f.unread ? <span className={s.count}>{f.unread}</span> : null}
         </button>
-        {isUserFolder(f) && !needs && <button type="button" className={s.more} data-opts={key} aria-label={`Folder options for ${f.name}`} aria-haspopup="menu" aria-expanded={menu === key} onClick={() => setMenu(menu === key ? null : key)}>⋯</button>}
-        {menu === key && (
-          <div className={s.menu} role="menu" aria-label={`${f.name} options`} onBlur={(e) => { if (!e.currentTarget.closest("[data-folder-menu]")?.contains(e.relatedTarget as Node | null)) setMenu(null); }} onKeyDown={(e) => {
-            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-            e.preventDefault();
-            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")];
-            all[(all.indexOf(document.activeElement as HTMLElement) + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
-          }}>
-            {lockedWhy(a, f) ? <p className={s.menuNote} role="menuitem" tabIndex={0} ref={(el) => el?.focus()}>{lockedWhy(a, f)}</p> : <>
-              <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); setJob({ kind: "rename", account: a.id, folder: f }); }}>Rename</button>
-              <button type="button" role="menuitem" className={s.danger} onClick={() => { setMenu(null); setJob({ kind: "delete", account: a.id, folder: f }); }}>Delete</button>
-            </>}
-          </div>
-        )}
+        {isUserFolder(f) && !needs && <button type="button" className={s.more} data-opts={key} aria-label={`Folder options for ${f.name}`} aria-haspopup="menu" aria-expanded={menu?.key === key} onClick={(e) => setMenu(menu?.key === key ? null : { key, anchor: menuAnchor(e.currentTarget) })}>⋯</button>}
+        {menu?.key === key && <ContextMenu anchor={menu.anchor} label={`${f.name} options`} onClose={() => setMenu(null)} items={(() => {
+          const why = lockedWhy(a, f);
+          const act = (kind: "rename" | "delete") => () => setJob({ kind, account: a.id, folder: f });
+          return [
+            { id: "rename", label: "Rename", disabled: !!why, restoreFocus: false, note: why ?? undefined, onSelect: act("rename") },
+            { id: "delete", label: "Delete", disabled: !!why, restoreFocus: false, danger: true, onSelect: act("delete") },
+          ];
+        })()} />}
       </div>
     );
   };
