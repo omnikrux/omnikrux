@@ -4,6 +4,7 @@ of `POST /internal/accounts/{id}/credentials`. Errors never carry an address or 
 
 import asyncio
 import base64
+import contextlib
 import re
 import smtplib
 import ssl
@@ -36,7 +37,8 @@ class SentMail:
 
 
 class MailSendError(Exception):
-    """`code` is `auth_failed`, `rejected`, `unreachable` or `too_large`."""
+    """`code` is `auth_failed`, `rejected`, `unreachable`, `too_large` or `unsure` (the mail may be
+    out: the server did not say, so it is never sent again on its own)."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -98,13 +100,17 @@ async def _api(
                 headers=headers,
                 timeout=SEND_SECONDS,
             )
-    except httpx.HTTPError:
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
         raise MailSendError("unreachable", f"Couldn't reach {title} to send the mail.") from None
+    except httpx.HTTPError:  # the mail may have been taken before the answer broke
+        raise _unsure(title) from None
     status = answer.status_code
     if status in (401, 403):
         raise MailSendError("auth_failed", f"{title} refused the sign-in for sending mail.")
     if status == 413:
         raise MailSendError("too_large", f"The mail is too large for {title}.")
+    if status in (502, 504):  # a gateway that did not hear back: the send may have happened
+        raise _unsure(title)
     if status >= 500:
         raise MailSendError("unreachable", f"{title} couldn't send the mail just now ({status}).")
     if status >= 300:
@@ -116,6 +122,14 @@ async def _api(
     except (ValueError, AttributeError):
         sent_id = None
     return SentMail(sent_id if isinstance(sent_id, str) else None)
+
+
+def _unsure(title: str) -> MailSendError:
+    return MailSendError(
+        "unsure",
+        f"The mail may have gone out, but {title} did not confirm it. "
+        "Check Sent before you send it again.",
+    )
 
 
 def _reason(answer: httpx.Response) -> str:
@@ -151,6 +165,12 @@ class _Pinned:
                 pass
         return super()._get_socket(self._addresses[-1], port, timeout)
 
+    handed = False  # DATA was sent: from here the server may have the whole mail
+
+    def data(self, msg):
+        self.handed = True
+        return super().data(msg)
+
 
 class _SMTP(_Pinned, smtplib.SMTP):
     pass
@@ -165,12 +185,13 @@ def _smtp(creds: dict, message: EmailMessage, addresses: list[str]) -> SentMail:
     host, port, security = server["host"], server["port"], server["security"]
     pin = server.get("fingerprint")
     context = tlspin.context(pin)
+    conn = None
     try:
         if security == "tls":
             conn = _SMTPSSL(addresses, host, port, timeout=SEND_SECONDS, context=context)
         else:
             conn = _SMTP(addresses, host, port, timeout=SEND_SECONDS)
-        with conn:
+        try:
             if security == "starttls":
                 conn.starttls(context=context)
             if security != "none":
@@ -179,6 +200,10 @@ def _smtp(creds: dict, message: EmailMessage, addresses: list[str]) -> SentMail:
             if conn.has_extn("auth"):  # a relay with no sign-in takes the mail as it is
                 conn.login(creds["username"], creds["password"])
             refused_some = conn.send_message(message)
+        finally:  # a bad answer to QUIT must not change what the send itself said
+            with contextlib.suppress(OSError, smtplib.SMTPException):
+                conn.quit()
+            conn.close()
     except smtplib.SMTPAuthenticationError:
         raise MailSendError(
             "auth_failed", "The mail server refused the user name or password."
@@ -191,10 +216,18 @@ def _smtp(creds: dict, message: EmailMessage, addresses: list[str]) -> SentMail:
     except tlspin.CertChanged:
         raise MailSendError("unreachable", tlspin.CHANGED) from None
     except ssl.SSLError:
+        if getattr(conn, "handed", False):
+            raise _unsure("the mail server") from None
         raise MailSendError(
             "unreachable", f"Couldn't make a secure connection to {host}:{port}."
         ) from None
+    except smtplib.SMTPNotSupportedError:
+        raise MailSendError(
+            "rejected", "The mail server can't take an address with these letters."
+        ) from None
     except (OSError, smtplib.SMTPException):
+        if getattr(conn, "handed", False):
+            raise _unsure("the mail server") from None
         raise MailSendError(
             "unreachable", f"Couldn't reach the mail server at {host}:{port}."
         ) from None
