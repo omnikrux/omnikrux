@@ -3,6 +3,7 @@
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -152,6 +153,8 @@ class Notifier:
         if to is not None and channel.kind == "email":
             channel = replace(channel, settings={**channel.settings, "to": to})
         reason = await self.send(channel, secret, out, actor)
+        if to is not None and reason:  # a mail server's reason may quote the person's address
+            reason = re.sub(re.escape(to), "the person's address", reason, flags=re.IGNORECASE)
         failing_before = False
         if channel.id != BUILTIN:
             _, before = await self.channels.record(channel.id, reason is None, reason)

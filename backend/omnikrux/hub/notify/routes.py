@@ -14,6 +14,7 @@ from omnikrux.hub.accounts.routes import fail
 from omnikrux.hub.address import public_address, remember_origin
 from omnikrux.hub.api import audited_change
 from omnikrux.hub.notify.channels import (
+    _ADDRESS,
     BUILTIN,
     Channel,
     ChannelInvalid,
@@ -288,9 +289,8 @@ async def _oncall_address(request: Request, person_id: str) -> str | None:
     except (aiohttp.ClientError, TimeoutError, ValueError):
         return None
     email = body.get("email") if status == 200 and isinstance(body, dict) else None
-    if not isinstance(email, str) or "@" not in email or len(email) > 320:
-        return None
-    return None if any(c in email for c in "\r\n,;") else email.strip()
+    email = email.strip() if isinstance(email, str) else ""
+    return email if len(email) <= 254 and _ADDRESS.match(email) else None
 
 
 @internal.get("/channels")
@@ -345,9 +345,6 @@ async def notify(body: NotifyIn, request: Request) -> dict[str, Any]:
     if body.on_call_person is not None:
         mailed = to is not None and any(r["kind"] == "email" for r in out["results"])
         out["told"] = "person" if mailed else "channel"
-        for r in out["results"]:  # a mail server's reason may quote the address
-            if to and r["message"]:
-                r["message"] = r["message"].replace(to, "the person's address")
     return out
 
 

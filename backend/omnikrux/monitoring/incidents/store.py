@@ -228,19 +228,21 @@ class IncidentStore:
     async def prune(self, now: datetime) -> None:
         """Closed ones older than a year go, and the oldest beyond 5,000; open ones never."""
         async with self._sessionmaker.begin() as session:
-            closed = IncidentRow.closed_at.is_not(None)
-            old = select(IncidentRow.id).where(closed, IncidentRow.closed_at < now - KEEP)
+            # a closed one still holding a firing target stays, or a new one would open for it
+            closed = (IncidentRow.closed_at.is_not(None), IncidentRow.holds.is_(None))
             count = await session.scalar(
-                select(func.count()).select_from(IncidentRow).where(closed)
+                select(func.count()).select_from(IncidentRow).where(*closed)
             )
+            gone = IncidentRow.closed_at < now - KEEP
             if count and count > KEEP_MOST:
-                extra = (
+                oldest = (
                     select(IncidentRow.id)
-                    .where(closed)
+                    .where(*closed)
                     .order_by(IncidentRow.closed_at)
                     .limit(count - KEEP_MOST)
                 )
-                old = old.union(extra)
+                gone = or_(gone, IncidentRow.id.in_(oldest))
+            old = select(IncidentRow.id).where(*closed, gone)
             ids = list(await session.scalars(old))
             for start in range(0, len(ids), 500):
                 chunk = ids[start : start + 500]

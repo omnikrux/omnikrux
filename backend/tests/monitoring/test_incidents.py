@@ -11,9 +11,10 @@ from sqlalchemy import create_engine
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.db import MONITORING_CHAIN, upgrade_chain
 from omnikrux.monitoring.hub_share import attention, everybody
-from omnikrux.monitoring.incidents.store import IncidentSettings
+from omnikrux.monitoring.incidents import store as incident_store
+from omnikrux.monitoring.incidents.store import IncidentSettings, line
 from omnikrux.monitoring.incidents.watch import IncidentWatch
-from omnikrux.monitoring.models import now
+from omnikrux.monitoring.models import IncidentRow, now
 from omnikrux.security.identity import Grant
 from tests.monitoring.test_hub_share import asked, fire, person
 from tests.monitoring.test_rules_api import add_rule, monitoring_records, rule_body
@@ -32,6 +33,7 @@ class FakeHub:
         self.on_call = {"primary": primary, "secondary": secondary, "configured": True}
         self.relay_error: Exception | None = None
         self.notify_fails = 0
+        self.notify_error: Exception = HubUnreachable("ClientConnectorError")
         self.calls: list[tuple[str, str, dict | None]] = []
 
     async def call(self, method, path, body=None):
@@ -48,7 +50,7 @@ class FakeHub:
         if path == "/internal/notify":
             if self.notify_fails:
                 self.notify_fails -= 1
-                raise HubUnreachable("down")
+                raise self.notify_error
             if body.get("bell_only"):
                 return {"results": []}
             message = f"Sent to {ADDRESS}".replace(ADDRESS, "the person's address")
@@ -107,7 +109,7 @@ async def test_primary_then_secondary_then_the_bell_and_then_it_stops(
     )
     [primary] = hub.notices()
     assert primary["on_call_person"] == "p1" and primary["channels"] == ["c1"]
-    assert primary["title"] == "Incident: API latency high"
+    assert primary["title"] == "For Fay Lin: Incident: API latency high"
     assert primary["link"] == f"/#/monitoring/incidents/{row.id}"
 
     await w.tick(t0 + timedelta(minutes=4))
@@ -117,7 +119,7 @@ async def test_primary_then_secondary_then_the_bell_and_then_it_stops(
     secondary = hub.notices()[1]
     assert secondary["on_call_person"] == "p2"
     assert secondary["title"] == (
-        f"You are Secondary. Fay was told at {t0:%H:%M} UTC and has not answered. "
+        f"For Sam Roe: You are Secondary. Fay was told at {t0:%H:%M} UTC and has not answered. "
         "Incident: API latency high"
     )
 
@@ -248,7 +250,9 @@ async def test_a_failed_message_is_tried_once_more_then_counts_as_done(
     assert len(hub.notices()) == 3
     assert "Could not tell Fay Lin: the hub is not answering" in await texts(services, row.id)
     # counted as finished, so Secondary is told at once rather than minutes later
-    assert hub.notices()[-1]["title"].startswith("You are Secondary. Primary could not be told.")
+    assert hub.notices()[-1]["title"].startswith(
+        "For Sam Roe: You are Secondary. Primary could not be told."
+    )
     assert row.step == 2
 
 
@@ -531,3 +535,82 @@ def test_the_migration_runs_on_a_database_with_rows(tmp_path):
             pass
     finally:
         db.close()
+
+
+async def test_a_timeout_may_have_sent_so_it_is_never_sent_twice(monitoring_app, linked_project):
+    hub = FakeHub()
+    hub.notify_fails, hub.notify_error = 1, HubUnreachable("TimeoutError")
+    _, app, services, rule = await setup(monitoring_app, linked_project, hub=hub)
+    await fire(app, rule)
+    t0 = now()
+    w = watch(services)
+    await w.tick(t0)
+    await w.tick(t0 + timedelta(minutes=1))
+    row = await only(services)
+    assert len(hub.notices()) == 1
+    assert (await texts(services, row.id))[-1] == (
+        "Sent for Fay Lin, but the hub did not confirm it in time"
+    )
+    assert row.step == 1
+
+
+async def test_a_step_in_flight_is_left_alone_by_another_loop(monitoring_app, linked_project):
+    hub = FakeHub()
+    _, app, services, rule = await setup(monitoring_app, linked_project, hub=hub)
+    await fire(app, rule)
+    t0 = now()
+    await watch(services).tick(t0)
+    row = await only(services)
+    # loop A has just claimed step 2 (a lease of 30 seconds) and is still sending
+    await services.incidents.change(
+        row.id, {"sending": 2, "tries": 1, "next_at": t0 + timedelta(minutes=5, seconds=30)}
+    )
+    hub.calls = []
+    await watch(services).tick(t0 + timedelta(minutes=5, seconds=10))
+    assert hub.notices() == []
+    await watch(services).tick(t0 + timedelta(minutes=5, seconds=30))  # A died: sent again
+    assert [n["on_call_person"] for n in hub.notices()] == ["p2"]
+
+
+async def test_back_to_firing_in_another_loop_stops_the_self_close(monitoring_app, linked_project):
+    _, app, services, rule = await setup(monitoring_app, linked_project, hub=FakeHub())
+    await fire(app, rule)
+    t0 = now()
+    w = watch(services)
+    await w.tick(t0)
+    await fire(app, rule, state="ok")
+    await w.tick(t0 + timedelta(minutes=1))
+    stale = await only(services)
+    await services.incidents.change(stale.id, {"seen": "firing"})  # another loop saw it fire
+    await w._follow(stale, t0 + timedelta(minutes=40), {stale.target_id: "ok"})
+    assert (await services.incidents.get(stale.id)).closed_at is None
+
+
+async def test_prune_keeps_a_year_and_the_newest_and_any_that_hold_a_target(
+    monitoring_app, monkeypatch
+):
+    _, app = monitoring_app
+    store = app.state.monitoring.incidents
+    monkeypatch.setattr(incident_store, "KEEP_MOST", 2)
+    t0 = now()
+
+    async def closed(id, days_ago, holds=None):
+        at = t0 - timedelta(days=days_ago)
+        row = IncidentRow(
+            id=id, title=id, severity="info", opened_at=at, closed_at=at, by_hand=True,
+            holds=holds, step=3, tries=0,
+        )  # fmt: skip
+        assert await store.open(row, [line(id, at, "closed", "x")])
+
+    for id, days in (("new", 1), ("mid", 2), ("old", 3), ("ancient", 400)):
+        await closed(id, days)
+    await closed("held", 500, holds="t1")
+    await store.open(
+        IncidentRow(id="open", title="o", severity="info", opened_at=t0 - timedelta(days=900),
+                    by_hand=True, step=3, tries=0),
+        [],
+    )  # fmt: skip
+    await store.prune(t0)
+    left = {r.id for r in await store.lately(t0 - timedelta(days=9999), 100)}
+    assert left == {"new", "mid", "held", "open"}
+    assert await store.events("old") == []

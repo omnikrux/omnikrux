@@ -52,7 +52,7 @@ async def attention(request: Request) -> dict:
         for i in sorted(
             incidents, key=lambda i: (i.state != "nobody", _SEVERITY_ORDER.get(i.severity, 2))
         )
-    ][:MOST] + [
+    ] + [
         {
             "id": f"{f.rule_id}:{f.target_id}"[:200],
             "severity": f.severity if f.severity in ("critical", "warning") else "info",

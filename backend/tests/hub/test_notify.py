@@ -465,3 +465,34 @@ def test_on_call_person_on_a_chat_channel_or_without_calendar_posts_to_the_chann
     assert out["told"] == "channel" and out["results"][0]["ok"] is True
     # without the field the answer is as before
     assert "told" not in _tell(hub, channels=[cid]).json()
+
+
+def test_a_reason_quoting_the_address_never_shows_it(hub, monkeypatch):
+    hub.register("calendar")
+
+    async def relay(app, method, path, body, timeout, extra=None, limit=None):
+        return 200, {"email": "fay@example.com"}
+
+    async def send(channel, secret, out, actor):
+        assert channel.settings["to"] == "fay@example.com"
+        return "550 mailbox FAY@Example.com is full"
+
+    monkeypatch.setattr(hub.app.state.directory, "relay", relay)
+    monkeypatch.setattr(hub.app.state.notifier, "send", send)
+    server = {
+        "username": "user",
+        "imap": {"host": "127.0.0.1", "port": 1, "security": "none"},
+        "smtp": {"host": "127.0.0.1", "port": 1, "security": "none"},
+    }
+    account = hub.run(
+        hub.app.state.accounts.store.upsert_password(
+            "imap", "ops@example.org", ["mail.send"], "password", server, None
+        )
+    )
+    cid = _channel(
+        hub, kind="email", name="Ops", settings={"account_id": account.id, "to": "o@ex.io"}
+    )
+    answer = _tell(hub, channels=[cid], on_call_person="p_fay")
+    assert answer.json()["results"][0]["message"] == "550 mailbox the person's address is full"
+    for seen in (answer.text, hub.get("/api/hub/channels").text, str(_bell(hub))):
+        assert "example.com" not in seen.lower()

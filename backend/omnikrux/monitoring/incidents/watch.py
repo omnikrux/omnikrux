@@ -170,7 +170,7 @@ class IncidentWatch:
                 await self._store.change(row.id, {"holds": None}, holds=row.holds)
             return
         if seen != row.seen:
-            kind, text = await self._words(row, seen)
+            kind, text = await self._words(row, seen, at)
             if await self._store.change(
                 row.id,
                 {"seen": seen, "seen_since": at},
@@ -189,9 +189,10 @@ class IncidentWatch:
                 line(row.id, at, "closed", text),
                 taken_by=None,
                 closed_at=None,
+                seen=row.seen,
             )
 
-    async def _words(self, row: IncidentRow, seen: str) -> tuple[str, str]:
+    async def _words(self, row: IncidentRow, seen: str, at: datetime) -> tuple[str, str]:
         if seen == "ok":
             return "ok", "Back to OK"
         if seen == "cant_check":
@@ -202,12 +203,12 @@ class IncidentWatch:
             if row.seen == "silenced":
                 return "silence_ended", "The silence ended and it still fires"
             return "firing_again", "Firing again"
-        names = await self._silenced_by(row.target_id or "")
+        names = await self._silenced_by(row.target_id or "", at)
         return "silenced", f"Silenced by {', '.join(names)}" if names else "Silenced"
 
-    async def _silenced_by(self, target_id: str) -> list[str]:
+    async def _silenced_by(self, target_id: str, at: datetime) -> list[str]:
         """Who made the silences that mute its firing series (names, never an address)."""
-        active = await self._services.silences.active(now())
+        active = await self._services.silences.active(at)
         series = [
             i for i in await self._services.alerts.instances(target_id) if i.state == "firing"
         ]
@@ -247,7 +248,7 @@ class IncidentWatch:
         if step == 2 and who["id"] == row.first_id:
             text = f"Secondary is {name}, who was already told, so the next step goes on"
             return await self._done(row, at, was, step, line(row.id, at, "not_told", text))
-        claim = {"sending": step, "tries": row.tries + 1}
+        claim = {"sending": step, "tries": row.tries + 1, "next_at": at + RETRY}  # a lease
         if step == 1:
             claim |= {"first_id": who["id"], "first_name": name}
         if not await self._store.change(row.id, claim, **was):
@@ -255,7 +256,7 @@ class IncidentWatch:
         for key, value in claim.items():
             setattr(row, key, value)
         was = {"step": row.step, "sending": step, "tries": row.tries}
-        told, why = await self._send(row, settings, step, who["id"])
+        told, why = await self._send(row, settings, step, who["id"], name)
         if told is not None:
             extra = {"first_at": at} if step == 1 else {}
             return await self._done(
@@ -279,9 +280,10 @@ class IncidentWatch:
         if hub is None:
             text = "No notice in the bell: this Monitoring runs without the hub"
             return await self._done(row, at, was, 3, line(row.id, at, "not_told", text))
-        if not await self._store.change(row.id, {"sending": 3, "tries": row.tries + 1}, **was):
+        lease = {"sending": 3, "tries": row.tries + 1, "next_at": at + RETRY}
+        if not await self._store.change(row.id, lease, **was):
             return False
-        row.sending, row.tries = 3, row.tries + 1
+        row.sending, row.tries, row.next_at = 3, row.tries + 1, at + RETRY
         was = {"step": row.step, "sending": 3, "tries": row.tries}
         body = {
             "app": "monitoring",
@@ -327,13 +329,16 @@ class IncidentWatch:
         return f"/#/monitoring/incidents/{row.id}"
 
     async def _send(
-        self, row: IncidentRow, settings: IncidentSettings, step: int, person_id: str
+        self, row: IncidentRow, settings: IncidentSettings, step: int, person_id: str, name: str
     ) -> tuple[str | None, str]:
-        """Tell the person through the chosen channel: ("person" | "channel", "") when it
-        went, (None, why) when not. The hub finds the address; Monitoring never sees one."""
+        """Tell the person through the chosen channel: ("person" | "channel" | "unsure", "")
+        when it went (or may have), (None, why) when not. The hub finds the address; Monitoring
+        never sees one."""
         hub = self._services.hub
-        if hub is None or settings.channel_id is None:
+        if hub is None:
             return None, "this Monitoring runs without the hub"
+        if settings.channel_id is None:
+            return None, "no channel is chosen in the incident settings"
         title = f"Incident: {row.title}"
         if step == 2:
             if row.first_at is not None and row.first_name:
@@ -342,6 +347,7 @@ class IncidentWatch:
             else:
                 first = "Primary could not be told"
             title = f"You are Secondary. {first}. {title}"
+        title = f"For {name}: {title}"  # a channel message names who it is for
         body = {
             "app": "monitoring",
             "title": title[:200],
@@ -352,7 +358,11 @@ class IncidentWatch:
         }
         try:
             answer = await hub.call("POST", "/internal/notify", body)
-        except (HubUnreachable, HubAnswered) as exc:
+        except HubUnreachable as exc:
+            if str(exc) == "TimeoutError":  # the hub may still be sending: never send twice
+                return "unsure", ""
+            return None, _reason(exc)
+        except HubAnswered as exc:
             return None, _reason(exc)
         results = answer.get("results") if isinstance(answer, dict) else None
         if not isinstance(results, list) or not any(
@@ -367,10 +377,12 @@ class IncidentWatch:
     async def _told_words(self, told: str, name: str, settings: IncidentSettings) -> str:
         if told == "person":
             return f"Mailed {name}"
+        if told == "unsure":
+            return f"Sent for {name}, but the hub did not confirm it in time"
         channel = (await self._channel_list()).get(settings.channel_id or "", {})
         where = channel.get("name") or "the channel"
         text = f"Posted in {where} for {name}"
-        return f"{text}: no mail address in Calendar" if channel.get("kind") == "email" else text
+        return f"{text}: Calendar gave no mail address" if channel.get("kind") == "email" else text
 
     async def _channel_list(self) -> dict[str, dict]:
         if self._channels is None:
