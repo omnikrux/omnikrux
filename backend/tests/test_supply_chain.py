@@ -1,4 +1,4 @@
-"""No workflow runs on a push or a schedule; only publish.yml also starts on a release (X198)."""
+"""No workflow runs on a push or a schedule; publish.yml starts only on a release, the others only by hand (X198)."""
 
 from pathlib import Path
 
@@ -13,9 +13,5 @@ def test_every_workflow_is_manual_only():
     for path in files:
         # YAML 1.1 reads the key `on` as True.
         triggers = yaml.safe_load(path.read_text(encoding="utf-8"))[True]
-        want = (
-            {"release", "workflow_dispatch"}
-            if path.name == "publish.yml"
-            else {"workflow_dispatch"}
-        )
+        want = {"release"} if path.name == "publish.yml" else {"workflow_dispatch"}
         assert set(triggers) == want, path.name

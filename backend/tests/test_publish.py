@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_FILE = ROOT / ".github" / "workflows" / "publish.yml"
 WORKFLOW = yaml.safe_load(WORKFLOW_FILE.read_text(encoding="utf-8"))
 BASH = shutil.which("bash")
-RELEASE_ONLY = "github.event_name == 'release'"
 
 
 def _plan(tag: str) -> tuple[int, dict[str, str]]:
@@ -55,9 +54,9 @@ def test_every_app_names_its_images(app, targets):
     code, out = _plan(f"{app}-v0.1.0-alpha.2")
     assert code == 0
     assert json.loads(out["targets"]) == targets
-    assert (out["version"], out["moving"]) == ("0.1.0-alpha.2", "alpha")
+    assert out["version"] == "0.1.0-alpha.2" and "moving" not in out
     code, out = _plan(f"{app}-v1.2.3")
-    assert (code, out["version"], out["moving"]) == (0, "1.2.3", "latest")
+    assert (code, out["version"]) == (0, "1.2.3")
 
 
 @pytest.mark.skipif(not BASH, reason="needs bash")
@@ -89,7 +88,7 @@ def _perm(name, key):
 
 
 def test_workflow_triggers_and_permissions():
-    assert set(WORKFLOW[True]) == {"release", "workflow_dispatch"}  # YAML 1.1 reads `on` as True
+    assert set(WORKFLOW[True]) == {"release"}  # YAML 1.1 reads `on` as True
     assert WORKFLOW[True]["release"] == {"types": ["published"]}
     assert WORKFLOW["permissions"] == {"contents": "read"}
     jobs = WORKFLOW["jobs"]
@@ -119,20 +118,22 @@ def test_only_a_published_release_starts_anything_by_itself():
         assert triggers <= {"workflow_dispatch"} | (
             {"release"} if f.name == "publish.yml" else set()
         ), f.name
+    # No GitHub tag, no image: the release is the only way to publish, and the tag is the version.
+    assert set(WORKFLOW[True]) == {"release"}
+    text = WORKFLOW_FILE.read_text(encoding="utf-8")
+    assert "github.event.release.tag_name" in text and "inputs." not in text
+    assert "github.event_name" not in text
+    assert not re.search(r"latest|alpha|moving", text.replace("-alpha", ""), re.IGNORECASE)
 
 
-def test_manual_start_cannot_push():
+def test_the_build_job_cannot_push():
     jobs = WORKFLOW["jobs"]
-    for name in ("approve", "push", "join"):
-        assert jobs[name]["if"] == RELEASE_ONLY, name
     for step in jobs["build"]["steps"]:
         assert "docker login" not in step.get("run", "") and "docker push" not in step.get(
             "run", ""
         )
     uploads = [s for s in jobs["build"]["steps"] if "upload-artifact" in s.get("uses", "")]
-    assert uploads and all(
-        s["if"] == RELEASE_ONLY and 1 <= s["with"]["retention-days"] <= 7 for s in uploads
-    )
+    assert uploads and all(1 <= s["with"]["retention-days"] <= 7 for s in uploads)
 
 
 def test_one_approval_gates_every_push():
@@ -210,24 +211,6 @@ def test_a_release_must_be_on_main(tmp_path):
     off = _run_script([script, "HEAD", "origin/main"], repo)
     assert off.returncode == 1 and "not on main" in off.stdout + off.stderr
     assert _run_script([script, "nope", "origin/main"], repo).returncode == 2
-
-
-@pytest.mark.skipif(not BASH, reason="needs bash")
-@pytest.mark.parametrize(
-    ("version", "existing", "want"),
-    [
-        ("1.0.0", "", "move"),
-        ("1.0.0", "1.0.1\n1.0.0\n", "keep"),
-        ("1.1.0", "1.0.1\n1.0.0\n", "move"),
-        ("1.0.0-alpha.10", "1.0.0-alpha.9\n", "move"),
-        ("1.0.0-alpha.1", "1.0.0-alpha.9\n", "keep"),
-        ("1.0.0-alpha.1", "1.0.0\n", "move"),  # alpha and latest compete only with their own kind
-        ("1.0.0", "1.1.0-alpha.1\n", "move"),
-    ],
-)
-def test_a_moving_tag_moves_only_to_the_highest_version(version, existing, want):
-    r = _run_script(["scripts/moving-tag.sh", version], stdin=existing)
-    assert r.returncode == 0 and r.stdout.strip() == want, r.stderr
 
 
 def test_ci_and_scan_install_uv_from_hashes():
@@ -406,6 +389,74 @@ def test_compose_names():
         i.startswith("omnikrux-") and i.endswith(":dev") for i in today
     )
     ready = images(
-        clean | {"OMNIKRUX_IMAGES": "ghcr.io/omnikrux/omnikrux", "OMNIKRUX_TAG": "alpha"}
+        clean | {"OMNIKRUX_IMAGES": "ghcr.io/omnikrux/omnikrux", "OMNIKRUX_TAG": "0.1.0-alpha.2"}
     )
-    assert "ghcr.io/omnikrux/omnikrux-agents-shell:alpha" in ready and len(ready) == len(today)
+    assert "ghcr.io/omnikrux/omnikrux-agents-shell:0.1.0-alpha.2" in ready and len(ready) == len(
+        today
+    )
+
+
+def test_cosign_signs_by_digest_after_attest_and_before_the_version():
+    steps = WORKFLOW["jobs"]["join"]["steps"]
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    attest = next(i for i, n in enumerate(names) if n.startswith("actions/attest"))
+    sign = names.index("Sign with cosign")
+    assert names.index("Get cosign") < names.index("Join both types") and "login" not in "".join(
+        steps[names.index("Get cosign")]["run"]
+    )
+    assert attest < sign < names.index("Give the signed image its version")
+    run = steps[sign]["run"]
+    assert 'cosign sign --yes --recursive "$IMAGE@$DIGEST"' in run
+    assert 'cosign verify --certificate-identity "https://github.com/$WORKFLOW_REF"' in run
+    assert "token.actions.githubusercontent.com" in run and "$VERSION" not in run
+    assert _perm("join", "id-token") == "write"
+    assert (
+        "cosign"
+        not in WORKFLOW_FILE.read_text(encoding="utf-8").split("  push:")[1].split("  join:")[0]
+    )
+
+
+def _fake_cosign(tmp_path, content=b"#!/bin/sh\necho fake\n", sha=None):
+    import hashlib
+
+    rel = tmp_path / "rel"
+    rel.mkdir()
+    machine = subprocess.check_output([BASH, "-c", "uname -m"], text=True).strip()
+    arch = "arm64" if machine in ("aarch64", "arm64") else "amd64"
+    (rel / f"cosign-linux-{arch}").write_bytes(content)
+    sha = sha or hashlib.sha256(content).hexdigest()
+    df = tmp_path / "Dockerfile"
+    df.write_text(
+        f"ARG COSIGN_VERSION=9.9.9\nARG COSIGN_AMD64_SHA256={sha}\nARG COSIGN_ARM64_SHA256={sha}\n"
+    )
+    return df, {"COSIGN_BASE_URL": rel.as_uri()}
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash")
+def test_cosign_script_takes_version_and_checksum_from_the_dockerfile(tmp_path):
+    df, env = _fake_cosign(tmp_path)
+    out = tmp_path / "bin"
+    r = subprocess.run(
+        [BASH, "scripts/get-cosign.sh", str(out), str(df)],
+        cwd=ROOT, env=os.environ | env, capture_output=True, text=True, timeout=30, check=False,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert os.access(out / "cosign", os.X_OK)
+    # the real Dockerfile has what the script reads
+    real = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^ARG COSIGN_VERSION=\d+\.\d+\.\d+$", real, re.MULTILINE)
+    assert (
+        len(re.findall(r"^ARG COSIGN_(?:AMD64|ARM64)_SHA256=[0-9a-f]{64}$", real, re.MULTILINE))
+        == 2
+    )
+
+
+@pytest.mark.skipif(not BASH, reason="needs bash")
+def test_cosign_script_refuses_a_file_with_the_wrong_checksum(tmp_path):
+    df, env = _fake_cosign(tmp_path, sha="0" * 64)
+    out = tmp_path / "bin"
+    r = subprocess.run(
+        [BASH, "scripts/get-cosign.sh", str(out), str(df)],
+        cwd=ROOT, env=os.environ | env, capture_output=True, text=True, timeout=30, check=False,
+    )  # fmt: skip
+    assert r.returncode == 1 and not (out / "cosign").exists()
