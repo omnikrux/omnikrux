@@ -604,3 +604,13 @@ async def test_a_hidden_read_makes_no_plan(written):
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "not_allowed"
     async with written.app.state.sessionmaker() as session:
         assert not (await session.scalars(select(Plan))).all()
+
+
+def test_an_edit_may_not_change_a_provider_or_terraform_block():
+    head = 'terraform {\n}\nprovider "aws" {\n  region = "eu-west-1"\n}\n'
+    had = {"main.tf": head + MAIN}
+    for added in ('  shared_config_files = ["/x"]\n}\n', '  backend "http" {\n  }\n}\n'):
+        old = 'region = "eu-west-1"\n}\n' if "shared" in added else "terraform {\n}\n"
+        new = old[:-2] + added
+        edited = {"main.tf": had["main.tf"].replace(old, new)}
+        assert code_edit.risky(edited) - code_edit.risky(had), added

@@ -26,6 +26,7 @@ from omnikrux.infra.engine.tofu import (
     TofuFailed,
     file_blocks,
     found_lines,
+    settings,
     strip_comments,
 )
 from omnikrux.infra.environments import (
@@ -71,13 +72,13 @@ _VAR = re.compile(r"\bvar\.([\w-]+)")
 # local files, other providers and modules, a backend. shortcut: a deny list misses what it
 # doesn't name, upgrade to an allow list of resource types when Code mode outgrows the clouds' own
 _RISKY = re.compile(
-    r'^\s*(?:provisioner|provider|module)(?:\s+|\s*(?="))"?[\w-]+"?|^\s*terraform\s*\{'
-    r'|^\s*(?:data|resource)(?:\s+|\s*(?="))"?(?:external\b|http\b|local_\w*|null_\w*|archive_\w*'
+    r'(?:^|\*/)[ \t\r]*(?:provisioner|provider|module)(?:\s+|\s*(?="))"?[\w-]+"?|(?:^|\*/)[ \t\r]*terraform\s*\{'
+    r'|(?:^|\*/)[ \t\r]*(?:data|resource)(?:\s+|\s*(?="))"?(?:external\b|http\b|local_\w*|null_\w*|archive_\w*'
     r'|terraform_\w*)"?'
-    r"|^\s*ovf_deploy\s*\{"
+    r"|(?:^|\*/)[ \t\r]*ovf_deploy\s*\{"
     rf"|\b(?:{READS}|nonsensitive)\s*\([^)\n]*"
     # with the path: a new one is new
-    rf"|(?:^|\{{)[ \t]*(?:source|source_dir|source_file|filename|{FILE_ARGS})\s*=.*",
+    rf"|(?:^|\{{|\*/)[ \t\r]*(?:source|source_dir|source_file|filename|{FILE_ARGS})\s*=.*",
     re.MULTILINE,
 )
 
@@ -463,6 +464,7 @@ def risky(code: dict[str, str]) -> Counter:
                     for seen in (t, strip_comments(t)) for m in _RISKY.finditer(seen))  # fmt: skip
     stripped = {k: strip_comments(v) for k, v in code.items()}
     found += file_blocks(code, FILE_TYPES) + file_blocks(stripped, FILE_TYPES)
+    found += Counter(settings(code) | settings(stripped))
     return found + found_lines(code, GLUED)
 
 

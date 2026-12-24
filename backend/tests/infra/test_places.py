@@ -444,6 +444,20 @@ REFUSED_EVERYWHERE = [
         )
     ),
     'resource "azurerm_x" "x" { zip_file = "/x" }\n',
+    'resource "oci_datascience_job" "x" {\n  job_artifact = "/x"\n}\n',
+    'data "oci_resourcemanager_stack_tf_state" "x" {\n  local_path = "/x"\n}\n',
+    # a comment before the word, where the stripper is already out of step
+    *(
+        'locals {\n  a = "x${ /* " */ 1 }y"\n}\n/**/ ' + head
+        for head in (
+            'provisioner "local-exec" {\n}\n',
+            'module "m" {\n}\n',
+            'provider "aws" {\n}\n',
+            "terraform {\n}\n",
+            'data "terraform_remote_state" "x" {\n}\n',
+            'resource "azurerm_x" "x" {\n  /**/ zip_deploy_file = "/x"\n}\n',
+        )
+    ),
 ]
 
 
@@ -465,10 +479,19 @@ def test_a_push_may_keep_a_written_file_resource_but_not_add_or_change_one(kind)
 
 def test_the_checks_answer_fast_on_hostile_text():
     started = time.monotonic()
-    for text in ("file " * 60000, "module" + " " * 60000, 'resource "aws_s3_object" ' * 3000):
+    for text in (
+        "file " * 60000,
+        "module" + " " * 60000,
+        'resource "aws_s3_object" ' * 10000,
+        "data-" * 40000,
+        "module-" * 30000,
+        "provider {" * 20000,
+        "\n" * 200000,
+        "data /**/ " * 20000,
+    ):
         places_module.unsafe({"main.tf": text}, {})
         code_edit.risky({"main.tf": text})
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < 10
 
 
 def test_the_checks_leave_the_recorded_code_alone():
@@ -479,3 +502,21 @@ def test_the_checks_leave_the_recorded_code_alone():
         for pattern, _ in places_module._REFUSED + places_module._REFUSED_LINES:
             assert not pattern.search(files["main.tf"]), (path, pattern.pattern)
         assert not tofu.file_blocks(files, tofu.FILE_TYPES), path
+
+
+@pytest.mark.parametrize(
+    "main",
+    [
+        'data "\\u0074erraform_remote_state" "s" {\n  backend = "http"\n}\n',
+        'resource "\\u0061ws_s3_object" "x" {\n  source = "/x"\n}\n',
+    ],
+)
+def test_pushed_code_with_an_escaped_type_name_is_not_planned(main):
+    assert "escaped" in places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)
+
+
+def test_a_push_may_look_a_file_type_up_and_name_a_glob():
+    main = (
+        'data "azurerm_storage_blob" "x" {\n}\nlocals {\n  a = "b/data/*"\n  c = "d/files/*"\n}\n'
+    )
+    assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN) is None
