@@ -48,9 +48,16 @@
 .find kbd { font: 12px var(--okx-font-code); border: 1px solid var(--okx-border-strong); border-radius: 6px; padding: 1px 6px; color: var(--ink-3); }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
 .group { margin: 0; }
-.group h3, .group summary { display: flex; align-items: center; gap: 7px; margin: 0; padding: 12px 10px 4px; font-size: 13px; font-weight: 600; color: var(--ink-3); cursor: default; }
-.group summary { cursor: pointer; }
-.group ul { list-style: none; margin: 0; padding: 0; }
+.group + .group { margin-top: 10px; }
+.group summary { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 6px 10px; border-bottom: 1px solid var(--rule); font-size: 12px; font-weight: 600; color: var(--ink-3); cursor: pointer; list-style: none; user-select: none; }
+.group summary::-webkit-details-marker { display: none; }
+.group summary:hover { color: var(--ink-2); }
+.group summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
+.group h3 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
+.caret { flex: none; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(-45deg); transition: transform .12s; }
+.group[open] > summary .caret { transform: translateY(-2px) rotate(45deg); }
+.count { flex: none; font-variant-numeric: tabular-nums; font-weight: 500; }
+.group ul { list-style: none; margin: 2px 0 0; padding: 0 0 0 14px; }
 .row { display: flex; align-items: center; gap: 2px; height: 36px; box-sizing: border-box; padding: 0 4px 0 10px; border-radius: 9px; color: var(--ink-2); font-size: 14.5px; }
 .row:hover { background: var(--okx-hover); color: var(--ink); }
 .row[data-on] { background: color-mix(in srgb, var(--okx-accent) 10%, transparent); color: var(--ink); font-weight: 600; box-shadow: inset 2px 0 0 var(--okx-accent); }
@@ -152,6 +159,7 @@
   .ico, .cb, .tools button, .applied button { min-width: 44px; min-height: 44px; }
   .quiet, .btn { min-height: 44px; }
   .row { height: 44px; }
+  .group summary { min-height: 44px; box-sizing: border-box; }
   .row .ico { min-height: 44px; }
 }
 /* The box is narrow, whatever the browser's width: the page at 375 px and the small window alike. */
@@ -163,7 +171,7 @@
 }
 /* Too narrow for the bar: the percent stays, so send fits inside the box. */
 @container (max-width: 340px) { .cb .mbar { display: none; } .pct[data-hot] { color: var(--okx-warning); } }
-@media (prefers-reduced-motion: reduce) { .listcol { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .listcol, .caret { transition: none; } }
 .psearch { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; font-size: 14.5px; color: var(--ink); background: var(--surf); border: 1px solid var(--okx-border-strong); border-radius: 10px; }
 .plist { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; margin-top: 8px; }
 .popt { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; font: inherit; font-size: 14.5px; color: var(--ink); text-align: left; background: transparent; border: 0; border-radius: 8px; cursor: pointer; }

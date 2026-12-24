@@ -77,7 +77,7 @@ function NameFolder({ onName, onClose }: { onName(n: string): void; onClose(): v
 }
 
 export function ChatList({ ask, tell, onPick, onNew }: { ask: Ask; tell(text: string): void; onPick(id: string): void; onNew(): void }) {
-  const [q, setQ] = useState(""), [dq, setDq] = useState(""), [renaming, setRenaming] = useState<string | null>(null), qc = useQueryClient();
+  const [q, setQ] = useState(""), [dq, setDq] = useState(""), [renaming, setRenaming] = useState<string | null>(null), [flipped, setFlipped] = useState<string[]>([]), qc = useQueryClient();
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 250); return () => clearTimeout(t); }, [q]);
   const list = useConversations(dq), conv = useChat("conv"), now = Date.now();
   const days = useQuery({ queryKey: ["assistant", "retention"], queryFn: ({ signal }) => getJson<{ retention_days: number }>("/api/assistant/settings", signal), retry: false, staleTime: 300_000 });
@@ -103,9 +103,16 @@ export function ChatList({ ask, tell, onPick, onNew }: { ask: Ask; tell(text: st
         {list.isPending && <p className={s.hint} role="status">Opening your chats…</p>}
         {list.isError && <p className={s.err} role="alert">Your chats could not be read. {failure(list.error)} <button type="button" className={s.link} onClick={() => void list.refetch()}>Try again</button></p>}
         {list.isSuccess && secs.length === 0 && <p className={s.hint}>{dq ? `No chat has "${dq}" in it.` : "You have no chats yet. Ask something to start one."}</p>}
-        {secs.map(sec => sec.closed
-          ? <details key={sec.title} className={s.group}><summary>{sec.title}</summary><ul>{sec.chats.map(row)}</ul></details>
-          : <section key={sec.title} className={s.group} aria-label={sec.title}><h3>{sec.icon && <Ic n={sec.icon} size={15} />}{sec.title}</h3><ul>{sec.chats.map(row)}</ul></section>)}
+        {secs.map(sec => {
+          // Open at the start (Archived shut); a press flips it. A search opens every group so a hit is never hidden.
+          const id = (sec.icon === "folder" ? "f:" : "") + sec.title, open = !!dq || (flipped.includes(id) === !!sec.closed);
+          return <details key={id} className={s.group} open={open}>
+            <summary onClick={e => { e.preventDefault(); if (!dq) setFlipped(f => f.includes(id) ? f.filter(t => t !== id) : [...f, id]); }}>
+              <i className={s.caret} aria-hidden="true" />{sec.icon && <Ic n={sec.icon} size={15} />}<h3>{sec.title}</h3><span className={s.count}>{sec.chats.length}</span>
+            </summary>
+            <ul>{sec.chats.map(row)}</ul>
+          </details>;
+        })}
       </div>
       {days.data && <p className={s.keep}>{days.data.retention_days === 0 ? "Chats are not kept. This one is gone when you start another." : `Chats are deleted ${days.data.retention_days} days after the last message.`}</p>}
     </div>
