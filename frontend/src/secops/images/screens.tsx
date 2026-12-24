@@ -41,12 +41,17 @@ export function CodeScreen({ operator }: { operator: boolean }) {
   const q = useCode();
   const repos = useRepos(false);
   const fix = useOpenFix();
-  if (q.isPending) return <Loading />;
+  // a list that failed is pending again while it is re-read: keep the page then
+  if (q.isPending || (repos.isPending && !repos.errorUpdateCount)) return <Loading />;
+  const reposDown = <Down e={repos.error ?? "The repo list could not be read."} />;
   if (q.error || !q.data) return <Down e={q.error} />;
+  const rows = toCode(q.data);
+  if (!repos.data && !rows.length) return reposDown;
   return (
     <>
+      {!repos.data && reposDown}
       {fix.error && <p className={s.err} role="alert">{failure(fix.error)}</p>}
-      <CodePage rows={toCode(q.data)} gaps={codeGaps(q.data)} cut={codeCut(q.data)} reposRead={(repos.data ?? []).filter(r => r.score !== null).length} canFix={operator} busy={fix.isPending}
+      <CodePage rows={rows} gaps={codeGaps(q.data)} cut={codeCut(q.data)} reposRead={repos.data ? repos.data.filter(r => r.score !== null).length : null} canFix={operator} busy={fix.isPending}
         onOpen={id => go(`finding/${id}`)} onOpenFix={fix.mutate} />
     </>
   );

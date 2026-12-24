@@ -181,7 +181,10 @@ type Change = { id: string; name?: string; token?: string; mode?: "all" | "chose
 function ConnectionsList({ conns, admin, busy, writeError, writeGone, onConnect, onChange, onRemove, onDialogClose, reread }: { reread: () => void; conns: ConnApi[]; admin: boolean; busy: boolean; writeError: string | null; writeGone: boolean; onConnect: () => void; onChange: (c: Change, done?: () => void) => void; onRemove: (id: string, done: () => void) => void; onDialogClose: () => void }) {
   // Repos to tick come from the connection's own list; one query per connection in Chosen mode.
   const lists = useConnectionRepos(conns);
-  const views = conns.map((c, i) => toConnection(c, lists[i]?.data ?? []));
+  const views = conns.map((c, i) => ({
+    ...toConnection(c, lists[i]?.data ?? []),
+    reposUnread: lists[i]?.data ? undefined : lists[i]?.error ? `The repo list could not be read. ${failure(lists[i].error)}` : "Loading...",
+  }));
   const stamp = (id: string) => conns.find(x => x.id === id)?.version;
   return (
     <Connections connections={views} canEdit={admin} busy={busy} onConnect={onConnect}

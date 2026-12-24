@@ -33,6 +33,16 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SecopsApp /></QueryClientProvider>);
 
 describe("SecopsApp", () => {
+  it("never says no repo is listed when a connection's repo list cannot be read", async () => {
+    connections = [{ ...conn, mode: "chosen" }];
+    const rest = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url.includes("/connections/c1/repos")
+      ? ({ ok: false, status: 500, json: async () => ({ detail: "boom" }), text: async () => "boom" }) as Response : rest(url, init)));
+    location.hash = "#/secops/connections";
+    show();
+    expect(await screen.findByText(/The repo list could not be read/)).toBeTruthy();
+    expect(screen.queryByText(/No repo listed yet/)).toBeNull();
+  });
   it("asks to connect a platform when none is connected", async () => {
     connections = [];
     show();

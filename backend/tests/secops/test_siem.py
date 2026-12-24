@@ -6,9 +6,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI, Request
+from sqlalchemy import select
 
+from omnikrux.secops.models import Finding, Scan, SiemState
 from omnikrux.secops.rules import siem as rules
-from omnikrux.secops.siem import hosts, plans
+from omnikrux.secops.siem import hosts, plans, scan
+from omnikrux.secops.siem.wazuh import SiemError
 from tests.hub.split import bind, serving
 from tests.secops.conftest import connect
 from tests.secops.test_clusters import scan_all
@@ -158,6 +161,14 @@ async def link(client, w, **extra):
     got = await client.put("/api/secops/siem/link", json=body(w, **extra))
     assert got.status_code == 200, got.text
     return got.json()
+
+
+async def scan_row(state):
+    async with state.sessionmaker() as session:
+        session.add(
+            Scan(id="s1", connection_id="", started_at=NOW, started_by="t", state="running")
+        )
+        await session.commit()
 
 
 # --- the link ---------------------------------------------------------------------------------
@@ -490,3 +501,62 @@ async def test_a_new_address_needs_its_password_again(sec, app_for, wazuh):
             "/api/secops/siem/link" + ("/test" if route == admin.post else ""), json=moved
         )
         assert got.status_code == 422 and got.json()["detail"]["code"] == "password_needed"
+
+
+@pytest.mark.parametrize("answer", ["ok", "error"])
+async def test_a_link_removed_during_a_read_leaves_nothing(
+    sec, app_for, wazuh, monkeypatch, answer
+):
+    wazuh["agents"] = [agent("001", "web-1", "10.0.0.5")]
+    wazuh["alerts"] = [alert("001", "5710", 13)]
+    admin = await app_for("admin")
+    await link(admin, wazuh)
+    await scan_row(sec.state)
+    real = scan._read_wazuh
+
+    async def removed_meanwhile(state, row, now):
+        got = await real(state, row, now)
+        assert (await admin.delete("/api/secops/siem/link")).status_code == 200
+        if answer == "error":
+            raise SiemError("gone")
+        return got
+
+    monkeypatch.setattr(scan, "_read_wazuh", removed_meanwhile)
+    await scan.read(sec.state, "s1")
+    async with sec.state.sessionmaker() as session:
+        assert not list(await session.scalars(select(SiemState.key)))
+        assert not list(await session.scalars(select(Finding).where(Finding.status == "open")))
+
+
+async def test_a_cluster_that_fails_sometimes_does_not_restart_the_wait(sec, app_for, wazuh):
+    sec.hub.clusters = [{"id": "c1", "name": "kind", "environment": "development"}]
+    nodes = {"installed": False, "nodes": [{"name": "node-1", "ips": ["10.1.1.1"]}]}
+    admin = await app_for("admin")
+    await link(admin, wazuh)
+    await scan_row(sec.state)
+    for hours, state in ((0, nodes), (12, {"error": "down"}), (25, nodes)):
+        sec.hub.wazuh = {"state": state}
+        sec.state.clock = lambda at=NOW + timedelta(hours=hours): at
+        await scan.read(sec.state, "s1")
+    async with sec.state.sessionmaker() as session:
+        found = list(
+            await session.scalars(select(Finding).where(Finding.check_id == "siem.no-agent"))
+        )
+    assert [f.status for f in found] == ["open"]
+
+
+async def test_a_google_key_fits_the_source_plan(sec, app_for):
+    sec.hub.clusters = [{"id": "c1", "name": "kind", "environment": "development"}]
+    sec.hub.identity = {"accounts": [{"account_id": "p1", "provider": "gcp", "name": "prod"}]}
+    sec.hub.wazuh = {"plan": {"plan_id": "k2", "approval": "needed"},
+                     "state": {"installed": True, "manager_ready": True, "indexer_ready": True, "version": "4.14.11", "nodes": []},
+                     "agents": {"total": 0, "items": []}, "alerts": {"items": []}, "source-counts": {"counts": {}}}  # fmt: skip
+    admin = await app_for("admin")
+    await admin.post("/api/secops/siem/install/plan", json={"cluster_id": "c1"})
+    await admin.post("/api/secops/siem/read")
+    key = "k" * 2300
+    got = await admin.post(
+        "/api/secops/siem/sources/gcp:p1:audit/plan", json={"secrets": {"credentials_json": key}}
+    )
+    assert got.status_code == 200, got.text
+    assert sec.hub.calls[-1]["body"]["secret_files"]["gcp_p1_audit.gcp-credentials.json"] == key

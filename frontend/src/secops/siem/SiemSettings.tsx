@@ -4,6 +4,7 @@ import { Swap } from "../../design/Swap";
 import { GoneNotice, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { ReviewSheet } from "../../features/shell/ReviewSheet";
+import { Empty } from "../parts";
 import s from "../Secops.module.css";
 import { Dialog } from "./Dialog";
 import { LinkForm } from "./SetUp";
@@ -99,11 +100,12 @@ function DestCard({ d, onEdit }: { d: Destination; onEdit: () => void }) {
 }
 
 function Wazuh({ onGo }: { onGo: () => void }) {
-  const st = useStatus().data, link = useLink(st?.mode === "linked").data?.link ?? null, unlink = useUnlink(), test = useTestLink();
+  const status = useStatus(), st = status.data, link = useLink(st?.mode === "linked").data?.link ?? null, unlink = useUnlink(), test = useTestLink();
   const [edit, setEdit] = useState(false), [sure, setSure] = useState(false);
   // Unlinked by someone else while Edit link is open: the form stays, with what was typed, and says so.
   const editor = edit && <Dialog title="Edit Wazuh link" onClose={() => setEdit(false)}><LinkForm initial={link} gone={st?.mode !== "linked"} onDone={() => setEdit(false)} onCancel={() => setEdit(false)} /></Dialog>;
-  if (!st || st.mode === "none") return <><div className={s.empty}><b>No SIEM linked</b>Link a Wazuh or install one in a cluster.<button className="okx-btn okx-btn--sm" onClick={onGo}>Go to SIEM</button></div>{editor}</>;
+  if (!st) return status.error ? <Empty title="Security did not answer">{failure(status.error)}</Empty> : <p role="status" className={s.tiny}>Loading...</p>;
+  if (st.mode === "none") return <><div className={s.empty}><b>No SIEM linked</b>Link a Wazuh or install one in a cluster.<button className="okx-btn okx-btn--sm" onClick={onGo}>Go to SIEM</button></div>{editor}</>;
   const w = st.wazuh;
   return (
     <>

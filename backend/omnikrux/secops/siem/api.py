@@ -97,7 +97,10 @@ class MachinesBody(BaseModel):
 
 
 class SourceBody(BaseModel):
-    secrets: dict[Annotated[str, Field(max_length=100)], Secret] = {}
+    secrets: dict[
+        Annotated[str, Field(max_length=100)],
+        Annotated[str, Field(max_length=10_000)],  # a Google JSON key is about 2,300 letters
+    ] = {}
 
 
 async def stored(request: Request) -> SiemLink | None:
@@ -354,7 +357,10 @@ async def link_delete(request: Request) -> dict:
             await scan.close_findings(
                 session, state.clock(), "The Wazuh was removed from OmniKrux."
             )
-            await session.execute(delete(SiemState))
+            # not all of SiemState: `sent` and `audit_cursor` say where sending stopped
+            await session.execute(
+                delete(SiemState).where(SiemState.key.in_(("read", "seen", "sources")))
+            )
             await session.execute(delete(SiemLink))
             await session.commit()
         return {"mode": "none"}

@@ -22,13 +22,15 @@ export function PipelinesScreen({ at, scanning }: { at?: [string, string]; scann
   const gaps = useNotChecked();
   const found = useRunFindings();
   if (at) return <One repoId={at[0]} name={at[1]} />;
-  if (list.isPending) return <p role="status">Loading...</p>;
+  // a read that failed is pending again while it is re-read: keep the page then
+  if (list.isPending || (gaps.isPending && !gaps.errorUpdateCount) || (found.isPending && !found.errorUpdateCount)) return <p role="status">Loading...</p>;
   if (list.error || !list.data) return <Empty title="Security did not answer">{failure(list.error)}</Empty>;
   return (
     <>
       <Head title="Pipelines">How your pipelines run: success, flaky jobs, time and minutes. Worst first.</Head>
+      {(gaps.errorUpdateCount || found.errorUpdateCount) > 0 && (!gaps.data || !found.data) && <Empty title="Security did not answer">{failure(gaps.error ?? found.error ?? "Part of this page could not be read.")}</Empty>}
       <PipelinesPage data={list.data} days={days} onDays={setDays} scanning={scanning} gaps={gaps.data?.not_checked ?? []}
-        findings={found.data?.findings ?? []} onFinding={toFinding}
+        findings={found.data?.findings ?? null} onFinding={toFinding}
         onOpen={(r) => { location.hash = `#/secops/pipeline/${encodeURIComponent(r.repo.id)}/${encodeURIComponent(r.pipeline)}`; }} />
     </>
   );

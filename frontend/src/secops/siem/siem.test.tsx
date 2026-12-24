@@ -245,3 +245,25 @@ describe("Settings, SIEM, deleted by someone else", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
+
+describe("Security settings, SIEM", () => {
+  const linked = { mode: "linked", cluster_id: null, manager_url: "https://w:55000", manager_user: "api", manager_password_set: true, indexer_url: "https://w:9200", indexer_user: "idx", indexer_password_set: true, ca_pem_set: false, agent_address: "10.0.0.9", enrollment_password_set: false };
+  it("says why when the status cannot be read, never that nothing is linked", async () => {
+    wrap(<SiemSettings onGo={vi.fn()} />);
+    expect(await screen.findByText("Security did not answer")).toBeTruthy();
+    expect(screen.queryByText("No SIEM linked")).toBeNull();
+  });
+  it("sends an emptied agent address, so it is cleared", async () => {
+    answers["GET /api/secops/siem"] = status();
+    answers["GET /api/secops/siem/link"] = { link: linked };
+    answers["GET /api/secops/siem/destinations"] = { items: [] };
+    answers["PUT /api/secops/siem/link"] = linked;
+    wrap(<SiemSettings onGo={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Edit link"));
+    const form = within(screen.getByRole("dialog"));
+    fireEvent.change(form.getByLabelText("Address agents use to reach the manager (optional)"), { target: { value: "" } });
+    fireEvent.click(form.getByRole("button", { name: "Save link" }));
+    await waitFor(() => expect(calls.find(c => c.key === "PUT /api/secops/siem/link")).toBeTruthy());
+    expect(calls.find(c => c.key === "PUT /api/secops/siem/link")?.body).toMatchObject({ agent_address: "" });
+  });
+});

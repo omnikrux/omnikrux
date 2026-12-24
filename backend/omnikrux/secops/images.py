@@ -227,10 +227,15 @@ async def read_registry(state: Any, reg: RegistryConn, db_reason: str | None, bu
         listing_error: RegistryError | None = None
         try:
             for name in names[:MAX_REPOS]:
-                tags = [
-                    replace(t, registry=imagenames.host(t.registry))
-                    for t in await client.tags(name)
-                ]
+                try:
+                    listed = await client.tags(name)
+                except RegistryError as exc:
+                    if exc.code not in ("forbidden", "not_found"):
+                        raise
+                    complete = False  # this one only: the others are still read
+                    gaps.append((reg.id, "registry", f"{name}: {registry_words(exc, reg.kind)}"))
+                    continue
+                tags = [replace(t, registry=imagenames.host(t.registry)) for t in listed]
                 listing[
                     imagenames.key_of(
                         tags[0].registry if tags else imagenames.host(reg.base_url or "docker.io"),
@@ -505,7 +510,8 @@ async def keyless_and_keys(session) -> tuple[list[tuple[str, bytes]], list[tuple
             ids.append((t.issuer, t.identity))
     for conn in await session.scalars(select(Connection)):
         names = {n.split("/")[0] for n in await session.scalars(
-            select(Repo.full_name).where(Repo.connection_id == conn.id))}  # fmt: skip
+            select(Repo.full_name).where(Repo.connection_id == conn.id, Repo.listed))
+            if scanner.in_scope(conn, n)}  # fmt: skip
         for org in sorted(names):
             if conn.kind == "github":
                 ids.append((KEYLESS["github"][0], KEYLESS["github"][1].format(org=re.escape(org))))
@@ -545,7 +551,7 @@ async def check_signatures(state, session, rows: list[Image], budget, regs_by_id
         await session.execute(update(Image).where(Image.id == row.id).values(
             signature={"state": sig.state, "signer": sig.signer, "issuer": sig.issuer,
                        "provenance": sig.provenance, "note": sig.note},
-            signed_checked=now if sig.state != "not_checked" else None))  # fmt: skip
+            signed_checked=now))  # fmt: skip
         await session.commit()
 
 
@@ -575,12 +581,17 @@ async def findings(
     critical = 0
     proofs = {f.repo_id: (f.target or {}).get("proof") or {} for f in await session.scalars(
         select(Finding).where(Finding.check_id == "img.vulnerable"))}  # fmt: skip
+    # the never or longest unchecked first: the signature budget is small too
+    to_sign = sorted(
+        (r for rows in by_key.values() for r in current_rows(rows)),
+        key=lambda r: (r.signed_checked is not None, str(r.signed_checked), r.key),
+    )
+    await check_signatures(state, session, to_sign, budget, regs_by_id)
     # the oldest (or no) tag proof first: the proof budget is small, so every image gets a turn
     for key, rows in sorted(
         by_key.items(), key=lambda kv: (proofs.get(f"image:{kv[0]}", {}).get("db") or "", kv[0])
     ):
         current = current_rows(rows)
-        await check_signatures(state, session, current, budget, regs_by_id)
         if not current:
             continue  # nothing of it was scanned: no word either way
         vulns = dedupe([v for r in current for v in await session.scalars(

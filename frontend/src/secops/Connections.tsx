@@ -65,7 +65,8 @@ function Card({ c, canEdit: editor, busy = false, gone = false, typed, release, 
       ) : (
         <div>
           <p className={s.lbl}>Read these repos</p>
-          {c.repos.length === 0 && <span className={s.tiny}>No repo listed yet. They appear here once a scan has listed them.</span>}
+          {c.reposUnread && <p className={s.tiny} role="status">{c.reposUnread}</p>}
+          {!c.reposUnread && c.repos.length === 0 && <span className={s.tiny}>No repo listed yet. They appear here once a scan has listed them.</span>}
           {c.repos.length > 0 && !c.repos.some(r => r.chosen) && <p className={s.tiny} role="status">No repo is chosen, so nothing is read.</p>}
           {c.repos.map(r => <label className={s.chk} key={r.name}><input type="checkbox" disabled={!canEdit} checked={r.chosen} onChange={e => onChoose(c.id, r.name, e.target.checked)} />{r.name}</label>)}
         </div>

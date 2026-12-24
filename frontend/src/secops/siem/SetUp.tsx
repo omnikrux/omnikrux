@@ -24,7 +24,8 @@ export function LinkForm({ initial, gone: goneProp = false, onDone, onCancel }: 
   const changed = (): LinkBody => {
     if (!base) return body();
     const all = body(), out: LinkBody = {};
-    for (const k of ["manager_url", "manager_user", "indexer_url", "indexer_user", "agent_address"] as const) if (all[k] !== undefined && all[k] !== (base[k] ?? "")) out[k] = all[k];
+    for (const k of ["manager_url", "manager_user", "indexer_url", "indexer_user"] as const) if (all[k] !== undefined && all[k] !== (base[k] ?? "")) out[k] = all[k];
+    if (v.agent_address !== (base.agent_address ?? "")) out.agent_address = v.agent_address; // empty clears it
     return { ...out, ca_pem: all.ca_pem, manager_password: all.manager_password, indexer_password: all.indexer_password };
   };
   const gone = goneProp || isGone(save.error);

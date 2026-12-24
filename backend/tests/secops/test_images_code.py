@@ -5,12 +5,12 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
-from omnikrux.secops import imagenames
+from omnikrux.secops import imagenames, images
 from omnikrux.secops.code import bump_edit, fix_version, refs_in, to_hits
 from omnikrux.secops.imagefacts import CodeHit, ImageRef, ImageScan, Package, Signature, Vuln
-from omnikrux.secops.models import Finding, Image
+from omnikrux.secops.models import Connection, Finding, Image, RegistryConn, Repo, Scan
 from omnikrux.secops.registries import RegistryError
 from omnikrux.secops.tools import ToolError
 from tests.secops import fakes
@@ -769,3 +769,72 @@ async def test_images_of_an_organization_the_token_cannot_list_are_kept(sec, app
         "ghcr.io/acme/lib"
     ]
     assert len((await admin.get("/api/secops/findings?area=images")).json()["findings"]) == 1
+
+
+async def test_only_owners_of_repos_in_scope_are_trusted_signers(sec, app_for):
+    admin = await app_for("admin")
+    await connect(admin)
+    async with sec.state.sessionmaker() as session:
+        conn = await session.scalar(select(Connection))
+        conn.mode, conn.excluded = "all", ["other/b"]
+        await session.execute(delete(Repo))
+        for i, (name, listed) in enumerate(
+            (("mine/a", True), ("other/b", True), ("gone/c", False))
+        ):
+            session.add(Repo(id=f"r{i}", connection_id=conn.id, platform_id=str(i), full_name=name,
+                             default_branch="main", head="h", public=False, archived=False,
+                             url="https://x", listed=listed))  # fmt: skip
+        await session.commit()
+        _, ids = await images.keyless_and_keys(session)
+    text = " ".join(rx for _, rx in ids)
+    assert "mine" in text and "other" not in text and "gone" not in text
+
+
+async def test_one_repository_the_token_may_not_read_does_not_stop_the_others(sec):
+    class Partly(FakeRegistry):
+        async def tags(self, repo):
+            if repo == "acme/a":
+                raise RegistryError("forbidden", "no")
+            return self.refs[repo]
+
+    refs = {
+        n: [ImageRef("ghcr.io", n, "1", f"sha256:{n[-1]}")] for n in ("acme/a", "acme/b", "acme/c")
+    }
+    sec.state.make_registry = lambda *a, **k: Partly(refs)
+
+    async def scan(ref, cache, auth):
+        return image_scan(ref)
+
+    sec.state.tools.scan_image = scan
+    reg = RegistryConn(id="r1", kind="ghcr", name="G", token=sec.state.box.encrypt(b"t"),
+                       mode="all", chosen=[], excluded=[])  # fmt: skip
+    out, gaps, complete, _ = await images.read_registry(
+        sec.state, reg, None, {"scans": 10}, {"fresh": set(), "running": set()}
+    )
+    assert sorted(ref.repository for ref, _ in out) == ["acme/b", "acme/c"]
+    assert not complete and any("acme/a" in words for _, _, words in gaps)
+
+
+async def test_images_that_cannot_be_checked_do_not_take_every_turn(sec):
+    asked, start = [], datetime(2026, 12, 1, tzinfo=UTC)
+
+    async def verify(ref, keys, identities, auth):
+        asked.append(ref.repository)
+        return Signature("not_checked", note="no login")
+
+    sec.state.tools.verify = verify
+    async with sec.state.sessionmaker() as session:
+        for i in range(41):
+            session.add(Image(id=f"i{i}", key=f"ghcr.io/acme/{i:02}", ident=f"sha256:{i}",
+                              host="ghcr.io", repository=f"acme/{i:02}", digest=f"sha256:{i}",
+                              workloads=[], scanned_at=start, seen_at=start))  # fmt: skip
+        session.add(
+            Scan(id="s", connection_id="", started_at=start, started_by="t", state="running")
+        )
+        await session.commit()
+        for day in (0, 1):
+            now = start + timedelta(days=day, hours=1)
+            sec.state.clock = lambda at=now: at
+            budget = {"verify": images.MAX_VERIFY, "proofs": 0, "scans": 0}
+            await images.findings(sec.state, session, "s", now, False, set(), {}, budget, None)
+    assert "acme/40" in asked[images.MAX_VERIFY :]

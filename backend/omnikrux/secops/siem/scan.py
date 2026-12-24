@@ -159,11 +159,15 @@ async def read(state: Any, scan_id: str | None = None) -> int:
     except (SiemError, KeyError, TypeError, ValueError, AttributeError) as exc:
         say = str(exc) if isinstance(exc, SiemError) else "The Wazuh answer could not be read."
         async with state.sessionmaker() as session:
+            if await session.get(SiemLink, "wazuh") is None:
+                return 0  # removed while it was read
             wazuh.update(status="error", error=say)
             await put_state(session, "read", {**snap, "wazuh": wazuh}, now)
             await session.commit()
         return 0
     async with state.sessionmaker() as session:
+        if await session.get(SiemLink, "wazuh") is None:
+            return 0  # removed while it was read: nobody would ever close what is written now
         seen_before = await get_state(session, "seen")
         remembered = await get_state(session, "sources")
         github = [
@@ -175,6 +179,8 @@ async def read(state: Any, scan_id: str | None = None) -> int:
         seen = {k: v for k, v in seen_before.items() if k in uncovered}
         for k in uncovered:
             seen.setdefault(k, now.isoformat())
+        if not inv["machines_read"]:
+            seen = {**seen_before, **seen}  # a machine not listed this time keeps its start time
         defs = sources.catalog(inv["accounts"], github)
         items, remembered = sources.with_state(
             defs, got["counts"], remembered, inv["configured"], now
