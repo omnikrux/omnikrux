@@ -1,13 +1,14 @@
 import asyncio
 import email
 import email.policy
+import time
 from datetime import UTC, datetime
 
 import pytest
 
 from omnikrux.config import Settings
 from omnikrux.email.providers import Endpoints, ProviderError, Query
-from omnikrux.email.providers.imap import ImapProvider, LoginGate
+from omnikrux.email.providers.imap import ImapProvider, LoginGate, header_from
 from omnikrux.email.providers.imapclient import AuthError
 from tests.email.fakeimap import Box, FakeImap, mail
 
@@ -414,6 +415,60 @@ async def test_implicit_tls_connects_to_the_address_and_checks_the_name(monkeypa
         await conn.open("ana", "pw")
     # each checked address in turn, the name always the one TLS checks
     assert seen == [("2001:db8::5", "mail.example.com"), ("203.0.113.5", "mail.example.com")]
+
+
+# headers the standard library cannot read: a stranger's mail must never stop the sync
+BROKEN = ['"', '"ana', "(" * 3000, "<" * 3000, "=?", "a@[", "x:" * 3000]
+
+
+def raw_mail(name: str, value: str) -> bytes:
+    return f"{name}: {value}\r\nSubject: broken\r\n\r\nBody\r\n".encode()
+
+
+@pytest.mark.parametrize("name", ["From", "To", "Cc", "Message-ID", "References", "Subject"])
+@pytest.mark.parametrize("value", BROKEN)
+async def test_a_broken_header_still_lists(imap, name, value):
+    broken = imap.add(raw=raw_mail(name, value))
+    good = imap.add()
+    inbox = (await folders(imap))["INBOX"]
+    sync = await imap.provider.changes(inbox, None)
+    assert {h.message_id for h in sync.upserts} == {f"INBOX|{broken}", f"INBOX|{good}"}
+    assert sync.cursor
+
+
+async def test_a_very_long_recipient_list_is_read_fast(imap):
+    imap.add(raw=raw_mail("To", ", ".join(["a@example.com"] * 20_000)))
+    inbox = (await folders(imap))["INBOX"]
+    started = time.monotonic()
+    (row,) = (await imap.provider.changes(inbox, None)).upserts
+    assert row.to_count and time.monotonic() - started < 1
+
+
+def test_a_broken_content_type_still_lists():
+    # read alone: the fake server cannot describe the parts of such a mail
+    raw = raw_mail("Content-Type", "]*0/;..*0*")
+    assert header_from("INBOX", {"UID": "1", "BODY[HEADER]": raw}).subject == "broken"
+
+
+def fetched(headers: str):
+    raw = (headers + "\r\n\r\n").encode()
+    return header_from("INBOX", {"UID": "1", "BODY[HEADER]": raw})
+
+
+def test_a_date_out_of_range_still_lists():
+    assert fetched("Date: Fri, 31 Dec 9999 23:59:59 -0500").sent_at.year < 9999
+
+
+def test_long_quoted_headers_are_read_fast():
+    quotes = '"' * 10_000
+    started = time.monotonic()
+    fetched(f"From: {quotes}\r\nTo: {quotes}\r\nCc: {quotes}")
+    assert time.monotonic() - started < 1
+
+
+def test_every_recipient_of_a_large_mailing_is_counted():
+    to = ", ".join(f'"Last{i}, First" <user{i}@example.com>' for i in range(400))
+    assert fetched(f"To: {to}").to_count == 400
 
 
 async def test_an_untagged_line_before_the_plus_does_not_refuse_the_draft(imap):

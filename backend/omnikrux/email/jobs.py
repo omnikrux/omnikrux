@@ -297,7 +297,7 @@ class Jobs:
             pass
         return await self._add("send_later", account_id, draft_id, None, due, tz, note)
 
-    async def send_now(self, job_id: int) -> str:
+    async def send_now(self, job_id: int, *, actor) -> str:
         """`sent`, `gone` (no such job) or `running` (it is being sent already)."""
         async with self.sessions() as session:
             before = await session.get(JobRow, job_id)
@@ -317,7 +317,7 @@ class Jobs:
             return "gone"
         await self._set(job_id, "sending")
         try:
-            await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)
+            await send_draft(self.state, job.account_id, job.message_id, actor=actor)
         except SendBusy:
             await self._set(job_id, was)
             return "running"
