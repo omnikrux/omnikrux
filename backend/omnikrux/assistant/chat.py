@@ -14,6 +14,7 @@ import aiohttp
 from omnikrux.assistant import chatgpt
 from omnikrux.assistant.chatgpt import ProviderDown
 from omnikrux.assistant.egress import Egress, EgressRefused
+from omnikrux.assistant.files import parts_of
 from omnikrux.assistant.models import Provider
 from omnikrux.assistant.probe import auth, root_of
 
@@ -211,6 +212,11 @@ def as_anthropic(messages: list[dict]) -> tuple[str, list[dict]]:
                          "input": _json_or_none(c["function"]["arguments"]) or {}}
                         for c in m["tool_calls"]]  # fmt: skip
             turns.append({"role": "assistant", "content": content})
+        elif isinstance(m["content"], list):  # a person's message with pictures
+            text, pics = parts_of(m["content"])
+            turns.append({"role": m["role"], "content": [{"type": "text", "text": text or "."}] + [
+                {"type": "image", "source": {"type": "base64", "media_type": t, "data": b}}
+                for t, b in pics]})  # fmt: skip
         else:
             turns.append({"role": m["role"], "content": m["content"] or "."})
     return system, turns
@@ -300,6 +306,11 @@ def as_responses(messages: list[dict]) -> tuple[str, list[dict]]:
                 items.append({"role": "assistant", "content": m["content"]})
             items += [{"type": "function_call", "call_id": c["id"], "name": c["function"]["name"],
                        "arguments": c["function"]["arguments"]} for c in m["tool_calls"]]  # fmt: skip
+        elif isinstance(m["content"], list):
+            text, pics = parts_of(m["content"])
+            items.append({"role": m["role"], "content": [{"type": "input_text", "text": text or "."}]
+                          + [{"type": "input_image", "image_url": f"data:{t};base64,{b}"}
+                             for t, b in pics]})  # fmt: skip
         elif m["role"] != "system":
             items.append({"role": m["role"], "content": m["content"] or "."})
     return instructions, items

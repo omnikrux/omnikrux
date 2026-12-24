@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, LargeBinary, String
+from sqlalchemy import JSON, Boolean, DateTime, Integer, LargeBinary, String, Text, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
@@ -54,6 +54,7 @@ class ProviderModel(Base):
     context: Mapped[int | None] = mapped_column(Integer, nullable=True)  # null: unknown
     override_tools: Mapped[str | None] = mapped_column(String, nullable=True)
     override_context: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pictures: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # null: not known
 
 
 class Usage(Base):
@@ -82,6 +83,14 @@ class Conversation(Base):
     title: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    favourite: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    uses_apps: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    folder: Mapped[str | None] = mapped_column(String(60), nullable=True)  # no folder table
+    # What the model gets in place of the messages up to `summary_upto`, and whose data is in it
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary_upto: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary_apps: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class Message(Base):
@@ -93,6 +102,21 @@ class Message(Base):
     role: Mapped[str] = mapped_column(String)  # user, assistant or applied (window only)
     text: Mapped[str] = mapped_column(String)
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class File(Base):
+    """A file or picture on a person's message; deleted with its message and its chat."""
+
+    __tablename__ = "assistant_files"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    person: Mapped[str] = mapped_column(String)
+    conversation_id: Mapped[str] = mapped_column(String, index=True)
+    message_id: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    type: Mapped[str] = mapped_column(String)  # what the bytes are, never what the person said
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

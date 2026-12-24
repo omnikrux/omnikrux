@@ -160,7 +160,7 @@ def out(p: Provider, found: list[ProviderModel], standing: dict | None = None) -
             {
                 "id": m.model_id, "tools": m.override_tools or m.tools,
                 "context": m.override_context or m.context, "found_tools": m.tools,
-                "found_context": m.context,
+                "found_context": m.context, "pictures": m.pictures,
                 "overridden": bool(m.override_tools or m.override_context),
             }
             for m in found
@@ -217,10 +217,16 @@ async def store_probe(session, p: Provider, result: tuple[tuple, list | str]) ->
         row = old.get(f.id)
         if row is None:
             session.add(
-                ProviderModel(provider_id=p.id, model_id=f.id, tools=f.tools, context=f.context)
+                ProviderModel(
+                    provider_id=p.id,
+                    model_id=f.id,
+                    tools=f.tools,
+                    context=f.context,
+                    pictures=f.pictures,
+                )
             )
         else:
-            row.tools, row.context = f.tools, f.context
+            row.tools, row.context, row.pictures = f.tools, f.context, f.pictures
 
 
 async def probe_and_store(request: Request, provider_id: str) -> dict:
