@@ -274,7 +274,9 @@ def _capacity(m: dict, source_id: str, now: datetime) -> str:
 
 
 class Failed(Exception):
-    pass
+    def __init__(self, said: str, anon: str | None = None) -> None:
+        super().__init__(said)
+        self.anon = anon or said  # the same without people's names
 
 
 def _contacts(m: dict, now: datetime) -> str:
@@ -305,10 +307,12 @@ def _contacts(m: dict, now: datetime) -> str:
         elif state != "ok":
             unsure.append(f"{rule['name']} ({why})")
     if bad:
-        raise Failed(_some(bad) + ".")
+        anon = f"{len(bad)} active rules have no delivery that worked on record."
+        raise Failed(_some(bad) + ".", anon)
     _cut(m)
     if unsure:
-        raise Unread(f"Delivery of rules that run in their tool isn't proven: {_some(unsure)}.")
+        said = f"Delivery of rules that run in their tool isn't proven: {_some(unsure)}."
+        raise Unread(said, f"Delivery of {len(unsure)} rules that run in their tool isn't proven.")
     return f"Each of {len(active)} active rules sends to a contact point that worked in 90 days."
 
 
@@ -331,7 +335,8 @@ def _notified(v: dict, now: datetime) -> str:
             if now - datetime.fromisoformat(o["created_at"]) > OWED_LIMIT
         ]
     if wrong:
-        raise Failed(f"{_some(wrong)}. {words}")
+        anon = f"{len(wrong)} notifications are owed or were not sent. {words}"
+        raise Failed(f"{_some(wrong)}. {words}", anon)
     m = _current(got, "Monitoring", now)
     active = _active(m)
     _cut(m)
@@ -343,7 +348,8 @@ def _notified(v: dict, now: datetime) -> str:
     unsure = [f"{r['name']} ({_delivered(r)[1]})" for r in active
               if r["engine"] == "tool" and _delivered(r)[0] == "unknown"]  # fmt: skip
     if unsure:
-        raise Unread(f"Delivery of these can't be read: {_some(unsure)}. {words}")
+        said = f"Delivery of these can't be read: {_some(unsure)}. {words}"
+        raise Unread(said, f"Delivery of {len(unsure)} rules can't be read. {words}")
     if not whole:
         raise Unread(f"Nothing unsent was seen, but not every day is covered. {words}")
     return f"Nothing is owed and every alert seen sent its notification. {words}"
@@ -356,7 +362,9 @@ def _silences(m: dict, now: datetime) -> str:
         if now - datetime.fromisoformat(s["starts_at"]) > SILENCE_LIMIT
     ]
     if old:
-        raise Failed("; ".join(old[:5]) + (f"; and {len(old) - 5} more" if len(old) > 5 else ""))
+        more = f"; and {len(old) - 5} more" if len(old) > 5 else ""
+        anon = f"{len(old)} silences have been active for more than 30 days."
+        raise Failed("; ".join(old[:5]) + more, anon)
     _cut(m)
     if m["problems"]:
         raise Unread("Not every silence was read: " + _some(m["problems"]))
@@ -373,15 +381,17 @@ def _rota(c: dict, now: datetime) -> str:
         t = datetime.fromisoformat(stamp).astimezone(zone)
         return f"{t:%a} {t.day} {t:%b %H:%M}"
 
-    wrong = []
+    wrong, few = [], []
     if len(c["people"]) < 2:
         who = ", ".join(c["people"]) or "nobody"
         wrong.append(f"Only {who} is on the rota for the next {c['days']} days")
+        few.append(f"People on the rota for the next {c['days']} days: {len(c['people'])}")
     holes = [f"{when(g['start'])} to {when(g['end'])}" for g in c["gaps"]]
     if holes:
         wrong.append(f"Nobody is on call ({c['zone']}): {_some(holes)}")
     if wrong:
-        raise Failed(". ".join(wrong) + ".")
+        anon = ". ".join(few + wrong[len(few) :]) + "."
+        raise Failed(". ".join(wrong) + ".", anon)
     if c["truncated"]:
         raise Unread("Only part of the rota's gaps was read.")
     return f"{len(c['people'])} people cover every hour of the next {c['days']} days."
@@ -389,15 +399,18 @@ def _rota(c: dict, now: datetime) -> str:
 
 def _judge(check: Check, test, target=None, title=None) -> dict:
     try:
-        return _result(check, "pass", test(), target, title)
+        said = test()  # a pass names nobody
+        return _result(check, "pass", said, target, title, said)
     except Failed as exc:
-        return _result(check, "fail", str(exc), target, title)
+        return _result(check, "fail", str(exc), target, title, exc.anon)
     except NotSetUp as exc:
-        return _result(check, "fail", f"Not set up: {exc}", target, title)
+        said = f"Not set up: {exc}"
+        return _result(check, "fail", said, target, title, said)
     except Unread as exc:
-        return _result(check, "unread", str(exc), target, title)
+        return _result(check, "unread", str(exc), target, title, exc.anon)
     except (TypeError, ValueError, AttributeError, KeyError):  # a wrong shape never passes
-        return _result(check, "unread", "The app gave a value this can't read.", target, title)
+        words = "The app gave a value this can't read."
+        return _result(check, "unread", words, target, title, words)
 
 
 def results(v: dict, clusters: list[dict] | str, now: datetime) -> list[dict]:

@@ -813,8 +813,11 @@ def test_other_hosts_the_server_names_are_checked_too(monkeypatch):
         checked.getaddrinfo("p01.rebind.test", 80, socket.AF_UNSPEC, socket.SOCK_STREAM)
 
 
-async def test_a_save_says_it_is_newer_in_the_stored_file(dav):
+async def test_a_save_says_it_is_newer_in_the_stored_file(dav, monkeypatch):
     """X128 F10: DTSTAMP moves to now and SEQUENCE goes up on every save, invited or not."""
+    # DTSTAMP has whole seconds: give the two saves their own times
+    clock = iter(datetime(2026, 12, 1, 9, 0, s, tzinfo=UTC) for s in range(60))
+    monkeypatch.setattr("omnikrux.calendar.providers.caldav.now", lambda: next(clock))
     made = await dav.provider.create(dav.ops, timed(1, 14, "Retro"))
     path = made.id.partition("|")[0]
 

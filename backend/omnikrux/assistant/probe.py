@@ -98,11 +98,18 @@ async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tupl
             listed = await egress.get_json(
                 f"{root}/api/v1/models", on_network=on_network, headers=headers
             )
-            for row in listed.get("data", []) if isinstance(listed, dict) else []:
-                if isinstance(row, dict) and isinstance(row.get("id"), str):
-                    trained = (row.get("capabilities") or {}).get("trained_for_tool_use")
-                    context = _int(row.get("max_context_length"))
-                    out[row["id"]] = ("native" if trained else "prompted", context)
+            for row in listed.get("models", []) if isinstance(listed, dict) else []:
+                if not isinstance(row, dict):
+                    continue
+                loaded = [i for i in row.get("loaded_instances") or [] if isinstance(i, dict)]
+                trained = (row.get("capabilities") or {}).get("trained_for_tool_use")
+                in_memory = (loaded[0].get("config") or {}) if loaded else {}
+                context = _int(in_memory.get("context_length")) or _int(
+                    row.get("max_context_length")
+                )
+                for name in (row.get("key"), *(i.get("id") for i in loaded)):
+                    if isinstance(name, str):
+                        out[name] = ("native" if trained else "prompted", context)
         elif kind == "llamacpp":
             props = await egress.get_json(f"{root}/props", on_network=on_network, headers=headers)
             if isinstance(props, dict):

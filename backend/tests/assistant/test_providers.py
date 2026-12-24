@@ -57,6 +57,14 @@ async def test_probe_by_engine(asst, as_role):
     assert small["tools"] == "native"  # plain OpenAI guess
 
 
+async def test_lmstudio_takes_the_size_of_the_loaded_model(asst, as_role):
+    asst.llm.context = {"fake-big": 32768}
+    asst.llm.loaded = {"fake-big": 12000}
+    admin = await as_role()
+    got = (await admin.post("/api/assistant/providers", json=body(asst, kind="lmstudio"))).json()
+    assert next(m for m in got["models"] if m["id"] == "fake-big")["context"] == 12000
+
+
 async def test_ollama_without_tools_is_prompted_and_shape_models(asst, as_role):
     asst.llm.models_shape = "models"
     admin = await as_role()

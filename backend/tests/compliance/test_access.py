@@ -1,5 +1,6 @@
 """The Access area: matching people to grants, the leaver and review checks, reviews end to end."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from omnikrux.compliance import access
@@ -229,6 +230,27 @@ def test_a_group_member_is_seen_gone_only_on_a_whole_people_read():
     item = removed("u:u-ana")
     access.settle(access.view(a_read(), [], {"c1": "oidc:"}, NOW), [review], [item], NOW)
     assert item.gone_at is None
+
+
+def test_a_new_prefix_never_counts_as_a_removal_carried_out():
+    review = Review(id="r1", area="cluster:c1", area_name="prod", reviewer="Ana", started_by="u-ada",
+                    started_at=NOW - timedelta(days=1))  # fmt: skip
+    found = access.view(a_read(), [], {"c1": "oidc:"}, NOW)["_rows"]
+    items = [ReviewItem(review_id="r1", key=r["key"], row=r, decision="remove", reason="left the team",
+                        decided_at=NOW - timedelta(hours=2)) for r in found if r["key"].startswith("m:") and r["area"] == "cluster:c1"]  # fmt: skip
+    assert items
+    for prefix in ({}, {"c1": "other:"}):
+        access.settle(access.view(a_read(), [], prefix, NOW), [review], items, NOW)
+        assert [i.gone_at for i in items] == [None] * len(items) and review.closed_at is None
+    # the cluster moved to a new prefix, so its subjects read other names: nobody lost anything
+    moved = json.loads(json.dumps(a_read()["clusters"]).replace("oidc:", "corp:"))
+    access.settle(
+        access.view(a_read(clusters=moved), [], {"c1": "corp:"}, NOW), [review], items, NOW
+    )
+    assert [i.gone_at for i in items] == [None] * len(items) and review.closed_at is None
+    without = cluster(binding("devs", ("ServiceAccount", "builder", "dev")))
+    access.settle(access.view(a_read(clusters={"c1": without}), [], {}, NOW), [review], items, NOW)
+    assert [i.gone_at for i in items] == [NOW] * len(items)  # the binding itself is gone
 
 
 # Through the app

@@ -6,7 +6,7 @@ import pytest
 
 from omnikrux.config import Settings
 from omnikrux.portforward import manager
-from omnikrux.portforward.manager import PortForwardManager
+from omnikrux.portforward.manager import ForwardRefused, PortForwardManager, service_target
 from tests.portforward.conftest import (
     SECONDS,
     closed_by_peer,
@@ -320,3 +320,17 @@ async def test_connections_over_the_cap_are_closed_at_once(env, monkeypatch):
     await hang_up(writer)
     for _, w in held:
         await hang_up(w)
+
+
+def test_service_target_takes_only_tcp_ports():
+    service = {
+        "spec": {
+            "ports": [
+                {"port": 53, "protocol": "UDP", "targetPort": 1},
+                {"port": 53, "protocol": "TCP", "targetPort": 2},
+            ]
+        }
+    }
+    assert service_target(service, "dns", 53) == 2
+    with pytest.raises(ForwardRefused, match="no ports to forward to"):
+        service_target({"spec": {"ports": [{"port": 8125, "protocol": "UDP"}]}}, "stats", 8125)

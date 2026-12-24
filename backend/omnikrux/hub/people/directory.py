@@ -155,7 +155,7 @@ class Reader:
         """Every page to the end. `after` gives the next (url, params) or None; a next page must
         stay under `base`, so the credentials never go to another address."""
         found: list[dict[str, Any]] = []
-        while True:
+        for _ in range(1000):  # an endless chain of empty pages still ends
             answer, body = await self._call("GET", url, headers=headers, params=params)
             page = items(body)
             if not isinstance(page, list):
@@ -163,12 +163,13 @@ class Reader:
             found += [p for p in page if isinstance(p, dict)]
             if len(found) > CAP:
                 raise DirectoryError(f"The directory holds more than {CAP:,} entries.")
-            following = after(answer, body, params, page) if page else None
+            following = after(answer, body, params, page)
             if following is None:
                 return found
             url, params = following
             if not isinstance(url, str) or not url.startswith(base):
                 raise DirectoryError("The directory sent a next page at another address.")
+        raise DirectoryError("The directory keeps sending pages.")
 
 
 def _by_link(answer: httpx.Response, body: Any, params: Any, page: list) -> Any:

@@ -196,6 +196,7 @@ class Session:
                 queue.put_nowait(data)
             except asyncio.QueueFull:  # too slow: dropped, it reattaches and sees the buffer
                 self.viewers.discard(queue)
+                self.left_at = time.monotonic()  # it was watching until now
                 _last(queue)
 
     async def _wait(self) -> None:

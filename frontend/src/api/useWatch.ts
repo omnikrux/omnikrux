@@ -159,7 +159,8 @@ function startWatch(kind: string, client: QueryClient | undefined): SharedWatch 
       socket = null;
       const next = applyMessages(watch.state, takeQueue());
       if ([4401, 4403, 4503].includes(ev.code)) window.dispatchEvent(new Event(SESSION_CLOSED));
-      if (ev.code === 4404 || !canRetryAfterClose(ev.code)) {
+      // 4401: the session ended. Signing in again keeps the page, so keep trying like a dropped connection.
+      if (ev.code === 4404 || (ev.code !== 4401 && !canRetryAfterClose(ev.code))) {
         publish(next);
         return;
       }

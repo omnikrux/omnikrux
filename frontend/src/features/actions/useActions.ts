@@ -76,10 +76,13 @@ export function cancelJob(jobId: string, base?: string): Promise<Job> {
 }
 
 /** A deployment's revisions, newest first, for a rollback. */
-export function useRevisions(clusterId: string, namespace: string, name: string, enabled = true): UseQueryResult<Revision[]> {
+export function useRevisions(clusterId: string, namespace: string, name: string, enabled = true, version = ""): UseQueryResult<Revision[]> {
   return useQuery({
     enabled,
-    queryKey: ["revisions", clusterId, namespace, name],
+    // `version` is the deployment's resource version: a new rollout reads the revisions again.
+    queryKey: ["revisions", clusterId, namespace, name, version],
+    // Kept only for the same deployment: another one's revisions would judge its Roll back button.
+    placeholderData: (kept, q) => (q?.queryKey[1] === clusterId && q.queryKey[2] === namespace && q.queryKey[3] === name ? kept : undefined),
     queryFn: () =>
       getJson<Revision[]>(
         `/api/clusters/${encodeURIComponent(clusterId)}/deployments/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/revisions`,

@@ -557,3 +557,24 @@ def test_the_security_people_read_is_for_security_alone_and_holds_no_secret(hub,
     again = hub.internal("GET", "/internal/secops/people", app="secops").json()
     assert all(g["user_id"] != "gone-user" for g in again["grants"])
     assert SIGN_IN_SECRET not in answer.text and "hash" not in answer.text
+
+
+def test_an_empty_page_with_a_next_link_is_not_the_end(hub, entra):
+    def users(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("page") == "2":
+            return httpx.Response(200, json={"value": USERS[:1]})
+        return httpx.Response(200, json={"value": [], "@odata.nextLink": f"{GRAPH}/users?page=2"})
+
+    hub.outside.on("GET", f"{GRAPH}/users", users)
+    hub.put(URL, json={})
+    assert read_now(hub)["error"] is None
+    assert len(facts(hub)["people"]) == 1
+
+
+def test_pages_that_never_end_fail_the_read(hub, entra):
+    def users(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"value": [], "@odata.nextLink": f"{GRAPH}/users?page=2"})
+
+    hub.outside.on("GET", f"{GRAPH}/users", users)
+    hub.put(URL, json={})
+    assert "keeps sending pages" in read_now(hub)["error"]

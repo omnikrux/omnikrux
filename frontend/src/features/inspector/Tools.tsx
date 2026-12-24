@@ -81,7 +81,7 @@ export function useTools({
   // Without Operator here the buttons stay, disabled, with the reason on hover.
   const denied = useOperatorDenied()(row.cluster_id, row.namespace);
   // A deployment with one revision has nothing to roll back to: say so on the button, not after opening it.
-  const revisions = useRevisions(row.cluster_id, row.namespace ?? "", row.name, kindKey === "deployments.apps");
+  const revisions = useRevisions(row.cluster_id, row.namespace ?? "", row.name, kindKey === "deployments.apps", String(row.columns.resource_version ?? ""));
   const noEarlier = Array.isArray(revisions.data) && previousRevision(revisions.data) === null;
   // Why a button is off, said once in a visible line under the toolbar and tied to each off button.
   const whyId = useId();

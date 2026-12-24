@@ -5,15 +5,16 @@ import s from "../SettingsView.module.css";
 import h from "../HubSettings.module.css";
 import { SaveFooter, SettingsCard, SettingsField } from "../page";
 import { useReload } from "./data";
+import { Stale } from "./Stale";
 
 type Timeouts = { idle_minutes: number; absolute_hours: number; max_idle_minutes: number; max_absolute_hours: number };
 
 /** The two timeouts, as the content of a SettingsSection on the Sign-in and sessions page. */
 export function SessionsSection({ admin }: { admin: boolean }) {
   const saved = useQuery({ queryKey: ["access", "sessions"], queryFn: () => getJson<Timeouts>("/api/hub/session-settings"), retry: false });
-  return saved.isError ? <p role="alert" className={h.err}>The session timeouts could not be read. {failure(saved.error)}</p>
+  return saved.isLoadingError ? <p role="alert" className={h.err}>The session timeouts could not be read. {failure(saved.error)}</p>
     : !saved.data ? <p className={s.notice} role="status">Reading the session timeouts…</p>
-    : <Form saved={saved.data} admin={admin} />;
+    : <><Stale q={saved} /><Form saved={saved.data} admin={admin} /></>;
 }
 
 function Form({ saved, admin }: { saved: Timeouts; admin: boolean }) {

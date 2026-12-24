@@ -347,3 +347,29 @@ def test_a_late_notice_says_it_started_rather_than_starts_now():
     assert (
         notice_title(target, datetime(2026, 12, 5, 9, 1, tzinfo=UTC), zone) == "Standup starts now"
     )
+
+
+async def test_an_account_i_may_not_use_shows_no_reminder_problem(cal_two):  # noqa: F811
+    from sqlalchemy import update
+
+    from omnikrux.calendar.models import Reminder
+
+    eid = "standup_20261202T093000Z"
+    event = cal_two.google.events[eid]
+    event["start"], event["end"] = (
+        {"dateTime": "2026-12-04T09:30:00Z"},
+        {"dateTime": "2026-12-04T10:00:00Z"},
+    )
+    r = await remind(cal_two, "event", f"acc_g/ops/{eid}", {"when": "hour_before"})
+    assert r.status_code == 200, r.text
+    async with cal_two.app.state.sessionmaker() as session:
+        await session.execute(update(Reminder).values(state="failed", message="No channel"))
+        await session.commit()
+    url = "/api/calendar/status"
+    [problem] = (await cal_two.client.get(url)).json()["reminder_problems"]
+    cal_two.hub.reach["acc_g"] = {"someone-else"}
+    assert (await cal_two.client.get(url)).json()["reminder_problems"] == []
+    seen = await cal_two.client.post(f"/api/calendar/reminders/{problem['id']}/seen")
+    assert seen.status_code == 404, seen.text
+    del cal_two.hub.reach["acc_g"]
+    assert len((await cal_two.client.get(url)).json()["reminder_problems"]) == 1

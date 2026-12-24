@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Vulnerability scan and SBOMs, run by hand (see docs/developer/releasing on omnikrux.com):
-#   bash scripts/scan.sh                 pip-audit, npm audit, then builds the nine images and scans them
+#   bash scripts/scan.sh                 pip-audit, npm audit, then builds every image and scans it
 #   bash scripts/scan.sh IMAGE...        the same, but scans these images (a release's own tags)
 # Everything goes to scan-out/ (git-ignored): one log per check and a CycloneDX SBOM per image.
 # Exit 0: clean. 1: findings (pip-audit: any; npm audit and Trivy: high or critical). 2: a check
@@ -67,7 +67,7 @@ result "npm audit" "$code"
 
 images=("$@")
 if [ ${#images[@]} -eq 0 ]; then
-  for app in hub kubernetes monitoring email calendar infra compliance secops assistant; do
+  for app in hub kubernetes monitoring email calendar infra compliance secops assistant agents agents-shell; do
     image="omnikrux-$app:scan-$$"
     echo "building $image"
     if docker build -q --target "$app" -t "$image" . >"$out/build-$app.txt" 2>&1; then

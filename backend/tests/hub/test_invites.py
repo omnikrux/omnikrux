@@ -282,3 +282,16 @@ def test_an_sso_person_changes_their_password_at_their_provider(hub):
     assert answer.status_code == 403 and answer.json()["detail"]["code"] == "sso_account"
     assert len(hub.get("/api/hub/me/sessions").json()) == 1  # their sessions are still theirs
     assert not hub.get("/api/hub/me").json()["user"]["password"]
+
+
+def test_a_session_that_timed_out_is_not_listed_as_signed_in(hub):
+    people = hub.app.state.people
+    user = hub.run(people.break_glass())
+    hub.run(people.start_session(user.id, "break_glass"))  # a browser closed without signing out
+    clock = people._clock
+    people._clock = lambda: clock() + timedelta(days=2)
+    try:
+        assert hub.run(people.sessions_of(user.id)) == []
+    finally:
+        people._clock = clock
+    assert hub.get("/api/hub/me/sessions").status_code == 401  # this browser's row went too

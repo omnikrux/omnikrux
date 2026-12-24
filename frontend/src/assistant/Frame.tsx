@@ -17,10 +17,10 @@ export const resized = (dir: Dir, g: Geo, dx: number, dy: number) => resizedTo(d
 const leave = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); document.querySelector<HTMLElement>("main[data-page-keys]")?.focus({ preventScroll: true }); } };
 
 export default function Frame({ phone }: { phone: boolean }) {
-  const win = useAssistant("win"), ctx = useContext_();
+  const win = useAssistant("win"), hold = useAssistant("hold"), ctx = useContext_();
   const title = ctx ? chip(ctx, appName(ctx.app)) : "";
   return (
-    <FloatWindow win={win} setWin={setWin} limits={LIMITS} phone={phone} label="OmniKrux assistant" title={<><Icon name="assistant" />OmniKrux assistant</>}
+    <FloatWindow win={win} setWin={setWin} limits={LIMITS} phone={phone} label="OmniKrux assistant" hidden={hold || win.mode === "min"} title={<><Icon name="assistant" />OmniKrux assistant</>}
       closeLabel="Close the window and put the pill back in the corner" onMin={() => setWin({ mode: "min" })}
       onClose={() => setWin({ mode: "min", x: undefined, y: undefined, w: undefined, h: undefined })} onKeyDown={leave}>
       {title && <p className={s.chip} title={title}><b>{title}</b></p>}

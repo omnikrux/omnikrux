@@ -324,3 +324,16 @@ describe("useWatch cluster changes", () => {
     expect(result.current.clusters.c).toBeUndefined();
   });
 });
+
+describe("useWatch after the session ends", () => {
+  it("connects again after close code 4401 and does not stay ready meanwhile", () => {
+    const { result } = renderHook(() => useWatch("after-4401"));
+    act(() => FakeSocket.instances[0].serverMessage(status));
+    frame();
+    act(() => FakeSocket.instances[0].serverClose(4401));
+    expect(result.current.clusters.c?.state).not.toBe("ready");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(FakeSocket.instances.length).toBe(2);
+    expect(result.current.clusters.c?.state).not.toBe("ready");
+  });
+});

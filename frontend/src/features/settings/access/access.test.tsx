@@ -34,6 +34,7 @@ function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] 
     const method = init?.method ?? "GET";
     if (method !== "GET") sent.push([method, String(input), init?.body ? JSON.parse(String(init.body)) : null]);
     if (method === "DELETE" && refuseDelete) return new Response(JSON.stringify({ detail: "You may not do that." }), { status: 403 });
+    if (answers[String(input)] instanceof Error && method === "GET") return new Response(JSON.stringify({ detail: (answers[String(input)] as Error).message }), { status: 500 });
     return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answers[`${method} ${input}`] ?? answers[String(input)] ?? {}), { status: method === "POST" ? 201 : 200 });
   }));
   render(<QueryClientProvider client={new QueryClient()}><SignedIn.Provider value={user}>{(["account", "people", "tokens", "sign-in", "compliance"] as const).map(page => <AccessSettings key={page} page={page} />)}</SignedIn.Provider></QueryClientProvider>);
@@ -216,4 +217,47 @@ describe("Service tokens", () => {
     fireEvent.click(document.querySelector("[class*=overlay]")!);
     expect(screen.queryByLabelText("Token")).not.toBeNull();
   });
+});
+
+describe("A refresh that fails", () => {
+  const failing = (url: string, on: () => boolean) => {
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo, init?: RequestInit) =>
+      on() && String(input) === url && (init?.method ?? "GET") === "GET" ? new Response(JSON.stringify({ detail: "The hub is busy." }), { status: 500 }) : base(input, init)));
+  };
+
+  it("keeps a one-time invite link on screen", async () => {
+    const invite = { id: "i1", email: "ana@example.test", name: "Ana", grants: [], reset: false, created_by: "bg-admin", created_at: "2026-12-17T10:00:00+00:00", expires_at: "2026-12-19T10:00:00+00:00" };
+    let broken = false;
+    serve("admin", false, null, { "POST /api/hub/invites": { invite, link: "https://console.example/#/invite/s3cret" } });
+    failing("/api/hub/people", () => broken);
+    fireEvent.click(await screen.findByRole("button", { name: "Invite a person" }));
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ana@example.test" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ana" } });
+    broken = true;
+    fireEvent.click(screen.getByRole("button", { name: "Create invite link" }));
+    expect(await screen.findByText(/This could not be refreshed/)).toBeTruthy();
+    expect(screen.getByLabelText("Invite link")).toHaveProperty("value", "https://console.example/#/invite/s3cret");
+  });
+
+  it("says that open invites could not be read", async () => {
+    serve("admin", false, null, { "/api/hub/invites": new Error("The hub is busy.") });
+    expect(await screen.findByText(/Open invites could not be read/)).toBeTruthy();
+  });
+
+  it("watches a running directory read until it ends", async () => {
+    const directory = {
+      provider: "entra", supported: true, reuses_sign_in: true, reading: true,
+      settings: { client_id: null, admin_email: null, group: null, secret_saved: true },
+      read_at: null, error: null, failed_at: null, people: 0, counted: 0, signed_in: 0, groups: [],
+    };
+    const more: Record<string, unknown> = { "/api/hub/sso/directory": directory };
+    serve("admin", false, null, more);
+    const base = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo, init?: RequestInit) =>
+      String(input) === "/api/hub/sso/directory" && ++reads > 0 ? new Response(JSON.stringify({ ...directory, reading: false })) : base(input, init)));
+    await screen.findByRole("button", { name: "Reading…" });
+    expect(await screen.findByRole("button", { name: "Read now" }, { timeout: 5000 })).toHaveProperty("disabled", false);
+  }, 10000);
 });

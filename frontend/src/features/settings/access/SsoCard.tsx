@@ -11,6 +11,7 @@ import { CopyButton } from "../../inspector/CopyButton";
 import { Drawer } from "../Drawer";
 import { useConfirm } from "../../shell/ReviewSheet";
 import { usePeople, useReload, useSso, type Sso } from "./data";
+import { Stale } from "./Stale";
 
 const PROVIDERS = [["entra", "Microsoft Entra ID"], ["google", "Google Workspace"], ["okta", "Okta"], ["keycloak", "Keycloak"], ["authentik", "Authentik"], ["oidc", "Other OIDC"]] as const;
 const TEST_URL = "/api/hub/signin/sso?test=true";
@@ -19,7 +20,7 @@ export function SsoCard({ admin }: { admin: boolean }) {
   const sso = useSso();
   const people = usePeople();
   const [open, setOpen] = useState(false);
-  if (sso.isError) return <p role="alert" className={h.err}>Single sign-on could not be read. {failure(sso.error)}</p>;
+  if (sso.isLoadingError) return <p role="alert" className={h.err}>Single sign-on could not be read. {failure(sso.error)}</p>;
   if (!sso.data) return null;
   const { configured, settings, provider, label } = sso.data;
   const users = people.data?.users ?? [];
@@ -28,6 +29,7 @@ export function SsoCard({ admin }: { admin: boolean }) {
   const breakGlass = users.find(u => u.kind === "break_glass");
   const name = (provider === "oidc" ? label : PROVIDERS.find(p => p[0] === provider)?.[1]) || "Single sign-on";
   return <>
+    <Stale q={sso} />
     <SettingsCard padded={false}>
       <SettingsRow title={configured ? name : "Single sign-on is off"} hint={configured ? settings?.issuer ?? "" : "Only the local account can sign in."}>
         {configured && <span className={`${h.chip} ${h.ok}`}>Connected</span>}
