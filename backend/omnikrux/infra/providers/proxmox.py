@@ -196,7 +196,7 @@ class _Scan:
             if exc.status != 403 and exc.status not in _ABSENT:
                 raise
             status = "denied" if exc.status == 403 else "failed"
-            self.unread.add((type_, region))
+            self.unread.add((type_, region or "global"))  # as the rows are stored
             self.covered(type_, region or "global", status, 0, str(exc))
             return None
 
@@ -342,6 +342,8 @@ async def _networks(scan: _Scan, nodes: list[str]) -> dict:
     (node, bridge, "public") for a bridge with a gateway: the way out of the network."""
     bridges: dict = {}
     vnets = await scan.optional("pve:vnet", "cluster/sdn/vnets", "read SDN networks")
+    if vnets is None:  # its subnets are only read through it
+        scan.unread.add(("pve:subnet", "global"))
     for vnet in vnets or []:
         name = vnet["vnet"]
         found = scan.add(

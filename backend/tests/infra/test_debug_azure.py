@@ -354,3 +354,14 @@ async def test_canvas_draws_the_vnet_with_routes_peering_targets_and_rules():
     assert got.notes
     with pytest.raises(Unsupported):
         await azure_debug.canvas(make_ctx(CREDS, FakeHttp({})), stored(WEB, "Microsoft.Compute/x"))
+
+
+async def test_a_machine_with_only_a_public_ipv6_address_is_not_sure():
+    routes = world()
+    nic = next(v for v in routes.values() if isinstance(v, dict) and v.get("id") == WEB_NIC)
+    nic["properties"]["ipConfigurations"].append(
+        {"properties": {"privateIPAddressVersion": "IPv6", "publicIPAddress": {"id": "/pip6"}}}
+    )
+    web = await ends(routes, WEB, "Microsoft.Compute/virtualMachines", "web")
+    got = net.check([net.THE_INTERNET], web, "tcp", 443)
+    assert got.verdict == "unsure" and "public IPv6 address" in got.reasons[0], got
