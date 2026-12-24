@@ -34,7 +34,7 @@ Only an OmniKrux administrator sees **Agent terminal** in the rail. The first vi
 
 Opening the page opens one terminal, ready to type in. Each terminal or program is a tab. The **+** after the last tab opens a new terminal in a new tab at once. The small arrow next to it opens a menu: **Terminal**, each installed program, and **Programs**. Ten can run at once, and they share the container's 4 GB memory limit (see below), so a few heavy programs can use it up.
 
-A new tab never replaces what another pane shows. A terminal gets the lowest free number and keeps it ("Terminal", "Terminal 2"), so ending one does not rename the others. Double-click a tab or press F2 to rename it, drag a tab to move it, or press Ctrl, Shift and Left or Right Arrow. Names and order are kept with the terminal, so a reload brings them back. A tab shown on screen is marked, the current one more strongly, and a tab whose program ended by itself says so.
+A new tab never replaces what another pane shows. A terminal gets the lowest free number and keeps it ("Terminal", "Terminal 2"), so ending one does not rename the others. Double-click a tab or press F2 to rename it, drag a tab to move it, or, while the tab has focus, press Ctrl, Shift and Left or Right Arrow. Names and order are kept with the terminal, so a reload brings them back. A tab shown on screen is marked, the current one more strongly, and a tab whose program ended by itself says so.
 
 The terminal fills the page and takes every key. To leave it for the tabs, press Alt and Up Arrow (with a split, from the top pane): the focus moves to the current tab. Left and Right Arrow change tab, and Enter goes back into the terminal.
 
@@ -71,7 +71,7 @@ With no terminal open the page says "No terminals are open", with **New terminal
 | Keys | What it does |
 | --- | --- |
 | Ctrl + ` | Show or minimize the terminal window |
-| Ctrl + Shift + Arrow | Split to the side the arrow points to |
+| Ctrl + Shift + Arrow | In a terminal: split to the side the arrow points to. On a focused tab, Left and Right Arrow move the tab |
 | Alt + Arrow | Go to the pane on that side. Alt + Up Arrow with no pane above goes to the tabs. With one pane, Alt + Left and Right switch to the previous and next program |
 | Alt + Shift + Arrow | Move the divider that way |
 | Ctrl + Shift + X | Fill the area with the current pane, again to put the others back |
@@ -81,7 +81,7 @@ With no terminal open the page says "No terminals are open", with **New terminal
 | Ctrl + Shift + C, Ctrl + Shift + V | Copy and paste |
 | Ctrl + C | Copies when text is selected, then clears the selection; otherwise it reaches the program |
 
-None of these is a key the programs or shells use on their own.
+Inside a terminal OmniKrux takes the keys with Alt or with Ctrl and Shift before the program sees them, so a program that uses one of them (some editors use Alt with an arrow) does not receive it. Ctrl + C reaches the program unless text is selected.
 
 ## What the programs are told
 

@@ -46,6 +46,7 @@ Until a provider is on, the window asks you to add a model. Changes your own age
 - **Changes** appears when two or more changes are waiting, oldest first.
 - **Before and after** appears when a dashboard change is waiting, and shows its panels before and after.
 - **Stop** ends an answer that is still coming.
+- Minimizing the window to its pill keeps a running answer and the text you typed.
 
 Under the box, a line says whether your question goes to a provider on your network or to a remote service, and how many tokens you have used this month. A turn stops after 8 rounds of reading and answering, or after 10 tool calls in one round.
 

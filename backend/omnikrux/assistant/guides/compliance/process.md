@@ -56,7 +56,7 @@ Each check links to the OmniKrux controls it covers. One control maps to both IS
 Open an issue to see what was found, the steps, and what you can do:
 
 - **Apply**: OmniKrux changes the setting for you through the same audited setting you would use by hand (for example, keeping audit records 400 days), then scans again. It shows what is set now and what will change before you confirm.
-- **Task**: work only a person can do, such as connecting single sign-on or moving the secret key. A task has an owner and a due date. The scan makes a task by itself for a new blocker while compliance mode is on, and closes a task when its check passes.
+- **Task**: work only a person can do, such as connecting single sign-on or moving the secret key. A task has an owner and a due date. The scan makes a task by itself for a new blocker while compliance mode is on, and closes a task when its check passes, or when the cluster it is about was removed from OmniKrux.
 - **Task page**: a task opens on its own page, at `#/compliance/task/<id>`, from **Work** or from the Calendar. It shows the check and the framework controls, what was found and where, why it matters, how to fix it, the owner, the due date, who made it and when, and the reminders sent. Its owner can read it even without access to the other checks. An Operator can change the owner or the due date, send a reminder or open the check. **Work** has two lists: **Mine**, and for an Operator **Everyone's**, with the owner shown.
 - **Owner**: always a person picked from a list, never typed text. With more than ten people you can search the list by typing. Owners typed in an earlier version are matched once to the one person whose name or email is exactly the same; the others stay as they were, with a note to pick a person. If the people cannot be read, the form says so and keeps the current owner.
 - **Attest**: for what OmniKrux cannot see, such as the second factor at your identity provider. Make a task, then attest it with what you checked and where the proof is. An attestation counts for a year.
@@ -75,7 +75,7 @@ The hub writes the change to the audit log and keeps the scan it was turned on w
 
 ## The daily scan
 
-After the first scan, the Compliance app scans again once a day. While compliance mode is on, a new blocker raises a notice and a task.
+After the first scan, the Compliance app scans again once a day. After OmniKrux starts it waits about five minutes before it looks, so the other apps are up and are not read as down. While compliance mode is on, a new blocker raises a notice and a task.
 
 ## Checks from your other apps
 

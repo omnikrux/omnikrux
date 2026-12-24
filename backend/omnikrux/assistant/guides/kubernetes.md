@@ -78,7 +78,7 @@ Logs and shells open in the dock at the bottom of the page. The dock is one row 
 - `Shift L` pins a log as its own tab. A pinned log never follows the row. `Shift L` inside the follow log pins its Pod.
 - `p` opens the previous logs (the run before the last restart). They can take about a minute to appear after a restart.
 - On a Deployment, StatefulSet or DaemonSet, `l` opens the logs of all its Pods in one view; each line says which Pod it came from.
-- Controls: a container picker (the Pod's default container is used first), **Timestamps** and **Wrap** toggles, **Download**, and search with `Ctrl F` (`Enter` for the next match, `Shift Enter` for the previous). At most 50,000 lines are kept in the browser, and OmniKrux says when older ones were dropped. A request for more than 100,000 tail lines is refused, and a workload's logs read at most 10,000 lines from each Pod.
+- Controls: a container picker (the Pod's default container is used first), **Timestamps** and **Wrap** toggles, **Download**, and search with `Ctrl F` (`Enter` for the next match, `Shift Enter` for the previous). At most 50,000 lines are kept in the browser, and OmniKrux says when older ones were dropped. When the stream reconnects and lines of a Pod may be missing, a marker names the Pod and the times. A request for more than 100,000 tail lines is refused, and a workload's logs read at most 10,000 lines from each Pod.
 
 ### Shells
 
@@ -160,7 +160,7 @@ Secret values stay on the server until you reveal them. Rows, details, YAML and 
 
 ## Port-forwards
 
-Press `f` on a Pod or Service (or use **Port-forward** in its details), then pick one of the offered ports or type another. A forward listens on `127.0.0.2:{port}` on this machine with Compose (`127.0.0.1:{port}` when run from source), using a port from `30000-30019` by default (change it with `OMNIKRUX_PORT_FORWARD_PORTS=31000-31009` in your `.env`: Compose passes it to the Kubernetes app and publishes the same range). The message after starting one says to open `http://127.0.0.2:{port}` where Compose publishes the port; elsewhere, such as a Helm install, it names the address on the machine running OmniKrux. A Service forward needs a ready Pod behind it. When all ports are in use, stop one first. The line under the details toolbar has **Copy address** and **Stop**; once stopped it fades by itself after 8 seconds, unless the pointer or focus is on it.
+Press `f` on a Pod or Service (or use **Port-forward** in its details), then pick one of the offered TCP ports or type another. A forward listens on `127.0.0.2:{port}` on this machine with Compose (`127.0.0.1:{port}` when run from source), using a port from `30000-30019` by default (change it with `OMNIKRUX_PORT_FORWARD_PORTS=31000-31009` in your `.env`: Compose passes it to the Kubernetes app and publishes the same range). The message after starting one says to open `http://127.0.0.2:{port}` where Compose publishes the port; elsewhere, such as a Helm install, it names the address on the machine running OmniKrux. A Service forward needs a ready Pod behind it. When all ports are in use, stop one first. The line under the details toolbar has **Copy address** and **Stop**; once stopped it fades by itself after 8 seconds, unless the pointer or focus is on it.
 
 A **Port-forwards** menu appears in the top bar while any exist. It lists each forward with its address, a copy button and **Stop**. Forwards stop when OmniKrux stops. Each start is audited. A forward carries at most 32 connections at a time.
 

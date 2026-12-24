@@ -3,7 +3,7 @@ title: "Chat"
 ---
 # Chat
 
-Chat is the assistant on a page of its own. Open it from **Chat** in the rail, or press Alt+A in the assistant window and choose **Open as a page**. The address is `#/assistant`, and `#/assistant/<id>` for one chat. The window and the page share the same chats, models and changes (see [OmniKrux assistant](https://omnikrux.com/docs/user/assistant)).
+Chat is the assistant on a page of its own. Open it from **Chat** in the rail, or open the assistant window (Alt+A shows it or puts it away) and choose **Open as a page**. The address is `#/assistant`, and `#/assistant/<id>` for one chat. The window and the page share the same chats, models and changes (see [OmniKrux assistant](https://omnikrux.com/docs/user/assistant)).
 
 ## Your chats
 
@@ -19,11 +19,11 @@ Add files or pictures with the plus button, by dropping them or by pasting: 5 fi
 
 ## Model
 
-The model name in the box opens the list, grouped by provider. Models that run on your network say "Your text stays on this machine". The ring shows how much of the model's room is used. When it gets full the oldest messages no longer reach the model: **Shorten** replaces them with a summary, and you can still read them on the page.
+The model name in the box opens the list, grouped by provider. A model from a provider an administrator marked as running on this machine or your own network says "Your text stays on this machine". The small bar beside the model, with a percentage, shows how full the chat is for that model. When it gets full the oldest messages no longer reach the model: **Shorten** replaces them with a summary, and you can still read them on the page.
 
 ## Uses my apps, or Just chat
 
-The button next to the box has two choices. **Uses my apps** reads your apps and can prepare changes. **Just chat** only talks: it reads no Kubernetes, Monitoring or other app.
+One button in the box switches between two states and shows the current one. **Uses my apps** reads your apps and can prepare changes. **Just chat** only talks: it reads no Kubernetes, Monitoring or other app.
 
 ## Private chat
 

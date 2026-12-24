@@ -92,7 +92,7 @@ A **contact point** is where a message goes. Open **Contact points** (or `3`) an
 | **Slack** | **Webhook address** (an incoming webhook). |
 | **Teams** | **Webhook address** (a Microsoft Teams workflow or connector webhook). |
 | **Email** | **Mail server**, **Port** (587 by default), **Security** (**STARTTLS**, **TLS** or **None**), **User name** and **Password** (optional), **From** and **To** (up to 20 addresses, separated by commas). A password is only sent over an encrypted connection. |
-| **PagerDuty** | **Routing key** (32 letters and digits) and the **Events address** (the PagerDuty events API by default). |
+| **PagerDuty** | **Routing key** (32 letters and digits) and the **Events address** (the PagerDuty events API by default). A PagerDuty event carries the first 100 series and the total count. |
 | **Webhook** | **Webhook address**, and an optional **Bearer token**. OmniKrux posts JSON to it. |
 
 While you type a webhook address, **Show** reveals it so you can check it; **Hide** masks it again. Secrets (webhook addresses, tokens, passwords and routing keys) are stored encrypted and are never shown again: a saved one says "Saved. Leave empty to keep it." and a **Remove the saved ...** box takes an optional one away. Changing where a contact point sends to asks for its secret again.
@@ -106,7 +106,7 @@ OmniKrux tells the contact points of a rule it checks:
 - **When a series starts firing**, one message per check and rule, listing the series that started (up to ten lines, then "And N more."). Series that fire together are in one message.
 - **While it keeps firing**, again every 4 hours, so a long incident isn't forgotten and isn't repeated every minute.
 - **When it resolves**, a **Resolved** message for each series somebody was told about, even when a silence started after the first message.
-- **When it can't check**, after three failed checks in a row, one **Can't check** message, repeated every 4 hours while it lasts, and **Checking again** when the first check works.
+- **When it can't check**, after three failed checks in a row, one **Can't check** message, repeated every 4 hours while it lasts, and **Checking again** when the first check works, or when the rule is deleted or moves to another engine or source.
 
 A message that could not be delivered is tried again, also after a restart. An email that reached some recipients counts as delivered and the contact point says who refused it; it is never sent to everyone again. A rule lists its first 50 series, with **Show all** for the rest, and the Contact points list shows a webhook as its host and a masked path.
 
@@ -129,7 +129,7 @@ An incident is one problem that somebody should own. Open the **Incidents** tab 
 A **silence** mutes the notifications of what it matches; it never changes what the checks find (a silenced alert is still Firing, and its row says silenced). A silence carries the name of the person who made it, in OmniKrux and in Alertmanager (older ones say OmniKrux). Open **Silences** (or `2`) and press **New silence**.
 
 - **Where.** **OmniKrux** silences the rules OmniKrux checks. Each linked Alertmanager is a choice of its own (listed under its name) and silences what it sends, which is how you silence a rule that runs in the tool. A rule's **Silence** button picks the right one and fills in the matchers. The list shows them as **In OmniKrux** and **In Alertmanager**.
-- **Matchers.** Written like `alertname="API latency high"` or `project="shop", team=~"web|api"`. Use `=`, `!=`, `=~` and `!~`; regular expressions must match the whole value. At least one matcher must name something. While you type, a line says how many alerts it silences now and names the first rules.
+- **Matchers.** Written like `alertname="API latency high"` or `project="shop", team=~"web|api"`. Use `=`, `!=`, `=~` and `!~`; regular expressions must match the whole value, and one that could take too long to match (many nested or optional parts) is refused with "Simplify it". At least one matcher must name something. While you type, a line says how many alerts it silences now and names the first rules.
 - **Lasts.** **1 h**, **2 h**, **4 h**, **1 day** or **Until…** (a date and time; a silence lasts at most 90 days), and a **Comment** so others know why.
 - A silence says where it is (**In OmniKrux** or **In {source}**) and, once over, **Expired at {time}**. Times in Alerts (silences, a contact point's last delivery and a rule's **Recent** list) read `HH:MM` for today and `D Mon HH:MM`, for example `24 Nov 09:15`, for any other day. With only expired silences it says **No active silences.** above the folded **Expired ({n})**; with none at all it says "No silences." Ended silences stay listed for a day, folded under **Expired ({n})**; an expired OmniKrux silence has **Remove**, which deletes it at once. **Expire silence** ends a running one now ("Its alerts notify again at their next check."); removing one that hasn't ended is refused ("Expire it first."). An Alertmanager that can't be reached is listed as **{name} (can't be reached)** and can't be chosen.
 - Home's **Silence** opens this form with the matchers filled in. If the alert stopped firing meanwhile, the page says "That alert isn't firing any more, so there's nothing to prefill."
