@@ -448,7 +448,7 @@ def view(read: dict | None, links: list[Link], prefixes: dict[str, str], now: da
         "read_at": read.get("read_at"), "stale": stale, "areas": areas, "groups": [r for r in rows if r["subject"]["kind"] == "Group"],
         "people": shown, "unmatched": unmatched, "services": services, "leavers": leavers,
         "directory": d and {"provider": d.get("provider"), "read_at": d.get("read_at"), "error": d.get("error"), "stale": not people.whole},
-        "_rows": rows, "_aliases": {k: people.aliases(k) for k in people.by},
+        "_rows": rows, "_aliases": {k: people.aliases(k) for k in people.by}, "_members": people.members,
     }  # fmt: skip
 
 
@@ -649,6 +649,18 @@ def whole(v: dict, area: str) -> bool:
     )
 
 
+def _still_member(v: dict, present: set[str], item: ReviewItem) -> bool:
+    """A group member's row can go because the cluster's prefix changed: while the binding is there
+    and the person is still in the group the review found, nothing was removed."""
+    row = item.row or {}
+    if not item.key.startswith("m:") or row.get("group") not in present:
+        return False
+    aliases = v["_aliases"]
+    return any(
+        row["person"] in (k, *aliases.get(k, ())) for k in v["_members"](row["revoke"]["group"])
+    )
+
+
 def settle(
     v: dict, reviews: list[Review], items: list[ReviewItem], now: datetime, close: bool = True
 ) -> None:
@@ -675,7 +687,7 @@ def settle(
                 whole(v, review.area) and (not item.key.startswith("m:") or whole(v, "omnikrux"))
             ):
                 continue
-            if item.key in present:
+            if item.key in present or _still_member(v, present, item):
                 item.gone_at = None
             elif (item.decision == "remove" and not item.gone_at and read_at and item.decided_at
                     and utc(item.decided_at) < read_at):  # fmt: skip
