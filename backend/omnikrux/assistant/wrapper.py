@@ -57,14 +57,14 @@ _SAID_BELOW = re.compile(
     r"(?m)^([ \t]*[\"']?([\w.-]++)[\"']?[ \t]*:[ \t]*(?:[|>][+-]?)?[ \t]*\n[ \t]+)([^\s:\[{#][^:\n]*)$"
 )
 # an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
-# the value goes on over deeper-indented lines: `|`, `>-`, a quoted string
+# the value may start on the next line and goes on over deeper-indented lines: `|`, `>-`, a quote
 _ENV_PAIR = re.compile(
-    r"(?m)^([ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?)([\w.-]++)([\"']?[ \t]*\n([ \t]*)value:[ \t]*)"
+    r"(?m)^([ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?)([\w.-]++)([\"']?[ \t]*\n([ \t]*)value:[ \t]*(?:\n(?:[ \t]*\n)*\4[ \t]+)?)"
     r"(\S.*(?:\n(?:[ \t]*\n)*\4[ \t]+.*)*+)$"
 )
 # the same entry with `value:` written first: its `name:` is at the entry's own key column
 _ENV_PAIR_BACK = re.compile(
-    r"(?m)^(([ \t]*)-([ \t]+)value:[ \t]*)(\S.*(?:\n(?:[ \t]*$|\2[ \t]\3[ \t]+.*))*+)"
+    r"(?m)^(([ \t]*)-([ \t]+)value:[ \t]*(?:\n(?:[ \t]*\n)*\2[ \t]\3[ \t]+)?)(\S.*(?:\n(?:[ \t]*$|\2[ \t]\3[ \t]+.*))*+)"
     r"(\n\2[ \t]\3name:[ \t]*[\"']?([\w.-]++))"
 )
 # the same env entry inside the last-applied annotation, as one line of JSON
@@ -78,7 +78,7 @@ _LAST_APPLIED = re.compile(
 )
 # `--password hunter2` written as one string
 _FLAG_SAID = re.compile(r"(?<![\w-])(--([\w.-]++)\s+)(?!-)(\S+)")
-_SECRET_KIND = re.compile(r"(?m)^\s*kind:\s*[\"']?Secret[\"']?\s*$")
+_SECRET_KIND = re.compile(r"(?m)^[ \t]*kind:\s*[\"']?Secret[\"']?\s*$")
 _DATA_BLOCK = re.compile(r"^(\s*)(data|stringData):\s*$")
 
 
@@ -153,6 +153,7 @@ def _secret_yaml(text: str) -> str:
 
 
 def mask_text(text: str) -> str:
+    text = text.replace("\r\n", "\n")  # the line patterns below end lines at \n
     for pattern in _TEXT_SECRETS:
         text = pattern.sub(HIDDEN, text)
     text = _LAST_APPLIED.sub(lambda m: f"{m[1]} {HIDDEN}", text)

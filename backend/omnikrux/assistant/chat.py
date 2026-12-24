@@ -18,7 +18,7 @@ from omnikrux.assistant.models import Provider
 from omnikrux.assistant.probe import auth, root_of
 
 MAX_ANSWER = 200_000  # characters of one round; past it the round counts as stopped
-MAX_TOKENS = 4096  # Anthropic needs a number
+MAX_TOKENS = 16000  # Anthropic needs a number
 FENCE = "```tool"
 _FENCE = re.compile(r"```tool[ \t]*\n")  # not "```tool_code"
 HOLD = 12  # a fence may be cut anywhere inside its first characters
@@ -43,7 +43,7 @@ class Round:
     calls: list[Call] = field(default_factory=list)
     tokens: int | None = None  # reported by the provider; None: estimate
     stopped: bool = False  # the stream ended before the model finished
-    raw: list = field(default_factory=list)  # Responses output items, sent back whole next round
+    raw: list = field(default_factory=list)  # the provider's own blocks, sent back whole next round
 
 
 def _json_or_none(raw: str) -> Any:
@@ -153,6 +153,8 @@ async def _openai(egress, p, key, model, messages, tools, held, seconds) -> Roun
             chunk = _json_or_none(data)
             if not isinstance(chunk, dict):
                 continue
+            if chunk.get("error"):
+                raise ProviderDown(f"{p.name} stopped with an error.")
             if isinstance(usage := chunk.get("usage"), dict):
                 out.tokens = int(usage.get("prompt_tokens") or 0) + int(
                     usage.get("completion_tokens") or 0
@@ -201,6 +203,9 @@ def as_anthropic(messages: list[dict]) -> tuple[str, list[dict]]:
             else:
                 turns.append({"role": "user", "content": [block]})
         elif m["role"] == "assistant" and m.get("tool_calls"):
+            if m.get("_raw"):  # a thinking model's blocks, whole and in the order it wrote them
+                turns.append({"role": "assistant", "content": m["_raw"]})
+                continue
             content = [{"type": "text", "text": m["content"]}] if m.get("content") else []
             content += [{"type": "tool_use", "id": c["id"], "name": c["function"]["name"],
                          "input": _json_or_none(c["function"]["arguments"]) or {}}
@@ -219,6 +224,7 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
         body["tools"] = [{"name": t["name"], "description": t["description"],
                           "input_schema": t["parameters"]} for t in tools]  # fmt: skip
     out, blocks, finished, seen, cut = Round(), {}, False, {}, False
+    args: dict[int, str] = {}  # a tool call's arguments, which arrive in pieces
     url = f"{root_of(p.base_url)}/v1/messages"
     async with egress.open("POST", url, on_network=p.on_network, headers=auth(p.kind, key),
                            json=body, seconds=seconds) as r:  # fmt: skip
@@ -236,20 +242,22 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
             seen.update({k: int(usage[k]) for k in ("input_tokens", "output_tokens")
                          if usage.get(k) is not None})  # fmt: skip
             if kind == "content_block_start":
-                block = event.get("content_block") or {}
-                if block.get("type") == "tool_use":
-                    blocks[event.get("index", 0)] = {
-                        "id": block.get("id") or "",
-                        "name": block.get("name") or "",
-                        "args": "",
-                    }
+                blocks[event.get("index", 0)] = dict(event.get("content_block") or {})
             elif kind == "content_block_delta":
-                delta = event.get("delta") or {}
-                if delta.get("type") == "text_delta":
+                delta, at = event.get("delta") or {}, event.get("index", 0)
+                block, said = blocks.setdefault(at, {}), delta.get("type")
+                if said == "text_delta":
+                    block["text"] = (block.get("text") or "") + (delta.get("text") or "")
                     if piece := held.add(delta.get("text") or ""):
                         yield "text", piece
-                elif delta.get("type") == "input_json_delta" and event.get("index", 0) in blocks:
-                    blocks[event.get("index", 0)]["args"] += delta.get("partial_json") or ""
+                elif said == "thinking_delta":
+                    block["thinking"] = (block.get("thinking") or "") + (
+                        delta.get("thinking") or ""
+                    )
+                elif said == "signature_delta":
+                    block["signature"] = delta.get("signature") or ""
+                elif said == "input_json_delta":
+                    args[at] = args.get(at, "") + (delta.get("partial_json") or "")
             elif kind == "message_delta":
                 cut = cut or (event.get("delta") or {}).get("stop_reason") == "max_tokens"
             elif kind == "message_stop":
@@ -260,8 +268,18 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
             if len(held.text) > MAX_ANSWER:
                 break
     out.stopped, out.tokens = not finished or cut, sum(seen.values()) or None
-    out.calls = [Call(b["id"] or f"call_{i}", b["name"], _json_or_none(b["args"]), b["args"])
-                 for i, b in sorted(blocks.items())]  # fmt: skip
+    uses = [(i, b) for i, b in sorted(blocks.items()) if b.get("type") == "tool_use"]
+    out.calls = [Call(b.get("id") or f"call_{i}", b.get("name") or "",
+                      _json_or_none(args.get(i, "")), args.get(i, "")) for i, b in uses]  # fmt: skip
+    # With thinking on, the API takes the tool results only after every block of the answer, unchanged.
+    if uses and any(b.get("type") in ("thinking", "redacted_thinking") for b in blocks.values()):
+        out.raw = [
+            {**b, "input": _json_or_none(args.get(i, "")) or {}}
+            if b.get("type") == "tool_use"
+            else b
+            for i, b in sorted(blocks.items())
+            if b.get("type") != "text" or b.get("text")  # an empty text block is refused
+        ]
     yield "round", out
 
 

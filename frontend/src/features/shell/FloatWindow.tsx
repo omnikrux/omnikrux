@@ -53,7 +53,7 @@ export function FloatWindow({ win, setWin, limits, phone, label, title, closeLab
   const [live, setLive] = useState<Geo | null>(null);
   const id = useRef(0);
   if (!id.current) id.current = ++seq;
-  useEffect(() => bringFront(id.current), []);
+  useEffect(() => { if (!hidden) bringFront(id.current); }, [hidden]); // opened, or shown again from its pill
   const z = useSyncExternalStore(watchFront, () => (front === id.current ? 32 : 31));
   const [, tick] = useState(0);
   const full = win.mode === "full";
