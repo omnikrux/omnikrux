@@ -76,7 +76,7 @@ const planned = (id: string, plan: Plan | null) => { location.hash = `#/infra/bu
 
 export function CopyPanel({ env, accounts, onClose }: { env: Environment; accounts: Account[]; onClose(): void }) {
   const [name, setName] = useState("");
-  const [accountId, setAccountId] = useState(env.account_ids[0] ?? accounts[0]?.id ?? "");
+  const [accountId, setAccountId] = useState(accounts.some((a) => a.id === env.account_ids[0]) ? env.account_ids[0] : accounts[0]?.id ?? "");
   const [region, setRegion] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -126,12 +126,13 @@ export function CopyPanel({ env, accounts, onClose }: { env: Environment; accoun
 export function RebuildPanel({ env, accounts, onClose }: { env: Environment; accounts: Account[]; onClose(): void }) {
   const gone = env.vanished ?? [];
   const [region, setRegion] = useState(env.region);
-  const [accountId, setAccountId] = useState(env.account_ids[0] ?? "");
+  const own = useMemo(() => accounts.filter(a => env.definitions.some(d => d.provider === a.provider)), [accounts, env.definitions]);
+  const [accountId, setAccountId] = useState(own.some((a) => a.id === env.account_ids[0]) ? env.account_ids[0] : own[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const moving = region !== env.region || !env.account_ids.includes(accountId);
+  // only an environment that is wholly gone can move: the boxes are hidden otherwise
+  const moving = !!env.all_vanished && (region !== env.region || !env.account_ids.includes(accountId));
   const regions = useAccountRegions().data?.accounts.find(a => a.id === accountId)?.regions.filter(r => r.enabled && r.region !== "global").map(r => r.region) ?? [];
-  const own = useMemo(() => accounts.filter(a => env.definitions.some(d => d.provider === a.provider)), [accounts, env.definitions]);
   const { picks, preview, error, pick } = usePreview(p => (moving ? previewRebuild(env.id, { account_id: accountId, region, overrides: p }) : Promise.resolve({ fields: [], not_carried: [], unresolved: [] })), [moving, accountId, region]);
   const qc = useQueryClient();
   const go = () => {

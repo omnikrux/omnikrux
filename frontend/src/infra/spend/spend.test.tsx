@@ -80,3 +80,20 @@ describe("spend", () => {
     await waitFor(() => expect(calls.find(c => c.method === "DELETE")?.url).toBe("/api/infra/spend/accounts/aw/aws"));
   });
 });
+
+describe("spend after a failed refresh", () => {
+  it("keeps the numbers and what was typed", async () => {
+    let broken = false;
+    const real = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (broken && url === "/api/infra/spend"
+      ? ({ ok: false, status: 500, json: async () => ({ detail: { code: "x", message: "The read broke." } }) }) as Response
+      : real(url, init))));
+    open();
+    fireEvent.change(await screen.findByLabelText("S3 bucket"), { target: { value: "half-typ" } });
+    broken = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(/The read broke/)).toBeTruthy();
+    expect(screen.getByText("Azure main")).toBeTruthy();
+    expect((screen.getByLabelText("S3 bucket") as HTMLInputElement).value).toBe("half-typ");
+  });
+});
