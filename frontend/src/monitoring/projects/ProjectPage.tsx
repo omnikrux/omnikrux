@@ -612,7 +612,9 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
 
       <section aria-labelledby="monitoring-project-groups" className={s.section}>
         <h2 id="monitoring-project-groups" className={s.heading}>Groups</h2>
-        {inGroups.length === 0 ? <p className={s.muted}>Not in a group.</p> : (
+        {!groups.data ? (
+          groups.isError ? <p className={s.bad} role="alert">{failure(groups.error)}</p> : <p className={s.muted}>Loading the groups…</p>
+        ) : inGroups.length === 0 ? <p className={s.muted}>Not in a group.</p> : (
           <ul className={s.chips}>
             {inGroups.map((g) => (
               <li key={g.id}>

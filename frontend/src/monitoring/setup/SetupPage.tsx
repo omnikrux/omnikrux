@@ -612,7 +612,8 @@ function SetupFlow({ view, tabId, nav, openInNewTab, onOpenSettings }: Monitorin
   // What discovery found becomes picks, once the known sources are in (to reuse them).
   useEffect(() => {
     const d = discovery.data;
-    if (!d || existing === undefined) return;
+    // A failed read (state "error", no tools listed) must not empty the picks the person typed into.
+    if (!d || d.state !== "ok" || existing === undefined) return;
     const missing = new Set(d.found.filter((t) => t.state === "missing").map((t) => t.type));
     setDraftState((cur) => (cur.kind === "kubernetes" && cur.clusterId === d.cluster_id ? mergeFound(cur, picksFromDiscovery(d, existing), missing) : cur));
   }, [discovery.data, existing]);

@@ -211,3 +211,18 @@ async def test_an_alertmanager_silence_can_be_planned_to_end(
     fake_alertmanager.silences[sid]["endsAt"] = "2020-01-01T00:00:00.000Z"
     ended = await http.post(url, json={"source_id": am["id"]})
     assert ended.status_code == 409, ended.text
+
+
+async def test_linking_a_source_to_a_project_whose_cluster_is_gone_still_plans(
+    monitoring_app, linked_project
+):
+    http, app = monitoring_app
+    pid = linked_project.project_id
+
+    def unknown(_id):
+        raise KeyError(_id)
+
+    app.state.registry.get = unknown
+    src = linked_project.source_id
+    plan = await http.post(f"{API}/projects/{pid}/sources/{src}/plan", json={})
+    assert plan.status_code == 200, plan.text

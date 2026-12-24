@@ -66,6 +66,20 @@ describe("Project page", () => {
     expect(api.requests.some((r) => r.method === "PUT")).toBe(false);
   });
 
+  it("does not say 'Not in a group' when the groups could not be read", async () => {
+    const prom = source("s1", "Prom");
+    installFakeMonitoringApi({ sources: [prom], projects: [project("p1", "Dev", [link(prom)])] }, fallback);
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("/api/monitoring/groups")) return Promise.resolve(new Response(JSON.stringify({ detail: "down" }), { status: 500, headers: { "content-type": "application/json" } }));
+      return real(url, init);
+    });
+    open("p1");
+    expect(await screen.findByRole("heading", { name: "Groups" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Loading the groups…")).toBeNull());
+    expect(screen.queryByText("Not in a group.")).toBeNull();
+  }, 30000);
+
   it("check data shows what the project sees", async () => {
     const user = userEvent.setup();
     const prom = source("s1", "Prom");

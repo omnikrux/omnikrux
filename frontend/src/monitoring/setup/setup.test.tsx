@@ -410,6 +410,23 @@ describe("Setup page", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: `What we found in ${CLUSTER}` }));
   });
 
+  it("a look that fails keeps what was found and typed", async () => {
+    const user = userEvent.setup();
+    const api = install();
+    startFromCluster();
+    const field = await screen.findByRole("textbox", { name: "Filter for Prometheus" }) as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, 'job="mine"');
+    const good = api.state.discovery.c1;
+    api.state.discovery.c1 = { ...good, state: "error", message: "The cluster did not answer.", found: [] };
+    await user.click(screen.getByRole("button", { name: "Look again" }));
+    await waitFor(() => expect(api.requests.filter((r) => r.url === "/api/monitoring/discovery/c1")).toHaveLength(2));
+    api.state.discovery.c1 = good;
+    await user.click(screen.getByRole("button", { name: "Look again" }));
+    await waitFor(() => expect(api.requests.filter((r) => r.url === "/api/monitoring/discovery/c1")).toHaveLength(3));
+    expect((await screen.findByRole("textbox", { name: "Filter for Prometheus" }) as HTMLInputElement).value).toBe('job="mine"');
+  });
+
   it("look again says it is looking and keeps the keyboard on its button", async () => {
     const user = userEvent.setup();
     const api = install();

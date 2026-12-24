@@ -257,6 +257,11 @@ def _slack_text(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _teams_text(text: str) -> str:
+    """Teams reads Markdown: a label chosen by a stranger must not become a link or a mark."""
+    return re.sub(r"([\\\[\]*_`])", r"\\\1", text)
+
+
 def slack_payload(notice: Notice) -> dict:
     title = title_of(notice)
     head = f"*{_slack_text(title)}*"
@@ -273,14 +278,14 @@ def slack_payload(notice: Notice) -> dict:
     blocks.append(
         {"type": "context", "elements": [{"type": "mrkdwn", "text": _slack_text(context)}]}
     )
-    return {"text": title, "blocks": blocks}
+    return {"text": _slack_text(title), "blocks": blocks}
 
 
 def teams_payload(notice: Notice) -> dict:
     body: list[dict] = [
         {
             "type": "TextBlock",
-            "text": title_of(notice),
+            "text": _teams_text(title_of(notice)),
             "weight": "Bolder",
             "size": "Medium",
             "wrap": True,
@@ -289,7 +294,7 @@ def teams_payload(notice: Notice) -> dict:
     lines = body_lines(notice)
     if notice.link_hint:
         lines.append(notice.link_hint)
-    body += [{"type": "TextBlock", "text": line, "wrap": True} for line in lines]
+    body += [{"type": "TextBlock", "text": _teams_text(line), "wrap": True} for line in lines]
     return {
         "type": "message",
         "attachments": [
@@ -329,7 +334,12 @@ def pagerduty_event(notice: Notice, routing_key: str, action: str) -> dict:
             "summary": summary[:1024],
             "source": SOURCE,
             "severity": severity,
-            "custom_details": {"project": notice.project_name, "instances": _alerts(notice)},
+            # PagerDuty refuses an event over 512 KB: the first 100 series, and how many there are.
+            "custom_details": {
+                "project": notice.project_name,
+                "count": len(notice.instances),
+                "instances": _alerts(notice)[:100],
+            },
         },
     }
 
