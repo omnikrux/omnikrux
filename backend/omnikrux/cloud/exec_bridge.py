@@ -244,10 +244,10 @@ class ExecBridge:
     def _gke(self, config: dict) -> NativeToken:
         args = _args(config, _GKE)
         if args not in ([], [_ADC_FLAG]):
-            raise _unsupported(_GKE, (), "Google Cloud account")
+            raise _unsupported(_GKE, (_ADC_FLAG,), "Google Cloud account")
         if not (self._dirs.gcloud / "application_default_credentials.json").is_file():
             raise ClusterUnavailable(messages.no_adc())
-        login = GcpAdcLogin(self._dirs.gcloud, self._endpoints)
+        login = GcpAdcLogin(self._dirs.gcloud, self._endpoints, for_gke=True)
 
         async def fetch() -> BearerToken:
             try:

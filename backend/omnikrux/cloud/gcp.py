@@ -40,6 +40,8 @@ from omnikrux.cloud.types import (
 from omnikrux.kube.tokens import BearerToken, CachedToken, TokenFetch
 
 GCP_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+# Google's GKE plugin also asks for this, so GKE sees a service account by its email.
+GKE_EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
 _CLOUD = "Google Cloud"
 _CLI = "gcloud"
 _LOGIN = "gcloud auth application-default login"
@@ -180,7 +182,9 @@ def _optional_string(value: object) -> str | None:
     return None if value is None else _required_string(value)
 
 
-def _service_account_credential(info: dict, endpoint: str) -> service_account.Credentials:
+def _service_account_credential(
+    info: dict, endpoint: str, scopes: list[str] | None = None
+) -> service_account.Credentials:
     try:
         if not isinstance(info, dict) or info.get("type") != "service_account":
             raise ValueError
@@ -191,15 +195,18 @@ def _service_account_credential(info: dict, endpoint: str) -> service_account.Cr
         data.update(type="service_account", token_uri=endpoint)
         if isinstance(info.get("private_key_id"), str):
             data["private_key_id"] = info["private_key_id"]
-        return service_account.Credentials.from_service_account_info(data, scopes=[GCP_SCOPE])
+        return service_account.Credentials.from_service_account_info(
+            data, scopes=scopes or [GCP_SCOPE]
+        )
     except (*_LOAD_ERRORS, UnsupportedAlgorithm):
         raise CloudError(messages.NOT_GCP_SERVICE_ACCOUNT_KEY) from None
 
 
 class GcpAdcLogin(_GcpLogin):
-    def __init__(self, dir: Path, endpoints: CloudEndpoints) -> None:
+    def __init__(self, dir: Path, endpoints: CloudEndpoints, *, for_gke: bool = False) -> None:
         super().__init__(endpoints, adc=True)
         self._dir = dir
+        self._sa_scopes = [GCP_SCOPE, GKE_EMAIL_SCOPE] if for_gke else None
         self._credential = None
         self._principal: str | None = None
         self._stamp: tuple[int, int] | None = None
@@ -264,7 +271,7 @@ class GcpAdcLogin(_GcpLogin):
         info = self._read_info()
         kind = info.get("type")
         if kind == "service_account":
-            credential = _service_account_credential(info, self._endpoint)
+            credential = _service_account_credential(info, self._endpoint, self._sa_scopes)
             principal = credential.service_account_email
         elif kind == "authorized_user":
             try:

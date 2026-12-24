@@ -392,6 +392,10 @@ async def test_gke_plugin_bridged_service_account(bridge, dirs, fake_cloud):
     token = await native_token(bridge, exec_config(GKE, ADC_FLAG))
 
     assert fake_cloud.kube_token_ok("gcp")(f"Bearer {token.value}")
+    # Like Google's plugin: the email scope makes GKE see the account by its email address.
+    assert fake_cloud.gcp.jwt_scopes == [
+        "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email"
+    ]
 
 
 def test_gke_plugin_without_adc_plain(bridge):
@@ -422,6 +426,9 @@ def test_gke_plugin_unknown_argument_refused(bridge, dirs, args):
         bridge.resolve(exec_config(GKE, *args))
 
     assert "can't run" in str(failure.value)
+    assert "it only runs 'gke-gcloud-auth-plugin --use_application_default_credentials'" in str(
+        failure.value
+    )
     assert "--other" not in str(failure.value)
 
 
