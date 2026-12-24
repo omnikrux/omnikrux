@@ -40,7 +40,7 @@ from omnikrux.infra.engine.creds import (
     same_cloud,
 )
 from omnikrux.infra.engine.git import GitFailed, git, git_env
-from omnikrux.infra.engine.runs import Busy, accounts_of
+from omnikrux.infra.engine.runs import GOING, Busy, accounts_of
 from omnikrux.infra.engine.tofu import (
     BACKEND,
     ESCAPED_LABEL,
@@ -434,8 +434,15 @@ async def _write_and_push(state, session, repo: Repo, message: str, actor: str, 
         e for e in await session.scalars(select(Environment)) if repo.account_id in accounts_in(e)
     ]
     values = await _secret_values(state, session)
+    pushes = [i.get("plan_id") for e in environments for i in e.incoming or []]
+    held = set(await session.scalars(select(Plan.id).where(
+        Plan.id.in_([p for p in pushes if p]),
+        Plan.status.in_((*GOING, *approvals.STALE, "failed")),
+    )))  # fmt: skip
     written: dict[str, dict[str, str]] = {}
     for environment in environments:
+        if any(i.get("plan_id") in held for i in environment.incoming or []):
+            continue  # never our old code over a pushed change that waits or failed
         try:
             files = code_files(state, environment)
         except ValueError:
@@ -631,6 +638,8 @@ async def _take_pushed(state, session, repo: Repo, folder: Path, env, head: str)
             now = {k: v for k, v in code_files(state, environment).items() if k != BACKEND}
         except ValueError:
             now = None
+        if pushed and pushed == now and environment.incoming:
+            environment.incoming = []  # pushed back to our code: nothing waits any more
         # shortcut: a deleted folder is not a plan to destroy; the user deletes in OmniKrux
         if not pushed or pushed == now:
             continue
@@ -958,11 +967,14 @@ async def recover(state) -> None:
     """After a restart: a move that was running never switched places."""
     said = "OmniKrux restarted during the move. The state is where it was. Plan the move again."
     async with state.sessionmaker() as session:
-        await session.execute(
-            update(PlaceMove)
-            .where(PlaceMove.status == "moving")
-            .values(status="failed", error={"code": "restarted", "message": said})
-        )
+        for move in await session.scalars(select(PlaceMove).where(PlaceMove.status == "moving")):
+            message, to = said, move.target
+            where = to.get("bucket") or to.get("storage_account")
+            if where:  # written with a key that was never saved: no later move can read it
+                message += (f" If it cannot read the new place, remove the copy left in {where} "
+                            f"at {to.get('key')} first.")  # fmt: skip
+            move.status, move.finished_at = "failed", state.clock()
+            move.error = {"code": "restarted", "message": message}
         await session.commit()
 
 
@@ -1154,11 +1166,13 @@ async def plan_state_bucket(account_id: str, body: StateBucket, request: Request
     }  # fmt: skip
     async with saving(environment.id):  # only this block changes, whatever else was saved
         await session.refresh(environment)
+        held = request.app.state.box.decrypt(environment.state) if environment.state else None
+        made = environment.applied or not _empty(held)
         others = []
         for d in environment.definitions or []:
             if d.get("key") != "states":
                 others.append(d)
-            elif any(d.get(k) != block[k] for k in ("account_id", "region", "extras")):
+            elif made and any(d.get(k) != block[k] for k in ("account_id", "region", "extras")):
                 # replacing the block would plan the removal of the bucket OmniKrux already keeps
                 said = f"OmniKrux already keeps a state bucket called {body.name}."
                 raise fail(409, "name_taken", said + " Choose another name.")

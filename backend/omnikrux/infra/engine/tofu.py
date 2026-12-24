@@ -208,6 +208,8 @@ class Run:
         try:
             await self._run(["apply", "-json", "-input=false", PLANFILE], APPLY_SECONDS)
         finally:  # the folder goes next: this save is the last chance
+            # shortcut: a shutdown during the wait between tries loses a state that could not be
+            # saved; keep the folder on disk if that is ever seen
             for _ in range(4):
                 try:
                     await self._state_changed(last=True)

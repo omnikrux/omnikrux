@@ -391,6 +391,44 @@ async def test_a_pushed_plan_is_refused_once_the_code_moved_on(places, tmp_path)
     assert answer.json()["detail"]["code"] == "changed"
 
 
+async def test_a_commit_leaves_a_pushed_change_alone_until_it_is_applied_or_dismissed(
+    places, tmp_path
+):
+    client, state = places.client, places.app.state
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# written\n"}
+        await session.commit()
+    repo, url = bare(tmp_path)
+    await client.put("/api/infra/accounts/az1/repo", json={"url": url, "token": "tok-abcdef-1"})
+    await settled(places.app)
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", url, str(work))
+    (work / "shop/dev/main.tf").write_text("# pushed\n")
+    git(work, "commit", "-q", "-am", "A comment")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    plan = await ended(client, items[0]["plan_id"])
+    for status in (plan["status"], "failed"):
+        async with state.sessionmaker() as session:
+            (await session.get(Plan, plan["id"])).status = status
+            await session.commit()
+        await places_module.commit(state, "az1", "Apply something", "tester")
+        assert "# pushed" in git(repo, "show", "main:shop/dev/main.tf"), status
+
+    # a newer push that puts OmniKrux's own code back ends the wait
+    (work / "shop/dev/main.tf").write_text("# written\n")
+    git(work, "commit", "-q", "-am", "Take it back")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# edited since\n"}
+        await session.commit()
+    await places_module.commit(state, "az1", "Apply something", "tester")
+    assert "# edited since" in git(repo, "show", "main:shop/dev/main.tf")
+
+
 async def test_code_is_never_written_again_into_a_state_in_a_bucket(places):
     client, state = places.client, places.app.state
     env = await new_env(client)
@@ -594,6 +632,15 @@ async def test_a_second_state_bucket_of_the_same_name_is_refused(places):
     first = await places.client.post(url, json=body)
     assert first.status_code == 201, first.text
     await ended(places.client, first.json()["plan"]["id"])
+    answer = await places.client.post(url, json=body | {"storage_account": "typofixed"})
+    assert answer.status_code == 201, answer.text  # nothing was made yet
+    await ended(places.client, answer.json()["plan"]["id"])
+    answer = await places.client.post(url, json=body)
+    await ended(places.client, answer.json()["plan"]["id"])
+    async with places.app.state.sessionmaker() as session:
+        environment = await session.get(Environment, first.json()["environment_id"])
+        environment.applied = environment.definitions
+        await session.commit()
     answer = await places.client.post(url, json=body | {"storage_account": "otheraccount"})
     assert answer.status_code == 409 and answer.json()["detail"]["code"] == "name_taken"
     async with places.app.state.sessionmaker() as session:
@@ -607,9 +654,10 @@ async def test_a_move_a_restart_cut_off_is_said_failed(tmp_path):
         session.add(Environment(id="e1", service="shop", name="dev", account_ids=[],
                                 definitions=[], created_at=when))  # fmt: skip
         session.add(PlaceMove(id="m1", environment_id="e1", source={"kind": "omnikrux"},
-                              target={"kind": "gcs", "bucket": "b"}, checks=[], status="moving",
+                              target={"kind": "gcs", "bucket": "b", "key": "k"}, checks=[], status="moving",
                               actor="ana", created_at=when))  # fmt: skip
         await session.commit()
     async with served(tmp_path, {}) as again:
         move = (await again.client.get("/api/infra/place-moves/m1")).json()
         assert move["status"] == "failed" and "restarted" in move["error"]["message"]
+        assert "in b " in move["error"]["message"]  # the copy that may be left there
