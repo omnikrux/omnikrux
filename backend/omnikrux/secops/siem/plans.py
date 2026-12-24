@@ -79,9 +79,7 @@ async def forward(
         detail = exc.detail if isinstance(exc.detail, dict) else {}
         if detail.get("code") == "app_not_installed":
             app = "Cloud" if path.startswith(CLOUD) else "Kubernetes"
-            raise fail(
-                409, "app_not_installed", f"The {app} app is not installed."
-            ) from None
+            raise fail(409, "app_not_installed", f"The {app} app is not installed.") from None
         status = exc.status if 400 <= exc.status < 500 else 502
         raise fail(status, str(detail.get("code") or "app_refused"),
                    str(detail.get("message") or "The app refused the request.")[:300]) from None  # fmt: skip
