@@ -5,7 +5,7 @@
 
 import { useCan } from "../../../api/useCan";
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import { useProjects } from "../../api/hooks";
 import { Across } from "../../../design/Across";
@@ -476,18 +476,29 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
 }
 
 /** The target keeps only its first instances; this loads every one on request. */
+const INSTANCE_PAGE = 200; // the server's page limit
+const INSTANCES_REFETCH_MS = 15_000;
+
 function AllInstances({ id, total }: { id: string; total: number }) {
-  const [rows, setRows] = useState<InstanceOut[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const show = () => {
-    setProblem(null);
-    listTargetInstances(id, 0, total).then((p) => setRows(p.items), (e) => setProblem(failure(e, "load them")));
-  };
+  const [open, setOpen] = useState(false);
+  const q = useQuery({
+    queryKey: ["monitoring", "alerts", "instances", id],
+    enabled: open,
+    refetchInterval: INSTANCES_REFETCH_MS,
+    queryFn: async ({ signal }) => {
+      const rows: InstanceOut[] = [];
+      for (;;) {
+        const p = await listTargetInstances(id, rows.length, INSTANCE_PAGE, signal);
+        rows.push(...p.items);
+        if (p.items.length === 0 || rows.length >= p.total) return rows;
+      }
+    },
+  });
   return (
     <div role="group" aria-label="Instances">
-      {rows === null && <button type="button" className={s.linkButton} onClick={show}>{`Show all (${total})`}</button>}
-      {problem && <p role="status" data-tone="warn">{problem}</p>}
-      {rows && <ul>{rows.map((i, n) => <li key={n}>{labelsText(i.labels) || "no labels"}: {i.state}</li>)}</ul>}
+      {!open && <button type="button" className={s.linkButton} onClick={() => setOpen(true)}>{`Show all (${total})`}</button>}
+      {q.isError && <p role="status" data-tone="warn">{failure(q.error, "load them")}</p>}
+      {q.data && <ul>{q.data.map((i, n) => <li key={n}>{labelsText(i.labels) || "no labels"}: {i.state}</li>)}</ul>}
     </div>
   );
 }

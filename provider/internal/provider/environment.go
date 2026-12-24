@@ -12,7 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -65,8 +65,9 @@ func (*environment) Schema(_ context.Context, _ resource.SchemaRequest, r *resou
 			"name":       schema.StringAttribute{Required: true, PlanModifiers: replace},
 			"account_id": schema.StringAttribute{Required: true, PlanModifiers: replace, Description: "The OmniKrux account id (see the omnikrux_account data source)."},
 			"region":     schema.StringAttribute{Optional: true, PlanModifiers: replace},
-			"protected": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false),
-				Description: "A protected environment is destroyed only with its name, which destroy passes on."},
+			"protected": schema.BoolAttribute{Optional: true, Computed: true,
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+				Description:   "A protected environment is destroyed only with its name, which destroy passes on. Left out, OmniKrux decides: an environment with a production name is protected."},
 		},
 		Blocks: map[string]schema.Block{
 			"definition": schema.SetNestedBlock{
@@ -229,8 +230,8 @@ func (e *environment) Create(ctx context.Context, req resource.CreateRequest, re
 	}
 	plan.ID = types.StringValue(env.ID)
 	res.Diagnostics.Append(res.State.SetAttribute(ctx, path.Root("id"), env.ID)...) // an apply that fails half way still has its id
-	if err = converge(e.api, env.ID, env.Name, false, defs, nil); err == nil && plan.Protected.ValueBool() {
-		err = e.api.SetProtected(env.ID, true, "")
+	if err = converge(e.api, env.ID, env.Name, false, defs, nil); err == nil && !plan.Protected.IsUnknown() && plan.Protected.ValueBool() != env.Protected {
+		err = e.api.SetProtected(env.ID, plan.Protected.ValueBool(), env.Name)
 	}
 	if err != nil {
 		fail(&res.Diagnostics, "Could not apply the environment", err)
@@ -294,7 +295,7 @@ func (e *environment) Update(ctx context.Context, req resource.UpdateRequest, re
 	}
 	// the plan is checked while protection still holds; it only changes after a good apply
 	err := converge(e.api, id, name, state.Protected.ValueBool(), defs, removed(state.Definitions, plan.Definitions))
-	if err == nil && state.Protected.ValueBool() != plan.Protected.ValueBool() {
+	if err == nil && !plan.Protected.IsUnknown() && state.Protected.ValueBool() != plan.Protected.ValueBool() {
 		err = e.api.SetProtected(id, plan.Protected.ValueBool(), name)
 	}
 	if err != nil {

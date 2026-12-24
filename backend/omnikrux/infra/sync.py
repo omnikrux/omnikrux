@@ -231,7 +231,7 @@ class Syncer:
                     select(Resource).where(Resource.account_id == account_id)
                 )
             }
-            rows, changes, seen, docs = [], [], set(), []
+            rows, changes, seen, docs, unchanged = [], [], set(), [], []
             by_id = {f.native_id: f for f in collected.resources}
             ours = await _managed(session, self.state.box, account_id)
             for found in collected.resources:
@@ -253,7 +253,11 @@ class Syncer:
                     ("omnikrux", "Made and kept by an OmniKrux environment.") if env_id
                     else (found.ownership or "codable", found.reason or CODABLE)
                 )  # fmt: skip
-                if found.props is not None:
+                ips, cells = found.ips, found.cells
+                if found.partial and before:
+                    ips, cells = before.ips, before.cells | found.cells
+                    unchanged.append(rid)  # its stored properties stay
+                elif found.props is not None:
                     docs.append({"resource_id": rid, "account_id": account_id,
                                  "doc": redact(found.props), "read_at": now})  # fmt: skip
                 rows.append({
@@ -261,7 +265,7 @@ class Syncer:
                     "native_id": found.native_id, "name": found.name or found.native_id,
                     "type": found.type, "kind": found.kind, "scope": found.scope,
                     "region": found.region, "state": found.state, "tags": found.tags,
-                    "ips": found.ips, "facts": facts, "created_at": found.created_at,
+                    "ips": ips, "facts": facts, "created_at": found.created_at,
                     "first_seen": before.first_seen if before else now, "last_seen": now,
                     "service": rules.tag(tags, rules.SERVICE_TAGS),
                     "environment": rules.tag(tags, rules.ENV_TAGS),
@@ -271,11 +275,11 @@ class Syncer:
                     "search_text": rules.search_text(
                         [found.name, found.native_id, found.type, found.kind, found.region,
                          found.scope, found.state, provider, account["name"]],
-                        found.tags, found.ips),
+                        found.tags, ips),
                     "tags_text": rules.tags_text(found.tags),
                     "ownership": status, "ownership_reason": reason, "environment_id": env_id,
                     "parent_id": rules.resource_id(account_id, parent.native_id) if parent else None,
-                    "cells": found.cells | ({"owner": owner} if owner else {}),
+                    "cells": cells | ({"owner": owner} if owner else {}),
                 })  # fmt: skip
                 if first:
                     continue
@@ -285,8 +289,9 @@ class Syncer:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
             listed = {rules.resource_id(account_id, native) for native in seen}
             kept = [r.id for r in old.values() if r.native_id not in seen
-                    # vCenter lists every VM, so a disk whose VM is not listed is gone
-                    and (r.type != "vsphere:disk" or r.parent_id in listed)
+                    # every guest is listed, so what belongs to one that is not listed is gone
+                    and (r.type not in ("vsphere:disk", "pve:disk", "pve:vm_firewall")
+                         or r.parent_id in listed)
                     and ((r.type.split(":")[0], r.region) in collected.unread
                          or (r.type, r.region) in collected.unread
                          # buckets carry a region but are listed by one global read
@@ -314,7 +319,8 @@ class Syncer:
             await session.execute(delete(Coverage).where(Coverage.account_id == account_id))
             await session.execute(
                 delete(Properties).where(
-                    Properties.account_id == account_id, Properties.resource_id.notin_(kept)
+                    Properties.account_id == account_id,
+                    Properties.resource_id.notin_(kept + unchanged),
                 )
             )
             for start in range(0, len(docs), 500):

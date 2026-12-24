@@ -513,6 +513,19 @@ describe("ChartView time series", () => {
       expect(rows[0]).toContain("4");
     });
 
+    it("a line that is not the longest can be reached by the keys, and the others show no value there", () => {
+      stubBrowser();
+      const a: ChartSeries = { ...series("a", []), points: [[START, 1], [START + 60, 1]] };
+      const b: ChartSeries = { ...series("b", []), points: [[START + 300, 7]] };
+      render(<ChartView {...base({ panel: panelOf({ style: "lines" }), data: dataOf([a, b]), step: 60, range: { start: START, end: START + 360 } })} />);
+      const chart = screen.getByRole("img");
+      for (let i = 0; i < 3; i++) fireEvent.keyDown(chart, { key: "ArrowRight" });
+      const tip = screen.getByRole("status");
+      expect(tip.textContent).toContain(formatTooltipTime(START + 300));
+      const rows = Array.from(tip.querySelectorAll("li")).map((li) => li.textContent);
+      expect(rows).toEqual(["b7", "a–"]);
+    });
+
     it("lists each series' value, biggest first", () => {
       stubBrowser();
       render(<ChartView {...base({ panel: panelOf({ unit: "short" }) })} />);

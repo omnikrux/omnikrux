@@ -166,6 +166,21 @@ async def test_record_check_is_kept_without_touching_updated_at(stores):
     assert got.updated_at == src.updated_at
 
 
+async def test_a_check_of_an_older_version_of_the_source_is_not_kept(stores):
+    src = await stores.sources.create(new_source())
+    moment = datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
+    await stores.sources.record_check(
+        src.id, SourceCheck(True, None, "1", moment), seen=src.updated_at
+    )
+    edited = await stores.sources.update(src.id, SourceChange(name="renamed"))
+    assert edited.updated_at != src.updated_at
+    with pytest.raises(KeyError):
+        await stores.sources.record_check(
+            src.id, SourceCheck(False, "old address", None, moment), seen=src.updated_at
+        )
+    assert (await stores.sources.get(src.id)).check.ok is True
+
+
 async def test_unknown_source_raises_key_error(stores):
     with pytest.raises(KeyError):
         await stores.sources.get("missing")

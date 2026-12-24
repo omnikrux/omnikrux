@@ -103,6 +103,29 @@ async def test_change_an_answer_writes_the_resource_again(infra, fake):  # noqa:
     assert open_["detail"]["code"] == "not_found"
 
 
+def test_a_dropped_resource_leaves_its_id_where_others_named_it():
+    import json
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    from omnikrux.infra.codify_routes import _drop_written
+
+    box = SimpleNamespace(encrypt=lambda x: x, decrypt=lambda x: x)
+    vpc = {"mode": "managed", "type": "aws_vpc", "name": "v"}
+    state = json.dumps({"resources": [vpc | {"instances": [{"attributes": {"id": "vpc-1"}}]}]})
+    code = 'resource "aws_vpc" "v" {\n}\nresource "aws_subnet" "s" {\n  vpc_id = aws_vpc.v.id\n}\n'  # fmt: skip
+    env = SimpleNamespace(code={"main.tf": code}, state=state.encode())
+    _drop_written(env, "aws_vpc.v", box)
+    assert 'vpc_id = "vpc-1"' in env.code["main.tf"]
+    used = code.replace("vpc_id = aws_vpc.v.id", "depends_on = [aws_vpc.v]")
+    env = SimpleNamespace(code={"main.tf": used}, state=state.encode())
+    with pytest.raises(HTTPException) as refused:
+        _drop_written(env, "aws_vpc.v", box)
+    assert refused.value.status_code == 409 and env.code["main.tf"] == used
+
+
 def test_dropping_a_block_stops_at_its_own_brace_not_a_heredoc_one():
     from types import SimpleNamespace
 
