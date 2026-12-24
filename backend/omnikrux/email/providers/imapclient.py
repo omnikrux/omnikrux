@@ -272,6 +272,15 @@ class ImapConnection:
         except (TimeoutError, ConnectionError, ssl.SSLError):
             raise ImapError("BYE", "write") from None
 
+    async def _plus(self, timeout: float, early: list[Resp]) -> bool:
+        """Reads up to the `+` that asks for more; ordinary untagged lines before it are kept."""
+        while True:
+            text, literals = await self._read_logical(timeout)
+            if text.startswith("* "):
+                early.append(self._resp(text, literals))
+                continue
+            return text.startswith("+")
+
     async def run(
         self, *parts: "str | Literal", timeout: float = TIMEOUT
     ) -> tuple[list[Resp], str]:
@@ -280,18 +289,17 @@ class ImapConnection:
         self._n += 1
         tag = f"A{self._n}"
         pending = tag + " "
+        untagged: list[Resp] = []
         for part in parts:
             if isinstance(part, Literal):
                 await self._send(f"{pending}{{{len(part.data)}}}\r\n".encode())
-                text, _ = await self._read_logical(timeout)
-                if not text.startswith("+"):
+                if not await self._plus(timeout, untagged):
                     raise ImapError("NO", "literal refused")
                 await self._send(part.data)
                 pending = " "  # the next part is a new token, not a continuation of the literal
             else:
                 pending += part + " "
         await self._send((pending.rstrip(" ") if pending else "").encode() + b"\r\n")
-        untagged: list[Resp] = []
         while True:
             text, literals = await self._read_logical(timeout)
             if text.startswith(tag + " "):
@@ -314,8 +322,7 @@ class ImapConnection:
         self._n += 1
         tag = f"A{self._n}"
         await self._send(f"{tag} IDLE\r\n".encode())
-        text, _ = await self._read_logical(TIMEOUT)
-        if not text.startswith("+"):
+        if not await self._plus(TIMEOUT, []):
             raise ImapError("NO", "idle refused")
         changed = False
         try:

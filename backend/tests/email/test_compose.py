@@ -145,3 +145,25 @@ def test_a_broken_mail_can_still_be_answered(mode, value):
     draft = DraftIn(to="ana@example.com", body="hi")
     assert build(mode, broken, draft=draft)["To"] == "ana@example.com"
     assert build(mode, broken)["Subject"]  # with no readable address it is still built
+
+
+def test_a_mail_attached_to_a_mail_is_an_attachment_and_is_forwarded():
+    from email.message import EmailMessage as Msg
+
+    from omnikrux.email import mail as mailmod
+
+    inner = Msg()
+    inner["Subject"] = "Phishing report"
+    inner.set_content("inner text")
+    outer = original()
+    outer.make_mixed()
+    outer.add_attachment(inner)
+    parsed = mailmod.parse(outer.as_bytes())
+    (part,) = [p for p in mailmod.parts_of(parsed) if mailmod.attachment_name(p)]
+    assert mailmod.attachment_name(part) == "Phishing report.eml"
+    assert b"inner text" in mailmod.data_of(part)
+    message = build("forward", parsed, DraftIn(to="dee@example.com", body="FYI"))
+    (kept,) = list(message.iter_attachments())
+    assert kept.get_filename() == "Phishing report.eml" and b"inner text" in kept.get_payload(
+        decode=True
+    )

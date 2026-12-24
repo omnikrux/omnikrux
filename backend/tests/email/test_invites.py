@@ -221,3 +221,32 @@ def test_a_huge_zone_is_counted_by_its_lines():
         "BEGIN:STANDARD\r\nCOMMENT:BEGIN:VTIMEZONE\r\nEND:STANDARD\r\n",
     ]:
         assert oversized_zone("BEGIN:VTIMEZONE\r\n" + part * 60 + "END:VTIMEZONE\r\n"), part
+
+
+def _with(old: str, new: str) -> bytes:
+    return INVITE.replace(old.encode(), new.encode())
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("DTSTART;TZID=Europe/Berlin:20261210T100000", "DTSTART:garbage"),
+        ("DTEND;TZID=Europe/Berlin:20261210T120000", "DTEND:garbage"),
+        (
+            "DTSTART;TZID=Europe/Berlin:20261210T100000",
+            "DTSTART:20261210T100000Z\r\nDTSTART:20261211T100000Z",
+        ),
+        (
+            "ORGANIZER;CN=Marcus Lindqvist:mailto:marcus@example.com",
+            "ORGANIZER:mailto:a@example.com\r\nORGANIZER:mailto:b@example.com",
+        ),
+    ],
+)
+def test_a_broken_invitation_shows_the_mail_without_a_card(old, new):
+    assert read_invite(parse(_with(old, new)), ADDRESS) is None
+
+
+def test_an_invitation_with_a_duration_ends_after_it():
+    raw = _with("DTEND;TZID=Europe/Berlin:20261210T120000\r\n", "DURATION:PT1H\r\n")
+    invite = read_invite(parse(raw), ADDRESS)
+    assert invite is not None and invite["end"] != invite["start"]

@@ -359,7 +359,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       catch (e) { say(words(e), true); return settle(false); }
       return settle(true);
     }
-    await flush();
+    void flush();  // the earlier undo window ends now, but this one never waits for its server answer
     const key = keyOf(c);
     const unhide = () => setHidden((h) => h.filter((k) => k !== key));
     // out of every cached list at once, so a view opened next never shows it while its refetch is on the way

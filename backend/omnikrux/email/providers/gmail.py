@@ -144,22 +144,38 @@ class GmailProvider:
             params.append(("labelId", folder.folder_id))
         changed: set[str] = set()
         gone: set[str] = set()
+        deleted: set[str] = set()
+
+        def arrive(mail_id: str) -> None:
+            if mail_id not in deleted:
+                gone.discard(mail_id)
+                changed.add(mail_id)
+
+        def leave(mail_id: str) -> None:
+            changed.discard(mail_id)
+            gone.add(mail_id)
+
         newest = cursor
         more = False
         for _ in range(HISTORY_PAGES):
             page = await self._call("GET", "/history", params=params)
             records = page.get("history", [])
-            for record in records:
-                for key in ("messagesAdded", "labelsAdded"):
-                    for entry in record.get(key, []):
+            for record in records:  # the last event of a mail wins: archived, then back, is back
+                for entry in record.get("messagesAdded", []):
+                    arrive(entry["message"]["id"])
+                for entry in record.get("labelsAdded", []):
+                    if folder.folder_id in entry.get("labelIds", []):
+                        arrive(entry["message"]["id"])
+                    elif entry["message"]["id"] not in gone:
                         changed.add(entry["message"]["id"])
-                for entry in record.get("messagesDeleted", []):
-                    gone.add(entry["message"]["id"])
                 for entry in record.get("labelsRemoved", []):
                     if folder.folder_id in entry.get("labelIds", []):
-                        gone.add(entry["message"]["id"])
-                    else:
+                        leave(entry["message"]["id"])
+                    elif entry["message"]["id"] not in gone:
                         changed.add(entry["message"]["id"])
+                for entry in record.get("messagesDeleted", []):
+                    leave(entry["message"]["id"])
+                    deleted.add(entry["message"]["id"])
             if records:
                 newest = str(records[-1]["id"])  # if the pages run out here, go on from this record
             token = page.get("nextPageToken")

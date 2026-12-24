@@ -121,8 +121,8 @@ async def test_an_unexpected_error_gives_up_after_five_ticks(app, clock, fake_hu
     async def broken(*args, **kw):
         raise KeyError("boom")
 
-    monkeypatch.setattr("omnikrux.email.jobs.send_draft", broken)
     jobs = app.email.state.jobs
+    monkeypatch.setattr(jobs, "_run_send", broken)  # fails before the mail goes out
     for _ in range(4):
         await jobs.run_due()
         assert (await job_rows(app))[0].state == "pending"
@@ -264,3 +264,20 @@ async def test_a_partly_failed_move_says_what_moved(imap, monkeypatch):
     with pytest.raises(ProviderError) as error:
         await imap.provider.move(ids, found["Archive"] if "Archive" in found else found["Drafts"])
     assert error.value.moved == [f"INBOX|{inbox_uid}"]
+
+
+async def test_resaving_the_draft_of_a_failed_or_unsure_job_keeps_the_job_pointing_at_it(app):
+    for state in ("failed", "unsure", "missed"):
+        did, job = await schedule(app)
+        jobs = app.email.state.jobs
+        async with jobs.sessions() as session, session.begin():
+            (await session.get(JobRow, job)).state = state
+        again = await app.post(
+            "/api/email/drafts",
+            data={"account_id": "acc_1", "draft_id": did, "to": "a@example.com", "body": "New"},
+        )
+        new = again.json()["draft_id"]
+        assert new != did
+        row = next(r for r in await job_rows(app) if r.id == job)
+        assert row.message_id == new
+        await app.email.state.jobs.unschedule(job)

@@ -23,6 +23,7 @@ from omnikrux.email.providers import (
     Changes,
     Endpoints,
     Folder,
+    Found,
     Header,
     ProviderError,
     Query,
@@ -80,6 +81,7 @@ WATCH = 5.0
 PUSH_WAIT = 300.0  # a server that pushed may still skip some news: look every 5 minutes
 FLAG_WINDOW = 5000  # newest mails whose flags are compared on every pass
 FLAG_FULL_EVERY = 20  # a pass in which all of a big folder is compared
+SEARCH_BUDGET = 15.0  # seconds; the router waits 20, so the folder under way has 5 more
 SEARCHED = ("inbox", "sent", "archive", "other")  # "other" is every folder the user made
 BUSY_NAMES = {"yahoo": "Yahoo", "aol": "AOL"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -490,14 +492,19 @@ class ImapProvider:
             criteria.append("FLAGGED")
         if any(isinstance(c, Literal) for c in criteria):
             criteria = ["CHARSET", "UTF-8", *criteria]
-        found: list[Header] = []
+        found = Found()
+        deadline = time.monotonic() + SEARCH_BUDGET
         # Flagged keeps every folder's flags in the cache; a text search looks where mail usually is
         scope = [
             f
             for f in await self.folders()
             if (f.role not in ("trash", "junk") if query.flagged else f.role in SEARCHED)
         ]
+        scope.sort(key=lambda f: f.role not in ("inbox", "sent", "archive"))  # stable: these first
         for folder in scope:  # one folder per lock, so a pass is never held for the whole scan
+            if time.monotonic() > deadline:
+                found.complete = False
+                break
             async with self._locked() as conn:
                 await self._select(conn, folder.folder_id)
                 uids = await self._search(conn, *(criteria or ["ALL"]))
@@ -513,8 +520,11 @@ class ImapProvider:
                         for h in await self._headers(conn, folder.folder_id, chunk)
                         if h.has_attachment
                     ]
-                    found, hits = found + more, hits + len(more)
-        return sorted(found, key=lambda h: h.sent_at, reverse=True)[:limit]
+                    found.extend(more)
+                    hits += len(more)
+        hits = Found(sorted(found, key=lambda h: h.sent_at, reverse=True)[:limit])
+        hits.complete = found.complete
+        return hits
 
     async def set_flags(
         self, ids: list[str], *, unread: bool | None = None, flagged: bool | None = None

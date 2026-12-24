@@ -481,7 +481,7 @@ async def search_accounts(request: Request, query: Query, account: str | None) -
         return await state.sync.use(a["id"], lambda p: p.search(query, 100))
 
     answers = await mail.gather_limited([one(a) for a in targets], SEARCH_LIMIT)
-    rows, problems = [], []
+    rows, problems, slow = [], [], []
     for a, answer in zip(targets, answers, strict=True):
         if isinstance(answer, (ProviderError, AccountProblem)):
             code = getattr(answer, "code", "")
@@ -502,8 +502,10 @@ async def search_accounts(request: Request, query: Query, account: str | None) -
             )
         else:
             rows += [mail.as_row(a["id"], h) for h in answer]
+            if not getattr(answer, "complete", True):
+                slow.append(a["id"])
     found = sorted(group(rows), key=lambda c: c["sent_at"], reverse=True)
-    return {"conversations": [present(c) for c in found], "problems": problems}
+    return {"conversations": [present(c) for c in found], "problems": problems, "slow": slow}
 
 
 @router.get("/search")
@@ -518,6 +520,14 @@ async def search(request: Request, q: str = "", account: str | None = None) -> d
         named.setdefault(
             p["account_id"],
             {"name": address.get(p["account_id"], p["account_id"])[:80], "why": p["message"][:120]},
+        )
+    for account_id in found.pop("slow"):  # the time ran out before every folder was searched
+        named.setdefault(
+            account_id,
+            {
+                "name": address.get(account_id, account_id)[:80],
+                "why": "Not every folder was searched in time. Narrow the search.",
+            },
         )
     return found | {"partial": list(named.values())}
 
@@ -551,12 +561,16 @@ async def thread(
             or state.sync.bodies.get((account_id, r.message_id))
         )
     )
-    message_ids = cached or [i for i in (ids or "").split(",") if i]
-    if not message_ids:
+    # a search hit older than the cached mails of its conversation is read too
+    wanted = [i for i in dict.fromkeys((ids or "").split(",")) if i and i not in cached][:20]
+    wanted = [i for i in wanted if not i.startswith(PENDING)]
+    total = len(wanted) + len(cached)
+    if not total:
         raise fail(404, "not_found", "That conversation is no longer here.")
-    omitted = max(0, len(message_ids) - last) if last else 0  # only the newest `last` are read
-    if last:
-        message_ids = message_ids[-last:]
+    omitted = max(0, total - last) if last else 0  # only the newest `last` are read
+    if last:  # the search hit asked for is kept, the cached mails give way
+        cached = cached[len(cached) - max(last - len(wanted), 0) :]
+    message_ids = wanted + cached
     subject = rows[-1].subject if rows else ""
 
     own = await address_of(request, account_id)
@@ -568,13 +582,30 @@ async def thread(
             raw, account_id=account_id, message_id=m, allow_images=m in shown, own_addr=own
         )
 
-    messages = []  # a few raw mails at a time, never the whole thread; a large mail never stalls others
+    messages = []
+    lost = []  # mails deleted elsewhere whose row is still in the local list
+    # a few raw mails at a time, never the whole thread; a large mail never stalls others
     for at in range(0, len(message_ids), THREAD_AT_ONCE):
         chunk = message_ids[at : at + THREAD_AT_ONCE]
-        raws = await asyncio.gather(*[state.sync.raw(account_id, m) for m in chunk])
-        pairs = list(zip(chunk, raws, strict=True))
+        raws = await asyncio.gather(
+            *[state.sync.raw(account_id, m) for m in chunk], return_exceptions=True
+        )
+        pairs = []
+        for m, raw in zip(chunk, raws, strict=True):
+            if isinstance(raw, ProviderError) and raw.code == "not_found":
+                lost.append(m)
+            elif isinstance(raw, BaseException):
+                raise raw
+            else:
+                pairs.append((m, raw))
         del raws
         messages += await asyncio.to_thread(lambda p=pairs: [read_one(r, m) for m, r in p])
+    if lost:
+        await mail.update_cache(state.sessionmaker, account_id, lost)
+        if not messages:
+            raise fail(404, "not_found", "That conversation is no longer here.")
+    if wanted:
+        messages.sort(key=lambda m: m["sent_at"] or "")  # the older search hit goes first
     async with state.sessionmaker() as session:
         saved = {
             r.message_id: r
@@ -702,9 +733,9 @@ async def message_part(account_id: str, message_id: str, part: int, request: Req
     if found is None:
         raise fail(404, "not_found", "That attachment is not in the message.")
     inline = bool(found.get("Content-ID")) and found.get_content_maintype() == "image"
-    name = found.get_filename() or "attachment"
+    name = mail.attachment_name(found) or "attachment"
     return Response(
-        found.get_payload(decode=True) or b"",
+        mail.data_of(found),
         media_type=found.get_content_type(),
         headers={
             "Content-Disposition": f"{'inline' if inline else 'attachment'}; "
@@ -779,7 +810,15 @@ async def actions(body: ActionIn, request: Request) -> dict:
             await provider.delete_forever(ids)
         else:
             try:
-                await provider.move(ids, Folder(target.folder_id, target.name, target.role, None))
+                moved = await provider.move(
+                    ids, Folder(target.folder_id, target.name, target.role, None)
+                )
+                if getattr(moved, "left", 0):
+                    partial.extend(moved.old)
+                    raise ProviderError(
+                        "partly_moved",
+                        f"{moved.left} of {len(ids)} mails could not be moved. Try again.",
+                    )
             except Exception as error:
                 partial.extend(getattr(error, "moved", []))  # moved before it failed
                 raise
@@ -790,6 +829,7 @@ async def actions(body: ActionIn, request: Request) -> dict:
     except BaseException as error:
         if partial:
             await mail.update_cache(state.sessionmaker, body.account_id, partial)
+            await drop_wake_ups(state, body.account_id, partial)
             state.sync.refresh(body.account_id)
         if record is not None:
             await audit.finish(request, record, False, getattr(error, "message", None))
@@ -797,21 +837,25 @@ async def actions(body: ActionIn, request: Request) -> dict:
     if record is not None:
         await audit.finish(request, record, True)
     if body.action not in FLAGS:  # a snoozed mail that was removed or moved must not wake up
-        async with state.sessionmaker() as session, session.begin():
-            await session.execute(
-                delete(JobRow).where(
-                    JobRow.account_id == body.account_id,
-                    JobRow.kind == "snooze",
-                    JobRow.state == "pending",
-                    JobRow.message_id.in_(ids),
-                )
-            )
+        await drop_wake_ups(state, body.account_id, ids)
     await mail.update_cache(state.sessionmaker, body.account_id, ids, **FLAGS.get(body.action, {}))
     if body.action not in FLAGS:
         state.sync.refresh(
             body.account_id
         )  # the mail is listed in its new folder and the counts follow
     return {"done": len(ids)}
+
+
+async def drop_wake_ups(state, account_id: str, ids: list[str]) -> None:
+    async with state.sessionmaker() as session, session.begin():
+        await session.execute(
+            delete(JobRow).where(
+                JobRow.account_id == account_id,
+                JobRow.kind == "snooze",
+                JobRow.state == "pending",
+                JobRow.message_id.in_(ids),
+            )
+        )
 
 
 class FolderIn(BaseModel):
@@ -1032,7 +1076,11 @@ async def save_draft(
                     wanted.remove(name)
                     carried.append(
                         compose.Upload(
-                            name, part.get_content_type(), part.get_payload(decode=True) or b""
+                            name,
+                            "application/octet-stream"
+                            if part.get_content_type() == "message/rfc822"
+                            else part.get_content_type(),
+                            mail.data_of(part),
                         )
                     )
             if sum(len(u.data) for u in carried + uploads) > compose.LIMIT:
@@ -1098,7 +1146,7 @@ async def save_draft(
                     JobRow.account_id == account_id,
                     JobRow.kind == "send_later",
                     JobRow.message_id == draft_id,
-                    JobRow.state.in_(("pending", "missed")),
+                    JobRow.state.in_(("pending", "missed", "failed", "unsure")),
                 )
                 .values(message_id=saved)
             )
@@ -1539,8 +1587,10 @@ async def answer_invite(account_id: str, message_id: str, body: AnswerIn, reques
             identity_of(request),
         )
     if body.answer != "decline":
-        in_calendar = (
-            account["provider"] == "imap" and bool(calendar) and calendar["state"] == "added"
+        in_calendar = account["provider"] == "imap" and (
+            (bool(calendar) and calendar["state"] == "added")
+            # Calendar was down this time: an event it already holds stays ours to remove
+            or invite["uid"] in await added_uids(state, account_id)
         )
     async with state.sessionmaker() as session, session.begin():
         await session.execute(  # one answer per invitation, whichever id the mail had

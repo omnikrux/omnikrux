@@ -603,3 +603,41 @@ async def test_send_now_is_recorded_under_the_person(app, fake_hub):
     assert answer.json() == {"result": "sent"}, answer.text
     (record,) = [r for r in fake_hub.audits if r["action"] == "mail_send"]
     assert record["actor"] == "u-ada"
+
+
+async def test_a_mail_being_discarded_is_not_sent_meanwhile(app, clock, monkeypatch):
+    _, job_id = await schedule(app)
+    from omnikrux.email.providers.graph import GraphProvider
+
+    started, release = asyncio.Event(), asyncio.Event()
+    real = GraphProvider.delete_draft
+
+    async def slow(self, draft_id):
+        started.set()
+        await release.wait()
+        return await real(self, draft_id)
+
+    monkeypatch.setattr(GraphProvider, "delete_draft", slow)
+    jobs = app.email.state.jobs
+    task = asyncio.create_task(jobs.discard(job_id))
+    await asyncio.wait_for(started.wait(), 5)
+    clock.t = NINE
+    await jobs.run_due()
+    assert not app.graph.sent
+    release.set()
+    assert await task == "discarded"
+    assert not app.graph.sent
+
+
+async def test_a_failed_discard_puts_the_job_back(app, monkeypatch):
+    _, job_id = await schedule(app)
+    from omnikrux.email.providers import ProviderError
+    from omnikrux.email.providers.graph import GraphProvider
+
+    async def broken(self, draft_id):
+        raise ProviderError("unreachable", "down")
+
+    monkeypatch.setattr(GraphProvider, "delete_draft", broken)
+    with pytest.raises(ProviderError):
+        await app.email.state.jobs.discard(job_id)
+    assert len(await listed(app)) == 1

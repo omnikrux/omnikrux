@@ -2,7 +2,7 @@ import asyncio
 import time
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from omnikrux.email import mail
 from omnikrux.email.models import HeaderRow
@@ -272,3 +272,39 @@ def test_a_body_the_library_cannot_read_says_so():
     raw = b"From: a@example.com\r\nContent-Type: ]*0/;..*0*\r\n\r\nBody\r\n"
     out = mail.read_message(raw, account_id="a", message_id="m", allow_images=False)
     assert out["error"] is None and out["text"].strip() == "Body"
+
+
+async def test_a_deleted_mail_does_not_block_its_conversation(graph_app):
+    keep = graph_app.graph.add(conversationId="c-one")
+    gone = graph_app.graph.add(conversationId="c-one")
+    await synced(graph_app)
+    graph_app.graph.delete(gone)  # deleted on the phone; the local row is still there
+    answer = await graph_app.get("/api/email/threads/acc_1/c-one")
+    assert answer.status_code == 200, answer.text
+    assert [m["message_id"] for m in answer.json()["messages"]] == [keep]
+    assert [r.message_id for r in await cached(graph_app)] == [keep]
+
+
+async def test_an_old_search_hit_is_read_with_its_conversation(graph_app):
+    newer = graph_app.graph.add(conversationId="c-two")
+    older = graph_app.graph.add(conversationId="c-two")
+    await synced(graph_app)
+    async with graph_app.email.state.sessionmaker() as session, session.begin():
+        await session.execute(delete(HeaderRow).where(HeaderRow.message_id == older))
+    answer = await graph_app.get("/api/email/threads/acc_1/c-two", params={"ids": older})
+    assert {m["message_id"] for m in answer.json()["messages"]} == {newer, older}
+
+
+async def test_a_partly_moved_batch_keeps_the_mails_that_stayed(graph_app):
+    kept = graph_app.graph.add("inbox")
+    moved = graph_app.graph.add("inbox")
+    stuck = graph_app.graph.add("inbox")
+    await synced(graph_app)
+    graph_app.graph.fail_ids.add(stuck)
+    answer = await graph_app.post(
+        "/api/email/messages/actions",
+        json={"account_id": "acc_1", "message_ids": [moved, stuck], "action": "trash"},
+    )
+    assert answer.status_code == 502 and answer.json()["detail"]["code"] == "partly_moved"
+    assert "1 of 2" in answer.json()["detail"]["message"]
+    assert {row.message_id for row in await cached(graph_app)} == {kept, stuck}
