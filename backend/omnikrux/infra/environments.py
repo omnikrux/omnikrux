@@ -457,25 +457,38 @@ async def vanished(request: Request, session, environment: Environment) -> list[
 async def live_rows(request: Request, session, environment: Environment) -> dict[str, Resource]:
     """Definition key to the synced copy of its resource: by adoption, else by its state id."""
     ids = managed_ids(state_of(request, environment))
-    found = {}
+    wanted = {}
     for definition in environment.applied or []:
-        key = definition["key"]
-        row = None
-        if definition.get("adopted_from"):
-            row = await session.get(Resource, definition["adopted_from"])
-        for native in sorted(ids.get(key, ())):
-            if row is not None:
-                break
-            row = await session.scalar(
-                select(Resource).where(
-                    Resource.account_id == definition["account_id"],
-                    (func.lower(Resource.native_id) == native)
-                    | func.lower(Resource.native_id).endswith("/" + native, autoescape=True),
-                )
-            )
+        index = await native_index(session, definition["account_id"])
+        rows = [index.get(native) for native in sorted(ids.get(definition["key"], ()))]
+        wanted[definition["key"]] = [definition.get("adopted_from"), *rows]
+    every = {x for candidates in wanted.values() for x in candidates if x}
+    if not every:
+        return {}
+    by_id = {r.id: r for r in await session.scalars(select(Resource).where(Resource.id.in_(every)))}
+    found = {}
+    for key, candidates in wanted.items():
+        row = next((by_id[x] for x in candidates if x in by_id), None)
         if row is not None:
             found[key] = row
     return found
+
+
+async def native_index(session, account_id: str) -> dict[str, str]:
+    """The account's native ids, lower case, whole and by every part after a "/", to the row
+    id. Read once per session."""
+    kept = session.info.setdefault("native_index", {})
+    if account_id not in kept:
+        index: dict[str, str] = {}
+        query = select(Resource.id, Resource.native_id).where(Resource.account_id == account_id)
+        for row_id, native in await session.execute(query):
+            native = native.lower()
+            index[native] = row_id
+            for at, char in enumerate(native):
+                if char == "/":
+                    index.setdefault(native[at + 1 :], row_id)
+        kept[account_id] = index
+    return kept[account_id]
 
 
 async def live_definition(request: Request, session, row: Resource, since=None) -> dict:
@@ -1045,11 +1058,23 @@ def counts_of(plan: Plan) -> dict[str, int]:
 
 
 async def still_current(session, plan: Plan, environment: Environment) -> None:
-    """409 when the written code moved on since an edit's plan was made."""
+    """409 when what the plan was made from moved on since: it would put the old values back."""
     await session.refresh(environment)
     edit = (plan.live or {}).get(EDIT)
     if edit and edit["base"] != version_of(environment.code):
         raise fail(409, "changed", "The code changed since this plan was made. Plan again.")
+    # a pushed change's plan is meant to differ from what is stored here
+    if edit or any(i.get("plan_id") == plan.id for i in environment.incoming or []):
+        return
+    if environment.code:
+        stale = version_of(plan.code) != version_of(environment.code)
+    else:
+        stale = definitions_version(plan.definitions) != definitions_version(
+            environment.definitions
+        )
+    if stale:
+        said = "This environment changed since this plan was made. Plan again."
+        raise fail(409, "changed", said)
 
 
 async def begin_apply(
@@ -1412,11 +1437,11 @@ async def keep(
         now = request.app.state.clock()
         if code is not None:
             environment.code = code
-            await session.execute(  # planned from the code before: plan again
-                update(Plan)
-                .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
-                .values(status="cancelled", planfile=None)
-            )
+        await session.execute(  # planned from the values before: plan again
+            update(Plan)
+            .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
+            .values(status="cancelled", planfile=None)
+        )
         for listed in ("definitions", "applied") if code is None else ():
             values = [dict(d) for d in getattr(environment, listed) or []]
             for definition in values:
