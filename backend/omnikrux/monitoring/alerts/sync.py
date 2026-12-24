@@ -972,10 +972,13 @@ class AlertSync:
         try:
             memo: Memo = {}
             # Panel rules first: a dashboard saved (or deleted) just before a stop gets its rules.
+            # Rules are read first: a dashboard saved between the two reads is in `boards`, and its
+            # rule is not yet in the list, so it is never taken for a deleted dashboard's.
+            rules = await self._services.alerts.list_rules()
             boards = [d.id for d in await self._services.dashboards.list()]
             gone = {
                 r.dashboard_id
-                for r in await self._services.alerts.list_rules()
+                for r in rules
                 if r.dashboard_id is not None and r.dashboard_id not in boards
             }
             for dashboard_id in boards + sorted(gone):
