@@ -199,6 +199,10 @@ async def elsewhere(request, session, environment, body: RebuildBody):
     account_id = body.account_id or next(
         (d["account_id"] for d in environment.definitions if d["provider"] == provider), ""
     )
+    own = {*environment.account_ids}
+    own |= {d["account_id"] for d in [*environment.definitions, *(environment.applied or [])]}
+    if body.account_id and body.account_id not in own:
+        require(request, "infra", "operator")  # another account's login: the whole app's
     target = await target_of(
         request,
         session,

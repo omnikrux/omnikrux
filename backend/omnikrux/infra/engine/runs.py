@@ -24,6 +24,7 @@ from omnikrux.infra.engine.creds import (
     OCI_SESSION,
     OTHER_ACCOUNT,
     cloud_env,
+    login_secrets,
     same_cloud,
 )
 from omnikrux.infra.engine.tofu import (
@@ -152,6 +153,7 @@ class Runs:
         self.tasks: dict[str, asyncio.Task] = {}
         self.phase: dict[str, str] = {}
         self.lines: dict[str, list[str]] = {}
+        self.secrets: dict[str, set[str]] = {}  # plan id to what its run's words must not show
         self.checks: dict[str, asyncio.Task] = {}  # environment id to its drift check
         self.stopping = False
         self.init_lock = asyncio.Lock()  # the provider cache takes one writer at a time
@@ -237,12 +239,18 @@ class Runs:
                 self.tasks.pop(plan_id, None)
                 self.phase.pop(plan_id, None)
                 self.lines.pop(plan_id, None)
+                self.secrets.pop(plan_id, None)
                 self.busy.discard(env)
 
         task.add_done_callback(done)
 
     def _run(self, plan: Plan, environment: Environment) -> Run:
         box = self.state.box
+        lines = self.lines.setdefault(plan.id, [])
+
+        def keep(line: str) -> None:  # a cloud may quote the value it refused
+            lines.append(history.redact(line, self.secrets.get(plan.id, set())))
+
         return Run(
             tofu=self.tofu,
             cache=self.cache,
@@ -252,7 +260,7 @@ class Runs:
             if environment.state and not environment.place
             else None,
             lock_file=environment.lock_file,
-            on_line=self.lines.setdefault(plan.id, []).append,
+            on_line=keep,
         )
 
     async def _env(
@@ -286,6 +294,14 @@ class Runs:
             except ValueError as exc:
                 raise TofuFailed(str(exc), code="invalid") from None
         run.env |= self.extra_env
+        async with self.state.sessionmaker() as session:
+            stored = await history.hidden(self.state, session, environment.id)
+        self.secrets[plan.id] = stored | login_secrets(run.env, run.folder)
+
+    def _error(self, plan_id: str, exc: TofuFailed) -> dict:
+        """`key` names the definition it failed on, when OpenTofu's message said."""
+        message = history.redact(exc.message, self.secrets.get(plan_id, set()))
+        return {"code": exc.code, "message": message, "key": exc.key}
 
     async def writers(self, accounts: dict[str, str]) -> dict[str, str]:
         """Changes go through each account's write login when it has one; scans never do."""
@@ -342,8 +358,8 @@ class Runs:
                 plan.status = "ready"
                 environment.lock_file = run.lock_file
             except TofuFailed as exc:
-                outcome, message = "failed", exc.message
-                plan.status, plan.error = "failed", _error(exc)
+                plan.status, plan.error = "failed", self._error(plan_id, exc)
+                outcome, message = "failed", plan.error["message"]
             except asyncio.CancelledError:
                 outcome, message = ("failed", STOPPED) if self.stopping else ("ended", "Cancelled.")
                 plan.status = "failed" if self.stopping else "cancelled"
@@ -495,8 +511,8 @@ class Runs:
                     failed = TofuFailed(OCI_EXPIRED, code="session_expired")
                 elif needs:
                     failed = _token_refusal(failed, needs)
-                outcome, message = "failed", failed.message
-                plan.status, plan.error = "failed", _error(failed)
+                plan.status, plan.error = "failed", self._error(plan_id, failed)
+                outcome, message = "failed", plan.error["message"]
             except asyncio.CancelledError:
                 outcome, message = "failed", STOPPED
                 plan.status, plan.error = "failed", {"code": "stopped", "message": STOPPED}
@@ -541,8 +557,12 @@ class Runs:
                 async with self.init_lock:
                     await run.init()
                 shown, _ = await run.plan(*_no_lock(environment))
+        except TofuFailed as exc:  # the drift check keeps and shows the message
+            exc.message = history.redact(exc.message, self.secrets.get(probe.id, set()))
+            raise
         finally:
             self.lines.pop(probe.id, None)
+            self.secrets.pop(probe.id, None)
         types = {d["key"]: d["type"] for d in environment.applied or []}
         return changes(shown, types, snapshots.removes_on(self.state.clock()))
 
@@ -604,11 +624,6 @@ async def _forget_destroyed(session, held: bytes | None, environment, owners, bo
 
 def _no_lock(environment: Environment) -> list[str]:
     return ["-lock=false"] if environment.place else []
-
-
-def _error(exc: TofuFailed) -> dict:
-    """`key` names the definition it failed on, when OpenTofu's message said."""
-    return {"code": exc.code, "message": exc.message, "key": exc.key}
 
 
 def _done(lines: list[str]) -> list[str]:

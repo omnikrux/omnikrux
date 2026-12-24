@@ -92,8 +92,15 @@ def may_decide(identity: Identity | None, plan: Plan, environment: Environment |
         and identity.kind == "user"
         and identity.person != plan.approval["requested_by_id"]
         and identity.actor != plan.actor
-        and can(identity, "infra", "operator", environment=environment and environment.id)
+        and can(identity, "infra", _needs(environment), environment=environment and environment.id)
     )
+
+
+def _needs(environment: Environment | None) -> str:
+    """The role a change there takes: a state bucket is a state backend (`roles`)."""
+    from omnikrux.infra.places import STATE_SERVICE  # here: places imports this module
+
+    return "admin" if environment and environment.service == STATE_SERVICE else "operator"
 
 
 def decider(
@@ -126,12 +133,12 @@ def requester(plan: Plan) -> Identity | None:
 
 
 async def requester_may(state, plan: Plan, environment: Environment) -> bool:
-    """The check the requester passed when they asked (Operator there), with their grants as
+    """The check the requester passed when they asked (their role there), with their grants as
     the hub has them now; 503 when it can't answer."""
     if (asked := requester(plan)) is None:
         return False
     now = await state.person_now(asked)
-    return now is not None and can(now, "infra", "operator", environment=environment.id)
+    return now is not None and can(now, "infra", _needs(environment), environment=environment.id)
 
 
 def sign_in(who: Identity) -> dict:
