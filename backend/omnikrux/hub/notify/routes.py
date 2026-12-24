@@ -4,6 +4,7 @@ internal port."""
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
@@ -63,6 +64,18 @@ async def _valid(
         if account is None or not account.usable_by(person) or "mail.send" not in account.needs:
             raise fail(422, "bad_account", "Pick a connected account that can send mail.")
     return name, clean, secret
+
+
+def _token_again(kind: str, old: dict, new: dict, sent: dict) -> None:
+    """A saved token is not sent on to a new address: it is entered again."""
+    address, token = {"webhook": ("url", "bearer_token"), "ntfy": ("server", "token")}.get(
+        kind, ("", "")
+    )
+    if token not in old or token in sent:
+        return
+    was, now = (httpx.URL(v[address]) for v in (old, new))
+    if (was.scheme, was.host, was.port) != (now.scheme, now.host, now.port):
+        raise fail(422, "secret_needed", "Changing the address needs the token entered again.")
 
 
 async def _maker(request: Request, kind: str) -> str | None:
@@ -131,6 +144,7 @@ async def change_channel(channel_id: str, body: ChannelPatch, request: Request) 
             body.secrets,
             stored,
         )
+        _token_again(channel.kind, stored | channel.settings, secret | settings, body.secrets)
         details = {"kind": channel.kind}
         async with audited_change(request, "channel_change", "Channel", name, details):
             by = await _maker(request, channel.kind)

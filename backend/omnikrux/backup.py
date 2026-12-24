@@ -43,6 +43,9 @@ CHAINS = {
     "email": db.EMAIL_CHAIN,
     "calendar": db.CALENDAR_CHAIN,
     "infra": db.INFRA_CHAIN,
+    "compliance": db.COMPLIANCE_CHAIN,
+    "secops": db.SECOPS_CHAIN,
+    "assistant": db.ASSISTANT_CHAIN,
 }
 DB_FILE = "omnikrux.db"
 MANIFEST = "manifest.json"
@@ -523,6 +526,8 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
         key = prepare(staged)
         with closing(sqlite3.connect(staged)) as con:
             con.execute("DELETE FROM hub_sessions")  # nobody signed out since is signed back in
+            # An agent asks again, unless the running database still says it may apply.
+            con.execute("UPDATE hub_tokens SET applies_since = NULL, asks_delete = 1")
             if database.is_file():
                 # A revoked token or a used invite stays gone after a restore.
                 con.execute("ATTACH DATABASE ? AS now", (str(database),))
@@ -536,6 +541,14 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
                     con.execute(
                         "DELETE FROM hub_invites WHERE id NOT IN (SELECT id FROM now.hub_invites)"
                     )
+                    columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
+                    if {"applies_since", "asks_delete"} <= columns:
+                        con.execute(
+                            "UPDATE hub_tokens SET (applies_since, asks_delete) = "
+                            "(SELECT applies_since, asks_delete FROM now.hub_tokens n "
+                            "WHERE n.id = hub_tokens.id) "
+                            "WHERE id IN (SELECT id FROM now.hub_tokens)"
+                        )
                 con.commit()
                 con.execute("DETACH DATABASE now")
             con.commit()

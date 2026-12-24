@@ -7,7 +7,9 @@ import copy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from omnikrux.hub import agent_apply
 from omnikrux.joinkey import HEADER
@@ -35,7 +37,9 @@ DELETE = {
 }
 
 
-def fake_apps(environment: list[str], *, marked: bool = True) -> tuple[FastAPI, dict, list]:
+def fake_apps(
+    environment: list[str], *, marked: bool = True, answered: str = "succeeded", write: str = ""
+) -> tuple[FastAPI, dict, list]:
     """The Assistant's draft store, Monitoring, Calendar's invites and the action pipeline, on
     one server. `marked`: whether the pack marks its DELETE change destructive."""
     drafts: dict = {}
@@ -65,6 +69,10 @@ def fake_apps(environment: list[str], *, marked: bool = True) -> tuple[FastAPI, 
     @api.post("/api/monitoring/dashboards")
     async def add_dashboard(request: Request):
         seen.append(("POST", request.url.path, await request.json(), who(request)))
+        if write == "slow":  # it was written; the answer comes too late
+            await asyncio.sleep(3)
+        if write == "broken":
+            return JSONResponse({"detail": "Something went wrong."}, status_code=500)
         return {"id": "d1", "title": "Latency"}
 
     @api.post("/api/monitoring/alerts/silences/{sid}/delete/plan")
@@ -86,7 +94,7 @@ def fake_apps(environment: list[str], *, marked: bool = True) -> tuple[FastAPI, 
     @api.post("/api/actions/p1/apply")
     async def apply_action(request: Request):
         seen.append(("apply", await request.json(), who(request).actor))
-        return {"outcome": "succeeded", "message": "Restarted."}
+        return {"outcome": answered, "message": "Restarted."}
 
     @api.delete("/api/actions/p1")
     async def discard():
@@ -480,3 +488,66 @@ def test_h0012_keeps_every_existing_token_asking_and_goes_back(tmp_path):
         assert "hub_agent_applies" not in inspect(conn).get_table_names()
         assert conn.execute(text("SELECT id FROM hub_tokens")).scalars().all() == ["t1"]
     engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("environment", "outcome"),
+    [
+        ("production", "waits"),
+        ("unknown", "waits"),
+        (None, "waits"),
+        ("development", "applied"),
+    ],
+)
+async def test_only_a_cluster_known_not_to_be_production_is_changed(tmp_path, environment, outcome):
+    said, seen = await kubernetes_apply(tmp_path, [environment])
+    assert said["outcome"] == outcome
+    assert ("apply" in [e[0] for e in seen]) == (outcome == "applied")
+
+
+@pytest.mark.parametrize(
+    ("answered", "outcome", "word"),
+    [("succeeded", "applied", "Applied:"), ("started", "applied", "Started:"),
+     ("pending", "waits", "second person")],
+)  # fmt: skip
+async def test_what_the_pipeline_answered_is_what_the_agent_is_told(
+    tmp_path, answered, outcome, word
+):
+    said, _ = await kubernetes_apply(tmp_path, ["development"], answered)
+    assert said["outcome"] == outcome and word in said["message"]
+
+
+async def kubernetes_apply(tmp_path, environment, answered="succeeded"):
+    api, drafts, seen = fake_apps(environment, answered=answered)
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await start(s, sock)
+        _, _, user_id = await signed_in(
+            s, Grant("operator", "assistant"), Grant("operator", "kubernetes")
+        )
+        token_id, told = await agent(s, user_id)
+        await s.hub.state.people.set_agent_switches(token_id, False, True)
+        args = {
+            "action": "restart",
+            "target": {"cluster_id": "c1", "kind_key": "deployments.apps", "name": "web"},
+            "params": {},
+        }
+        one = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
+        return (await apply(s, one, told))[1], seen
+
+
+@pytest.mark.parametrize("how", ["slow", "broken"])
+async def test_a_write_with_no_clear_answer_is_told_as_not_known(tmp_path, monkeypatch, how):
+    api, drafts, seen = fake_apps(["development"], write=how)
+    monkeypatch.setattr(agent_apply, "ASSISTANT_SECONDS", 1)
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await start(s, sock)
+        _, _, user_id = await signed_in(
+            s, Grant("operator", "assistant"), Grant("admin", "monitoring")
+        )
+        token_id, told = await agent(s, user_id)
+        await s.hub.state.people.set_agent_switches(token_id, False, True)
+        one = draft(drafts, user_id, token_id, "dashboard_create", DASHBOARD)
+        _, said = await apply(s, one, told)
+        assert said["outcome"] == "unknown" and len(seen) == 1

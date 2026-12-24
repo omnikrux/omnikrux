@@ -234,6 +234,20 @@ async def test_an_agents_draft_goes_to_the_hub_which_alone_decides(asst, agent, 
     assert "Nothing changed" not in said and '"applied"' not in said
     _, text = await status(client, asst.hub.applies[-1]["id"])
     assert '"state": "waiting"' in text
+    # the app may have written and not answered: said on the draft too, above the Apply button
+    asst.hub.apply_answer = (200, {"outcome": "unknown", "message": "Calendar did not answer."})
+    made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
+    said = made["content"][0]["text"]
+    assert "It is not known whether it was applied" in said and "Nothing changed" not in said
+    waiting = (await window.get("/api/assistant/proposals")).json()
+    [mine] = [d for d in waiting if d["id"] == asst.hub.applies[-1]["id"]]
+    assert "Check Calendar before applying it again" in mine["warnings"][0]
+    _, text = await status(client, mine["id"])
+    assert "Check Calendar before applying it again" in text
+    # a change that only started is told as started
+    asst.hub.apply_answer = (200, {"outcome": "applied", "message": "Started: Ops. Check it."})
+    made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
+    assert "Started: Ops." in made["content"][0]["text"]
 
 
 async def test_a0005_adds_the_token_and_goes_back(tmp_path):

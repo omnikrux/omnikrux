@@ -98,3 +98,40 @@ def test_a_cloud_init_login_is_left_as_it_is():
     m.fix(piece)
     assert piece.ignore == ["initialization[0].user_account"]
     assert piece.reasons
+
+
+async def test_a_node_that_is_off_keeps_what_it_held(tmp_path):
+    async with serve(tmp_path) as pve, pve_app(tmp_path, pve) as it:
+        node = next(r for r in pve.answers["cluster/resources"] if r["type"] == "node")
+        node["status"] = "offline"
+        pve.requests.clear()
+        await it.synced(seconds=20)
+        disks, bridges = await rows(it, "pve:disk"), await rows(it, "pve:bridge")
+        gaps = json.dumps(await get(it, "coverage"))
+        web = (await rows(it, "pve:vm"))["web"]
+        detail = await resource(it, "qemu/100")
+        by_ip = await get(it, "search?q=192.168.1.20")
+        asked = [path for _, path in pve.requests if path.startswith("nodes/")]
+    assert "web scsi0" in disks and "vmbr0 on pve1" in bridges
+    assert not asked and "Node pve1 is off" in gaps
+    assert web["cells"]["private_ip"] == "192.168.1.20" and web["cells"]["security_groups"] == "web"
+    assert "local-lvm:vm-100-disk-0" in json.dumps(detail)
+    assert "web" in [r["name"] for g in by_ip["groups"] for r in g["resources"]]
+
+
+async def test_a_node_that_stops_answering_fails_only_its_reads(tmp_path):
+    async with serve(tmp_path) as pve, pve_app(tmp_path, pve) as it:
+        pve.silent = {p for p in pve.answers if p.startswith("nodes/pve1/")}
+        await it.synced(seconds=20)
+        disks, bridges = await rows(it, "pve:disk"), await rows(it, "pve:bridge")
+    assert "web scsi0" in disks and "vmbr0 on pve1" in bridges
+
+
+async def test_a_removed_guest_takes_its_disks_even_when_another_cannot_be_read(tmp_path):
+    async with serve(tmp_path) as pve, pve_app(tmp_path, pve) as it:
+        pve.refused.add("nodes/pve1/lxc/101/config")
+        listed = pve.answers["cluster/resources"]
+        listed[:] = [r for r in listed if r.get("vmid") != 100]
+        await it.synced(seconds=20)
+        disks = await rows(it, "pve:disk")
+    assert "web scsi0" not in disks and "cache rootfs" in disks

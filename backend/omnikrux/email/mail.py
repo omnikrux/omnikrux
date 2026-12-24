@@ -18,8 +18,8 @@ from omnikrux.email.models import HeaderRow
 from omnikrux.email.providers import Header
 from omnikrux.email.safehtml import safe_html
 
-# A real mail has far fewer; a crafted one with more would freeze Email while it is read.
 log = logging.getLogger(__name__)
+# A real mail has far fewer; a crafted one with more would freeze Email while it is read.
 MAX_BOUNDARY_LINES = 1000
 MAX_CONTAINERS = 200
 CONTAINER = re.compile(rb"^content-type:\s*(?:multipart|message)/", re.IGNORECASE | re.MULTILINE)
@@ -35,10 +35,12 @@ class _Tolerant(policy.EmailPolicy):
     """A stranger's header must never fail the request that reads it: a broken one is empty."""
 
     def header_fetch_parse(self, name, value):
+        if name.lower().startswith("content-"):  # a huge one takes the library seconds to read
+            value = value[:10_000]  # never To or Cc: reply to all needs the whole list
         try:
             return super().header_fetch_parse(name, value)
         except Exception:  # noqa: BLE001  # the library raises more than one kind on broken text
-            return ""
+            return super().header_fetch_parse(name, "")  # empty, with the fields callers read
 
 
 TOLERANT = _Tolerant()

@@ -633,6 +633,23 @@ def test_a_missing_extra_is_named_in_plain_words():
     assert field_label("extras.datastore_id") == "Datastore"
 
 
+@pytest.mark.parametrize("cloud", ["aws", "azure", "cloudflare", "digitalocean", "gcp", "oci"])
+def test_an_apex_and_a_wildcard_record_both_get_written(cloud):
+    def written(*names):
+        records = [{"name": n, "type": "A", "values": ["192.0.2.1"], "ttl": 300} for n in names]
+        zone = {"key": "zone", "type": "dns_zone", "provider": cloud, "account_id": "acc12345-6789",
+                "region": CLOUDS.get(cloud, ("fra1",))[0], "links": [], "extras": {},
+                "core": {"domain": "example.com", "records": records}}  # fmt: skip
+        got = codegen.render({"service": "shop", "name": "prod", "definitions": [zone]})
+        return [line for line in got["main.tf"].splitlines() if "__" in line
+                and line.startswith("resource ")]  # fmt: skip
+
+    alone = written("*")
+    assert len(written("@", "*")) == 2
+    both = written("*", "@")
+    assert len(both) == 2 and both[0] == alone[0]
+
+
 # Which place each data disk takes on its machine, read back from the code. Sizes tell them apart.
 _PLACE = {
     "proxmox": r'interface\s*=\s*"scsi([1-9]\d*)"\s*size\s*=\s*(\d+)',

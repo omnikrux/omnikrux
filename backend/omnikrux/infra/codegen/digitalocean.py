@@ -164,7 +164,7 @@ def dns_zone(o: One) -> None:
                 "value": value,
                 "ttl": r.get("ttl"),
                 "priority": priority,
-            }, suffix=f"{name}_{r['type']}_{index}")  # fmt: skip
+            }, suffix=o.record_suffix(f"{name}_{r['type']}_{index}"))  # fmt: skip
 
 
 def load_balancer(o: One) -> None:
