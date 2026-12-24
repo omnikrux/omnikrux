@@ -88,6 +88,18 @@ async def test_a_snooze_keeps_jobs_for_the_mails_that_moved(app, clock):
     assert count == 1 and len(await job_rows(app)) == 1
 
 
+async def test_a_partly_snoozed_batch_says_so_and_keeps_the_jobs_it_made(app, clock):
+    from omnikrux.email.providers import ProviderError
+
+    first = app.graph.add(isRead=True)
+    stuck = app.graph.add(isRead=True)
+    await app.email.state.sync.sync_account("acc_1")
+    app.graph.fail_ids.add(stuck)
+    with pytest.raises(ProviderError) as caught:
+        await app.email.state.jobs.snooze("acc_1", [first, stuck], NINE, "UTC")
+    assert caught.value.code == "partly_moved" and len(await job_rows(app)) == 1
+
+
 async def test_the_mail_goes_back_before_its_jobs_are_deleted(app, clock, monkeypatch):
     mid = app.graph.add(isRead=True)
     await app.email.state.sync.sync_account("acc_1")

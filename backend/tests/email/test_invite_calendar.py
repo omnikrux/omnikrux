@@ -177,3 +177,13 @@ async def test_an_answer_follows_the_same_time_but_not_a_rescheduled_one(imap_ap
     await answer(imap_app, mid=later)  # answering the new time keeps the first answer
     (invite,) = await thread_invites(imap_app, again)
     assert invite["answer"] == "accepted"
+
+
+async def test_an_event_stays_ours_when_calendar_is_down_for_a_later_answer(imap_app, fake_hub):
+    fake_hub.relay_answers[ADD] = ADDED
+    await answer(imap_app)
+    fake_hub.relay_answers[ADD] = DOWN
+    await answer(imap_app, "tentative")
+    fake_hub.relay_answers["POST invites/cancel"] = (204, None)
+    await answer(imap_app, "decline")
+    assert fake_hub.relay_calls[-1][1] == "invites/cancel"  # still ours, so it is taken out

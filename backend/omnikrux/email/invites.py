@@ -88,26 +88,34 @@ def read_invite(message: EmailMessage, own_addr: str) -> Invite | None:
     event = request_event(ics, ("REQUEST", "CANCEL")) if ics else None
     if event is None or "DTSTART" not in event:
         return None
-    start = event.decoded("DTSTART")
-    end = event.decoded("DTEND") if "DTEND" in event else start
-    organizer = event.get("ORGANIZER")
-    guests = attendees_of(event)
-    mine = next((g for g in guests if address_of(g).lower() == own_addr.lower()), None)
-    answered = str(mine.params.get("PARTSTAT", "")).upper() if mine is not None else ""
-    return {
-        "uid": str(event.get("UID", "")),
-        "title": str(event.get("SUMMARY", "")),
-        "start": moment(start),
-        "end": moment(end),
-        "tz": str(event["DTSTART"].params.get("TZID", "UTC")),
-        "location": str(event.get("LOCATION", "")),
-        "organizer_name": str(organizer.params.get("CN", "")) if organizer else "",
-        "organizer_addr": address_of(organizer) if organizer else "",
-        "guests": len(guests),
-        "attendee_addr": address_of(mine) if mine is not None else own_addr,
-        "answer": BACK.get(answered),
-        "cancelled": request_event(ics, ("CANCEL",)) is not None,
-    }
+    try:  # a part that is not quite valid (spam, old booking systems) shows the mail without a card
+        start = event.decoded("DTSTART")
+        if "DTEND" in event:
+            end = event.decoded("DTEND")
+        elif "DURATION" in event:
+            end = start + event.decoded("DURATION")
+        else:
+            end = start
+        organizer = event.get("ORGANIZER")
+        guests = attendees_of(event)
+        mine = next((g for g in guests if address_of(g).lower() == own_addr.lower()), None)
+        answered = str(mine.params.get("PARTSTAT", "")).upper() if mine is not None else ""
+        return {
+            "uid": str(event.get("UID", "")),
+            "title": str(event.get("SUMMARY", "")),
+            "start": moment(start),
+            "end": moment(end),
+            "tz": str(event["DTSTART"].params.get("TZID", "UTC")),
+            "location": str(event.get("LOCATION", "")),
+            "organizer_name": str(organizer.params.get("CN", "")) if organizer else "",
+            "organizer_addr": address_of(organizer) if organizer else "",
+            "guests": len(guests),
+            "attendee_addr": address_of(mine) if mine is not None else own_addr,
+            "answer": BACK.get(answered),
+            "cancelled": request_event(ics, ("CANCEL",)) is not None,
+        }
+    except (AttributeError, ValueError, TypeError, KeyError):
+        return None
 
 
 def ical_reply(

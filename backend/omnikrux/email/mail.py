@@ -46,7 +46,22 @@ def parse(raw: bytes) -> EmailMessage:
 
 def parts_of(msg: EmailMessage) -> list[EmailMessage]:
     """Every leaf part, numbered by position: the number in `/parts/{n}` is index + 1."""
-    return [p for p in msg.walk() if not p.is_multipart()]
+
+    def leaves(part: EmailMessage) -> list[EmailMessage]:
+        # a mail attached to a mail is one attachment: its own parts are not this mail's
+        if part.get_content_type() == "message/rfc822" or not part.is_multipart():
+            return [part]
+        return [leaf for child in part.iter_parts() for leaf in leaves(child)]  # type: ignore[arg-type]
+
+    return leaves(msg)
+
+
+def data_of(part: EmailMessage) -> bytes:
+    """The bytes of a file part; for an attached mail, the mail itself."""
+    if part.get_content_type() == "message/rfc822":
+        inner = part.get_payload(0)
+        return inner.as_bytes() if inner is not None else b""
+    return part.get_payload(decode=True) or b""
 
 
 def cids_of(parts: list[EmailMessage]) -> dict[str, int]:
@@ -113,6 +128,11 @@ def attachment_name(part: EmailMessage) -> str | None:
     """The name the reader and a draft resave both use for a file part; None for a body part."""
     if name := part.get_filename():
         return name
+    if part.get_content_type() == "message/rfc822":
+        inner = part.get_payload(0)
+        subject = str(inner["Subject"] or "") if inner is not None else ""
+        subject = "".join(c for c in subject[:80] if c.isprintable())
+        return f"{subject or 'mail'}.eml"
     return "attachment" if part.get_content_disposition() == "attachment" else None
 
 
@@ -123,7 +143,7 @@ def size_of(part: EmailMessage) -> int:
         if isinstance(text, str):
             letters = "".join(text.split())
             return max(len(letters) * 3 // 4 - letters[-2:].count("="), 0)
-    return len(part.get_payload(decode=True) or b"")
+    return len(data_of(part))
 
 
 def shown(raw: bytes, account_id: str, message_id: str, allow_images: bool, own_addr: str) -> dict:

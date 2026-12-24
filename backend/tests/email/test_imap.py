@@ -414,3 +414,25 @@ async def test_implicit_tls_connects_to_the_address_and_checks_the_name(monkeypa
         await conn.open("ana", "pw")
     # each checked address in turn, the name always the one TLS checks
     assert seen == [("2001:db8::5", "mail.example.com"), ("203.0.113.5", "mail.example.com")]
+
+
+async def test_an_untagged_line_before_the_plus_does_not_refuse_the_draft(imap):
+    imap.chatty = True
+    saved = await imap.provider.save_draft(
+        email.message_from_bytes(mail(), policy=email.policy.default), None
+    )
+    assert list(imap.boxes["Drafts"].msgs) == [int(saved.split("|")[1])]
+    assert await imap.provider.folders()  # the connection still answers the next command
+
+
+async def test_a_slow_search_returns_what_it_found_and_says_it_is_not_complete(imap, monkeypatch):
+    from omnikrux.email.providers import imap as module
+
+    monkeypatch.setattr(module, "SEARCH_BUDGET", 0.3)
+    imap.add("INBOX", mail("Findable one"))
+    imap.add("Sent", mail("Findable two"))
+    await folders(imap)
+    imap.stall = "UID SEARCH"  # each folder takes 0.5 s
+    hits = await imap.provider.search(Query(subject="Findable"))
+    assert [h.message_id.split("|")[0] for h in hits] == ["INBOX"]
+    assert hits.complete is False

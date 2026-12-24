@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import nh3
 
-from omnikrux.email.mail import parts_of, text_of
+from omnikrux.email.mail import attachment_name, data_of, parts_of, text_of
 
 ADDRESS = re.compile(r"[^@\s<>,;]+@[^@\s<>,;]+")
 Mode = Literal["new", "reply", "reply_all", "forward"]
@@ -171,13 +171,13 @@ def build_message(
         for part in parts_of(original):
             if part.get_content_type() == "text/calendar":
                 continue
-            if part.get_filename() or part.get_content_disposition() == "attachment":
-                maintype, _, subtype = part.get_content_type().partition("/")
+            if name := attachment_name(part):
+                kind = part.get_content_type()
+                if kind == "message/rfc822":  # bytes cannot be set as a message part
+                    kind = "application/octet-stream"
+                maintype, _, subtype = kind.partition("/")
                 message.add_attachment(
-                    part.get_payload(decode=True) or b"",
-                    maintype=maintype,
-                    subtype=subtype,
-                    filename=part.get_filename() or "attachment",
+                    data_of(part), maintype=maintype, subtype=subtype, filename=name
                 )
     for upload in uploads:
         maintype, _, subtype = (upload.content_type or "application/octet-stream").partition("/")

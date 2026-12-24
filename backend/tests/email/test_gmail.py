@@ -128,3 +128,18 @@ async def test_a_long_history_is_read_in_steps_that_save_progress(gmail, monkeyp
         if seen == set(ids):
             break
     assert seen == set(ids)
+
+
+async def test_archived_and_brought_back_between_two_syncs_stays_in_the_inbox(gmail):
+    mail_id = gmail.add()
+    inbox = gmail.folders["INBOX"]
+    first = await gmail.provider.changes(inbox, None)
+    gmail.remove_label(mail_id, "INBOX")
+    gmail.messages[mail_id]["labelIds"].append("INBOX")
+    gmail.history_id += 1
+    gmail.history.append(
+        (gmail.history_id, {"labelsAdded": [{"message": {"id": mail_id}, "labelIds": ["INBOX"]}]})
+    )
+    again = await gmail.provider.changes(inbox, first.cursor)
+    assert [h.message_id for h in again.upserts] == [mail_id]
+    assert again.removed == []

@@ -268,6 +268,22 @@ describe("EmailApp", () => {
     expect(fake.calls.filter((c) => c.path === "/messages/actions").at(-1)!.body).toMatchObject({ action: "trash", message_ids: ["m1"] });
   });
 
+  it("the next Delete does not wait for the server to answer the one before", async () => {
+    const fake = installFakeEmailApi();
+    let release = () => {};
+    fake.hold = new Promise<void>((r) => { release = r; });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    await screen.findByLabelText("Conversation");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText("Subject 1")).toBeNull());
+    fireEvent.click(await screen.findByText("Subject 2"));
+    await screen.findByLabelText("Conversation");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText("Subject 2")).toBeNull());  // while the first answer is still held
+    release();
+  });
+
   it("Move names the folder, hides the current folder, and the mail shows in the target at once", async () => {
     installFakeEmailApi({ accounts: [account({ folders: [...account().folders, { folder_id: "f-proj", name: "Projects", role: "other", parent: null, unread: 0 }] })] });
     show();
