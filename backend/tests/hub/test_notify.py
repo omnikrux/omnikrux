@@ -3,11 +3,13 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from email.header import decode_header
 
 import httpx
 import pytest
 
 from omnikrux.hub.notify import senders
+from omnikrux.hub.notify.senders import _header
 from tests.monitoring.fake_receivers import serve_fake_smtp
 
 SLACK = "https://hooks.slack.com/services/T000/B000/secret"
@@ -395,3 +397,11 @@ def test_a_removed_newest_id_is_not_given_out_again(hub):
 
     hub.run(remove())
     assert hub.run(store.add("calendar", "b", None, None, "info")) > first
+
+
+def test_a_long_title_stays_one_header_line():
+    title = "Zoë and Jürgen: quarterly planning for the Köln office, " * 3
+    header = _header(title)
+    assert "\n" not in header
+    [(raw, charset)] = decode_header(header)
+    assert raw.decode(charset) == title
