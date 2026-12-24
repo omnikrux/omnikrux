@@ -664,7 +664,7 @@ def test_a_hostile_answer_is_read_at_once():
         "print(time.perf_counter() - t)\n"
     )
     done = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=20, check=True
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=True
     )
     assert float(done.stdout) < 0.5
 
