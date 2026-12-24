@@ -17,20 +17,21 @@ import tarfile
 BAD_NAMES = [
     ".env", ".env.*", "*.env", ".npmrc", ".pypirc", ".netrc", "kubeconfig", "*.kubeconfig",
     "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "*.key", "*.p12", "*.pfx", "*.jks",
-    "*.db", "*.sqlite", "*.sqlite3", "*.map", ".DS_Store",
+    "*.db", "*.sqlite", "*.sqlite3", "*.map", ".DS_Store", ".git",
 ]  # fmt: skip
 # Folder names: any file below one of them.
-BAD_DIRS = [".git", ".aws", ".azure", ".kube", ".ssh", ".npm", ".cache", ".pytest_cache"]
+BAD_DIRS = [".git", ".aws", ".azure", ".docker", ".kube", ".ssh", ".npm", ".cache", ".pytest_cache"]
 # Package caches by path (fnmatch on the whole path).
 BAD_PATHS = ["var/cache/apk/*", "*/pip/cache/*", "*/node_modules/.cache/*", "root/.cache/*"]
 # OmniKrux's own files: the content checks and the tests and docs rules apply here only.
-OWN = ("app/backend/", "app/static/", "opt/agents/")
+OWN = ("app/backend/", "app/static/", "app/ui/", "opt/agents/")
 OWN_BAD_DIRS = ["tests", "docs"]
 KEY_BLOCK = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 HOME_PATH = re.compile(rb"/Users/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\|/home/(?!agent\b)[A-Za-z0-9._-]+")
 # In environment, labels and history: a secret-like name with a value, or a known token shape.
-SECRET_NAME = re.compile(r"([A-Z0-9_]*(PASSWORD|SECRET|TOKEN|API_?KEY|PRIVATE_KEY|CREDENTIAL)[A-Z0-9_]*)=(\S+)")
-TOKEN_SHAPE = re.compile(r"ghp_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[bap]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+# GPG_KEY is the Python base image's public signing key.
+SECRET_NAME = re.compile(r"\b(?!GPG_KEY=)([A-Z0-9_]*(PASSWORD|SECRET|TOKEN|KEY|CREDENTIAL)[A-Z0-9_]*)=(\S+)", re.I)
+TOKEN_SHAPE = re.compile(r"://[^/\s:@]+:[^/\s@]+@|sk-ant-\w{10,}|ghp_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[bap]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
 MAX_READ = 8 * 1024 * 1024
 WANT_UID = {"10001", "10001:10001"}
 
@@ -76,11 +77,13 @@ def check(image_tar: str) -> list[str]:
                 for m in lt:
                     if not m.isfile():
                         continue
-                    path = m.name.lstrip("./")
+                    path = m.name.removeprefix("./").lstrip("/")
                     why = path_finding(path)
                     if why:
                         found.append(f"{why}: {path}")
-                    if path.startswith(OWN) and 0 < m.size <= MAX_READ:
+                    if path.startswith(OWN) and m.size > MAX_READ:
+                        found.append(f"own file too big to read: {path}")
+                    elif path.startswith(OWN) and m.size > 0:
                         data = lt.extractfile(m).read()
                         if KEY_BLOCK.search(data):
                             found.append(f"private key block: {path}")

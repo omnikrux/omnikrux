@@ -2,7 +2,7 @@ name: Publish images
 
 # Runs when a GitHub release is published (a prerelease too): builds the image the tag names, checks
 # it, and pushes it to ghcr.io/omnikrux/omnikrux-<target>. Never on a push, a pull request or a
-# schedule. "Run workflow" is a rehearsal: it builds and checks and never logs in or pushes.
+# schedule. "Run workflow" is a rehearsal: it builds and checks and never pushes (it logs in to read).
 # The tag is app-v<version>: scripts/publish-plan.sh says which images and which tags.
 on:
   release:
@@ -17,6 +17,11 @@ on:
 
 permissions:
   contents: read
+
+# Two runs for the same tag never overlap; a re-run of one job meets the version check again.
+concurrency:
+  group: publish-${{ github.event.release.tag_name || github.run_id }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io/omnikrux/omnikrux
@@ -42,8 +47,8 @@ jobs:
       - id: plan
         run: bash scripts/publish-plan.sh "$TAG" >> "$GITHUB_OUTPUT"
       # A version is never replaced: stop before building when its tag is already in the registry.
+      # Read only, so a rehearsal runs it too.
       - name: Version must be new
-        if: github.event_name == 'release'
         env:
           TARGETS: ${{ steps.plan.outputs.targets }}
           VERSION: ${{ steps.plan.outputs.version }}
@@ -52,11 +57,7 @@ jobs:
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           for target in $(echo "$TARGETS" | tr ',' ' ' | tr -d '[]"'); do
-            if out="$(docker buildx imagetools inspect "$REGISTRY-$target:$VERSION" 2>&1)"; then
-              echo "::error::$REGISTRY-$target:$VERSION already exists; a version is never replaced"
-              exit 1
-            fi
-            echo "$out" | grep -qiE 'not found|manifest unknown|name unknown' || { echo "$out"; exit 1; }
+            bash scripts/image-new.sh "$REGISTRY-$target:$VERSION"
           done
 
   build:
@@ -87,7 +88,7 @@ jobs:
         run: bash scripts/check-image.sh "omnikrux-$TARGET:check"
       - name: Start once
         run: |
-          key="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+          key="$(openssl rand -hex 32)"
           # The hub wants the Kubernetes key, an app wants its own.
           var=OMNIKRUX_JOIN_KEY; [ "$TARGET" != hub ] || var=OMNIKRUX_JOIN_KEY_KUBERNETES
           cid="$(docker run -d --user 10001:10001 --read-only --tmpfs /tmp --tmpfs /data:uid=10001,gid=10001 \
@@ -105,6 +106,7 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          bash scripts/image-new.sh "$REGISTRY-$TARGET:$VERSION"
           docker tag "omnikrux-$TARGET:check" "$REGISTRY-$TARGET:$VERSION-$ARCH"
           docker push "$REGISTRY-$TARGET:$VERSION-$ARCH"
 
@@ -119,6 +121,7 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
     env:
@@ -132,5 +135,6 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          bash scripts/image-new.sh "$REGISTRY-$TARGET:$VERSION"
           docker buildx imagetools create -t "$REGISTRY-$TARGET:$VERSION" -t "$REGISTRY-$TARGET:$MOVING" \
             "$REGISTRY-$TARGET:$VERSION-amd64" "$REGISTRY-$TARGET:$VERSION-arm64"

@@ -17,8 +17,9 @@
 # browser. Keep it on 127.0.0.1, or use HTTPS in front of it for any other address.
 # Each app has its own network with the hub, so apps never reach each other.
 # Ready-made images instead of building: in .env set OMNIKRUX_IMAGES=ghcr.io/omnikrux/omnikrux and
-# OMNIKRUX_TAG=0.1.0-alpha.2 (a version; or alpha for the newest prerelease, latest for the newest
-# release), then `docker compose --profile all pull` and `docker compose --profile all up -d --no-build`.
+# OMNIKRUX_TAG=alpha (the newest prerelease; latest is the newest release; an exact version only
+# if every image you start has it), then `docker compose --profile all pull` and
+# `docker compose --profile all up -d --no-build`.
 
 # Every container: the image's non-root user, a read-only root filesystem (only /data and /tmp
 # are writable), no Linux capabilities and no privilege gain.

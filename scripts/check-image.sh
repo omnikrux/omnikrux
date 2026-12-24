@@ -20,7 +20,7 @@ cp .trivyignore.yaml "$work/" || exit 2
 host_work="$(cd "$work" && (pwd -W 2>/dev/null || pwd))"
 
 status=0
-worse() { [ "$status" -eq 2 ] || status="$1"; }
+worse() { [ "$1" -le "$status" ] || status="$1"; }  # the worst code of any check wins
 for image in "$@"; do
   echo "check $image"
   if ! docker save -o "$work/image.tar" "$image"; then
@@ -29,9 +29,13 @@ for image in "$@"; do
     continue
   fi
   "$py" -I scripts/check_image.py "$work/image.tar"
-  worse $?
-  trivy_scan "$host_work" --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 3 >"$work/trivy.txt" 2>&1
   code=$?
+  [ "$code" -le 1 ] || code=2
+  worse "$code"
+  # Secrets of any rating, vulnerabilities only high and critical.
+  trivy_scan "$host_work" --scanners secret --exit-code 3 >"$work/trivy.txt" 2>&1
+  code=$?
+  [ "$code" -ne 0 ] || { trivy_scan "$host_work" --scanners vuln --severity HIGH,CRITICAL --exit-code 3 >"$work/trivy.txt" 2>&1; code=$?; }
   [ "$code" -eq 0 ] || tail -n 60 "$work/trivy.txt"
   case "$code" in 0) ;; 3) echo "FINDING trivy: see above"; worse 1 ;; *) echo "ERROR trivy could not run" >&2; worse 2 ;; esac
   rm -f "$work/image.tar"

@@ -99,13 +99,26 @@ def test_workflow_actions_are_pinned_and_tag_goes_through_env():
 
 
 def test_manual_start_cannot_push():
-    seen = 0
-    for name, job in WORKFLOW["jobs"].items():
+    # The version check logs in to read (plan has packages: read only); every write is release only.
+    assert WORKFLOW["jobs"]["plan"]["permissions"]["packages"] == "read"
+    writes = 0
+    for name in ("build", "join"):
+        job = WORKFLOW["jobs"][name]
         for step in job["steps"]:
             if "docker login" in step.get("run", ""):
-                seen += 1
+                writes += 1
                 assert RELEASE_ONLY in (step.get("if"), job.get("if")), (name, step.get("name"))
-    assert seen == 3  # the version check, the push, the join
+    assert writes == 2  # the push, the join
+    for step in WORKFLOW["jobs"]["build"]["steps"]:
+        assert "docker push" not in step.get("run", "") or step["if"] == RELEASE_ONLY
+
+
+def test_a_version_is_never_replaced():
+    jobs = WORKFLOW["jobs"]
+    for name, step in (("plan", 2), ("build", 4), ("join", 0)):
+        assert "image-new.sh" in jobs[name]["steps"][step]["run"], name
+    assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
+    assert jobs["join"]["strategy"]["fail-fast"] is False
 
 
 def test_images_are_built_on_their_own_processor_type():
@@ -170,6 +183,21 @@ def test_planted_files_are_found_even_when_deleted_later(tmp_path):
     ):
         assert want in found
     assert "BEGIN" not in found and "someone" not in found  # names only, never content
+
+
+def test_root_files_and_more_secret_names_are_found(tmp_path):
+    layers = [{"/.env": b"A=1", "./.git/config": b"x", "app/ui/a.js": b"p='/home/bob/x'"}]
+    env = [
+        "npm_token=abc",
+        "DATABASE_URL=postgres://u:pw@h/d",
+        "GPG_KEY=ABCDEF",
+        "OMNIKRUX_JOIN_KEY=",
+    ]
+    found = " ".join(_check(_image(tmp_path, layers, env=env)))
+    for want in (": .env", ": .git/config", "home path: app/ui/a.js", "npm_token"):
+        assert want in found
+    assert found.count("in environment") == 2  # npm_token and the URL with a password
+    assert "GPG_KEY" not in found and "OMNIKRUX_JOIN_KEY" not in found
 
 
 def test_user_and_secret_values_are_found_without_printing_them(tmp_path):
