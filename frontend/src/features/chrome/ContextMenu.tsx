@@ -26,6 +26,8 @@ export interface MenuItem {
   describedBy?: string;
 }
 
+const OPEN_TOGGLE = '[aria-haspopup="menu"][aria-expanded="true"]';
+
 export function menuAnchor(trigger: HTMLElement, point?: { clientX: number; clientY: number }): MenuAnchor {
   const bounds = trigger.getBoundingClientRect();
   return { trigger, x: point?.clientX ?? bounds.left, y: point?.clientY ?? bounds.bottom };
@@ -71,15 +73,26 @@ export function ContextMenu({ anchor, label, items, onClose, returnTo }: {
   }, [anchor]);
 
   useEffect(() => {
+    // The button of this menu: the one showing it open, or the anchor itself when it has aria-haspopup.
+    const toggleOf = (target: EventTarget | null) => {
+      if (!(target instanceof Element)) return null;
+      return target.closest(OPEN_TOGGLE) ?? (anchor.trigger.hasAttribute("aria-haspopup") && anchor.trigger.contains(target) ? anchor.trigger : null);
+    };
     const outside = (e: PointerEvent) => {
       if (!(e.target instanceof Node) || ref.current?.contains(e.target)) return;
       // The trigger toggles the menu itself: closing here would let its click reopen it.
       // (A tab is no toggle: pressing it selects it, so it closes the menu as before.)
-      const toggles = anchor.trigger.hasAttribute("aria-haspopup") && anchor.trigger.getAttribute("role") !== "tab";
-      if (toggles && e.button === 0 && anchor.trigger.contains(e.target)) pressing.current = true;
+      // Any open menu button counts, not only the anchor: a key can open the menu from a row whose "⋯" shows it open.
+      const toggle = toggleOf(e.target);
+      if (toggle && toggle.getAttribute("role") !== "tab" && e.button === 0) pressing.current = true;
       else onClose();
     };
-    const released = () => { pressing.current = false; };
+    const released = (e: Event) => {
+      // Pressed on the button but let go elsewhere: no click comes to toggle it, so close here.
+      const toggle = toggleOf(e.target);
+      if (pressing.current && e.type === "pointerup" && !toggle && !ref.current?.contains(e.target as Node)) onClose();
+      pressing.current = false;
+    };
     window.addEventListener("pointerup", released, true);
     window.addEventListener("pointercancel", released, true);
     window.addEventListener("pointerdown", outside, true);

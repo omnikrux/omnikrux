@@ -1386,3 +1386,13 @@ it("a second press on a pinned row's actions button closes its menu", async () =
   await u.click(more); expect(screen.getByRole("menu", { name: "Pods actions" })).toBeTruthy();
   await u.click(more); expect(screen.queryByRole("menu")).toBeNull();
 });
+
+it("a press on the actions button closes a menu the keyboard opened, without reopening it", async () => {
+  savePinned(localStorage, ["pods", "deployments.apps", "services"]);
+  render(<SettingsView tab="kubernetes" kinds={KINDS.kinds} />);
+  const u = userEvent.setup(); const row = pinnedRow("Pods");
+  act(() => row.focus()); fireEvent.keyDown(row, { key: "Enter" });
+  expect(screen.getByRole("menu", { name: "Pods actions" })).toBeTruthy();
+  await u.click(screen.getByRole("button", { name: "Actions for Pods" }));
+  expect(screen.queryByRole("menu")).toBeNull();
+});
