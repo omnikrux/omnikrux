@@ -231,8 +231,11 @@ class WatchCache:
         # The source converts each page as it arrives, so raw objects are not all held at once.
         built, rv = await source.list(on_item=lambda obj: self._row(source, obj))
         self.rows = {row["uid"]: row for row in built if row is not None}
+        was_capped, self.capped = self.capped, False
         self._cap()
         self._set_state("ready", None)
+        if self.capped != was_capped:  # a relist while already ready changes no state
+            self._broadcast(self._status_message())
         if self.cluster_id in self._down:
             self._down.discard(self.cluster_id)
             logger.info("cluster %s is reachable again", await self._cluster_name())

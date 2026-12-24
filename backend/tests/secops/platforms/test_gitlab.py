@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from omnikrux.secops.platforms import PlatformError, Repo
+from omnikrux.secops.platforms import PlatformError, Repo, _http
 from omnikrux.secops.platforms.gitlab import GitLab
 
 from .fakeweb import TOKEN, Web, ok
@@ -186,3 +186,25 @@ async def test_errors(resp, code, wait):
     with pytest.raises(PlatformError) as e:
         await gl(w).can_write(REPO)
     assert (e.value.code, e.value.retry_after) == (code, wait)
+
+
+async def test_an_answer_without_end_is_cut_off(monkeypatch):
+    monkeypatch.setattr(_http, "MAX_ANSWER", 10_000)
+
+    async def forever():
+        while True:
+            yield b"x" * 1000
+
+    w = Web()
+    w.on("GET", f"{P}/repository/files/a/raw", lambda r: httpx.Response(200, content=forever()))
+    with pytest.raises(PlatformError) as e:
+        await gl(w).call("GET", "projects/5/repository/files/a/raw")
+    assert e.value.code == "unreachable" and "too large" in str(e.value)
+
+
+async def test_an_answer_packed_twice_is_not_read():
+    w = Web()
+    w.on("GET", f"{P}/x", lambda r: httpx.Response(200, content=b"x", headers={"content-encoding": "gzip, gzip"}))  # fmt: skip
+    with pytest.raises(PlatformError) as e:
+        await gl(w).call("GET", "projects/5/x")
+    assert e.value.code == "unreachable"

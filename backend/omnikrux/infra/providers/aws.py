@@ -962,7 +962,6 @@ async def collect(ctx: Ctx) -> Collected:
                 ):
                     search["status"], search["message"] = "not_enabled", _RE_OFF.message
                     ctx.step("resource-explorer-2", "global", "not_enabled", None)
-                lost_search = search["status"] == "denied"  # it showed nothing either
                 notices.append(_RE_OFF)
             ctx.phase("Reading tags")
             ctx.step("s3", "global", "waiting", None)

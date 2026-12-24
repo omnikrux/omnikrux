@@ -604,3 +604,16 @@ async def _name(n):
 def test_default_backoff_grows_and_is_capped():
     steps = WatchCache("cl", FakeSource().factory)._backoff
     assert list(steps) == sorted(steps) and steps[-1] <= 300 and steps[1] == 2 * steps[0]
+
+
+async def test_the_cap_notice_goes_when_a_relist_fits():
+    src = FakeSource(lists=[([p(f"u{i}") for i in range(5)], "1"), ([p("u1")], "2")], watches=[[]])
+    cache = WatchCache("cl", src.factory, backoff=(0,), max_rows=3)
+    q = cache.subscribe()
+    await cache._relist(await src.factory())
+    assert cache._status_message()["capped"] == 3
+    while not q.empty():
+        q.get_nowait()
+    await cache._relist(await src.factory())
+    told = [q.get_nowait() for _ in range(q.qsize())]
+    assert [m for m in told if m["type"] == "cluster_status" and "capped" not in m]

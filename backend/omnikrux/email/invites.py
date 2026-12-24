@@ -65,7 +65,8 @@ MAX_INVITE = 256_000
 def oversized_zone(ics: str) -> bool:
     """A VTIMEZONE with more than 50 rule parts: building it takes seconds, so it is not read."""
     # as the library reads it: folded lines joined, any case, parameters allowed on BEGIN
-    ics = re.sub(r"(?:\r?\n)+[ \t]", "", ics).upper()
+    # the library's own pattern: a run of line ends is tried once, so blank lines cost no more
+    ics = re.sub(r"(?:(?<!\n)\r\n|(?<![\r\n])\n)(?:\r?\n)*[ \t]", "", ics).upper()
     zones = re.split(r"^BEGIN(?:;[^\r\n]*)?:VTIMEZONE[ \t]*\r?$", ics, flags=re.MULTILINE)[1:]
     part_line = r"^BEGIN(?:;[^\r\n]*)?:(?:STANDARD|DAYLIGHT)[ \t]*\r?$"
     return any(len(re.findall(part_line, zone, re.MULTILINE)) > 50 for zone in zones)

@@ -198,6 +198,8 @@ def _typed(t: str, doc: dict) -> tuple[dict, dict]:
     elif t == "storage.googleapis.com/Bucket":
         if pick(doc, "iamConfiguration.publicAccessPrevention") == "enforced":
             facts["public"] = False
+        if pick(doc, "iamConfiguration.uniformBucketLevelAccess.enabled"):
+            facts["uniform_access"] = True  # read and dropped by collect
     elif KIND.get(t) == "lb":
         cells = {
             "scheme": doc.get("loadBalancingScheme"),
@@ -351,6 +353,7 @@ async def collect(ctx: Ctx) -> Collected:
             public = {r.get("resource") for r in policies}
             owners[p] = await _owners(ctx, asset, p)
             for f in out[mark:]:
+                uniform = f.facts.pop("uniform_access", False)
                 # an enforced bucket stays private whatever its IAM grants (the public Fix)
                 if (
                     f.kind == "bucket"
@@ -358,8 +361,11 @@ async def collect(ctx: Ctx) -> Collected:
                     and f.facts.get("public") is not False
                 ):
                     f.facts["public"] = f.cells["public"] = True
-                elif f.kind == "bucket":  # no public grant: the grade passes it
-                    f.cells["public"] = f.facts.setdefault("public", False)
+                elif f.kind == "bucket":
+                    # without uniform access a file can be public on its own: then not known
+                    # None is written, not left out: an older answer must not survive the merge
+                    f.facts.setdefault("public", False if uniform else None)
+                    f.cells["public"] = f.facts["public"]
         except CloudError as exc:
             if exc.code == "SERVICE_DISABLED":
                 del out[mark:]
@@ -658,7 +664,11 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
                     "bindings"
                 ) or []
                 members = {m for b in bindings for m in b.get("members") or []}
-                facts["public"] = bool(members & {"allUsers", "allAuthenticatedUsers"})
+                if members & {"allUsers", "allAuthenticatedUsers"}:
+                    facts["public"] = True
+                else:
+                    uniform = pick(raw, "iamConfiguration.uniformBucketLevelAccess.enabled")
+                    facts["public"] = False if uniform else None
             except CloudError as exc:
                 if exc.status not in (403, 404):
                     raise

@@ -78,7 +78,7 @@ _RISKY = re.compile(
     r'(?:^|\*/)[ \t\r]*(?:provisioner|provider|module)(?:\s+|\s*(?="))(?:"[^"\n]*"|[\w-]+)|(?:^|\*/)[ \t\r]*terraform\s*\{'
     r'|(?:^|\*/)[ \t\r]*(?:data|resource)(?:\s+|\s*(?="))"?(?:external\b|http\b|local_\w*|null_\w*|archive_\w*'
     r'|terraform_\w*)"?'
-    r'|(?:^|\*/)[ \t\r]*(?:ovf_deploy\b|dynamic\s*"ovf_deploy")'
+    r'|(?:^|\*/)[ \t\r]*(?:ovf_deploy\b|dynamic\s*"?ovf_deploy\b)'
     rf"|\b(?:{READS}|nonsensitive)\s*\([^)\n]*"
     # with the path: a new one is new
     rf"|(?:^|\{{|\*/)[ \t\r]*(?:source|source_dir|source_file|filename|{FILE_ARGS})\s*=.*",
@@ -88,7 +88,9 @@ _RISKY = re.compile(
 
 # what points a resource somewhere else inside the login, or brings another one into the state
 _REACH = re.compile(
-    r"(?:^|\{|\*/)[ \t\r]*(?:import\s*\{|(?:project|compartment_id|account_id)\s*=.*)", re.MULTILINE
+    r"(?:^|\{|\*/)[ \t\r]*(?:import\s*(?:\{|/\*|//|#)"
+    r"|(?:project|compartment_id|account_id)[ \t]*(?:=|/\*|//|#).*)",
+    re.MULTILINE,
 )
 
 

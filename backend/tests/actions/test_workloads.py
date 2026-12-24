@@ -586,3 +586,19 @@ async def test_plan_reads_the_named_cluster_only(env, action, params):
     assert live(env, "dev-a") == web()
     [write] = patches(env, "dev-b")
     assert write["body"][0] == {"op": "test", "path": "/metadata/uid", "value": "u-web-b"}
+
+
+async def test_scale_is_reviewed_when_the_autoscaler_check_times_out(env, monkeypatch):
+    seed(env)
+    real = workloads.call_json
+
+    async def slow(api, method, path, **kwargs):
+        if "horizontalpodautoscalers" in path:
+            raise TimeoutError
+        return await real(api, method, path, **kwargs)
+
+    monkeypatch.setattr(workloads, "call_json", slow)
+    r = await plan(env, "scale", params={"replicas": 2})
+    assert r.status_code == 200
+    [warning] = r.json()["warnings"]
+    assert "HorizontalPodAutoscalers" in warning

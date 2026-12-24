@@ -8,7 +8,7 @@ import pytest
 import pytest_asyncio
 from caldav import DAVClient
 
-from omnikrux.calendar.providers import EventIn, ProviderError
+from omnikrux.calendar.providers import EventIn, ProviderError, oversized_zone
 from omnikrux.calendar.providers.caldav import CalDavCalendar, costly
 from omnikrux.config import Settings
 from tests.calendar.radicale_server import radicale
@@ -872,3 +872,10 @@ def test_a_403_is_not_the_password():
     denied.status, wrong.status = 403, 401
     assert _mapped(denied).code == "rejected" and "password" not in _mapped(denied).message
     assert _mapped(wrong).code == "sign_in_expired"
+
+
+@pytest.mark.parametrize("end", ["\r\n", "\n"], ids=["crlf", "lf"])
+def test_many_blank_lines_do_not_hold_up_the_zone_check(end):
+    began = time.perf_counter()
+    assert not oversized_zone("BEGIN:VCALENDAR" + end * 128_000 + "x")
+    assert time.perf_counter() - began < 1

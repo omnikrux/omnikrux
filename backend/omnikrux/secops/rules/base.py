@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 Severity = Literal["critical", "high", "medium", "low"]
@@ -91,7 +92,14 @@ def apply_edits(text: str, edits: Sequence[Edit]) -> str:
 _KEY = r"(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
 _ASSIGN = re.compile(
     rf"(?i)({_KEY}[\w.-]{{0,100}}[\"']?\s*[:=]\s*)(?![\"']?\$)"
-    r"(?:\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"']{4,})"  # an unclosed quote hides the line
+    # an unclosed quote hides the line, and so does a `\"`: it may be an escape or a path's end
+    r"(?:\"(?:[^\"\\\n]|\\[^\"\n])*(?:\\\".*|\"?)|'[^'\n]*'?|[^\s\"']{4,})"
+)
+# a YAML block (`password: |`): every line as deep as its first one, a diff marker included
+_BLOCK = re.compile(
+    rf"(?i)({_KEY}[\w.-]{{0,100}}[\"']?[ \t]*:[ \t]*)[|>][+\d-]{{0,2}}[ \t]*(?:#.*)?\r?\n"
+    r"(?:[+-]?[ \t]*\r?\n)*(?P<p>[+ -]?)(?P<i>[ \t]+)\S.*"
+    r"(?:\r?\n(?:(?P=p)(?P=i).*|[+-]?[ \t]*(?=\r?\n|\Z)))*"  # blank lines stay in the block
 )
 _PAIR = re.compile(  # Kubernetes: `- name: DB_PASSWORD` with the value on the next line
     rf"(?i)(\bname:[ \t]*[\"']?[\w.-]{{0,200}}?{_KEY}[\w.-]{{0,100}}[\"']?[ \t]*\r?\n[ \t+-]*value:[ \t]*)(?![\"']?\$)(\S.*)"
@@ -105,7 +113,8 @@ _TOKENS = re.compile(
 
 def mask(text: str) -> str:
     # key blocks go first: the assignment pattern would eat their first line
-    return _ASSIGN.sub(r"\1***", _PAIR.sub(r"\1***", _TOKENS.sub("***", text)))
+    text = _PAIR.sub(r"\1***", _TOKENS.sub("***", text))
+    return _ASSIGN.sub(r"\1***", _BLOCK.sub(r"\1***", text))
 
 
 def hit(
@@ -136,24 +145,31 @@ def hit(
     )
 
 
+@lru_cache(maxsize=1)  # one file asks for many edits: split it once
+def _split(text: str) -> tuple[str, ...]:
+    return tuple(text.split("\n"))
+
+
 def repl(path: str, text: str, idx: int, new: str) -> Edit | None:
     """Replace line `idx` by `new` (may hold several lines) with just enough neighbouring lines in
     `old` that it occurs exactly once. None when no such window exists."""
-    lines = text.split("\n")
+    lines = _split(text)
     cr = "\r" if lines[idx].endswith("\r") else ""
     new_lines = [x + cr for x in new.split("\n")]
     a = b = idx
-    while True:
+    while b - a < 50:  # a wider window costs too much in a file of equal blocks: no edit then
         old = "\n".join(lines[a : b + 1])
-        if text.count(old) == 1:
-            out = lines[a:idx] + new_lines + lines[idx + 1 : b + 1]
+        first = text.find(old)
+        if text.find(old, first + 1) < 0:  # stops at a second copy, `count` would read it all
+            out = [*lines[a:idx], *new_lines, *lines[idx + 1 : b + 1]]
             return Edit(path, old, "\n".join(out))
         if a > 0:
             a -= 1
         elif b < len(lines) - 1:
             b += 1
         else:
-            return None
+            break
+    return None
 
 
 def indent(line: str) -> int:
@@ -161,7 +177,12 @@ def indent(line: str) -> int:
 
 
 def body_lines(lines: Sequence[str], keys: str) -> Iterator[tuple[int, str]]:
-    """Content lines of YAML keys like `run:` / `script:` (inline value or the indented block)."""
+    """Content lines of YAML keys like `run:` / `script:` (inline value or the indented block).
+    Each once: under nested keys a line would else be checked once for each."""
+    return iter(dict.fromkeys(_body_lines(lines, keys)))
+
+
+def _body_lines(lines: Sequence[str], keys: str) -> Iterator[tuple[int, str]]:
     rx = re.compile(rf"^(\s*(?:-\s+)?)(?:{keys}):\s*(.*)$")
     for i, line in enumerate(lines):
         m = rx.match(line)
@@ -201,10 +222,21 @@ def block_end(lines: Sequence[str], head: int) -> int:
     return end
 
 
-CURL_PIPE = re.compile(
-    r"\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da)?sh\b"
-    r"|\b(?:ba|z)?sh\s+<\(\s*(?:curl|wget)\b"
-)
+_TO_SHELL = re.compile(r"\|\s*(?:sudo\s+(?:-\S+\s+){0,20})?(?:ba|z|da)?sh\b")
+_FETCH = re.compile(r"\b(?:curl|wget)\b")
+_FROM_FETCH = re.compile(r"\b(?:ba|z)?sh\s+<\(\s*(?:curl|wget)\b")
+
+
+def curl_pipe(text: str) -> bool:
+    """A download piped into a shell. Each part between pipes is read once: one pattern for the
+    whole line takes quadratic time, and a Dockerfile RUN joins many lines."""
+    for m in _TO_SHELL.finditer(text):
+        start = max(text.rfind("|", 0, m.start()), text.rfind("\n", 0, m.start())) + 1
+        if _FETCH.search(text, start, m.start()):
+            return True
+    return _FROM_FETCH.search(text) is not None
+
+
 _ECHO = re.compile(
     r"(?i)\b(?:echo|printf|Write-Host|Write-Output)\b(?P<rest>.*?)"
     r"(?:secrets\.|\$[{(]*[\w.]*(?:secret|token|password|passwd|api_?key|private_?key|credential))"
@@ -237,7 +269,7 @@ def script_hits(
     """curl-pipe-shell and secret-echoed over the script lines of one pipeline system."""
     out: list[Hit] = []
     for i, content in body_lines(lines, keys):
-        if CURL_PIPE.search(content):
+        if curl_pipe(content):
             out.append(
                 hit(
                     f"{prefix}.curl-pipe-shell",

@@ -16,10 +16,11 @@ def status_of(row):
     return row.columns["status"], row.columns["status_class"]
 
 
-def deployment(replicas=3, ready=3, updated=3, available=3, conditions=()):
+def deployment(replicas=3, ready=3, updated=3, available=3, conditions=(), total=None):
     return obj(
         spec={"replicas": replicas, "template": {"spec": {"containers": [{"image": "nginx:1"}]}}},
         status={
+            "replicas": replicas if total is None else total,
             "readyReplicas": ready,
             "updatedReplicas": updated,
             "availableReplicas": available,
@@ -414,3 +415,8 @@ def test_statefulset_partition_and_ondelete_are_not_updating():
         status={"desiredNumberScheduled": 3, "numberReady": 3, "updatedNumberScheduled": 1},
     )
     assert status_of(kr.daemonset_row(ds, "c1")) == ("Ready", "ok")
+
+
+def test_an_old_pod_still_there_means_updating():
+    row = kr.deployment_row(deployment(1, 1, 1, 1, total=2), "c")
+    assert status_of(row) == ("Updating", "warn")
