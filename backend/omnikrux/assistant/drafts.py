@@ -56,6 +56,11 @@ async def _settle(request: Request, draft_id: str, state: str, made: dict | None
             raise fail(404, "not_found", "No such proposal.")
         if d.state == "waiting":
             d.state, d.made = state, made
+            # where it happened in the conversation, so a reopened one still shows it there
+            c = d.conversation_id and await session.get(Conversation, d.conversation_id)
+            if state == "applied" and c:
+                meta = {"app": d.app, "kind": d.kind, "made": made}
+                session.add(Message(conversation_id=c.id, role="applied", text=d.title, meta=meta))
             await session.commit()
 
 

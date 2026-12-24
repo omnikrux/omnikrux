@@ -7,8 +7,7 @@ import css from "./Agents.module.css";
 const copy = (term: Terminal | null) => { const text = term?.getSelection(); if (text) void navigator.clipboard?.writeText(text).catch(() => undefined); };
 
 export interface SessionHooks {
-  onLeave: () => void;
-  /** A pane key (split, next pane): true when it was one. */
+  /** A pane key (split, go to a pane, close and the rest): true when it was one. */
   onKey: (e: KeyboardEvent) => boolean;
   /** Text size: +1, -1, or 0 for the default. */
   onSize: (step: number) => void;
@@ -17,8 +16,7 @@ export interface SessionHooks {
 
 /**
  * One running terminal that fills its pane. The server keeps the program alive: this view only attaches, and
- * attaches again by itself when the connection drops. Alt and Up Arrow leave the terminal (to the tabs); the pane
- * keys, the find key, the text size keys and the window key (Ctrl and the backquote key) are taken before the
+ * attaches again by itself when the connection drops. The pane keys (`paneKey`), the find key, the text size keys and the window key (Ctrl and the backquote key) are taken before the
  * program; every other key belongs to the program. Notices sit over the bottom of the terminal, never in its way.
  */
 export function Session({ id, label, size, current, find, hooks, onAgain, onEnded, onPrograms }: { id: string; label: string; size: number; current: boolean; find: RefObject<TermFind | null>; hooks: SessionHooks; onAgain: () => void; onEnded: () => void; onPrograms: () => void }) {
@@ -30,7 +28,6 @@ export function Session({ id, label, size, current, find, hooks, onAgain, onEnde
   const now = useRef(hooks); now.current = hooks;
   const filter = useCallback((e: KeyboardEvent) => {
     const h = now.current, plain = !e.altKey && !e.metaKey;
-    if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); h.onLeave(); return false; }
     if (plain && e.ctrlKey && e.code === "Backquote") return false; // the window key: the page takes it, the program never sees it
     if (plain && e.ctrlKey && e.shiftKey && e.code === "KeyC") { e.preventDefault(); copy(termRef.current); return false; }
     if (plain && e.ctrlKey && e.shiftKey && e.code === "KeyV") return false; // the browser pastes it, the terminal takes the paste

@@ -826,3 +826,38 @@ async def test_a_failed_read_is_flagged_and_is_no_source(asst, as_role):
 def test_the_rules_ask_for_utc_above_the_docs_paragraph():
     above = loop.BASE_RULES.partition("\n\nA question about OmniKrux itself")[0]
     assert 'write "UTC"' in above
+
+
+async def test_an_applied_change_and_the_follow_up_keep_their_place(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [
+        {"calls": [{"name": "kubernetes__prepare_scale", "arguments": SCALE}]},
+        {"text": "I prepared the change."},
+    ]
+    _, got = await turn(admin, f"{pid}/fake-big")
+    draft = next(d for k, d in got if k == "proposal")
+    conv = got[-1][1]["conversation_id"]
+    url = f"/api/assistant/proposals/{draft['id']}/applied"
+    assert (await admin.post(url, json={"name": "web"})).status_code == 204
+    assert (await admin.post(url, json={"name": "web"})).status_code == 204  # the window's retry
+    asst.llm.script = [{"text": "Done."}]
+    await turn(admin, f"{pid}/fake-big", text="LONG carry words", conversation_id=conv,
+               next="Add the first task to it.")  # fmt: skip
+    said_ = (await admin.get(f"/api/assistant/conversations/{conv}")).json()["messages"]
+    assert [m["role"] for m in said_] == ["user", "assistant", "applied", "user", "assistant"]
+    assert said_[2]["text"] == draft["title"]
+    assert said_[2]["meta"] == {"app": "kubernetes", "kind": draft["kind"], "made": {"name": "web"}}
+    assert said_[3]["meta"]["next"] == "Add the first task to it."
+    assert "next" not in said_[0]["meta"]
+    # the applied line is for the person: the model is never sent it
+    roles = [m["role"] for m in asst.llm.seen[-1]["body"]["messages"]]
+    assert "applied" not in roles
+
+
+def test_the_rules_speak_the_apps_words():
+    rules = loop.BASE_RULES
+    assert "Never list tool names" in rules and "Say which tools you used" not in rules
+    assert '"fix it"' in rules and "ask one short question" in rules
+    assert "say so; never guess a value" in " ".join(rules.split())

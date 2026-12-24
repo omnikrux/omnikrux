@@ -19,7 +19,7 @@ from omnikrux.monitoring.query.suggest import suggest_filter
 from omnikrux.monitoring.services import MonitoringServices
 from omnikrux.monitoring.sources.discovery import CLUSTER_GONE, UnknownCluster
 from omnikrux.monitoring.sources.rules import SourceIn, checked_name, config_from_in, refuse
-from omnikrux.monitoring.sources.types import FilterOrigin, NameTaken, ProjectKind
+from omnikrux.monitoring.sources.types import FilterOrigin, NameTaken, ProjectKind, SourceConfig
 from omnikrux.stamp import check, stamp
 
 router = APIRouter()
@@ -29,6 +29,25 @@ NOT_FOUND_HERE = (
     "Read find_tools and pick one of those."
 )
 NOT_REACHABLE = "{service} in {namespace} was found but does not answer now. Pick another."
+PROMETHEUS_ANSWERS = (
+    "A Prometheus that answers is in this cluster and was not chosen: {names}. Pick it, or send "
+    "without_prometheus: true if the person asked for a project without one."
+)
+PROMETHEUS_NOT_YET = (
+    "A Prometheus was found in this cluster ({names}) but does not answer yet. It may still be "
+    "starting: read find_tools again in a minute. Send without_prometheus: true only if the "
+    "person asked for a project without one."
+)
+NAME_EXISTS = (
+    'A project named "{name}" already exists (id {id}, sources: {sources}). Do not set it up '
+    "again: use project_add_source to add a tool found in its cluster, or project_link_source "
+    "to link a saved source."
+)
+ALREADY_SAVED = (
+    "{name} already points at {service} in {namespace}. Use project_link_source with source_id "
+    "{id} to link it."
+)
+NEEDS_CLUSTER_PROJECT = "That project has no cluster, so a tool found in a cluster cannot be added."
 TOOL_NEEDS_CLUSTER = "A tool found in a cluster needs the project's cluster_id."
 
 
@@ -63,6 +82,7 @@ class SetupPlanIn(_Body):
     kind: ProjectKind = "kubernetes"
     cluster_id: str | None = None
     sources: list[PickIn] = []
+    without_prometheus: bool = False
 
 
 async def _found(services: MonitoringServices, cluster_id: str, tool: ToolIn) -> ToolIn:
@@ -82,6 +102,32 @@ async def _found(services: MonitoringServices, cluster_id: str, tool: ToolIn) ->
                 raise refuse(NOT_REACHABLE.format(service=t.service, namespace=t.namespace))
             return tool.model_copy(update={"scheme": t.scheme})
     raise refuse(NOT_FOUND_HERE.format(**tool.model_dump(exclude={"port", "scheme"})))
+
+
+async def _exists(services: MonitoringServices, name: str) -> HTTPException:
+    """The 409 for a project name in use, saying which project it is and what to use instead."""
+    project = next(
+        p for p in await services.projects.list() if p.name.casefold() == name.casefold()
+    )
+    names = [(await services.sources.get(link.source_id)).name for link in project.links]
+    text = NAME_EXISTS.format(name=project.name, id=project.id, sources=", ".join(names) or "none")
+    return HTTPException(409, text)
+
+
+async def _refuse_unchosen_prometheus(services: MonitoringServices, cluster_id: str) -> None:
+    """A Prometheus in the cluster that the setup leaves out is a mistake to fix, not to warn of."""
+    try:
+        result = await services.discovery.find(cluster_id)
+    except UnknownCluster:
+        return
+    seen = [t for t in result.found if t.type == "prometheus" and t.state != "missing"]
+    answering = [t for t in seen if t.state == "reachable"]
+    if answering:
+        names = ", ".join(f"{t.service} in {t.namespace}" for t in answering)
+        raise refuse(PROMETHEUS_ANSWERS.format(names=names))
+    if seen:
+        names = ", ".join(f"{t.service} in {t.namespace}" for t in seen)
+        raise refuse(PROMETHEUS_NOT_YET.format(names=names))
 
 
 @router.post("/setup/plan")
@@ -148,10 +194,12 @@ async def plan_setup(body: SetupPlanIn, request: Request) -> dict:
         None,
     )
     if taken is not None:
-        raise projects._taken(NameTaken("project", taken))
+        raise await _exists(services, taken)
     warnings = []
     if body.kind == "kubernetes":
         if not holders:
+            if not body.without_prometheus and body.cluster_id is not None:
+                await _refuse_unchosen_prometheus(services, body.cluster_id)
             warnings.append("No Prometheus is chosen, so pod and container charts would be empty.")
         else:
             reads = [(c.name, await pod_data(services, c)) for c in holders]
@@ -170,6 +218,85 @@ async def plan_setup(body: SetupPlanIn, request: Request) -> dict:
         None,
         after,
         apply=setup.model_dump(mode="json", exclude_none=True),
+        warnings=warnings or None,
+    )
+
+
+class AddSourcePlanIn(_Body):
+    tool: ToolIn
+    filter: str | None = None
+
+
+def _same_service(config: SourceConfig, cluster_id: str, tool: ToolIn) -> bool:
+    c = config.cluster
+    return c is not None and (c.cluster_id, c.namespace, c.service, c.port) == (
+        cluster_id,
+        tool.namespace,
+        tool.service,
+        tool.port,
+    )
+
+
+@router.post("/projects/{id}/sources/plan")
+async def plan_add_source(id: str, body: AddSourcePlanIn, request: Request) -> dict:
+    """What `POST /projects/{id}/sources` would do: save a tool found in the project's cluster
+    as a source and link it to the project."""
+    services: MonitoringServices = request.app.state.monitoring
+    registry = request.app.state.registry
+    project = await projects._project(services, id)
+    if project.cluster_id is None:
+        raise refuse(NEEDS_CLUSTER_PROJECT)
+    tool = await _found(services, project.cluster_id, body.tool)
+    for saved in await services.sources.list():
+        if saved.type == tool.type and _same_service(saved, project.cluster_id, tool):
+            raise refuse(
+                ALREADY_SAVED.format(
+                    name=saved.name,
+                    service=tool.service,
+                    namespace=tool.namespace,
+                    id=saved.id,
+                )
+            )
+    new = SourceIn(reach="cluster", cluster_id=project.cluster_id, **tool.model_dump())
+    config = await config_from_in(new, registry)
+    reason = None
+    if body.filter is None:
+        try:
+            cluster = await registry.get(project.cluster_id)
+        except KeyError:
+            cluster = None
+        s = await suggest_filter(
+            kind=project.kind,
+            cluster=cluster,
+            source=config,
+            connector=services.connectors.get(config.type),
+            transport=services.transports.for_source(config),
+        )
+        text, origin, reason = render_matchers(s.matchers), s.origin, s.reason
+    else:
+        text, origin = body.filter, "user" if body.filter else "none"
+    checked = projects.AddSourceIn(source=new, filter=text, origin=origin)
+    _, _, _, _ = await projects.add_source_checked(id, checked, services, registry)
+    warnings = [reason] if reason else []
+    if config.type == "prometheus":
+        kube, _, _ = await pod_data(services, config)
+        if not kube:
+            warnings.append(
+                f"{config.name} holds no pod data (kube-state-metrics). A dashboard on it "
+                "would be empty."
+            )
+    return answer(
+        "project_add_source",
+        f"Add {config.name} to {project.name}",
+        {"kind": "project", "id": id, "name": project.name, "source": config.name},
+        None,
+        {
+            "source": config.name,
+            "type": config.type,
+            "new": True,
+            "filter": text or None,
+        },
+        apply=checked.model_dump(mode="json", exclude_none=True),
         warnings=warnings or None,
     )
 

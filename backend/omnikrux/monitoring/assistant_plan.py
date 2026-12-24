@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from omnikrux.appkit_plan import answer
 from omnikrux.monitoring.alerts import api as alerts
 from omnikrux.monitoring.alerts.silences import matchers_text
+from omnikrux.monitoring.assistant_plan_dashboard import missing_sources, no_data_warnings
 from omnikrux.monitoring.dashboards import api as dash
 from omnikrux.monitoring.dashboards.store import VersionConflict, _title_free
 from omnikrux.monitoring.dashboards.writes import (
@@ -72,9 +73,18 @@ async def plan_dashboard_create(request: Request) -> dict:
     doc, blocked = await checked_document(services, body.spec, owner)
     if blocked:
         return blocked
+    if lacking := await missing_sources(services, owner, doc):
+        return {"blocked": lacking}
     await _free_title(request, owner.kind, owner.id, doc["title"], None)
     target = {"kind": "dashboard", "id": None, "name": doc["title"], "owner": owner.name}
-    return answer("dashboard_create", f"Add dashboard {doc['title']}", target, None, doc)
+    return answer(
+        "dashboard_create",
+        f"Add dashboard {doc['title']}",
+        target,
+        None,
+        doc,
+        warnings=await no_data_warnings(services, owner, doc) or None,
+    )
 
 
 @router.post("/dashboards/{id}/plan")
@@ -90,6 +100,8 @@ async def plan_dashboard_save(id: str, request: Request) -> dict:
         return blocked
     if current.version != body.base_version:
         raise version_conflict(VersionConflict(current.version))
+    if lacking := await missing_sources(services, owner, doc, current.spec):
+        return {"blocked": lacking}
     await _free_title(request, owner.kind, owner.id, doc["title"], id)
     target = {"kind": "dashboard", "id": id, "name": current.title, "owner": owner.name}
     return answer(
@@ -99,6 +111,7 @@ async def plan_dashboard_save(id: str, request: Request) -> dict:
         current.spec,
         doc,
         base_version=current.version,
+        warnings=await no_data_warnings(services, owner, doc, current.spec) or None,
     )
 
 

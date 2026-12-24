@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ago } from "../features/shell/NoticeBell";
 import { appName } from "../features/shell/apps";
 import type { Draft } from "./api";
-import { canReview, label, type Applied } from "./review";
+import { canReview, label } from "./review";
 import s from "./Card.module.css";
 
 const SHOWN = 8;
@@ -76,18 +76,6 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
         <button type="button" onClick={() => onDismiss(draft)}>Dismiss</button>
         {!canApply && <span className={s.sub}>You can view only.</span>}
       </footer>
-    </article>
-  );
-}
-
-/** What it did, from the app, with the way back. */
-export function Done({ title, result, onReverse }: { title: string; result: Applied; onReverse?: () => void }) {
-  return (
-    <article className={s.card} data-done aria-label={`${title}, applied`}>
-      <header><strong>{title}</strong></header>
-      <p role="status">{result.message}</p>
-      <p className={s.sub}><time dateTime={result.at}>{ago(result.at, Date.now())}</time></p>
-      {onReverse && <footer><button type="button" onClick={onReverse}>Prepare the reverse change</button></footer>}
     </article>
   );
 }

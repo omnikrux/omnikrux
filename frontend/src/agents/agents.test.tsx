@@ -326,10 +326,14 @@ describe("tabs, panes and keys", () => {
     await waitFor(() => expect(tabNames()).toEqual(["Terminal", "Terminal 2"]));
     expect(screen.getByRole("tab", { name: "Terminal 2" }).getAttribute("aria-selected")).toBe("true");
   });
+  const splitTo = (side: string) => { fireEvent.click(screen.getByRole("button", { name: "Split" })); fireEvent.click(screen.getByRole("menuitem", { name: `Split ${side}` })); };
+  const groups = () => screen.queryAllByRole("group", { name: /^Terminal: / });
+  const press = (init: KeyboardEventInit) => { const e = key(init); act(() => { fake.FakeTerminal.last.handler!(e); }); return e; };
+  const currentPane = () => document.querySelector("[data-pane][data-current]")!.getAttribute("data-pane");
   it("splits into a running terminal at once, with no picker, and closing the pane gives the room back", async () => {
     withSessions(sess()); show();
     await inSession();
-    fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+    splitTo("right");
     await waitFor(() => expect(screen.getAllByRole("group", { name: /^Terminal: / })).toHaveLength(2));
     expect(screen.queryByText("Show a session here")).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]);
@@ -339,18 +343,108 @@ describe("tabs, panes and keys", () => {
   it("splits into at most four panes", async () => {
     withSessions(sess()); show();
     await inSession();
-    for (let i = 0; i < 3; i++) { fireEvent.click(screen.getByRole("button", { name: "Split down" })); await waitFor(() => expect(screen.getAllByRole("group", { name: /^Terminal: / })).toHaveLength(i + 2)); }
+    for (let i = 0; i < 3; i++) { splitTo("down"); await waitFor(() => expect(screen.getAllByRole("group", { name: /^Terminal: / })).toHaveLength(i + 2)); }
     expect(screen.getAllByRole("separator")).toHaveLength(3);
-    expect((screen.getByRole("button", { name: "Split right" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByRole("button", { name: "Split right" }).title).toMatch(/Four panes/);
+    expect((screen.getByRole("button", { name: "Split" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Split" }).title).toMatch(/Four panes/);
+    press({ ctrlKey: true, shiftKey: true, key: "ArrowLeft" }); // the key says why it does nothing
+    expect((await screen.findAllByRole("status")).map((n) => n.textContent).join("|")).toMatch(/Four panes are open/);
+    expect(groups()).toHaveLength(4);
   });
   it("moves a divider with the arrow keys", async () => {
     withSessions(sess()); show();
     await inSession();
-    fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+    splitTo("right");
     const d = await screen.findByRole("separator");
     fireEvent.keyDown(d, { key: "ArrowRight" });
     expect(d.getAttribute("aria-valuenow")).toBe("55");
+  });
+  it("says on which side the arrow splits: the pad, its arrow keys and Ctrl Shift with an arrow", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    const order = () => [...document.querySelectorAll("[data-pane]")].map((n) => n.getAttribute("data-pane"));
+    const first = order()[0]!;
+    splitTo("left");
+    await waitFor(() => expect(groups()).toHaveLength(2));
+    expect(order()[1]).toBe(first); // the new pane is to the left, the old one stays
+    expect(currentPane()).toBe(order()[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Split" }));
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Split down" }), { key: "ArrowDown" });
+    await waitFor(() => expect(groups()).toHaveLength(3));
+    expect(screen.queryByRole("menuitem", { name: "Split down" })).toBeNull(); // the pad closed
+    const e = press({ ctrlKey: true, shiftKey: true, key: "ArrowRight" });
+    expect(e.defaultPrevented).toBe(true);
+    await waitFor(() => expect(groups()).toHaveLength(4));
+  });
+  it("goes to the pane on a side with Alt and an arrow, and Alt Up with no pane above goes to the tabs", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    splitTo("right");
+    await waitFor(() => expect(groups()).toHaveLength(2));
+    const [left, right] = [...document.querySelectorAll("[data-pane]")].map((n) => n.getAttribute("data-pane"));
+    expect(currentPane()).toBe(right);
+    press({ altKey: true, key: "ArrowLeft" });
+    await waitFor(() => expect(currentPane()).toBe(left));
+    press({ altKey: true, key: "ArrowRight" });
+    await waitFor(() => expect(currentPane()).toBe(right));
+    press({ altKey: true, key: "ArrowUp" });
+    expect(document.activeElement).toBe(screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true"));
+  });
+  it("with one pane Alt Left and Right go to the previous and next program", async () => {
+    two(); show();
+    await inSession();
+    expect(screen.getByRole("tab", { name: "Terminal" }).getAttribute("aria-selected")).toBe("true");
+    press({ altKey: true, key: "ArrowRight" });
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Terminal 2" }).getAttribute("aria-selected")).toBe("true"));
+    press({ altKey: true, key: "ArrowLeft" });
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Terminal" }).getAttribute("aria-selected")).toBe("true"));
+  });
+  it("moves the divider with Alt Shift and an arrow", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    splitTo("right");
+    const d = await screen.findByRole("separator");
+    press({ altKey: true, shiftKey: true, key: "ArrowLeft" }); // the new pane is on the right: its divider moves left, it grows
+    expect(d.getAttribute("aria-valuenow")).toBe("45");
+    press({ altKey: true, shiftKey: true, key: "ArrowDown" }); // no pane above or below: nothing moves
+    expect(d.getAttribute("aria-valuenow")).toBe("45");
+  });
+  it("fills the area with Ctrl Shift X and puts the others back with the same key", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    splitTo("down");
+    await waitFor(() => expect(groups()).toHaveLength(2));
+    press({ ctrlKey: true, shiftKey: true, key: "X", code: "KeyX" });
+    await waitFor(() => expect(groups()).toHaveLength(1));
+    expect(screen.queryByRole("separator")).toBeNull();
+    press({ ctrlKey: true, shiftKey: true, key: "X", code: "KeyX" });
+    await waitFor(() => expect(groups()).toHaveLength(2));
+  });
+  it("opens as a window and puts it back with Ctrl Shift O", async () => {
+    withSessions(sess()); const onWhere = vi.fn(); show({ canWindow: true, onWhere });
+    await inSession();
+    press({ ctrlKey: true, shiftKey: true, key: "O", code: "KeyO" });
+    expect(onWhere).toHaveBeenCalledWith("window");
+  });
+  it("closes the current terminal with Ctrl Shift K, with the Undo, and the focus goes to the pane that took the room", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    splitTo("right");
+    await waitFor(() => expect(groups()).toHaveLength(2));
+    press({ ctrlKey: true, shiftKey: true, key: "K", code: "KeyK" });
+    await waitFor(() => expect(groups()).toHaveLength(1));
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(tabNames()).toHaveLength(1);
+  });
+  it("shows one centred block and only the controls that have something to act on when no tab is open", async () => {
+    withSessions(sess()); show({ canWindow: true, onWhere: vi.fn() });
+    await inSession();
+    fireEvent.click(screen.getByRole("button", { name: "End Terminal" }));
+    expect(await screen.findByRole("heading", { name: "No terminals are open" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "New terminal" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Programs" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open as a window" })).toBeTruthy();
+    for (const name of ["Split", "Find", "Text size"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
   it("keeps the toolbar the same whatever has the focus, and stops at ten terminals with the reason", async () => {
     withSessions(...Array.from({ length: 10 }, () => sess())); show();

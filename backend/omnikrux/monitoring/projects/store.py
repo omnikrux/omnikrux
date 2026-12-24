@@ -420,6 +420,20 @@ class ProjectStore:
                 )
         return await self.get(project.id)
 
+    async def add_source(
+        self, project_id: str, new: NewSource, matchers, origin, sources
+    ) -> Project:
+        """Save a new source (created by the project) and link it to the project in one
+        transaction: both or, on UnknownProject, neither."""
+        async with self._sessionmaker.begin() as session:
+            await lock_first(session)
+            await _project_row(session, project_id)
+            source = await sources.create(
+                replace(new, created_by_project_id=project_id), session=session
+            )
+            await self.link(project_id, source.id, matchers, origin, session=session)
+        return await self.get(project_id)
+
     async def unlink(self, project_id: str, source_id: str) -> None:
         """KeyError if the project doesn't link that source."""
         async with self._sessionmaker.begin() as session:
