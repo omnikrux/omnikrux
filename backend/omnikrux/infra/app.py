@@ -39,6 +39,7 @@ from omnikrux.infra import (
 )
 from omnikrux.infra.codify import Codify
 from omnikrux.infra.cost import spend
+from omnikrux.infra.engine import closed
 from omnikrux.infra.engine.runs import Runs
 from omnikrux.infra.hub import HubCloud
 from omnikrux.infra.providers import (
@@ -110,6 +111,7 @@ def create_app(
         )
         cache = Path(os.environ.get("OMNIKRUX_TOFU_CACHE") or settings.data_dir / "providers")
         cache.mkdir(parents=True, exist_ok=True)
+        closed.lockable()  # says once at start when runs can't be closed in
         state.runs = Runs(state, os.environ.get("OMNIKRUX_TOFU") or "tofu", cache)
         await state.runs.recover()
         state.codify = Codify(state)

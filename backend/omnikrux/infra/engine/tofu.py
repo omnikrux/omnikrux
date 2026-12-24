@@ -27,6 +27,7 @@ from omnikrux.infra.codegen import (
     proxmox,
     vsphere,
 )
+from omnikrux.infra.engine import closed
 
 PLAN_SECONDS = 20 * 60
 SHOW_SECONDS = 5 * 60
@@ -225,9 +226,28 @@ class Run:
         only = {"SSL_CERT_FILE": self.env["OMNIKRUX_ONLY_CA"]}
         return self.env | only | {"SSL_CERT_DIR": str(self.folder / "no-certificates")}
 
+    def _start(self, args: list[str]) -> tuple[list[str], dict[str, str]]:
+        """The command and environment OpenTofu starts with: closed in to this run's folder
+        and the provider cache where Linux can (closed.py)."""
+        env = self._env(args)
+        if not closed.lockable():
+            return [self.tofu, *args], env
+        tofu = shutil.which(self.tofu, path=env.get("PATH"))
+        if tofu is None:
+            raise FileNotFoundError(self.tofu)
+        self.cache.mkdir(parents=True, exist_ok=True)  # only what exists can be opened
+        read = ["/usr", "/lib", "/bin", "/sbin", "/etc", "/app", "/dev/urandom", "/dev/random"]
+        read.append(os.path.dirname(os.path.realpath(tofu)))
+        for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+            read += [path for path in env.get(name, "").split(os.pathsep) if path]
+        write = [str(self.folder), str(self.cache), "/dev/null"]
+        # OpenTofu and its providers talk over a socket in the temp folder; /tmp is closed
+        return closed.command(write, read, [tofu, *args]), env | {"TMPDIR": str(self.folder)}
+
     async def _capture(self, args: list[str]) -> bytes:
+        argv, env = self._start(args)
         process = await asyncio.create_subprocess_exec(
-            self.tofu, *args, cwd=self.folder, env=self._env(args),
+            *argv, cwd=self.folder, env=env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )  # fmt: skip
         try:
@@ -248,8 +268,9 @@ class Run:
     async def _run(self, args: list[str], seconds: float, *, plain: bool = False) -> None:
         self.errors = []
         try:
+            argv, env = self._start(args)
             self.process = await asyncio.create_subprocess_exec(
-                self.tofu, *args, cwd=self.folder, env=self._env(args),
+                *argv, cwd=self.folder, env=env,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             )  # fmt: skip
         except OSError:
