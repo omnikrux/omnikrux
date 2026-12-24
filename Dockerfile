@@ -45,32 +45,20 @@ ARG TARGETARCH
 ARG KUBELOGIN_VERSION=0.2.22
 ARG KUBELOGIN_AMD64_SHA256=716cbcb1880bca8f0e976b8917d06fcfe04de2c1e737eaaabbb26e2782330119
 ARG KUBELOGIN_ARM64_SHA256=306a31d80af443d06fb71e04d2feaf65a6c9cf2e7e806e87b895b77fe2093ea6
-# SDK 593.0.0, from Google's published component manifest:
-# https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json
-ARG GKE_PLUGIN_BUILD=20261030071842
-ARG GKE_PLUGIN_AMD64_SHA256=b8d3bf3ebce3aff0146d85457146869ea66da7dc62d291e176cb88b6e73dd452
-ARG GKE_PLUGIN_ARM64_SHA256=773ce0d886108cc47d19816449948b4187bc2b54bb26ec55729e2f34e3f45dcc
 WORKDIR /tmp/plugins
-# Both are static Go binaries, so they run on musl as they did on glibc.
+# A static Go binary, so it runs on musl as it did on glibc. Google's GKE plugin is not shipped:
+# the hub makes that token itself from the mounted Google login.
 RUN set -eu; \
     case "${TARGETARCH}" in \
-        amd64) \
-            kube_sha="$KUBELOGIN_AMD64_SHA256"; \
-            gke_arch=x86_64; gke_sha="$GKE_PLUGIN_AMD64_SHA256" ;; \
-        arm64) \
-            kube_sha="$KUBELOGIN_ARM64_SHA256"; \
-            gke_arch=arm; gke_sha="$GKE_PLUGIN_ARM64_SHA256" ;; \
+        amd64) kube_sha="$KUBELOGIN_AMD64_SHA256" ;; \
+        arm64) kube_sha="$KUBELOGIN_ARM64_SHA256" ;; \
         *) echo "Unsupported plugin architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     curl -fsSL --retry 3 -o kubelogin.zip \
         "https://github.com/Azure/kubelogin/releases/download/v${KUBELOGIN_VERSION}/kubelogin-linux-${TARGETARCH}.zip"; \
-    curl -fsSL --retry 3 -o gke-plugin.tar.gz \
-        "https://dl.google.com/dl/cloudsdk/channels/rapid/components/google-cloud-sdk-gke-gcloud-auth-plugin-linux-${gke_arch}-${GKE_PLUGIN_BUILD}.tar.gz"; \
-    printf '%s  %s\n' "$kube_sha" kubelogin.zip "$gke_sha" gke-plugin.tar.gz | sha256sum --strict -c -; \
+    printf '%s  %s\n' "$kube_sha" kubelogin.zip | sha256sum --strict -c -; \
     unzip -q kubelogin.zip; \
-    tar -xzf gke-plugin.tar.gz bin/gke-gcloud-auth-plugin; \
-    install -Dm755 "bin/linux_${TARGETARCH}/kubelogin" /out/kubelogin; \
-    install -Dm755 bin/gke-gcloud-auth-plugin /out/gke-gcloud-auth-plugin
+    install -Dm755 "bin/linux_${TARGETARCH}/kubelogin" /out/kubelogin
 
 FROM fetch AS monitoring-tools
 ARG TARGETARCH
@@ -441,7 +429,7 @@ CMD ["python", "-s", "/opt/agents/server.py"]
 
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub
-COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
+COPY --from=plugins /out/kubelogin /usr/local/bin/
 # Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
 COPY --exclude=agents --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
     --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \

@@ -338,30 +338,106 @@ async def test_kubelogin_spn_runs_binary_with_azure_config_dir(bridge, dirs, mon
     assert config == original
 
 
+GKE = "gke-gcloud-auth-plugin"
+GKE_ACCOUNT = "gke-user@example.test"
+GKE_REFRESH = "synthetic-bridge-gke-refresh"
+
+
 @pytest.mark.parametrize("args", [[], [ADC_FLAG]])
-def test_gke_plugin_gets_adc_flag_without_gcloud(bridge, dirs, args):
-    write_gcloud_login(dirs.gcloud, adc={"type": "authorized_user"}, project=None)
-    config = exec_config("gke-gcloud-auth-plugin", *args)
+async def test_gke_plugin_bridged_authorized_user(bridge, dirs, fake_cloud, args):
+    fake_cloud.gcp.refresh_tokens[GKE_REFRESH] = GKE_ACCOUNT
+    adc = {
+        "type": "authorized_user",
+        "account": GKE_ACCOUNT,
+        "client_id": "synthetic-client-id.apps.googleusercontent.com",
+        "client_secret": "synthetic-client-secret",
+        "refresh_token": GKE_REFRESH,
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    write_gcloud_login(dirs.gcloud, adc=adc, project=None)
+    config = exec_config(GKE, *args)
     original = deepcopy(config)
 
-    plan = bridge.resolve(config)
+    token = await native_token(bridge, config)
 
-    assert isinstance(plan, RunPlugin)
-    assert plan.exec_cfg["args"] == [ADC_FLAG]
-    assert plan.env["GOOGLE_APPLICATION_CREDENTIALS"] == str(
-        dirs.gcloud / "application_default_credentials.json"
-    )
+    assert token.expires_at is not None
+    assert fake_cloud.kube_token_ok("gcp")(f"Bearer {token.value}")
     assert config == original
+
+
+async def test_gke_plugin_bridged_service_account(bridge, dirs, fake_cloud):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+    public_pem = (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode("ascii")
+    )
+    email = "gke-sa@example-project.iam.gserviceaccount.test"
+    fake_cloud.gcp.service_accounts[email] = public_pem
+    adc = {
+        "type": "service_account",
+        "project_id": "example-project",
+        "client_email": email,
+        "private_key_id": "synthetic-key-id",
+        "private_key": private_pem,
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    write_gcloud_login(dirs.gcloud, adc=adc, project=None)
+
+    token = await native_token(bridge, exec_config(GKE, ADC_FLAG))
+
+    assert fake_cloud.kube_token_ok("gcp")(f"Bearer {token.value}")
 
 
 def test_gke_plugin_without_adc_plain(bridge):
     with pytest.raises(ClusterUnavailable) as failure:
-        bridge.resolve(exec_config("gke-gcloud-auth-plugin"))
+        bridge.resolve(exec_config(GKE))
 
     assert str(failure.value) == (
         "Found a gcloud login, but no application-default credentials. "
         "Run `gcloud auth application-default login` on this machine, then try again."
     )
+
+
+async def test_gke_plugin_unknown_login_type_plain(bridge, dirs):
+    write_gcloud_login(dirs.gcloud, adc={"type": "external_account"}, project=None)
+
+    with pytest.raises(ClusterUnavailable) as failure:
+        await native_token(bridge, exec_config(GKE))
+
+    assert str(failure.value).startswith("This cluster signs in with 'gke-gcloud-auth-plugin'")
+    assert "Traceback" not in str(failure.value)
+
+
+@pytest.mark.parametrize("args", [["--other"], [ADC_FLAG, "--other"], ["get-token"]])
+def test_gke_plugin_unknown_argument_refused(bridge, dirs, args):
+    write_gcloud_login(dirs.gcloud, adc={"type": "authorized_user"}, project=None)
+
+    with pytest.raises(ClusterUnavailable) as failure:
+        bridge.resolve(exec_config(GKE, *args))
+
+    assert "can't run" in str(failure.value)
+    assert "--other" not in str(failure.value)
+
+
+def test_gke_plugin_runs_as_is_with_gcloud_on_path(dirs, fake_cloud, http):
+    bridge = ExecBridge(
+        dirs,
+        fake_cloud.endpoints(),
+        http,
+        which=lambda name: "/bin/gcloud" if name == "gcloud" else None,
+    )
+    config = exec_config(GKE)
+
+    plan = bridge.resolve(config)
+
+    assert isinstance(plan, RunPlugin)
+    assert plan.exec_cfg == config
 
 
 @pytest.mark.parametrize(
