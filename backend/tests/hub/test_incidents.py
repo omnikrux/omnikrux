@@ -72,3 +72,8 @@ async def test_nothing_when_the_page_is_off(tmp_path):
 async def test_monitoring_missing_or_not_answering_is_said(tmp_path):
     assert (await read_as_nobody(tmp_path, None))["state"] == "not_installed"
     assert (await read_as_nobody(tmp_path / "b", {"items": "nope"}))["state"] == "not_answered"
+
+
+def test_signed_out_gets_401(hub):
+    hub.cookies.clear()
+    assert hub.get("/api/hub/incidents").status_code == 401

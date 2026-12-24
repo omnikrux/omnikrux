@@ -6,6 +6,7 @@ import logging
 import sqlite3
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import create_engine
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
@@ -570,6 +571,41 @@ async def test_a_step_in_flight_is_left_alone_by_another_loop(monitoring_app, li
     assert hub.notices() == []
     await watch(services).tick(t0 + timedelta(minutes=5, seconds=30))  # A died: sent again
     assert [n["on_call_person"] for n in hub.notices()] == ["p2"]
+
+
+@pytest.mark.parametrize("bell", [False, True])
+@pytest.mark.parametrize("how", ["take", "close"])
+async def test_taken_or_closed_during_the_round_tells_nobody(
+    monitoring_app, linked_project, how, bell
+):
+    hub = FakeHub()
+    http, app, services, rule = await setup(monitoring_app, linked_project, hub=hub)
+    await fire(app, rule)
+    t0 = now()
+    w = watch(services)
+    await w.tick(t0)
+    if bell:
+        await w.tick(t0 + timedelta(minutes=5))  # Secondary told, the bell is next
+    row = await only(services)
+    sent = len(hub.notices())
+    read = services.incidents.watched
+
+    reads = []
+
+    async def then_somebody_acts():  # the round has read the rows it tells, then a person acts
+        rows = await read()
+        reads.append(1)
+        if len(reads) < 2:  # the first read is for following the alerts
+            return rows
+        services.incidents.watched = read
+        body = {} if how == "take" else {"what": "fixed"}
+        assert (await http.post(f"{API}/{row.id}/{how}", json=body)).status_code == 200
+        return rows
+
+    services.incidents.watched = then_somebody_acts
+    await w.tick(t0 + timedelta(minutes=10 if bell else 5))
+    assert services.incidents.watched is read  # the person acted inside this round
+    assert len(hub.notices()) == sent
 
 
 async def test_back_to_firing_in_another_loop_stops_the_self_close(monitoring_app, linked_project):

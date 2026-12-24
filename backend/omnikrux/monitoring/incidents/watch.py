@@ -251,7 +251,8 @@ class IncidentWatch:
         claim = {"sending": step, "tries": row.tries + 1, "next_at": at + RETRY}  # a lease
         if step == 1:
             claim |= {"first_id": who["id"], "first_name": name}
-        if not await self._store.change(row.id, claim, **was):
+        # taken or closed since this round read it (each send may take 10 s): nobody is told
+        if not await self._store.change(row.id, claim, **was, taken_by=None, closed_at=None):
             return False  # another loop has it, or it changed
         for key, value in claim.items():
             setattr(row, key, value)
@@ -281,7 +282,7 @@ class IncidentWatch:
             text = "No notice in the bell: this Monitoring runs without the hub"
             return await self._done(row, at, was, 3, line(row.id, at, "not_told", text))
         lease = {"sending": 3, "tries": row.tries + 1, "next_at": at + RETRY}
-        if not await self._store.change(row.id, lease, **was):
+        if not await self._store.change(row.id, lease, **was, taken_by=None, closed_at=None):
             return False
         row.sending, row.tries, row.next_at = 3, row.tries + 1, at + RETRY
         was = {"step": row.step, "sending": 3, "tries": row.tries}

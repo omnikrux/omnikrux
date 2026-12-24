@@ -473,12 +473,12 @@ def test_a_reason_quoting_the_address_never_shows_it(hub, monkeypatch):
     async def relay(app, method, path, body, timeout, extra=None, limit=None):
         return 200, {"email": "fay@example.com"}
 
-    async def send(channel, secret, out, actor):
-        assert channel.settings["to"] == "fay@example.com"
-        return "550 mailbox FAY@Example.com is full"
+    async def deliver(kind, settings, secret, out, http, lend):
+        assert settings["to"] == "fay@example.com"
+        raise senders.DeliveryFailed("550 mailbox FAY@Example.com is full")
 
     monkeypatch.setattr(hub.app.state.directory, "relay", relay)
-    monkeypatch.setattr(hub.app.state.notifier, "send", send)
+    monkeypatch.setattr("omnikrux.hub.notify.notifier.deliver", deliver)
     server = {
         "username": "user",
         "imap": {"host": "127.0.0.1", "port": 1, "security": "none"},
@@ -494,5 +494,7 @@ def test_a_reason_quoting_the_address_never_shows_it(hub, monkeypatch):
     )
     answer = _tell(hub, channels=[cid], on_call_person="p_fay")
     assert answer.json()["results"][0]["message"] == "550 mailbox the person's address is full"
-    for seen in (answer.text, hub.get("/api/hub/channels").text, str(_bell(hub))):
+    audit = hub.get("/api/audit?app=hub").text
+    assert "the person's address" in audit
+    for seen in (answer.text, hub.get("/api/hub/channels").text, str(_bell(hub)), audit):
         assert "example.com" not in seen.lower()
