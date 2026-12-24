@@ -48,6 +48,7 @@ class FakeGraph:
         self.send_fails: int | None = None
         self.unpaged_folders = False
         self.batches: list[int] = []  # calls in each $batch
+        self.gone_before: int | None = None  # delta answers 410 for a cursor older than this
         self.page_size: int | None = None  # delta items per page; None answers all at once
 
     def add(self, folder="inbox", **fields) -> str:
@@ -173,6 +174,8 @@ class FakeGraph:
         fid = self._folder_id(request.match_info["fid"])
         since = int(request.query.get("since", "-1"))
         entries: dict[str, dict] = {}
+        if self.gone_before is not None and 0 <= since < self.gone_before:
+            return web.json_response({"error": "gone"}, status=410)
         if since < 0:
             for message in self.messages.values():
                 if message["_folder"] == fid:

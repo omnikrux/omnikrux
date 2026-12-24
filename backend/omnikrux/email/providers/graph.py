@@ -3,6 +3,7 @@
 import base64
 import logging
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import Literal
@@ -15,6 +16,7 @@ from omnikrux.email.providers import (
     Endpoints,
     Folder,
     Header,
+    Moved,
     ProviderError,
     Query,
     api,
@@ -134,6 +136,8 @@ class GraphProvider:
                     "GET", url, params=params, headers={"Prefer": "odata.maxpagesize=100"}
                 )
             except ProviderError as exc:
+                if exc.code == "not_found" and cursor:  # the delta link expired (410): start over
+                    return replace(await self.changes(folder, None, known), reset=True)
                 if exc.code == "not_found":  # the folder list kept may name a deleted folder
                     _folders.pop((self._base, self._token), None)
                 raise
@@ -208,9 +212,11 @@ class GraphProvider:
             ],
             partial=True,
         )
-        moved = [a["id"] for a in answers if isinstance(a, dict)]
+        moved = Moved(a["id"] for a in answers if isinstance(a, dict))
         if not moved and answers:
             raise next(a for a in answers if isinstance(a, ProviderError))
+        moved.old = [i for i, a in zip(ids, answers, strict=True) if isinstance(a, dict)]
+        moved.left = len(ids) - len(moved)
         return moved
 
     async def delete_forever(self, ids: list[str]) -> None:
@@ -288,7 +294,7 @@ class GraphProvider:
         if ids:
             if trash is None:
                 raise ProviderError("rejected", "This account has no Trash folder.")
-            if len(await self.move(ids, trash)) != len(ids):  # move() reports partial success
+            if (await self.move(ids, trash)).left:  # move() reports partial success
                 raise ProviderError(
                     "rejected", "Some mail could not be moved to Trash, so the folder stays."
                 )

@@ -189,7 +189,7 @@ class Jobs:
         except Exception:
             await self._undo_snooze(account_id, moved)
             raise
-        await update_cache(self.sessions, account_id, ids)
+        await update_cache(self.sessions, account_id, getattr(moved, "old", ids))
         self.state.sync.refresh(account_id)
         return jobs
 
@@ -363,11 +363,19 @@ class Jobs:
         # `unsure` may be cleared: discarding sends nothing
         if job.state in ("running", "sending"):
             return "running"
+        was = job.state
+        # claimed first, so a tick that is about to send it and this never both win
+        if await self._claim(job_id, ("pending", "missed", "failed", "unsure")) is None:
+            return "running"
         try:
             await self.state.sync.use(job.account_id, lambda p: p.delete_draft(job.message_id))
         except ProviderError as error:
             if error.code != "not_found":
+                await self._set(job_id, was)
                 raise
+        except BaseException:
+            await self._set(job_id, was)
+            raise
         await self._drop(job_id)
         return "discarded"
 
