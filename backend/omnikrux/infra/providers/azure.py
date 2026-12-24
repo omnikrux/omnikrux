@@ -238,7 +238,8 @@ async def collect(ctx: Ctx) -> Collected:
     rows: list[dict] = []
     groups: dict[tuple[str, str], str] = {}  # (subscription, resource group) to its manager
     coverage: list[dict] = []
-    unread: set[str] = set()
+    # a disabled subscription still holds its resources; a deleted one does not
+    unread = {s["subscriptionId"] for s in subs if s.get("state") == "Disabled"}
     refused: CloudError | None = None
     stacks: dict[str, str] = {}
     assigned: dict[str, dict] = {}

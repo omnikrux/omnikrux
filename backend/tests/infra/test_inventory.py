@@ -3,10 +3,11 @@
 import asyncio
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import insert
 
 from omnikrux.infra import rules
-from omnikrux.infra.models import Environment
+from omnikrux.infra.models import Environment, Resource
 from omnikrux.infra.providers.base import Found
 from tests.infra.conftest import NOW
 
@@ -230,3 +231,34 @@ async def test_a_region_filter_counts_what_it_leaves_out_for_having_no_region(in
     networking = next(c for c in body["categories"] if c["name"] == "Networking")
     assert [t["label"] for t in networking["types"]] == ["Peering"]
     assert (await infra.client.get("/api/infra/inventory")).json()["left_out"] == {}
+
+
+@pytest.mark.parametrize("lost", [{"unread_regions": {"eu-west-1"}},
+                                  {"only_read": frozenset({"ec2:instance"})}])  # fmt: skip
+async def test_a_lost_region_or_search_keeps_its_rows(infra, lost):
+    reader = infra.readers["azure"]
+    job = aws("arn:glue:job/nightly", "glue:job", "nightly")
+    reader.resources = [*ESTATE, job]
+    await infra.synced()
+    reader.resources = ESTATE
+    for key, value in lost.items():
+        setattr(reader, key, value)
+    await infra.synced()
+    kept = (await infra.client.get("/api/infra/inventory/glue:job")).json()
+    assert "nightly" in [r["name"] for r in kept["rows"]]
+    changes = (await infra.client.get("/api/infra/overview")).json()["changes"]
+    assert "nightly" not in str(changes)
+
+
+@pytest.mark.parametrize("hours,public", [(1, True), (25, None)])
+async def test_a_buckets_public_answer_is_dropped_after_a_day(infra, hours, public):
+    bucket = Found("arn:aws:s3:::assets", "assets", "s3:bucket", "bucket", "123", None, None, {})
+    infra.readers["azure"].resources = [bucket]
+    await infra.synced()
+    rid = rules.resource_id("az1", bucket.native_id)
+    opened = await infra.client.get(f"/api/infra/resources/{rid}/detail")
+    assert opened.status_code == 200, opened.text
+    infra.app.state.clock = lambda: NOW + timedelta(hours=hours)
+    await infra.synced()
+    async with infra.app.state.sessionmaker() as session:
+        assert (await session.get(Resource, rid)).facts.get("public") is public
