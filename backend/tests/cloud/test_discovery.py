@@ -296,3 +296,48 @@ async def test_unreadable_stored_secret_records_a_failed_check(cloud_db, monkeyp
     assert checked.check_ok is False and checked.check_message
     assert checked.checked_at > NOW
     adapter.discover.assert_not_awaited()
+
+
+async def test_settings_saved_during_a_check_are_checked_again(cloud_db):
+    store, _, _ = cloud_db
+    owner = await account(store)
+    started, release, calls = asyncio.Event(), asyncio.Event(), []
+
+    async def discover(_config):
+        calls.append(1)
+        started.set()
+        await release.wait()
+        raise CloudError("refused", status=403)
+
+    discovery, _, _ = _discovery(cloud_db, discover)
+    try:
+        discovery.schedule(owner.id)
+        await started.wait()
+        discovery.schedule(owner.id)
+        discovery.schedule(owner.id)
+        release.set()
+        async with asyncio.timeout(5):
+            while len(calls) < 2 or discovery._inflight:
+                await asyncio.sleep(0.01)
+    finally:
+        await discovery.close()
+    assert len(calls) == 2
+
+
+async def test_a_note_is_told_but_does_not_keep_a_gone_cluster(cloud_db):
+    store, _, _ = cloud_db
+    owner = await account(store)
+    await store.save_discovery(owner.id, [found("kept"), found("gone")], NOW)
+
+    async def discover(_config):
+        return DiscoveryResult([found("kept")], [], notes=["Node pools could not be read."])
+
+    discovery, _, _ = _discovery(cloud_db, discover)
+    try:
+        checked = await discovery.check(owner.id)
+    finally:
+        await discovery.close()
+
+    assert checked.problems == ["Node pools could not be read."]
+    rows = {r.cluster.resource_id: r for r in await store.discovered(owner.id)}
+    assert rows[found("gone").resource_id].missing_since is not None

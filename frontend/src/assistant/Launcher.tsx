@@ -84,6 +84,7 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     window.addEventListener("hashchange", open);
     return () => window.removeEventListener("hashchange", open);
   }, []);
+  const opened = useRef(false);
   // A dialog or review sheet is open: the window waits as its pill (D26), then comes back. Throttled to a frame.
   const open = usable && win.mode !== "min";
   useEffect(() => {
@@ -99,10 +100,11 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   const phone = useSyncExternalStore(watchPhone, isPhone), bar = useSyncExternalStore(watchBar, isBar);
   if (!(configured || status.isSuccess || (admin && status.isFetched))) return null;
   const framed = usable && win.mode !== "min";
-  // A held window stays mounted but hidden, so a running answer and the typed text survive a dialog.
+  // Once opened the window stays mounted, hidden while minimized or held by a dialog: a running answer and the typed text survive.
+  opened.current = usable && (opened.current || framed);
   // A person with the grant but no provider and no admin role can only be told to ask one.
   if (!usable && !admin) return !told ? null : <p className={s.pill} role="status" data-phone={phone || undefined}><Icon name="assistant" /><span className={s.name}>The assistant is not set up. Ask an admin.</span></p>;
-  const frame = framed && <Suspense fallback={null}><div hidden={hold}><Frame phone={phone} /></div></Suspense>;
+  const frame = opened.current && <Suspense fallback={null}><Frame phone={phone} /></Suspense>;
   return (<>
     {frame}
     {(!framed || hold) && !bar && <button type="button" className={s.pill} data-phone={phone || undefined} onClick={usable ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}

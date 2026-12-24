@@ -72,9 +72,11 @@ class FakeLLM:
         @api.get("/api/v1/models")
         async def lmstudio(request: Request):
             note(request)
-            return {"data": [{"id": m, "max_context_length": llm.context.get(m, 8192),
-                              "capabilities": {"trained_for_tool_use": llm.tools.get(m, False)}}
-                             for m in llm.models]}  # fmt: skip
+            return {"models": [{"type": "llm", "key": m, "max_context_length": llm.context.get(m, 8192),
+                                "loaded_instances": [{"id": f"{m}:1", "config": {"context_length": llm.loaded[m]}}]
+                                if m in llm.loaded else [],
+                                "capabilities": {"trained_for_tool_use": llm.tools.get(m, False)}}
+                               for m in llm.models]}  # fmt: skip
 
         @api.get("/props")
         async def props(request: Request):
@@ -104,6 +106,10 @@ class FakeLLM:
 
             async def stream():
                 await asyncio.sleep(turn.get("delay", 0))
+                if turn.get("error"):  # an OpenAI-style server that fails mid-stream
+                    yield f"data: {json.dumps({'error': {'message': 'boom'}})}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
                 if turn.get("big"):  # one line past the reader's limit
                     yield "data: " + "x" * 300_000 + "\n\n"
                 for word in (turn.get("text") or "").split(" "):
@@ -148,10 +154,21 @@ class FakeLLM:
             async def stream():
                 usage = {"input_tokens": 12, "output_tokens": 0} if llm.reports_usage else {}
                 yield event({"type": "message_start", "message": {"usage": usage}})
+                first = 0
+                if turn.get("thinking"):
+                    first = 1
+                    yield event({"type": "content_block_start", "index": 0,
+                                 "content_block": {"type": "thinking", "thinking": "", "signature": ""}})  # fmt: skip
+                    for delta in ({"type": "thinking_delta", "thinking": turn["thinking"]},
+                                  {"type": "signature_delta", "signature": "sig-1"}):  # fmt: skip
+                        yield event({"type": "content_block_delta", "index": 0, "delta": delta})
+                    yield event({"type": "content_block_start", "index": 1,
+                                 "content_block": {"type": "redacted_thinking", "data": "hidden"}})  # fmt: skip
+                    first = 2
                 yield event(
                     {
                         "type": "content_block_start",
-                        "index": 0,
+                        "index": first,
                         "content_block": {"type": "text", "text": ""},
                     }
                 )
@@ -160,18 +177,18 @@ class FakeLLM:
                         yield event(
                             {
                                 "type": "content_block_delta",
-                                "index": 0,
+                                "index": first,
                                 "delta": {"type": "text_delta", "text": word + " "},
                             }
                         )
-                for i, call in enumerate(turn.get("calls") or [], start=1):
+                for i, call in enumerate(turn.get("calls") or [], start=first + 1):
                     yield event(
                         {
                             "type": "content_block_start",
                             "index": i,
                             "content_block": {
                                 "type": "tool_use",
-                                "id": f"toolu_{i}",
+                                "id": f"toolu_{i - first}",
                                 "name": call["name"],
                                 "input": {},
                             },

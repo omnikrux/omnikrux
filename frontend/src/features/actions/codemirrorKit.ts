@@ -2,7 +2,7 @@
  * The CodeMirror kit itself: imported only by `loadCodeMirror`, so neither CodeMirror nor this
  * setup is part of the page's first load.
  */
-import { EditorState, Prec } from "@codemirror/state";
+import { Compartment, EditorState, Prec } from "@codemirror/state";
 import {
   EditorView,
   drawSelection,
@@ -153,12 +153,14 @@ export function buildKit(): CodeMirrorKit {
       return { destroy: () => merge.destroy() };
     },
     editor(parent, doc, onChange, label, keys) {
+      const locked = new Compartment();
       const editor = new EditorView({
         parent,
         state: EditorState.create({
           doc,
           extensions: [
             ...base,
+            locked.of([]),
             EditorView.lineWrapping,
             codeFolding({
               preparePlaceholder: (state, range) => state.doc.lineAt(range.to).number - state.doc.lineAt(range.from).number + 1,
@@ -194,7 +196,11 @@ export function buildKit(): CodeMirrorKit {
       // The server's own fields start folded; the text itself is untouched.
       const folds = readOnlyRuns(doc).map(({ from, to }) => ({ from: editor.state.doc.line(from).from, to: editor.state.doc.line(to).to }));
       if (folds.length) editor.dispatch({ effects: folds.map((f) => foldEffect.of(f)) });
-      return { focus: () => editor.focus(), destroy: () => editor.destroy() };
+      return {
+        focus: () => editor.focus(),
+        destroy: () => editor.destroy(),
+        setReadOnly: (on) => editor.dispatch({ effects: locked.reconfigure(on ? EditorState.readOnly.of(true) : []) }),
+      };
     },
   };
 }

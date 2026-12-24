@@ -71,6 +71,7 @@ async def test_region_denied_is_a_problem_all_denied_raises():
     )
     got = await oci.collect(make_ctx(CREDS, http))
     assert got.problems == ["Region uk-london-1: grant read access to this tenancy in uk-london-1."]
+    assert got.unread_regions == {"uk-london-1"}  # its stored rows are kept
     http = FakeHttp({QUERY.format("eu-frankfurt-1"): CloudError("no", status=403), QUERY.format("uk-london-1"): CloudError("no", status=401)})  # fmt: skip
     with pytest.raises(CloudError):
         await oci.collect(make_ctx(CREDS, http))

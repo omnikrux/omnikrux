@@ -1,5 +1,6 @@
 """The Access area: matching people to grants, the leaver and review checks, reviews end to end."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from omnikrux.compliance import access
@@ -229,6 +230,27 @@ def test_a_group_member_is_seen_gone_only_on_a_whole_people_read():
     item = removed("u:u-ana")
     access.settle(access.view(a_read(), [], {"c1": "oidc:"}, NOW), [review], [item], NOW)
     assert item.gone_at is None
+
+
+def test_a_new_prefix_never_counts_as_a_removal_carried_out():
+    review = Review(id="r1", area="cluster:c1", area_name="prod", reviewer="Ana", started_by="u-ada",
+                    started_at=NOW - timedelta(days=1))  # fmt: skip
+    found = access.view(a_read(), [], {"c1": "oidc:"}, NOW)["_rows"]
+    items = [ReviewItem(review_id="r1", key=r["key"], row=r, decision="remove", reason="left the team",
+                        decided_at=NOW - timedelta(hours=2)) for r in found if r["key"].startswith("m:") and r["area"] == "cluster:c1"]  # fmt: skip
+    assert items
+    for prefix in ({}, {"c1": "other:"}):
+        access.settle(access.view(a_read(), [], prefix, NOW), [review], items, NOW)
+        assert [i.gone_at for i in items] == [None] * len(items) and review.closed_at is None
+    # the cluster moved to a new prefix, so its subjects read other names: nobody lost anything
+    moved = json.loads(json.dumps(a_read()["clusters"]).replace("oidc:", "corp:"))
+    access.settle(
+        access.view(a_read(clusters=moved), [], {"c1": "corp:"}, NOW), [review], items, NOW
+    )
+    assert [i.gone_at for i in items] == [None] * len(items) and review.closed_at is None
+    without = cluster(binding("devs", ("ServiceAccount", "builder", "dev")))
+    access.settle(access.view(a_read(clusters={"c1": without}), [], {}, NOW), [review], items, NOW)
+    assert [i.gone_at for i in items] == [NOW] * len(items)  # the binding itself is gone
 
 
 # Through the app
@@ -563,6 +585,79 @@ async def test_linking_an_unmatched_subject_mid_review_reroutes_it_and_undo_rest
     eve = item((await ana.get("/api/compliance/me/reviews")).json())
     assert eve["decider"] is None and eve["row"]["person"] is None
     assert (await ana.post(decide, json={"key": key, "decision": "keep"})).status_code == 204
+
+
+async def test_only_an_auditor_or_admin_reviews_an_area_themself(comp, app_for):
+    an_access(comp)
+    await (await app_for()).post("/api/compliance/scans")
+    start = {"area": "omnikrux", "reviewer": "ANA@x.io"}
+    ana = await app_for("operator", "ana@x.io", "u-ana")
+    refused = await ana.post("/api/compliance/access/reviews", json=start)
+    assert refused.status_code == 403
+    assert "review an area themself" in refused.json()["detail"]["message"]
+    other = await app_for("operator", "op@x.io", "u-op")
+    review = await other.post("/api/compliance/access/reviews", json=start)
+    assert review.status_code == 201
+    cancel = f"/api/compliance/access/reviews/{review.json()['id']}/cancel"
+    assert (await other.post(cancel, json={"reason": "again"})).status_code == 204
+    admin = await app_for("admin", "ana@x.io", "u-ana")
+    assert (await admin.post("/api/compliance/access/reviews", json=start)).status_code == 201
+
+
+async def test_a_new_prefix_reroutes_the_open_items_of_its_cluster(comp, app_for):
+    an_access(comp)
+    named = comp.hub.bindings["c1"]["items"]
+    comp.hub.bindings["c1"]["items"] = [*named, binding("sso", ("User", "oidc:ana@x.io", None))]
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    start = {"area": "cluster:c1", "reviewer": "ana@x.io"}
+    review = (
+        await (await app_for("operator")).post("/api/compliance/access/reviews", json=start)
+    ).json()
+    ana = await app_for("member", "ana@x.io", "u-ana")
+    key = next(
+        i["key"]
+        for i in (await ana.get("/api/compliance/me/reviews")).json()[0]["rows"]
+        if i["row"]["subject"]["name"] == "oidc:ana@x.io"
+    )
+    decide = f"/api/compliance/me/reviews/{review['id']}/decide"
+    assert (await ana.post(decide, json={"key": key, "decision": "keep"})).status_code == 204
+
+    prefix = "/api/compliance/access/prefixes/c1"
+    assert (await admin.put(prefix, json={"prefix": "oidc:"})).status_code == 204
+    audit = [r for r in comp.hub.audit if r["action"] == "compliance_access_prefix"][-1]
+    moved = audit["details"]["reviews"]  # only the prefixed subjects, nothing that stayed as it was
+    assert f"{review['id']}/{key}" in moved and all("//oidc:" in m for m in moved)
+    rows = (await ana.get("/api/compliance/me/reviews")).json()[0]["rows"]
+    item = next(i for i in rows if i["key"] == key)
+    assert item["decider"] == "admin" and item["decision"] is None
+    refused = await ana.post(decide, json={"key": key, "decision": "keep"})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "own_access"
+
+
+async def test_a_prefix_waits_for_a_whole_read_and_records_a_short_list(comp, app_for):
+    an_access(comp)
+    c1 = comp.hub.bindings["c1"]
+    many = [binding(f"sso-{n}", ("User", "oidc:ana@x.io", None)) for n in range(60)]
+    comp.hub.bindings["c1"] = c1 | {"items": many}
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    start = {"area": "cluster:c1", "reviewer": "ana@x.io"}
+    operator = await app_for("operator")
+    assert (await operator.post("/api/compliance/access/reviews", json=start)).status_code == 201
+    prefix = "/api/compliance/access/prefixes/c1"
+    for bad in ({"error": "not reachable"}, c1 | {"items": many[:1], "truncated": True}):
+        comp.hub.bindings["c1"] = bad
+        await admin.post("/api/compliance/scans")
+        refused = await admin.put(prefix, json={"prefix": "oidc:"})
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == "not_whole"
+    comp.hub.bindings["c1"] = c1 | {"items": many}
+    await admin.post("/api/compliance/scans")
+    assert (await admin.put(prefix, json={"prefix": "oidc:"})).status_code == 204
+    details = [r for r in comp.hub.audit if r["action"] == "compliance_access_prefix"][-1][
+        "details"
+    ]
+    assert len(details["reviews"]) == 50 and details["moved"] == 60
 
 
 async def test_a_starter_who_left_hands_their_items_to_an_admin(comp, app_for):

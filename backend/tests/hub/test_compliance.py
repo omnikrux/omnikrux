@@ -475,6 +475,9 @@ def test_a_quoted_true_skips_certificate_checks_too():
     assert plain_cluster(config(True), "https://far.example")
     assert not plain_cluster(config(False), "https://10.0.0.5:6443")
     assert not plain_cluster(config("true"), "https://127.0.0.1:6443")
+    assert plain_cluster(config(False), "http://10.0.0.5:6443")
+    assert plain_cluster(config(False), "10.0.0.5:6443")
+    assert not plain_cluster(config(False), "http://127.0.0.1:6443")
 
 
 def test_on_https_answers_carry_hsts(hub):
@@ -924,3 +927,14 @@ def test_only_compliance_paths_admit_a_member():
     assert "member" in SATISFIES["viewer"] and "viewer" not in SATISFIES["member"]
     with pytest.raises(HTTPException):
         GrantIn(role="member", app="email").checked()
+
+
+def test_changing_one_limit_under_the_ceiling_keeps_the_other_as_saved(hub):
+    assert hub.put("/api/hub/session-settings", json={"idle_minutes": 120}).status_code == 200
+    assert turn_on(hub).status_code == 200
+    ok = hub.put("/api/hub/session-settings", json={"absolute_hours": 8})
+    assert ok.status_code == 200 and ok.json()["idle_minutes"] == 30
+    assert hub.run(hub.app.state.people.saved_timeouts()) == {
+        "idle_minutes": 120,
+        "absolute_hours": 8,
+    }

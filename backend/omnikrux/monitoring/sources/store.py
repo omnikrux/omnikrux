@@ -7,6 +7,7 @@ import json
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
@@ -370,13 +371,18 @@ class SourceStore:
             if result.rowcount == 0:
                 raise KeyError(id)
 
-    async def record_check(self, id: str, check: SourceCheck) -> None:
-        """Keep the last check's result (it leaves `updated_at` alone). KeyError if unknown."""
+    async def record_check(
+        self, id: str, check: SourceCheck, *, seen: datetime | None = None
+    ) -> None:
+        """Keep the last check's result (it leaves `updated_at` alone). With `seen`, only while
+        the source is still as the check saw it (an edited address is not judged by a check of
+        the old one). KeyError if unknown, or changed since `seen`."""
         async with self._sessionmaker.begin() as session:
+            query = update(SourceRecord).where(SourceRecord.id == id)
+            if seen is not None:
+                query = query.where(SourceRecord.updated_at == seen)
             result = await session.execute(
-                update(SourceRecord)
-                .where(SourceRecord.id == id)
-                .values(
+                query.values(
                     checked_at=check.checked_at,
                     check_ok=check.ok,
                     check_message=check.message,

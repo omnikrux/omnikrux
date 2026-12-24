@@ -57,8 +57,15 @@ _SAID_BELOW = re.compile(
     r"(?m)^([ \t]*[\"']?([\w.-]++)[\"']?[ \t]*:[ \t]*(?:[|>][+-]?)?[ \t]*\n[ \t]+)([^\s:\[{#][^:\n]*)$"
 )
 # an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
+# the value may start on the next line and goes on over deeper-indented lines: `|`, `>-`, a quote
 _ENV_PAIR = re.compile(
-    r"(?m)^([ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?)([\w.-]++)([\"']?[ \t]*\n[ \t]*value:[ \t]*)(\S.*)$"
+    r"(?m)^([ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?)([\w.-]++)([\"']?[ \t]*\n([ \t]*)value:[ \t]*(?:\n(?:[ \t]*\n)*\4[ \t]+)?)"
+    r"(\S.*(?:\n(?:[ \t]*\n)*\4[ \t]+.*)*+)$"
+)
+# the same entry with `value:` written first: its `name:` is at the entry's own key column
+_ENV_PAIR_BACK = re.compile(
+    r"(?m)^(([ \t]*)-([ \t]+)value:[ \t]*(?:\n(?:[ \t]*\n)*\2[ \t]\3[ \t]+)?)(\S.*(?:\n(?:[ \t]*$|\2[ \t]\3[ \t]+.*))*+)"
+    r"(\n\2[ \t]\3name:[ \t]*[\"']?([\w.-]++))"
 )
 # the same env entry inside the last-applied annotation, as one line of JSON
 _ENV_JSON = re.compile(r'("name"\s*:\s*"([^"\\]*)"\s*,\s*"value"\s*:\s*)"(?:[^"\\]|\\.)*"')
@@ -71,7 +78,7 @@ _LAST_APPLIED = re.compile(
 )
 # `--password hunter2` written as one string
 _FLAG_SAID = re.compile(r"(?<![\w-])(--([\w.-]++)\s+)(?!-)(\S+)")
-_SECRET_KIND = re.compile(r"(?m)^\s*kind:\s*[\"']?Secret[\"']?\s*$")
+_SECRET_KIND = re.compile(r"(?m)^[ \t]*kind:\s*[\"']?Secret[\"']?\s*$")
 _DATA_BLOCK = re.compile(r"^(\s*)(data|stringData):\s*$")
 
 
@@ -108,10 +115,16 @@ def _said(match: re.Match[str]) -> str:
     return f"{match[1]}{quote}{HIDDEN}{quote}"
 
 
-def _env_pair(m: re.Match[str]) -> str:
-    if not secret_env(m[2]) or m[4].startswith("[hidden"):
-        return m[0]
-    return m[1] + m[2] + m[3] + HIDDEN
+def _env_values(pattern: re.Pattern[str], name: int, value: int, text: str) -> str:
+    """The whole value of each entry whose name says it is a secret, hidden."""
+    out, done, pos = [], 0, 0
+    while m := pattern.search(text, pos):
+        if not secret_env(m[name]):
+            pos = m.start(value)  # another entry may be written inside this value
+            continue
+        out += [text[done : m.start(value)], HIDDEN]
+        done = pos = m.end(value)
+    return "".join(out) + text[done:]
 
 
 def _said_below(m: re.Match[str]) -> str:
@@ -140,13 +153,15 @@ def _secret_yaml(text: str) -> str:
 
 
 def mask_text(text: str) -> str:
+    text = text.replace("\r\n", "\n")  # the line patterns below end lines at \n
     for pattern in _TEXT_SECRETS:
         text = pattern.sub(HIDDEN, text)
     text = _LAST_APPLIED.sub(lambda m: f"{m[1]} {HIDDEN}", text)
     text = _ENV_JSON.sub(_env_json, text)
     text = _BEARER.sub(lambda m: f"{m[1]} {HIDDEN}", text)
     text = _URL_PASSWORD.sub(lambda m: f"{m[1]}{HIDDEN}@", text)
-    text = _ENV_PAIR.sub(_env_pair, text)
+    text = _env_values(_ENV_PAIR, 2, 5, text)
+    text = _env_values(_ENV_PAIR_BACK, 6, 4, text)
     text = _SAID_BELOW.sub(_said_below, text)
     text = _SAID.sub(_said, text)
     text = _FLAG_SAID.sub(lambda m: m[1] + HIDDEN if secret_key(m[2]) else m[0], text)

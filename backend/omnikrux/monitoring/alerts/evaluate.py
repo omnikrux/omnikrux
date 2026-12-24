@@ -22,6 +22,16 @@ def fingerprint(labels: Mapping[str, str]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+# What the rule says about itself: changing it must not make a running series look like a new one.
+RULE_LABELS = ("alertname", "severity", "project", "omnikrux_rule")
+
+
+def series_id(labels: Mapping[str, str]) -> str:
+    """The series' identity inside its target: `fingerprint` of the labels the rule does not own
+    (a rename or a new severity keeps the same instance; the target keeps rules apart)."""
+    return fingerprint({k: v for k, v in labels.items() if k not in RULE_LABELS})
+
+
 def breaches(value: float | None, cond: Condition) -> bool:
     """Whether one value breaks the condition. No value (None, NaN) never breaches."""
     if value is None or math.isnan(value):
@@ -79,7 +89,7 @@ def step(
     seen: set[str] = set()
 
     for sample in samples:
-        fp = fingerprint(sample.labels)
+        fp = series_id(sample.labels)
         if fp in seen:  # the same series twice: the first answer counts
             continue
         seen.add(fp)

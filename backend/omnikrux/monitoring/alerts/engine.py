@@ -38,7 +38,7 @@ from pydantic import ValidationError
 
 from omnikrux.monitoring.alerts.evaluate import Sample, StepResult, restored, step
 from omnikrux.monitoring.alerts.notify import REPEAT_SECONDS
-from omnikrux.monitoring.alerts.owed import owe
+from omnikrux.monitoring.alerts.owed import CANT_CHECK_AFTER, owe
 from omnikrux.monitoring.alerts.rule_expr import LOG_QUERY_COPY
 from omnikrux.monitoring.alerts.store import (
     HistoryKind,
@@ -72,8 +72,6 @@ LATE_SECONDS = 30
 COUNT_SECONDS = 30
 # After a check that failed inside OmniKrux (not in the source), wait this long before the next.
 HOLD_SECONDS = 60
-# Failed checks in a row before "can't check" is told.
-CANT_CHECK_AFTER = 3
 # How often the state of rules that run in a tool is read from the tools.
 TOOL_STATE_SECONDS = 30
 # Every rule is brought in line with its targets again this often (a save whose reconcile
@@ -600,7 +598,12 @@ class AlertEngine:
                     if told and rule.contact_point_ids:
                         # Owed in this transaction (due in a minute: the delivery below gets the
                         # first go and clears it), so a stop before the delivery loses no resolve.
-                        notice = notifier.resolved_notice(rule, project.name, target.id, told, now)
+                        still_firing = any(
+                            i.state == "firing" and not i.silenced for i in result.instances
+                        )
+                        notice = notifier.resolved_notice(
+                            rule, project.name, target.id, told, now, still_firing=still_firing
+                        )
                         await owe(session, target.id, rule.contact_point_ids, notice, now, 1)
                 await alerts.add_history(history, session=session)
         if result is not None:

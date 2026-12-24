@@ -6,6 +6,7 @@ from email.utils import getaddresses
 import pytest
 
 from omnikrux.email.compose import BadAddress, DraftIn, Upload, build_message
+from omnikrux.email.mail import parse
 
 ME = "ops@northwind.example.com"
 
@@ -134,6 +135,16 @@ def test_a_forward_uses_the_readers_time_zone():
         tz="Europe/Berlin",
     ).get_content()
     assert "Date: Wed, 02 Dec 2026 10:00" in body
+
+
+@pytest.mark.parametrize("value", ['"', "a@[", "(" * 3000])
+@pytest.mark.parametrize("mode", ["reply_all", "forward"])
+def test_a_broken_mail_can_still_be_answered(mode, value):
+    head = "".join(f"{n}: {value}\r\n" for n in ("From", "Reply-To", "To", "Cc", "Message-ID"))
+    broken = parse((head + "Subject: broken\r\n\r\nBody\r\n").encode())
+    draft = DraftIn(to="ana@example.com", body="hi")
+    assert build(mode, broken, draft=draft)["To"] == "ana@example.com"
+    assert build(mode, broken)["Subject"]  # with no readable address it is still built
 
 
 def test_a_mail_attached_to_a_mail_is_an_attachment_and_is_forwarded():

@@ -214,7 +214,11 @@ def container_port(pod: dict, target: int | str) -> int | None:
 
 def service_target(service: dict, name: str, port: int) -> int | str:
     """The `targetPort` behind the service's `port` (the same number when it has none)."""
-    entries = (service.get("spec") or {}).get("ports") or []
+    entries = [  # only TCP can be forwarded
+        e
+        for e in (service.get("spec") or {}).get("ports") or []
+        if (e.get("protocol") or "TCP") == "TCP"
+    ]
     for entry in entries:
         if entry.get("port") == port:
             return entry.get("targetPort", port)

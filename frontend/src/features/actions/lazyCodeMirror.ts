@@ -10,6 +10,7 @@ export interface MountedView {
 
 export interface MountedEditor extends MountedView {
   focus: () => void;
+  setReadOnly: (on: boolean) => void;
 }
 
 /** The editor's own keys: Mod-Enter reviews the changes, Escape leaves the editor. */

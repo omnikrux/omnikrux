@@ -51,6 +51,7 @@ class Found:
     parent: str | None = None  # native id of the resource it belongs to
     ownership: str | None = None  # cloud_made or elsewhere; None is codable
     reason: str | None = None  # one line on why, with ownership
+    partial: bool = False  # listed but not read: the sync keeps what an earlier read saw
 
 
 @dataclass
@@ -72,6 +73,9 @@ class Collected:
     # (type prefix, region or None) a read failed or was refused for: its old rows are kept
     unread: set[tuple[str, str | None]] = field(default_factory=set)
     unread_scopes: set[str] = field(default_factory=set)  # the same, for a whole subscription
+    unread_regions: set[str] = field(default_factory=set)  # and for a whole region
+    # set when a search over every type failed: rows of any other type are kept
+    only_read: frozenset[str] | None = None
 
 
 @dataclass

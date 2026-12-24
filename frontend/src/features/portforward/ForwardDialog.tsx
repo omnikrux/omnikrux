@@ -64,6 +64,7 @@ export function servicePorts(
     const port = Number(cells[at("Port")]?.text);
     if (!Number.isInteger(port)) continue;
     const protocol = cells[at("Protocol")]?.text ?? "TCP";
+    if (protocol !== "TCP") continue;
     out.push({ port, label: `${port}/${protocol}`, hint: cells[at("Name")]?.text || null });
   }
   return out;

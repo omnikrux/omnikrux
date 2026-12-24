@@ -1,6 +1,9 @@
 """What the model may read: secrets hidden, long texts cut, every result a data block."""
 
 import json
+import time
+
+import pytest
 
 from omnikrux.assistant.packs import fill
 from omnikrux.assistant.wrapper import HIDDEN, RESULT_CHARS, mask, mask_text, shape, wrap
@@ -272,3 +275,70 @@ def test_secret_env_name_matches_kubernetes():
 
     assert wrapper.SECRET_ENV_NAME.pattern == yaml_out.SECRET_ENV_NAME.pattern
     assert wrapper.SECRET_ENV_NAME.flags == yaml_out.SECRET_ENV_NAME.flags
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "- name: DB_PASSWORD\n  value: |\n    first-LEAK\n\n    second-LEAK\n",
+        "- name: DB_PASSWORD\n  value: >-\n    first-LEAK\n    second-LEAK\n",
+        '- name: DB_PASSWORD\n  value: "first-LEAK\n    second-LEAK"\n',
+        "- value: first-LEAK\n  name: DB_PASSWORD\n",
+        "- value: |\n    first-LEAK\n    second-LEAK\n  name: DB_PASSWORD\n",
+    ],
+)
+def test_the_whole_value_of_a_secret_env_entry_is_hidden(entry):
+    yaml = "env:\n" + entry + "- name: DB_HOST\n  value: db.shop\n"
+    hidden = mask({"yaml": yaml})["yaml"]
+    assert "LEAK" not in hidden and "DB_PASSWORD" in hidden
+    assert hidden.endswith("- name: DB_HOST\n  value: db.shop\n")
+
+
+@pytest.mark.parametrize(
+    "yaml",
+    [
+        # an entry inside another entry's value
+        "- name: APP_CONFIG\n  value: |\n    env:\n    - name: DB_PASSWORD\n      value: LEAK\n",
+        "- value: |\n    env:\n    - value: LEAK\n      name: DB_PASSWORD\n  name: APP_CONFIG\n",
+        # a `name:` line inside the value itself
+        "- value: |\n    name: admin\n    LEAK\n  name: DB_PASSWORD\n",
+        # a part of the value was already hidden
+        "- name: DB_PASSWORD\n  value: password=abc LEAK\n",
+    ],
+)
+def test_no_part_of_a_secret_env_value_is_left(yaml):
+    assert "LEAK" not in mask({"yaml": yaml})["yaml"]
+
+
+def test_a_value_without_a_name_takes_nothing_else_with_it():
+    yaml = "args:\n  - value: 5\nspec:\n  containers:\n  - image: web\n    name: auth-service\n"
+    assert mask({"yaml": yaml})["yaml"] == yaml
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- name: DB_PASSWORD\n  value: hunter2\n",
+        "- name: DB_PASSWORD\n  value:\n    hunter2\n",
+        "- name: DB_PASSWORD\n  value:\n\n    hunter2\n",
+        "- value: hunter2\n  name: DB_PASSWORD\n",
+        "- value:\n    hunter2\n  name: DB_PASSWORD\n",
+        "kind: Secret\ndata:\n  pw: hunter2\n",
+    ],
+)
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_secrets_are_hidden_on_the_next_line_and_with_crlf(text, end):
+    got = mask_text(text.replace("\n", end))
+    assert "hunter2" not in got and HIDDEN in got
+    assert mask_text(got) == got
+
+
+def test_a_name_with_an_empty_value_takes_nothing_of_its_neighbour():
+    text = "- name: DB_PASSWORD\n  value:\n  valueFrom: x\n- name: A\n  value: b\n"
+    assert mask_text(text) == text
+
+
+def test_many_blank_lines_are_read_at_once():
+    started = time.monotonic()
+    mask_text("\n" * 200_000 + "kind: Secret")
+    assert time.monotonic() - started < 5

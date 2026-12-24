@@ -1,5 +1,6 @@
 """Review and audit fixes C14: split counts, rules that never match, zones, lists, titles, rows."""
 
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -122,3 +123,39 @@ def test_a_utc_until_east_of_utc_is_not_a_rule_that_never_matches():
     tokyo = datetime(2026, 12, 1, 9, tzinfo=ZoneInfo("Asia/Tokyo"))
     assert not rule_never_matches(rule("FREQ=DAILY;UNTIL=20261202T000000Z"), tokyo)
     assert rule_never_matches(rule("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;COUNT=3"), START)
+
+
+def test_a_huge_zone_is_found_however_it_is_written():
+    for part in ("begin:standard\nend:standard\n", "BEGIN:STAND\n ARD\nEND:STANDARD\n"):
+        assert oversized_zone("begin:vtimezone\n" + part * 60 + "end:vtimezone\n")
+
+
+def test_a_huge_zone_is_counted_by_its_lines():
+    for part in [
+        "BEGIN;X=1:STANDARD\r\nEND:STANDARD\r\n",
+        "BEGIN:STAND\r\n\r\n ARD\r\nEND:STANDARD\r\n",
+        "BEGIN:STANDARD\r\nCOMMENT:BEGIN:VTIMEZONE\r\nEND:STANDARD\r\n",
+    ]:
+        assert oversized_zone("BEGIN:VTIMEZONE\r\n" + part * 60 + "END:VTIMEZONE\r\n"), part
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "FREQ=DAILY;BYSETPOS=2",
+        "FREQ=DAILY;BYYEARDAY=1;BYMONTH=2",
+        "FREQ=HOURLY;BYSETPOS=2",
+        "FREQ=MINUTELY;BYDAY=MO;BYSETPOS=2",
+        "FREQ=DAILY;INTERVAL=0;BYDAY=MO",
+        "FREQ=DAILY;BYSETPOS=" + ",".join(str(n) for n in range(2, 367)),
+    ],
+)
+def test_a_rule_that_never_matches_is_told_at_once(text):
+    started = time.monotonic()
+    assert rule_never_matches(rule(text), START)
+    assert time.monotonic() - started < 2
+
+
+def test_rare_rules_still_match():
+    assert not rule_never_matches(rule("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29"), START)
+    assert not rule_never_matches(rule("FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=2"), START)

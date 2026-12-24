@@ -18,6 +18,7 @@ from omnikrux.monitoring.alerts.rule_expr import LOG_QUERY_COPY
 from omnikrux.monitoring.alerts.store import RuleSpec, TargetSpec
 from omnikrux.monitoring.alerts.types import Condition
 from omnikrux.monitoring.models import ProjectRecord
+from omnikrux.monitoring.models import now as real_now
 from omnikrux.monitoring.query.series import MAX_SERIES
 from tests.monitoring.alert_env import (
     HOUR,
@@ -160,6 +161,40 @@ async def test_cant_check_is_notified_once_then_repeats(engine_env):
     assert target.state == "no_data" and target.failures == 0 and target.message is None
     history = kinds(await env.services.alerts.history(rule_id=rule.id))
     assert history == ["cant_check", "cant_check", "checking_again"]
+
+
+async def test_a_deleted_rule_closes_its_cant_check_incident(engine_env):
+    env = engine_env
+    _rule, target = await env.add_rule()
+    env.prom.mode = "error500"
+    for minute in range(3):
+        await env.tick(T0 + minute * MIN)
+    await env.services.alerts.delete_target(target.id)
+    await env.notifier.send_owed(real_now() + MIN)
+    assert await env.notifier.drain(10)
+    assert [b["status"] for b in env.webhook.bodies()] == ["cant_check", "checking_again"]
+
+
+async def test_a_rule_moved_to_another_source_closes_its_cant_check_incident(engine_env):
+    env = engine_env
+    rule, target = await env.add_rule()
+    env.prom.mode = "error500"
+    for minute in range(3):
+        await env.tick(T0 + minute * MIN)
+    spec = TargetSpec(
+        project_id=target.project_id,
+        engine=target.engine,
+        engine_note=None,
+        source_id=None,
+        eval_expr=target.eval_expr,
+        rule_text="",
+    )
+    assert target.source_id != spec.source_id
+    await env.services.alerts.put_targets(rule.id, [spec])
+    await env.notifier.send_owed(real_now() + MIN)
+    assert await env.notifier.drain(10)
+    assert [b["status"] for b in env.webhook.bodies()] == ["cant_check", "checking_again"]
+    assert (await env.target(rule)).failures == 0
 
 
 async def test_cant_check_repeat_survives_a_restart(engine_env):
@@ -491,3 +526,33 @@ def test_a_broken_check_says_what_kind_of_fault_it_was():
     )  # our own bug, not the source's
     unexpected = check_failed_words(RuntimeError("secret detail"))
     assert "RuntimeError" in unexpected and "secret detail" not in unexpected
+
+
+async def test_renaming_or_changing_the_severity_of_a_firing_rule_keeps_its_series(engine_env):
+    env = engine_env
+    env.prom.results[SENT] = vector(({"route": "/a"}, 0.4))
+    rule, _ = await env.add_rule(for_seconds=300)
+    await env.tick(T0)
+    await env.tick(T0 + 5 * MIN)
+    [before] = await env.instances(rule)
+    assert before.state == "firing"
+    spec = RuleSpec(
+        name="Renamed",
+        scope_kind="project",
+        scope_id=env.project_id,
+        source_type="prometheus",
+        source_id=None,
+        expr="api_latency",
+        condition=Condition("each", "above", 0.3, 300, 60),
+        severity="critical",
+        message="",
+        contact_point_ids=(env.cp_id,),
+        engine="omnikrux",
+    )
+    await env.services.alerts.update_rule(rule.id, spec, base_version=None)
+    await env.tick(T0 + 6 * MIN)
+    [after] = await env.instances(rule)
+    assert after.fingerprint == before.fingerprint
+    assert after.fired_at == before.fired_at
+    assert "resolved" not in kinds(await env.services.alerts.history(rule_id=rule.id))
+    assert [b["status"] for b in env.webhook.bodies()] == ["firing"]

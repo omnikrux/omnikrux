@@ -156,7 +156,8 @@ class McpTurn(Turn):
             return "No change with that id is known: it may be past its 24 hours.", True
         state = "expired" if d.state == "waiting" and d.expires_at <= moment else d.state
         said = {"id": d.id, "title": d.title, "app": d.app, "state": state, "made": d.made,
-                "then": d.next_step, "expires_at": iso(d.expires_at)}  # fmt: skip
+                "then": d.next_step, "expires_at": iso(d.expires_at),
+                "warnings": d.plan.get("warnings")}  # "not known whether it was applied" is one  # fmt: skip
         return wrap(STATUS, iso(moment), said), False
 
 

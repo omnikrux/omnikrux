@@ -188,6 +188,9 @@ def database(o: One) -> None:
             "backup_retention_settings": [{"retained_backups": days}] if days else None,
         }]  # fmt: skip
     public = o.core.get("public")
+    # unset with a network means private: left out, Google would give it a public address
+    if public is None and not o.adopted and o.network():
+        public = False
     if public is not None:
         ip = {"ipv4_enabled": public}
         network_ = o.network()
@@ -258,7 +261,7 @@ def dns_zone(o: One) -> None:
             "type": r.get("type"),
             "ttl": r.get("ttl"),
             "rrdatas": values,
-        }, suffix=f"{name or 'root'}_{r.get('type')}")  # fmt: skip
+        }, suffix=o.record_suffix(f"{name or 'root'}_{r.get('type')}"))  # fmt: skip
 
 
 def load_balancer(o: One) -> None:

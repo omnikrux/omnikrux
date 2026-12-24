@@ -132,5 +132,15 @@ async def test_tofu_creates_updates_and_destroys_an_environment(tmp_path, fake_a
             assert "1 destroyed" in await tofu_run(work, env, "destroy", "-auto-approve")
             listed = await cloud.client.get("/api/infra/v1/environments")
             assert listed.json() == []
+            # a production name is protected by the server without `protected` being written
+            await config(1)
+            written = (work / "main.tf").read_text().replace('"try"', '"prod"')
+            (work / "main.tf").write_text(written)
+            await tofu_run(work, env, "apply", "-auto-approve")
+            again = await tofu_run(work, env, "apply", "-auto-approve")
+            assert "No changes" in again, again
+            listed = await cloud.client.get("/api/infra/v1/environments")
+            assert [e["protected"] for e in listed.json()] == [True]
+            await tofu_run(work, env, "destroy", "-auto-approve")
         finally:
             proxy.shutdown()

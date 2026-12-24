@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 import aiohttp
 import pytest
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 
 from omnikrux.appkit import HubClient, RemoteAudit
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
@@ -12,7 +14,7 @@ from omnikrux.hub import HUB_VERSION
 from omnikrux.joinkey import HEADER
 from omnikrux.security.identity import Grant, Identity
 from tests.fakekube import kubeconfig_for
-from tests.hub.split import KEY, KEYS, split
+from tests.hub.split import KEY, KEYS, bind, serving, split
 
 
 async def get(url: str, **kwargs) -> tuple[int, object]:
@@ -288,3 +290,29 @@ async def test_cloud_reads_the_hubs_logins_through_its_own_key(tmp_path):
         assert [(a["id"], a["state"]) for a in body["apps"]] == [("infra", "running")]
         status, overview = await get(f"{s.public}/api/infra/overview")
         assert status == 200 and overview["has_logins"] is False and overview["accounts"] == []
+
+
+async def test_an_answer_cut_by_the_app_is_cut_for_the_browser(tmp_path):
+    app = FastAPI()
+
+    @app.get("/api/monitoring/export")
+    async def export():
+        async def body():
+            yield b"first half,"
+            raise RuntimeError("the app went away")
+
+        return StreamingResponse(body(), media_type="text/csv")
+
+    async with split(tmp_path, apps=("kubernetes",)) as s:
+        sock = bind()
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        async with serving(app, [sock]):
+            status, _ = await call(
+                "POST",
+                f"{s.internal}/internal/apps/heartbeat",
+                json=heartbeat("monitoring", url),
+                headers={HEADER: KEYS["monitoring"]},
+            )
+            assert status == 200
+            with pytest.raises(aiohttp.ClientError):
+                await get(f"{s.public}/api/monitoring/export")

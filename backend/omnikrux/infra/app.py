@@ -39,6 +39,7 @@ from omnikrux.infra import (
 )
 from omnikrux.infra.codify import Codify
 from omnikrux.infra.cost import spend
+from omnikrux.infra.engine import closed
 from omnikrux.infra.engine.runs import Runs
 from omnikrux.infra.hub import HubCloud
 from omnikrux.infra.providers import (
@@ -110,6 +111,7 @@ def create_app(
         )
         cache = Path(os.environ.get("OMNIKRUX_TOFU_CACHE") or settings.data_dir / "providers")
         cache.mkdir(parents=True, exist_ok=True)
+        closed.lockable()  # says once at start when runs can't be closed in
         state.runs = Runs(state, os.environ.get("OMNIKRUX_TOFU") or "tofu", cache)
         await state.runs.recover()
         state.codify = Codify(state)
@@ -121,6 +123,7 @@ def create_app(
         state.spend_tasks = {}  # account id -> its running read of billing data
         state.size_misses = {}  # resource id -> when its size could not be read
         state.git_locks, state.place_tasks, state.git_protocols = {}, set(), "https"
+        await places.recover(state)
         state.sync_loop = sync_loop
         state.drift_asked, state.drift_round, state.drift_wake = False, False, asyncio.Event()
         loop = asyncio.create_task(state.syncer.loop()) if sync_loop else None

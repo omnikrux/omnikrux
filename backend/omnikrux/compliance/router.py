@@ -11,7 +11,7 @@ from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import AuditUnavailable, actor_of, no_audit_message
 from omnikrux.compliance import checks, library, scan
 from omnikrux.compliance.models import Risk, Scan, Task, utc
-from omnikrux.security.identity import identity_of, role_check
+from omnikrux.security.identity import can, identity_of, role_check
 from omnikrux.team import resolve
 from omnikrux.web_security import is_cross_origin
 
@@ -154,7 +154,7 @@ async def process(request: Request) -> dict:
             )
         }
     last = scans[0] if scans else None
-    results = last.results if last else []
+    results = checks.shown(last.results if last else [], identity_of(request))
     issues = [
         r
         | {
@@ -188,14 +188,22 @@ async def running(request: Request) -> dict | None:
     return progress.out() if progress else None
 
 
+OPEN_FACTS = {"settings", "checks", "unread", "security", "secops"}
+
+
 @router.get("/scans/{scan_id}")
 async def evidence(scan_id: str, request: Request) -> dict:
-    """One scan as it was kept: what the hub said and every result."""
+    """One scan as it was kept: what the hub said and every result. Who holds what, the people and
+    their mail accounts are for an Auditor or Admin."""
     async with request.app.state.sessionmaker() as session:
         found = await session.get(Scan, scan_id)
     if found is None:
         raise fail(404, "no_scan", "There is no such scan.")
-    return _scan(found) | {"facts": found.facts, "results": found.results}
+    facts = found.facts
+    if not can(identity_of(request), "compliance", "auditor"):
+        facts = checks.no_names({k: v for k, v in facts.items() if k in OPEN_FACTS})
+    results = checks.shown(found.results, identity_of(request))
+    return _scan(found) | {"facts": facts, "results": results}
 
 
 async def _guarded(work):

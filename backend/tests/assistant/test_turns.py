@@ -252,6 +252,63 @@ async def test_anthropic_messages_adapter(asst, as_role):
     assert got[-2][1]["tokens"] == 38 and not got[-2][1]["estimated"]
 
 
+async def test_anthropic_thinking_goes_back_with_the_tool_call(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin, kind="anthropic", key="sk-ant-test-LEAK")
+    asst.llm.script = [
+        {"thinking": "Let me look.", "text": "Checking.",
+         "calls": [{"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1", "name": "web"}}]},
+        {"text": "All good."},
+    ]  # fmt: skip
+    await turn(admin, f"{pid}/fake-big")
+    first, second = (s["body"] for s in asst.llm.seen[-2:])
+    assert first["max_tokens"] == 16000
+    sent = second["messages"][-2]["content"]
+    assert sent[:2] == [
+        {"type": "thinking", "thinking": "Let me look.", "signature": "sig-1"},
+        {"type": "redacted_thinking", "data": "hidden"},
+    ]
+    assert [b["type"] for b in sent[2:]] == ["text", "tool_use"]
+    assert sent[2]["text"] == "Checking. " and sent[3]["id"] == "toolu_1"
+    assert sent[3]["input"] == {"cluster": "c1", "name": "web"}
+
+
+async def test_anthropic_blank_text_is_not_sent_back(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin, kind="anthropic", key="sk-ant-test-LEAK")
+    asst.llm.script = [
+        {"thinking": "Let me look.", "text": "\n\n",
+         "calls": [{"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1", "name": "web"}}]},
+        {"text": "All good."},
+    ]  # fmt: skip
+    await turn(admin, f"{pid}/fake-big")
+    sent = asst.llm.seen[-1]["body"]["messages"][-2]["content"]
+    assert [b["type"] for b in sent] == ["thinking", "redacted_thinking", "tool_use"]
+
+
+async def test_text_of_two_rounds_is_two_paragraphs(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [
+        {"text": "Checking.", "calls": [{"name": "kubernetes__read_deployment",
+                                         "arguments": {"cluster": "c1", "name": "web"}}]},
+        {"text": "All good."},
+    ]  # fmt: skip
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert said(got).strip() == "Checking. \n\nAll good."
+
+
+async def test_an_error_inside_an_openai_stream_is_told(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [{"error": True}]
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert got[0][1]["message"] == "Local stopped with an error."
+
+
 async def test_a_model_that_stops_mid_answer(asst, as_role):
     admin = await as_role()
     pid = await provider(asst, admin)

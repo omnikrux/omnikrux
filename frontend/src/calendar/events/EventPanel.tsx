@@ -264,7 +264,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         <>
           {notice && <span className={styles.footNote} role="status">{notice}</span>}
           {(editable || picked !== undefined) && <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{invited ? "Save reminder" : event ? "Save changes" : "Create event"}</button>}
-          {stale && event && <button type="button" className={styles.btn} onClick={() => { onChanged(); onClose(); }}>Reload event</button>}
+          {stale && event && <button type="button" className={styles.btn} onClick={() => { onChanged(); onClose(); }}>Discard my changes and reload</button>}
           {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(series ? "delete" : "confirm")}>Delete</button>}
         </>
       )}>

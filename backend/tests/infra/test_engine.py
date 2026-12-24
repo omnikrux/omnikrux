@@ -455,3 +455,25 @@ async def test_only_a_network_failure_is_said_as_a_download_problem(tmp_path, wh
 def test_the_quoted_keys_of_generated_files_are_read_too():
     text = '"source" = "hashicorp/aws"\n      "version" = "6.73.0"'
     assert tofu._WANTED.findall(text) == [("hashicorp/aws", "6.73.0")]
+
+
+async def test_a_state_that_cannot_be_saved_is_saved_again(tmp_path, monkeypatch):
+    saved, fails = [], 3  # the look mid-run, then the first two tries of the last save
+
+    async def save(state):
+        nonlocal fails
+        if fails:
+            fails -= 1
+            raise OSError("database is locked")
+        saved.append(state)
+
+    async def apply(self, *args):
+        self.write(tofu.STATE, b'{"serial": 1}')
+        await self._state_changed()
+
+    monkeypatch.setattr(tofu.asyncio, "sleep", mock.AsyncMock())
+    with tofu.Run("tofu", tmp_path, {"main.tf": ""}) as run:
+        run.on_state = save
+        with mock.patch.object(tofu.Run, "_run", apply):
+            await run.apply(b"plan")
+    assert saved == [b'{"serial": 1}']

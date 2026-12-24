@@ -50,7 +50,15 @@ class CloudDiscovery:
 
     def schedule(self, account_id: str) -> None:
         """Start a newly connected account's check under the same limit as other checks."""
-        self._start_check(account_id)
+
+        def again(_=None) -> None:
+            self._broker.forget_account(account_id)  # it may have cached the old keys' login
+            self._start_check(account_id)
+
+        if task := self._inflight.get(account_id):  # it read the old settings: check again after
+            task.add_done_callback(again)
+        else:
+            self._start_check(account_id)
 
     async def check(self, account_id: str) -> CloudAccount:
         task = self._start_check(account_id)
@@ -127,7 +135,7 @@ class CloudDiscovery:
                     account_id,
                     ok=result is not None,
                     message=message,
-                    problems=result.problems if result is not None else [],
+                    problems=result.problems + result.notes if result is not None else [],
                     at=at,
                 )
                 if changed:

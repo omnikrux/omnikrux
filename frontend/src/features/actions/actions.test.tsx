@@ -49,7 +49,7 @@ const kit = vi.hoisted(() => ({
       }
     });
     parent.append(area);
-    return { focus: () => area.focus(), destroy: () => area.remove() };
+    return { focus: () => area.focus(), destroy: () => area.remove(), setReadOnly: (on: boolean) => { area.readOnly = on; } };
   },
 }));
 vi.mock("./lazyCodeMirror", () => ({ loadCodeMirror: vi.fn(() => Promise.resolve(kit)) }));

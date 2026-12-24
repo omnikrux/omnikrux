@@ -11,6 +11,7 @@ import pytest
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra import codegen
 from omnikrux.infra.codegen import check
+from omnikrux.infra.codegen import disks as disk_places
 from omnikrux.infra.codegen.check import field_label, secret_name, validate
 from omnikrux.infra.codegen.hcl import quote
 
@@ -325,6 +326,33 @@ def test_a_firewall_that_would_not_apply_is_refused(cloud):
     assert "links" in [p["field"] for p in codegen.validate(definition)]
 
 
+@pytest.mark.parametrize(
+    ("cloud", "scheme", "protocol", "fits"),
+    [("gcp", "tcp", "http", False), ("gcp", "http", "https", True), ("gcp", "tcp", "udp", False),
+     ("oci", "tcp", "udp", False), ("oci", "tcp", "https", True)],
+)  # fmt: skip
+def test_a_listener_the_cloud_cannot_make_is_refused(cloud, scheme, protocol, fits):
+    core = {"scheme": scheme, "listeners": [{"port": 80, "protocol": protocol}]}
+    definition = make(cloud, "front", "load_balancer", core, ("net", "network"))
+    assert ("core.listeners" not in [p["field"] for p in codegen.validate(definition)]) is fits
+
+
+def test_a_private_google_database_needs_a_network():
+    core = {"engine": "postgres", "version": "16", "size": "db-f1-micro", "storage_gb": 10}
+    lone = make("gcp", "db", "database", core)
+    assert "links" in [p["field"] for p in codegen.validate(lone)]
+    lone["core"]["public"] = True
+    assert "links" not in [p["field"] for p in codegen.validate(lone)]
+
+
+def test_a_google_database_on_a_network_gets_no_public_address():
+    core = {"engine": "postgres", "version": "16", "size": "db-f1-micro", "storage_gb": 10}
+    net = make("gcp", "net", "network", {"cidr": "10.0.0.0/16"})
+    db = make("gcp", "db", "database", core, ("net", "network"))
+    main = codegen.render({"service": "s", "name": "e", "definitions": [net, db]})["main.tf"]
+    assert re.search(r"ipv4_enabled\s+= false", main)
+
+
 def test_names_read_back_to_the_key():
     environment = everything("aws")
     keys = {d["key"] for d in environment["definitions"]}
@@ -630,3 +658,126 @@ def test_cloudflare_types():
 def test_a_missing_extra_is_named_in_plain_words():
     assert field_label("extras.resource_pool_id") == "Resource pool"
     assert field_label("extras.datastore_id") == "Datastore"
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure", "cloudflare", "digitalocean", "gcp", "oci"])
+def test_an_apex_and_a_wildcard_record_both_get_written(cloud):
+    def written(*names):
+        records = [{"name": n, "type": "A", "values": ["192.0.2.1"], "ttl": 300} for n in names]
+        zone = {"key": "zone", "type": "dns_zone", "provider": cloud, "account_id": "acc12345-6789",
+                "region": CLOUDS.get(cloud, ("fra1",))[0], "links": [], "extras": {},
+                "core": {"domain": "example.com", "records": records}}  # fmt: skip
+        got = codegen.render({"service": "shop", "name": "prod", "definitions": [zone]})
+        return [line for line in got["main.tf"].splitlines() if "__" in line
+                and line.startswith("resource ")]  # fmt: skip
+
+    alone = written("*")
+    assert len(written("@", "*")) == 2
+    both = written("*", "@")
+    assert len(both) == 2 and both[0] == alone[0]
+
+
+# Which place each data disk takes on its machine, read back from the code. Sizes tell them apart.
+_PLACE = {
+    "proxmox": r'interface\s*=\s*"scsi([1-9]\d*)"\s*size\s*=\s*(\d+)',
+    "vsphere": r'label\s*=\s*"disk([1-9]\d*)"\s*unit_number\s*=\s*\d+\s*size\s*=\s*(\d+)',
+    "aws": r'device_name\s*=\s*"/dev/sd([f-p])"\s*volume_id\s*=\s*aws_ebs_volume\.(\w+)\.id',
+    "azure": r"managed_disk_id\s*=\s*azurerm_managed_disk\.(\w+)\.id[^}]*?lun\s*=\s*(\d+)",
+}
+_SIZES = {"b": 11, "data": 22, "a": 33, "c": 44, "e": 55}
+
+
+def _disk_env(cloud, names):
+    if cloud in ("proxmox", "vsphere"):
+        base = proxmox_environment() if cloud == "proxmox" else vsphere_environment()
+    else:
+        base = everything(cloud)
+    others = [d for d in base["definitions"] if d["type"] != "disk"]
+    machine = next(d for d in others if d["type"] == "vm")
+    disk = next(d for d in base["definitions"] if d["type"] == "disk")
+    disks = [
+        disk | {"key": n, "links": [{"to": machine["key"], "kind": "attach"}],
+                "core": disk["core"] | {"size_gb": _SIZES[n]}}
+        for n in names
+    ]  # fmt: skip
+    return base | {"definitions": others + disks}
+
+
+def _places(cloud, definitions):
+    base = _disk_env(cloud, [])
+    text = codegen.render(base | {"definitions": definitions})["main.tf"]
+    found = re.findall(_PLACE[cloud], text)
+    if cloud == "aws":
+        return {name: letter for letter, name in found}
+    if cloud == "azure":
+        return {name: lun for name, lun in found}
+    by_size = {str(size): name for name, size in _SIZES.items()}
+    return {by_size[size]: place for place, size in found}
+
+
+@pytest.mark.parametrize("cloud", ["proxmox", "vsphere", "aws", "azure"])
+def test_no_disk_that_exists_changes_its_place(cloud):
+    one_first = cloud in ("aws", "azure")  # before the fix these could attach only one
+    was = _disk_env(cloud, ["data"] if one_first else ["b", "data"])["definitions"]
+    today = _places(cloud, was)  # stored without a place: rendered as before
+    stored = disk_places.place(was, was)
+    assert _places(cloud, stored) == today
+
+    added = _disk_env(cloud, ["a", "b", "data"])["definitions"]
+    added = disk_places.place(added, stored)
+    after_add = _places(cloud, added)
+    assert len(set(after_add.values())) == 3, after_add
+    assert {k: after_add[k] for k in today} == today
+
+    removed = [d for d in added if d["key"] != "b"]
+    removed = disk_places.place(removed, added)
+    assert _places(cloud, removed) == {k: v for k, v in after_add.items() if k != "b"}
+
+
+@pytest.mark.parametrize("cloud", ["proxmox", "vsphere"])
+def test_the_first_change_after_the_fix_removes_a_disk(cloud):
+    was = _disk_env(cloud, ["b", "data"])["definitions"]
+    today = _places(cloud, was)
+    now = disk_places.place([d for d in was if d["key"] != "b"], was)
+    assert _places(cloud, now) == {"data": today["data"]}
+
+
+def test_what_is_applied_decides_the_place_not_an_unapplied_draft():
+    applied = _disk_env("proxmox", ["b", "data"])["definitions"]
+    draft = _disk_env("proxmox", ["data"])["definitions"]  # saved before the fix, never applied
+    again = _disk_env("proxmox", ["a", "data"])["definitions"]
+    placed = disk_places.place(again, applied, draft)
+    assert _places("proxmox", placed) == {"data": "2", "a": "3"}  # b still holds its place
+
+
+def test_a_twelfth_aws_disk_is_refused():
+    environment = _disk_env("aws", ["data"])
+    environment["definitions"][-1]["extras"] = {"_slot": 12}
+    main = codegen.render(environment)["main.tf"]
+    assert "eleven data disks" in main and "var.fix_the_problems_of_data" in main
+
+
+def test_a_disk_a_failed_apply_left_keeps_its_place():
+    def disks(cloud, *names):
+        return _disk_env(cloud, list(names))["definitions"]
+
+    def at(definitions):
+        return {key: slot for (_, key), slot in disk_places.slots(definitions).items()}
+
+    one = disk_places.place(disks("proxmox", "data"), None)
+    # an apply added c and failed: c's place is not given to another disk
+    two = disk_places.place(disks("proxmox", "c", "data"), one)
+    now = disk_places.place(disks("proxmox", "data", "e"), one, one, [(two, [])])
+    assert at(now) == {"data": 1, "e": 3}
+    # the first apply failed, the disks were deleted and brought back
+    two = disk_places.place(disks("proxmox", "data"), None)
+    two = disk_places.place(disks("proxmox", "b", "data"), None, two)
+    assert at(disk_places.place(disks("proxmox", "b", "data"), [], [], [(two, [])])) == at(two)
+    # before the update: the failed apply numbered by name, if it got as far as the machine
+    applied, failed = disks("proxmox", "data"), disks("proxmox", "b", "data")
+    machine = next(m for m, _ in disk_places.slots(failed))
+    for done, expected in (([machine], {"b": 1, "data": 2}), ([], {"b": 2, "data": 1})):
+        assert at(disk_places.place(failed, applied, failed, [(failed, done)])) == expected
+    # AWS: the attached disk keeps the first place, saved or not
+    both = disk_places.place(disks("aws", "a", "data"), None)
+    assert at(disk_places.place(both, [], both, attached={"data": 1})) == {"a": 2, "data": 1}

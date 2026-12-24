@@ -188,7 +188,9 @@ class HealthCache:
         self._entries[source.id] = _Entry(health, source.updated_at, time.monotonic())
         try:
             await self._sources.record_check(
-                source.id, SourceCheck(ok, message, version, checked_at, result.answered)
+                source.id,
+                SourceCheck(ok, message, version, checked_at, result.answered),
+                seen=source.updated_at,
             )
         except KeyError:  # removed meanwhile
             self._entries.pop(source.id, None)

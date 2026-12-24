@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
@@ -33,6 +34,7 @@ from omnikrux.infra.models import (
 from omnikrux.infra.providers.base import Collected, Ctx, Found, redact
 
 SYNC_EVERY = timedelta(minutes=15)
+PUBLIC_AGE = timedelta(hours=24)  # how long a bucket's read access is trusted
 TICK_SECONDS = 60.0
 COLLECT_SECONDS = 600.0
 KEEP_CHANGES = 500
@@ -159,6 +161,7 @@ class Syncer:
     async def sync(self, account: dict) -> None:
         now = self.state.clock()
         await self._touch(account, now)
+        self.state.hub_cloud.drop(account["id"])  # a scan asks the hub who is logged in now
         try:
             reader = self.state.readers[account["provider"]]
             collected = await asyncio.wait_for(reader.collect(self.ctx(account)), COLLECT_SECONDS)
@@ -181,7 +184,18 @@ class Syncer:
             await self._failed(account["id"], {"code": "unreadable", "message": message,
                                                "fix": "Try Refresh in a few minutes."})  # fmt: skip
             return
-        await self._store(account, collected, now)
+        try:
+            await self._store(account, collected, now)
+        except Exception:
+            log.exception("Saving Cloud account %s failed", account["id"])
+            error = {"code": "not_saved",
+                     "message": "OmniKrux read this cloud but could not save the result.",
+                     "fix": "Check the free disk space of OmniKrux, then Refresh."}  # fmt: skip
+            # shortcut: on a disk too full for one row this is only logged; keep it in memory
+            # and show it from there if that happens in use
+            with suppress(Exception):
+                await self._failed(account["id"], error)
+            return
         await self._grade(account["id"], now)
 
     async def _grade(self, account_id: str, now: datetime) -> None:
@@ -231,9 +245,16 @@ class Syncer:
                     select(Resource).where(Resource.account_id == account_id)
                 )
             }
-            rows, changes, seen, docs = [], [], set(), []
+            rows, changes, seen, docs, unchanged = [], [], set(), [], []
             by_id = {f.native_id: f for f in collected.resources}
             ours = await _managed(session, self.state.box, account_id)
+            opened = dict(  # when each bucket was last opened: only that reads its access
+                (await session.execute(
+                    select(Detail.resource_id, Detail.fetched_at)
+                    .join(Resource, Resource.id == Detail.resource_id)
+                    .where(Resource.account_id == account_id, Resource.type == "s3:bucket")
+                )).all()
+            )  # fmt: skip
             for found in collected.resources:
                 if found.native_id in seen:
                     continue
@@ -241,6 +262,12 @@ class Syncer:
                 before = old.get(found.native_id)
                 facts = {**(before.facts if before else {}), **found.facts}
                 rid = rules.resource_id(account_id, found.native_id)
+                if found.type == "s3:bucket" and "public" not in found.facts:
+                    read = opened.get(rid)
+                    if (
+                        read is None or now - read.replace(tzinfo=now.tzinfo) > PUBLIC_AGE
+                    ):  # it may have changed since
+                        facts.pop("public", None)
                 tags = _inherited(found, by_id)
                 parent = by_id.get(found.parent) if found.parent else None
                 owner = rules.tag(tags, rules.OWNER_TAGS)
@@ -253,7 +280,11 @@ class Syncer:
                     ("omnikrux", "Made and kept by an OmniKrux environment.") if env_id
                     else (found.ownership or "codable", found.reason or CODABLE)
                 )  # fmt: skip
-                if found.props is not None:
+                ips, cells = found.ips, found.cells
+                if found.partial and before:
+                    ips, cells = before.ips, before.cells | found.cells
+                    unchanged.append(rid)  # its stored properties stay
+                elif found.props is not None:
                     docs.append({"resource_id": rid, "account_id": account_id,
                                  "doc": redact(found.props), "read_at": now})  # fmt: skip
                 rows.append({
@@ -261,7 +292,7 @@ class Syncer:
                     "native_id": found.native_id, "name": found.name or found.native_id,
                     "type": found.type, "kind": found.kind, "scope": found.scope,
                     "region": found.region, "state": found.state, "tags": found.tags,
-                    "ips": found.ips, "facts": facts, "created_at": found.created_at,
+                    "ips": ips, "facts": facts, "created_at": found.created_at,
                     "first_seen": before.first_seen if before else now, "last_seen": now,
                     "service": rules.tag(tags, rules.SERVICE_TAGS),
                     "environment": rules.tag(tags, rules.ENV_TAGS),
@@ -271,11 +302,11 @@ class Syncer:
                     "search_text": rules.search_text(
                         [found.name, found.native_id, found.type, found.kind, found.region,
                          found.scope, found.state, provider, account["name"]],
-                        found.tags, found.ips),
+                        found.tags, ips),
                     "tags_text": rules.tags_text(found.tags),
                     "ownership": status, "ownership_reason": reason, "environment_id": env_id,
                     "parent_id": rules.resource_id(account_id, parent.native_id) if parent else None,
-                    "cells": found.cells | ({"owner": owner} if owner else {}),
+                    "cells": cells | ({"owner": owner} if owner else {}),
                 })  # fmt: skip
                 if first:
                     continue
@@ -284,9 +315,11 @@ class Syncer:
                 elif before.state != found.state:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
             listed = {rules.resource_id(account_id, native) for native in seen}
+            regions_read = {None, *(x["region"] for x in collected.regions)}
             kept = [r.id for r in old.values() if r.native_id not in seen
-                    # vCenter lists every VM, so a disk whose VM is not listed is gone
-                    and (r.type != "vsphere:disk" or r.parent_id in listed)
+                    # every guest is listed, so what belongs to one that is not listed is gone
+                    and (r.type not in ("vsphere:disk", "pve:disk", "pve:vm_firewall")
+                         or r.parent_id in listed)
                     and ((r.type.split(":")[0], r.region) in collected.unread
                          or (r.type, r.region) in collected.unread
                          # buckets carry a region but are listed by one global read
@@ -294,6 +327,12 @@ class Syncer:
                          or (r.type == "spaces:bucket" and ("spaces", None) in collected.unread)
                          or (r.type == "r2:bucket"
                              and ("r2", r.native_id.rsplit("/", 1)[-1]) in collected.unread)
+                         or r.region in collected.unread_regions
+                         # global rows (compartments, policies) may have come from that region
+                         or (r.region is None and bool(collected.unread_regions))
+                         or (collected.only_read is not None
+                             and (r.type not in collected.only_read
+                                  or r.region not in regions_read))
                          or r.scope in collected.unread_scopes)]  # fmt: skip
             for r in old.values():  # a read that failed this time keeps what it saw before
                 if r.id in kept:
@@ -314,7 +353,8 @@ class Syncer:
             await session.execute(delete(Coverage).where(Coverage.account_id == account_id))
             await session.execute(
                 delete(Properties).where(
-                    Properties.account_id == account_id, Properties.resource_id.notin_(kept)
+                    Properties.account_id == account_id,
+                    Properties.resource_id.notin_(kept + unchanged),
                 )
             )
             for start in range(0, len(docs), 500):

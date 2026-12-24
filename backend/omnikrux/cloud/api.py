@@ -17,7 +17,13 @@ from pydantic import (
 )
 
 from omnikrux.asyncutil import finish_even_if_cancelled
-from omnikrux.audit.store import AuditEntry, AuditUnavailable, actor_of, no_audit_message
+from omnikrux.audit.store import (
+    AppAuditEntry,
+    AuditEntry,
+    AuditUnavailable,
+    actor_of,
+    no_audit_message,
+)
 from omnikrux.cloud import messages
 from omnikrux.cloud.endpoints import InvalidClusterEndpoint
 from omnikrux.cloud.http import CloudError
@@ -872,4 +878,17 @@ async def add_discovered(body: IdsIn, request: Request) -> AddOut:
 
 @router.post("/cloud/discovered/dismiss", status_code=204)
 async def dismiss_discovered(body: IdsIn, request: Request) -> None:
-    await request.app.state.cloud.store.dismiss(body.ids)
+    audit = request.app.state.audit
+    entry = AppAuditEntry(
+        actor_of(request), "hub", "cluster_dismiss", "clusters", None, details={"ids": body.ids}
+    )
+    try:
+        record = await audit.begin_app(entry)
+    except AuditUnavailable as exc:
+        raise HTTPException(status_code=503, detail=no_audit_message(exc)) from None
+    try:
+        await request.app.state.cloud.store.dismiss(body.ids)
+    except Exception:
+        await audit.finish(record, "failed")
+        raise
+    await audit.finish(record, "succeeded")

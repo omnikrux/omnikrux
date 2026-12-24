@@ -16,6 +16,7 @@ import secrets
 import shutil
 import uuid
 import zipfile
+from datetime import datetime, timedelta
 from email.utils import formatdate
 from pathlib import Path
 from typing import Literal
@@ -31,9 +32,15 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra import approvals, history, rules
 from omnikrux.infra.codegen.base import slug
 from omnikrux.infra.codify import leaked
-from omnikrux.infra.engine.creds import NO_STATE_KEY, cloud_env, oci_state_env, same_cloud
+from omnikrux.infra.engine.creds import (
+    NO_STATE_KEY,
+    cloud_env,
+    login_secrets,
+    oci_state_env,
+    same_cloud,
+)
 from omnikrux.infra.engine.git import GitFailed, git, git_env
-from omnikrux.infra.engine.runs import Busy, accounts_of
+from omnikrux.infra.engine.runs import GOING, Busy, accounts_of
 from omnikrux.infra.engine.tofu import (
     BACKEND,
     ESCAPED_LABEL,
@@ -63,6 +70,7 @@ from omnikrux.infra.environments import (
     plan_out,
     render_input,
     saving,
+    version_of,
 )
 from omnikrux.infra.models import Account, Environment, PlaceMove, Plan, Repo, Secret
 from omnikrux.infra.routes import Session, fail, iso
@@ -72,6 +80,7 @@ router = APIRouter()
 log = logging.getLogger(__name__)
 
 PULL_SECONDS = 5 * 60
+COMMIT_AGAIN = timedelta(hours=1)
 STATE_SERVICE = "omnikrux-state"  # the service of the environments that hold state buckets
 _SAFE = re.compile(r"[^a-z0-9._-]+")
 _BRANCH = re.compile(r"^(?![-/.])(?!.*(?:\.\.|//|@\{|\.lock$|/$))[A-Za-z0-9._/-]{1,200}$")
@@ -377,6 +386,11 @@ async def _commit_each(state, environment_id, account_id, message: str, actor: s
             log.exception("Committing to the repo of %s failed", one)
 
 
+def _not_committed(state, code: str, message: str) -> dict:
+    """A commit that failed: a good pull does not clear it, and tries it again after an hour."""
+    return {"code": code, "message": message, "commit": True, "at": state.clock().isoformat()}
+
+
 async def commit(state, account_id: str, message: str, actor: str) -> str | None:
     """Writes every state of the account into its folder and pushes one commit; the sha, or
     None when nothing changed. A commit that would hold a secret value is refused whole."""
@@ -388,7 +402,7 @@ async def commit(state, account_id: str, message: str, actor: str) -> str | None
             record = await state.audit.begin_app(AppAuditEntry(
                 actor, "infra", "infra_git_commit", "repo", repo.url, {"message": message}))  # fmt: skip
         except AuditUnavailable:
-            repo.error = {"code": "audit_unavailable", "message": NO_AUDIT}
+            repo.error = _not_committed(state, "audit_unavailable", NO_AUDIT)
             await session.commit()
             return None
         sha, outcome, said = None, "failed", None
@@ -397,11 +411,11 @@ async def commit(state, account_id: str, message: str, actor: str) -> str | None
             outcome, said = "succeeded", None if sha else "Nothing changed."
             repo.error = None
         except GitFailed as exc:
-            said, repo.error = exc.message, {"code": exc.code, "message": exc.message}
+            said, repo.error = exc.message, _not_committed(state, exc.code, exc.message)
         except Exception:
             log.exception("Committing to the repo of %s failed", account_id)
             said = "The commit failed. The log says why."
-            repo.error = {"code": "git_failed", "message": said}
+            repo.error = _not_committed(state, "git_failed", said)
         await session.commit()
         await state.audit.finish(record, outcome, said)
         return sha
@@ -420,8 +434,15 @@ async def _write_and_push(state, session, repo: Repo, message: str, actor: str, 
         e for e in await session.scalars(select(Environment)) if repo.account_id in accounts_in(e)
     ]
     values = await _secret_values(state, session)
+    pushes = [i.get("plan_id") for e in environments for i in e.incoming or []]
+    held = set(await session.scalars(select(Plan.id).where(
+        Plan.id.in_([p for p in pushes if p]),
+        Plan.status.in_((*GOING, *approvals.STALE, "failed")),
+    )))  # fmt: skip
     written: dict[str, dict[str, str]] = {}
     for environment in environments:
+        if any(i.get("plan_id") in held for i in environment.incoming or []):
+            continue  # never our old code over a pushed change that waits or failed
         try:
             files = code_files(state, environment)
         except ValueError:
@@ -512,18 +533,22 @@ async def pull(state, account_id: str) -> None:
         if repo is None:
             return
         folder, env = _clone(state, account_id), _git_env(state, repo)
+        failed = repo.error if (repo.error or {}).get("commit") else None
         try:
             head = await _sync(folder, env, repo)
-            repo.error = None
+            repo.error = failed
             pushed = head and repo.seen and head != repo.seen
             if pushed and not await _take_pushed(state, session, repo, folder, env, head):
                 head = repo.seen  # a run was going: plan these pushes at the next pull
             if head:
                 repo.seen = head
         except GitFailed as exc:
-            repo.error = {"code": exc.code, "message": exc.message}
+            repo.error = failed or {"code": exc.code, "message": exc.message}
         repo.last_pull_at = state.clock()
         await session.commit()
+    if failed and state.clock() - datetime.fromisoformat(failed["at"]) >= COMMIT_AGAIN:
+        message = "Write the code of every state"
+        commit_soon(state, None, message, history.AUTOMATIC, account_id)
 
 
 # Pushed code is planned with the read login, the secrets and the state key at hand, so it may
@@ -613,6 +638,8 @@ async def _take_pushed(state, session, repo: Repo, folder: Path, env, head: str)
             now = {k: v for k, v in code_files(state, environment).items() if k != BACKEND}
         except ValueError:
             now = None
+        if pushed and pushed == now and environment.incoming:
+            environment.incoming = []  # pushed back to our code: nothing waits any more
         # shortcut: a deleted folder is not a plan to destroy; the user deletes in OmniKrux
         if not pushed or pushed == now:
             continue
@@ -630,7 +657,7 @@ async def _take_pushed(state, session, repo: Repo, folder: Path, env, head: str)
                 folder, env, "log", "-1", "--format=%H%x1f%an%x1f%s%x1f%cI", head, "--", path
             )).strip().split("\x1f")  # fmt: skip
             item = {"sha": sha, "author": author[:200], "message": message[:500], "at": at,
-                    "plan_id": None}  # fmt: skip
+                    "plan_id": None, "base": version_of(environment.code)}  # fmt: skip
             why_not = unsafe(pushed, now or {}) if environment.code else (
                 "Built in OmniKrux: change it in Build. The push is not planned.")  # fmt: skip
             if why_not:
@@ -681,9 +708,20 @@ async def incoming(environment_id: str, session: Session) -> dict:
 async def applied(state, session, environment: Environment, plan: Plan) -> None:
     """After an apply: a pushed change is now the code, and the repo gets a commit."""
     try:
-        if any(i.get("plan_id") == plan.id for i in environment.incoming or []):
+        items = environment.incoming or []
+        if any(i.get("plan_id") == plan.id for i in items):
             environment.code = dict(plan.code)
-            environment.incoming = [i for i in environment.incoming if i.get("plan_id") != plan.id]
+        # a push whose plan failed lets go of its folder only once the code moved on since it:
+        # an apply of the same code (drift, rebuild) must not write it over the push
+        now = version_of(environment.code)
+        failed = set(await session.scalars(select(Plan.id).where(
+            Plan.id.in_([i["plan_id"] for i in items
+                         if i.get("plan_id") and i.get("base", now) != now]),
+            Plan.status == "failed",
+        )))  # fmt: skip
+        left = [i for i in items if i.get("plan_id") not in failed | {plan.id}]
+        if len(left) < len(items):
+            environment.incoming = left
             await session.commit()
         commit_soon(state, environment.id, f"Apply {label(environment)}, by {plan.actor}",
                     plan.actor or history.AUTOMATIC)  # fmt: skip
@@ -775,11 +813,17 @@ async def _read(state, environment, accounts, place: dict, key: str, *, push: by
             run.env |= aws.local_env(state.endpoints)
         run.env |= runs.extra_env
         runs.place_env(run, place, state.box.encrypt(key.encode()), migrate=push is not None)
-        await run.init()
-        if push is not None:
-            await run.push(push)
-            runs.place_env(run, place, state.box.encrypt(key.encode()))  # read back strictly
-        return await run.pull()
+        try:
+            await run.init()
+            if push is not None:
+                await run.push(push)
+                runs.place_env(run, place, state.box.encrypt(key.encode()))  # read back strictly
+            return await run.pull()
+        except TofuFailed as exc:  # the cloud's own words are kept and shown
+            async with state.sessionmaker() as session:
+                stored = await history.hidden(state, session, environment.id)
+            exc.message = history.redact(exc.message, stored | login_secrets(run.env, run.folder))
+            raise
 
 
 def _empty(state: bytes | None) -> bool:
@@ -930,6 +974,21 @@ async def apply_move(move_id: str, request: Request, session: Session) -> dict:
     return {"status": "moving"}
 
 
+async def recover(state) -> None:
+    """After a restart: a move that was running never switched places."""
+    said = "OmniKrux restarted during the move. The state is where it was. Plan the move again."
+    async with state.sessionmaker() as session:
+        for move in await session.scalars(select(PlaceMove).where(PlaceMove.status == "moving")):
+            message, to = said, move.target
+            where = to.get("bucket") or to.get("storage_account")
+            if where:  # written with a key that was never saved: no later move can read it
+                message += (f" If it cannot read the new place, remove the copy left in {where} "
+                            f"at {to.get('key')} first.")  # fmt: skip
+            move.status, move.finished_at = "failed", state.clock()
+            move.error = {"code": "restarted", "message": message}
+        await session.commit()
+
+
 async def _move(state, move_id: str, record: int) -> None:
     """Copies, reads the copy back, then switches; the old copy is removed only after."""
     outcome, said, started = "failed", None, state.clock()
@@ -950,7 +1009,7 @@ async def _move(state, move_id: str, record: int) -> None:
             if target is None:
                 environment.state = box.encrypt(held) if held else None
                 environment.place, environment.state_key = None, None
-                await session.commit()
+                await session.flush()
                 await session.refresh(environment)
                 back = box.decrypt(environment.state) if environment.state else None
             else:
@@ -1118,7 +1177,16 @@ async def plan_state_bucket(account_id: str, body: StateBucket, request: Request
     }  # fmt: skip
     async with saving(environment.id):  # only this block changes, whatever else was saved
         await session.refresh(environment)
-        others = [d for d in environment.definitions or [] if d.get("key") != "states"]
+        held = request.app.state.box.decrypt(environment.state) if environment.state else None
+        made = environment.applied or not _empty(held)
+        others = []
+        for d in environment.definitions or []:
+            if d.get("key") != "states":
+                others.append(d)
+            elif made and any(d.get(k) != block[k] for k in ("account_id", "region", "extras")):
+                # replacing the block would plan the removal of the bucket OmniKrux already keeps
+                said = f"OmniKrux already keeps a state bucket called {body.name}."
+                raise fail(409, "name_taken", said + " Choose another name.")
         environment.definitions = [*others, block]
         await session.commit()
     try:

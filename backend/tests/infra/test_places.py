@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import time
 import zipfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,8 @@ from omnikrux.infra import code_edit
 from omnikrux.infra import places as places_module
 from omnikrux.infra.engine import tofu
 from omnikrux.infra.engine.tofu import TofuFailed
-from omnikrux.infra.models import Environment, Plan, Repo, Secret
+from omnikrux.infra.models import Environment, PlaceMove, Plan, Repo, Secret
+from tests.infra.conftest import served
 from tests.infra.test_environments import (  # noqa: F401 (build is a fixture)
     AZURE,
     TOFU,
@@ -362,6 +364,96 @@ async def test_a_push_waits_for_its_pull_and_unsafe_code_is_never_planned(places
     assert items[0]["plan_id"] is None and "external" in items[0]["why_not"]
 
 
+async def test_a_pushed_plan_is_refused_once_the_code_moved_on(places, tmp_path):
+    client, state = places.client, places.app.state
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# written\n"}
+        await session.commit()
+    _, url = bare(tmp_path)
+    await client.put("/api/infra/accounts/az1/repo", json={"url": url, "token": "tok-abcdef-1"})
+    await settled(places.app)
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", url, str(work))
+    (work / "shop/dev/main.tf").write_text("# pushed\n")
+    git(work, "commit", "-q", "-am", "A comment")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    plan = await ended(client, items[0]["plan_id"])
+    assert plan["status"] == "ready", plan
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# edited since\n"}
+        await session.commit()
+
+    answer = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"]["code"] == "changed"
+
+
+async def test_a_commit_leaves_a_pushed_change_alone_until_it_is_applied_or_pushed_again(
+    places, tmp_path
+):
+    client, state = places.client, places.app.state
+    env = await new_env(client)
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# written\n"}
+        await session.commit()
+    repo, url = bare(tmp_path)
+    await client.put("/api/infra/accounts/az1/repo", json={"url": url, "token": "tok-abcdef-1"})
+    await settled(places.app)
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", url, str(work))
+    (work / "shop/dev/main.tf").write_text("# pushed\n")
+    git(work, "commit", "-q", "-am", "A comment")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    plan = await ended(client, items[0]["plan_id"])
+    for status in (plan["status"], "failed"):
+        async with state.sessionmaker() as session:
+            (await session.get(Plan, plan["id"])).status = status
+            await session.commit()
+        await places_module.commit(state, "az1", "Apply something", "tester")
+        assert "# pushed" in git(repo, "show", "main:shop/dev/main.tf"), status
+
+    # a newer push that puts OmniKrux's own code back ends the wait
+    (work / "shop/dev/main.tf").write_text("# written\n")
+    git(work, "commit", "-q", "-am", "Take it back")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    async with state.sessionmaker() as session:
+        (await session.get(Environment, env["id"])).code = {"main.tf": "# edited since\n"}
+        await session.commit()
+    await places_module.commit(state, "az1", "Apply something", "tester")
+    assert "# edited since" in git(repo, "show", "main:shop/dev/main.tf")
+
+    # a push that failed, then the change made in OmniKrux and applied: the folder is let go
+    git(work, "pull", "-q", "--rebase", "origin", "main")
+    (work / "shop/dev/main.tf").write_text("# pushed again\n")
+    git(work, "commit", "-q", "-am", "Another")
+    git(work, "push", "-q", "origin", "main")
+    await places_module.pull(state, "az1")
+    items = (await client.get(f"/api/infra/environments/{env['id']}/incoming")).json()["items"]
+    await ended(client, items[0]["plan_id"])
+    async with state.sessionmaker() as session:
+        (await session.get(Plan, items[0]["plan_id"])).status = "failed"
+        environment = await session.get(Environment, env["id"])
+        # a drift fix or a rebuild applies the same code: the push is still the newer one
+        same = Plan(id="same", environment_id=env["id"], actor="tester", code=environment.code)
+        await places_module.applied(state, session, environment, same)
+        assert len(environment.incoming) == 1
+        await settled(places.app)
+        assert "# pushed again" in git(repo, "show", "main:shop/dev/main.tf")
+        environment.code = {"main.tf": "# made here\n"}
+        await session.commit()
+        other = Plan(id="other", environment_id=env["id"], actor="tester", code=environment.code)
+        await places_module.applied(state, session, environment, other)
+        assert environment.incoming == []
+    await settled(places.app)
+    assert "# made here" in git(repo, "show", "main:shop/dev/main.tf")
+
+
 async def test_code_is_never_written_again_into_a_state_in_a_bucket(places):
     client, state = places.client, places.app.state
     env = await new_env(client)
@@ -525,3 +617,72 @@ def test_pushed_code_with_an_escaped_type_name_is_not_planned(main):
 def test_a_push_may_look_a_file_type_up_and_name_a_glob():
     main = 'data "azurerm_storage_blob" "x" {\n}\nlocals {\n  a = "b/data/*"\n}\n'
     assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN) is None
+
+
+async def test_a_commit_that_failed_stays_said_and_is_tried_again(places, tmp_path):
+    client, state = places.client, places.app.state
+    repo, url = bare(tmp_path)
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web")])
+    await applied(client, await planned(client, env["id"]))
+    body = {"url": url, "branch": "main", "folder": "cloud", "token": "tok-abcdef-123"}
+    assert (await client.put("/api/infra/accounts/az1/repo", json=body)).status_code == 200
+    await settled(places.app)
+
+    hook = repo / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", newline="\n")
+    hook.chmod(0o755)
+    await define(client, env["id"], [vm("web"), vm("db", size="smallish")])
+    await applied(client, await planned(client, env["id"]))
+    await settled(places.app)
+    await places_module.pull(
+        state, "az1"
+    )  # reading the repo works: the failed commit is still said
+    await settled(places.app)
+    got = (await client.get("/api/infra/accounts/az1/repo")).json()
+    assert got["error"] and len(log(repo)) == 1
+
+    hook.unlink()
+    later = datetime.now(UTC) + timedelta(hours=2)
+    state.clock = lambda: later
+    await places_module.pull(state, "az1")
+    await settled(places.app)
+    got = (await client.get("/api/infra/accounts/az1/repo")).json()
+    assert got["error"] is None and len(log(repo)) == 2
+
+
+async def test_a_second_state_bucket_of_the_same_name_is_refused(places):
+    url = "/api/infra/accounts/az1/state-bucket/plan"
+    body = {"name": "contoso-states", "region": "westeurope", "storage_account": "contosostates"}
+    first = await places.client.post(url, json=body)
+    assert first.status_code == 201, first.text
+    await ended(places.client, first.json()["plan"]["id"])
+    answer = await places.client.post(url, json=body | {"storage_account": "typofixed"})
+    assert answer.status_code == 201, answer.text  # nothing was made yet
+    await ended(places.client, answer.json()["plan"]["id"])
+    answer = await places.client.post(url, json=body)
+    await ended(places.client, answer.json()["plan"]["id"])
+    async with places.app.state.sessionmaker() as session:
+        environment = await session.get(Environment, first.json()["environment_id"])
+        environment.applied = environment.definitions
+        await session.commit()
+    answer = await places.client.post(url, json=body | {"storage_account": "otheraccount"})
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "name_taken"
+    async with places.app.state.sessionmaker() as session:
+        environment = await session.get(Environment, first.json()["environment_id"])
+        assert environment.definitions[0]["extras"] == {"name": "contosostates"}
+
+
+async def test_a_move_a_restart_cut_off_is_said_failed(tmp_path):
+    async with served(tmp_path, {}) as first, first.app.state.sessionmaker() as session:
+        when = datetime(2026, 1, 1)
+        session.add(Environment(id="e1", service="shop", name="dev", account_ids=[],
+                                definitions=[], created_at=when))  # fmt: skip
+        session.add(PlaceMove(id="m1", environment_id="e1", source={"kind": "omnikrux"},
+                              target={"kind": "gcs", "bucket": "b", "key": "k"}, checks=[], status="moving",
+                              actor="ana", created_at=when))  # fmt: skip
+        await session.commit()
+    async with served(tmp_path, {}) as again:
+        move = (await again.client.get("/api/infra/place-moves/m1")).json()
+        assert move["status"] == "failed" and "restarted" in move["error"]["message"]
+        assert "in b " in move["error"]["message"]  # the copy that may be left there

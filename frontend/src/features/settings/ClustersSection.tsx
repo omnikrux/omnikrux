@@ -48,9 +48,29 @@ function EnvironmentSelect({ cluster }: { cluster: Cluster }) {
   </>;
 }
 
+function CheckAgain({ id }: { id: string }) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function check() {
+    setBusy(true);
+    setError(null);
+    try {
+      await retryCluster(id);
+      await queryClient.invalidateQueries({ queryKey: CLUSTERS_QUERY_KEY });
+    } catch (err) {
+      setError(failure(err));
+    }
+    setBusy(false);
+  }
+  return <>
+    <button type="button" disabled={busy} onClick={() => void check()}>Check again</button>
+    {error && <p className={s.warning} role="alert">{error}</p>}
+  </>;
+}
+
 export function ClustersSection() {
   const kubeInstalled = useInstalled().has("kubernetes");
-  const queryClient = useQueryClient();
   const mayOpenPeople = useCan("omnikrux", "viewer");
   const clusters = useClusters();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -77,7 +97,7 @@ export function ClustersSection() {
           </div>
         </div>
         <span className={ps.control}>
-          {cluster.state === "error" && <button type="button" onClick={() => void retryCluster(cluster.id).then(() => queryClient.invalidateQueries({ queryKey: CLUSTERS_QUERY_KEY }))}>Check again</button>}
+          {cluster.state === "error" && <CheckAgain id={cluster.id} />}
           <EnvironmentSelect cluster={cluster} />
           <RowMenu name={cluster.name} items={[{ id: "remove", label: "Remove", danger: true, onSelect: () => setRemoving(cluster) }]} />
         </span>

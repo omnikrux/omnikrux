@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from icalendar import Calendar
 
-from omnikrux.email.invites import ical_reply, read_invite, reply_message
+from omnikrux.email.invites import ical_reply, oversized_zone, read_invite, reply_message
 from omnikrux.email.mail import parse
 from omnikrux.email.providers import Endpoints
 from tests.email.fakegmail import FakeGmail
@@ -199,6 +199,28 @@ def test_reply_subject_drops_line_breaks():
     message = reply_message(ICS.encode(), ADDRESS, "accept", invite)
     assert message["Subject"] == "Accepted: Lunch Bcc: evil@attacker.com"
     assert message["Bcc"] is None and b"\r\nBcc" not in message.as_bytes()
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        "begin:standard\r\nend:standard\r\n",
+        "BEGIN:STAND\r\n ARD\r\nEND:STANDARD\r\n",
+        "BEG\r\n\tIN:DAYLIGHT\r\nEND:DAYLIGHT\r\n",
+    ],
+)
+def test_a_huge_zone_is_found_however_it_is_written(part):
+    zone = "begin:vtimezone\r\n" + part * 60 + "end:vtimezone\r\n"
+    assert oversized_zone(zone)
+
+
+def test_a_huge_zone_is_counted_by_its_lines():
+    for part in [
+        "BEGIN;X=1:STANDARD\r\nEND:STANDARD\r\n",
+        "BEGIN:STAND\r\n\r\n ARD\r\nEND:STANDARD\r\n",
+        "BEGIN:STANDARD\r\nCOMMENT:BEGIN:VTIMEZONE\r\nEND:STANDARD\r\n",
+    ]:
+        assert oversized_zone("BEGIN:VTIMEZONE\r\n" + part * 60 + "END:VTIMEZONE\r\n"), part
 
 
 def _with(old: str, new: str) -> bytes:

@@ -16,7 +16,7 @@ from omnikrux.infra.environments import (
     plan_or_404,
 )
 from omnikrux.infra.models import Detail, Environment, Resource, SplitMember
-from omnikrux.infra.routes import read_detail, save_detail, view
+from omnikrux.infra.routes import Session, read_detail, save_detail, view
 
 router = APIRouter()
 _HELD = ("in_code", "exceptions", "needs_you")
@@ -132,12 +132,11 @@ async def costs(request: Request) -> dict:
 
 
 @router.get("/environments/{environment_id}/cost")
-async def environment_cost(environment_id: str, request: Request) -> dict:
+async def environment_cost(environment_id: str, request: Request, session: Session) -> dict:
     state = request.app.state
     accounts = await _accounts(request)
-    async with state.sessionmaker() as session:
-        environment = await environment_or_404(session, environment_id)
-        held = await _held(request, session, accounts, environment)
+    environment = await environment_or_404(session, environment_id)
+    held = await _held(request, session, accounts, environment)
     if held is None:
         return {"cost": None}
     lines, dates = await _estimate(state, accounts, held)
@@ -145,16 +144,15 @@ async def environment_cost(environment_id: str, request: Request) -> dict:
 
 
 @router.get("/plans/{plan_id}/cost")
-async def plan_cost(plan_id: str, request: Request) -> dict:
+async def plan_cost(plan_id: str, request: Request, session: Session) -> dict:
     """The monthly change of each resource the plan names. None once applied: what ran before
     is no longer known."""
     state = request.app.state
     accounts = await _accounts(request)
-    async with state.sessionmaker() as session:
-        plan, environment = await plan_or_404(session, plan_id)
-        if plan.status in ("planning", "applying", "applied"):
-            return {"cost": None}
-        was = dict(await _held(request, session, accounts, environment) or [])
+    plan, environment = await plan_or_404(session, plan_id)
+    if plan.status in ("planning", "applying", "applied"):
+        return {"cost": None}
+    was = dict(await _held(request, session, accounts, environment) or [])
     will = {} if environment.code else {d["key"]: d for d in plan.definitions}
     before_of, after_of = [], []
     for change in plan.changes:

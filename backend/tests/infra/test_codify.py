@@ -560,6 +560,21 @@ async def test_writing_again_plans_nothing_and_says_so_also_when_resources_are_g
     assert shown["gone"] == 2
 
 
+async def test_a_later_failure_never_logs_the_cloud_login(infra, fake):
+    infra.hub.lend["aws1"] = {"access_key_id": "AK", "secret_access_key": "long-fake-secret"}
+    states = await accepted(infra)
+
+    async def plan(run, *_more):
+        fake.on_line(f"refused {run.env['AWS_SECRET_ACCESS_KEY']}")
+        raise TofuFailed(f"Refused {run.env['AWS_SECRET_ACCESS_KEY']}")
+
+    with mock.patch.object(FakeRun, "plan", plan):
+        got = await codify(infra, [states["foundation-network"]])
+    state = got["states"][0]
+    assert "long-fake-secret" not in json.dumps(state)
+    assert "(secret)" in state["log"]
+
+
 async def test_a_failure_without_a_reason_keeps_opentofus_last_lines(infra, fake):
     infra.hub.lend["aws1"] = {"access_key_id": "AK", "secret_access_key": "long-fake-secret"}
     states = await accepted(infra)

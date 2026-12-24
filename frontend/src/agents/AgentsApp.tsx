@@ -99,7 +99,7 @@ export default function AgentsApp({ place = "page", where = "page", canWindow = 
   const st = q.data;
   let body: ReactNode;
   if (q.isLoading) body = <p className={css.muted}>Looking for the agent terminal.</p>;
-  else if (q.isError && !(q.error instanceof HttpError && [404, 502, 503].includes(q.error.status))) body = <Panel title="The agent terminal did not answer"><p>{failure(q.error)}</p></Panel>;
+  else if (q.isLoadingError && !(q.error instanceof HttpError && [404, 502, 503].includes(q.error.status))) body = <Panel title="The agent terminal did not answer"><p>{failure(q.error)}</p></Panel>;
   else if (!st) body = <Down />;
   else if (st.shell === "unreachable") body = <Panel title="The terminal does not answer"><p>The container is there, but its shell is not reachable. Wait a moment, or restart it with <code>docker compose --profile agents restart</code>. This page checks again every few seconds.</p></Panel>;
   else if (!st.owner) body = <Claim onClaim={async (p, c) => { await act.unlock(p, c); await act.claim(); }} />;

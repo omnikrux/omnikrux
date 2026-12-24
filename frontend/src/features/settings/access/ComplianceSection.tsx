@@ -5,6 +5,7 @@ import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "../page";
 import { useCompliance, useReload, type Compliance } from "./data";
+import { Stale } from "./Stale";
 
 type Value = string | number | boolean;
 const said = (v: Value) => v === true ? "yes" : v === false ? "no" : String(v);
@@ -26,9 +27,9 @@ const KIND = { mail: "Mail account", cluster: "Cluster" } as const;
 export function ComplianceSection({ admin }: { admin: boolean }) {
   const read = useCompliance();
   return <SettingsPage title="Compliance mode" hint="Stricter settings that help you meet audit rules. The Compliance app turns them on after a scan with no open blocker.">
-    {read.isError ? <p role="alert" className={h.err}>Compliance mode could not be read. {failure(read.error)}</p>
+    {read.isLoadingError ? <p role="alert" className={h.err}>Compliance mode could not be read. {failure(read.error)}</p>
       : !read.data ? <p className={s.notice} role="status">Reading compliance mode…</p>
-      : <Body c={read.data} admin={admin} />}
+      : <><Stale q={read} /><Body c={read.data} admin={admin} /></>}
   </SettingsPage>;
 }
 

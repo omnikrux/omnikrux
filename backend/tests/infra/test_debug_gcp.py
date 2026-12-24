@@ -226,7 +226,11 @@ async def test_admin_activity_newest_first_scrubbed_with_cursor():
     got = await gcp_debug.history(ctx, stored(WEB, "vm"), "n1")
     assert asked["resourceNames"] == ["projects/p1"] and asked["pageToken"] == "n1"
     assert 'logName="projects/p1/logs/cloudaudit.googleapis.com%2Factivity"' in asked["filter"]
-    assert 'protoPayload.resourceName:"projects/p1/zones/z1/instances/web"' in asked["filter"]
+    name = "projects/p1/zones/z1/instances/web"
+    assert (
+        f'(protoPayload.resourceName="{name}" OR protoPayload.resourceName:"{name}/")'
+        in (asked["filter"])
+    )
     assert asked["orderBy"] == "timestamp desc" and asked["pageSize"] == 50
     assert [e.action for e in got.events] == ["Start (instances)", "Stop (instances)"]
     stop = got.events[1]

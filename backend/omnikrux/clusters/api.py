@@ -247,7 +247,8 @@ async def import_kubeconfig(body: KubeconfigIn, request: Request) -> list[Cluste
         raise HTTPException(
             status_code=422,
             detail="Compliance mode is on: a cluster that skips certificate checks "
-            "(insecure-skip-tls-verify) is refused unless it runs on this machine.",
+            "(insecure-skip-tls-verify) or uses plain http is refused unless it runs on this "
+            "machine.",
         )
     names = [ctx.context_name for ctx in contexts]
     try:

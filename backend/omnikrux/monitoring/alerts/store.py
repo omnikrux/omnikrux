@@ -12,17 +12,27 @@ Every write runs in its own transaction and commits, unless the caller passes it
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import Select, and_, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from omnikrux.monitoring.alerts.owed import OWED_KEEP, next_try, owe, owe_closing
+from omnikrux.monitoring.alerts.contact_points.types import Notice, NoticeInstance
+from omnikrux.monitoring.alerts.owed import (
+    CANT_CHECK_AFTER,
+    OWED_KEEP,
+    RESOLVED_SUMMARY,
+    next_try,
+    owe,
+    owe_closing,
+)
+from omnikrux.monitoring.alerts.owed import dump as dump_notice
 from omnikrux.monitoring.alerts.owed import load as load_notice
 from omnikrux.monitoring.alerts.rule_expr import same_query_text
 from omnikrux.monitoring.alerts.types import (
@@ -447,6 +457,10 @@ def _history(row: AlertHistoryRow) -> HistoryRecord:
     )
 
 
+def _series(i: NoticeInstance) -> tuple:
+    return tuple(sorted(i.labels.items()))
+
+
 def _by_name(rules: list[RuleRecord]) -> list[RuleRecord]:
     return sorted(rules, key=lambda r: (r.name.casefold(), r.id))
 
@@ -752,6 +766,7 @@ class AlertStore:
         added: list[str] = []
         changed: list[str] = []
         restarted: list[str] = []
+        cant_checked: list[str] = []
         async with self._locked(session) as s:
             if specs:
                 await _live_rule_row(s, rule_id)
@@ -802,6 +817,8 @@ class AlertStore:
                         values[key] = getattr(row, key)
                 if row.leaving or any(getattr(row, k) != v for k, v in values.items()):
                     if row.engine != spec.engine or row.source_id != spec.source_id:
+                        if row.failures >= CANT_CHECK_AFTER:
+                            cant_checked.append(row.id)
                         row.state = "ok"
                         row.state_since = moment
                         row.message = None
@@ -825,7 +842,11 @@ class AlertStore:
                 leaving.append(row.id)
             if restarted:
                 await owe_closing(
-                    s, restarted, moment, "The rule now runs in another engine or source."
+                    s,
+                    restarted,
+                    moment,
+                    "The rule now runs in another engine or source.",
+                    cant_check_ids=cant_checked,
                 )
                 await s.execute(
                     delete(AlertInstanceRow).where(AlertInstanceRow.target_id.in_(restarted))
@@ -1099,9 +1120,12 @@ class AlertStore:
                 for r in rows
             ]
 
-    async def owed_exists(self, id: int) -> bool:
+    async def owed_notice(self, id: int) -> Notice | None:
+        """The notice owed now in this row (a part of it may have been sent meanwhile), or None
+        when the row is gone."""
         async with self._sessionmaker() as session:
-            return await session.get(AlertOwedRow, id) is not None
+            row = await session.get(AlertOwedRow, id)
+            return load_notice(row.notice) if row is not None else None
 
     async def owed_done(self, id: int) -> None:
         async with writing(self._sessionmaker, None) as s:
@@ -1115,10 +1139,17 @@ class AlertStore:
                 row.next_at = next_try(at, row.attempts)
 
     async def drop_owed(
-        self, target_id: str, cp_id: str, dedup_key: str, *, only_kind: str | None = None
+        self,
+        target_id: str,
+        cp_id: str,
+        dedup_key: str,
+        *,
+        only_ended: bool = False,
+        sent: Sequence[NoticeInstance] | None = None,
     ) -> None:
-        """Forget the owed notice of this incident; with `only_kind`, only one of that kind (a
-        firing notice makes an older owed "resolved" stale, but not an owed part of its own)."""
+        """Forget the owed notice of this incident; with `only_ended`, only one that tells of
+        ended series (a firing notice makes an older owed resolve stale, but not an owed part of
+        its own). With `sent`, only those series are forgotten: others still owed stay."""
         async with writing(self._sessionmaker, None) as s:
             rows = await s.scalars(
                 select(AlertOwedRow).where(
@@ -1128,8 +1159,28 @@ class AlertStore:
                 )
             )
             for row in rows:
-                if only_kind is None or load_notice(row.notice).kind == only_kind:
+                owed = load_notice(row.notice)
+                if only_ended and not owed.has_ended:
+                    continue
+                left = (
+                    []
+                    if sent is None
+                    else [i for i in owed.instances if _series(i) not in {_series(x) for x in sent}]
+                )
+                if not left:
                     await s.delete(row)
+                elif len(left) < len(owed.instances):
+                    row.notice = dump_notice(
+                        replace(
+                            owed,
+                            instances=tuple(left),
+                            summary=re.sub(
+                                r"^\d+ resolved\.",
+                                RESOLVED_SUMMARY.format(count=len(left)),
+                                owed.summary,
+                            ),
+                        )
+                    )
 
     async def add_history(
         self, entries: Sequence[HistoryRecord], *, session: AsyncSession | None = None

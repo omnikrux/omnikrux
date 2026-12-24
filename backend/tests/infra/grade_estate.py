@@ -127,6 +127,12 @@ CASES: dict[str, list[tuple[Found, Found]]] = {
               "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]})),
         (az("nsg-all", NSG, {"securityRules": [_nsg_rule("Allow", 200)]}),
          az("nsg-deny-first", NSG, {"securityRules": [_nsg_rule("Allow", 200), _nsg_rule("Deny", 100)]})),
+        (az("nsg-lists", NSG, {"securityRules": [{"properties": {
+            "direction": "Inbound", "access": "Allow", "protocol": "Tcp", "priority": 100,
+            "sourceAddressPrefixes": ["0.0.0.0/0"], "destinationPortRanges": ["0-65535"]}}]}),
+         az("nsg-udp", NSG, {"securityRules": [{"properties": {
+             "direction": "Inbound", "access": "Allow", "protocol": "Udp", "priority": 100,
+             "sourceAddressPrefix": "*", "destinationPortRange": "*"}}]})),
     ],
     "public-storage": [
         (aws("acme-public", "s3:bucket", facts={"public": True}),

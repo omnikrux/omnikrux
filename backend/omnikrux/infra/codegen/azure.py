@@ -7,6 +7,7 @@ from yarl import URL
 
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr, slug
+from omnikrux.infra.codegen.disks import SLOT
 from omnikrux.infra.codegen.hcl import Ref
 
 SOURCE, VERSION = "hashicorp/azurerm", "5.14.0"
@@ -142,7 +143,7 @@ def disk(o: One) -> None:
         o.resource("azurerm_virtual_machine_data_disk_attachment", {
             "managed_disk_id": Ref(f"{ref}.id"),
             "virtual_machine_id": Ref(f"azurerm_linux_virtual_machine.{ident(vm_['key'])}.id"),
-            "lun": 0,  # shortcut: one data disk per VM, number them when needed
+            "lun": ((o.d.get("extras") or {}).get(SLOT) or 1) - 1,
             "caching": "ReadWrite",
         })  # fmt: skip
 
@@ -278,7 +279,11 @@ def dns_zone(o: One) -> None:
             data["record"] = [{"value": v} for v in values]
         else:
             data["records"] = values
-        o.resource(f"azurerm_dns_{type_.lower()}_record", data, suffix=r.get("name") or "root")
+        o.resource(
+            f"azurerm_dns_{type_.lower()}_record",
+            data,
+            suffix=o.record_suffix(r.get("name") or "root", type_),
+        )
 
 
 def load_balancer(o: One) -> None:

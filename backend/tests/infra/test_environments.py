@@ -10,13 +10,21 @@ import uuid
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from omnikrux.infra import codegen
+from omnikrux.infra.engine.creds import login_secrets
 from omnikrux.infra.engine.runs import _forget_destroyed, scope_variables, sensitive_variables
-from omnikrux.infra.environments import live_definition, managed_ids
+from omnikrux.infra.engine.tofu import Run, TofuFailed
+from omnikrux.infra.environments import (
+    attached_places,
+    definitions_version,
+    live_definition,
+    managed_ids,
+)
 from omnikrux.infra.models import (
     Account,
     Environment,
@@ -354,6 +362,45 @@ async def test_a_failed_apply_keeps_state_and_plans_again(build):
     await applied(client, await planned(client, env["id"]))
 
 
+async def test_a_secret_the_cloud_quotes_is_hidden_on_the_plan(build):
+    client = build.client
+    build.app.state.runs.extra_env["LOGIN_TOKEN"] = "login-token-value"
+    env = await new_env(client)
+    await define(client, env["id"], [{**vm("data"), "type": "database"}])
+    said = []
+
+    async def init(run):
+        pass
+
+    async def plan(run, *_more):
+        password = run.env["TF_VAR_data__password"]
+        said.extend([password, run.env["LOGIN_TOKEN"]])
+        run.on_line(f"refused {password} with {run.env['LOGIN_TOKEN']}")
+        raise TofuFailed(f"Invalid value {password} for {run.env['LOGIN_TOKEN']}")
+
+    with mock.patch.object(Run, "init", init), mock.patch.object(Run, "plan", plan):
+        started = await client.post(f"/api/infra/environments/{env['id']}/plans")
+        failed = await ended(client, started.json()["id"])
+    output = (await client.get(f"/api/infra/plans/{failed['id']}/output")).json()
+    assert failed["status"] == "failed"
+    assert failed["error"]["message"] == "Invalid value (secret) for (secret)"
+    assert "refused (secret) with (secret)" in output["lines"]
+    for value in said:
+        assert value not in json.dumps([failed, output])
+
+
+def test_logins_kept_in_files_count_as_secrets_and_key_ids_do_not(tmp_path):
+    (tmp_path / ".oci").mkdir()
+    (tmp_path / ".oci" / "session_token").write_text("oci-session-token")
+    (tmp_path / ".oci" / "session_key.pem").write_text("-----BEGIN KEY-----\nkey-body-line\n")
+    (tmp_path / "az-token.json").write_text('{"token": "azure-access-token"}')
+    env = {"OMNIKRUX_AZ_TOKEN": str(tmp_path / "az-token.json"), "OCI_AUTH": "SecurityToken",
+           "AWS_ACCESS_KEY_ID": "AKIDENTIFIER", "AWS_SECRET_ACCESS_KEY": "aws-secret"}  # fmt: skip
+    found = login_secrets(env, tmp_path)
+    assert {"azure-access-token", "oci-session-token", "key-body-line", "aws-secret"} <= found
+    assert "AKIDENTIFIER" not in found
+
+
 async def test_refusals_say_why(build):
     client = build.client
     env = await new_env(client)
@@ -548,6 +595,43 @@ async def test_keep_writes_core_fields_in_place_so_the_next_save_passes(build):
     assert "rules" not in block and "size_gb" not in block
     saved = await build.client.put(f"{url}/definitions", json={"definitions": [block]})
     assert saved.status_code == 200, saved.text
+
+
+async def test_a_plan_made_before_a_save_is_refused(build):
+    env = await new_env(build.client, "old")
+    await define(build.client, env["id"], [vm("web-1", size="a")])
+    plan = await planned(build.client, env["id"])
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env["id"])
+        row.definitions = [vm("web-1", size="b")]  # saved while the plan was being made
+        await session.commit()
+    answer = await build.client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "changed"
+
+
+async def test_the_list_asks_no_more_for_more_resources(build):
+    async def queries(keys: list[str]) -> int:
+        env = await new_env(build.client, f"n{len(keys)}")
+        async with build.app.state.sessionmaker() as session:
+            row = await session.get(Environment, env["id"])
+            row.applied = row.definitions = [vm(k) | {"adopted_from": k} for k in keys]
+            row.last_apply_at = NOW
+            await session.commit()
+        seen = []
+        engine = build.app.state.sessionmaker.kw["bind"].sync_engine
+
+        def count(*args):
+            seen.append(1)
+
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            answer = await build.client.get(f"/api/infra/environments/{env['id']}")
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        assert answer.status_code == 200, answer.text
+        return len(seen)
+
+    assert await queries(["a"]) == await queries(["b", "c", "d", "e", "f"])
 
 
 async def test_stop_managing_forgets_an_adopted_environment_and_keeps_the_cloud(build):
@@ -816,3 +900,59 @@ async def test_a_plan_applies_while_the_price_list_is_down(build):
     assert cost["monthly_usd"] is None
     assert cost["reason"] == "the price list could not be reached"
     await applied(client, plan)
+
+
+async def test_disks_stored_without_a_place_keep_theirs_and_a_browser_cannot_set_one(build):
+    client = build.client
+    env = await new_env(client)
+
+    def disk(key, **extras):
+        return vm(key) | {"type": "disk", "provider": "proxmox", "extras": extras,
+                          "links": [{"to": "web", "kind": "attach"}]}  # fmt: skip
+
+    machine = vm("web") | {"provider": "proxmox"}
+    old = [machine, disk("b"), disk("data")]
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env["id"])
+        row.definitions, row.applied = old, old
+        await session.commit()
+    before = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+
+    saved = await define(client, env["id"], [machine, disk("data", _slot=1)])
+    stored = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert stored["definitions"][1]["extras"] == {}  # the place is the server's own
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Environment, env["id"])
+        assert row.definitions[1]["extras"] == {"_slot": 2}
+    assert saved["version"] == definitions_version([machine, disk("data")])
+    assert saved["version"] != before["version"]
+
+
+async def test_a_plan_from_before_disks_kept_their_places_is_not_applied(build):
+    client = build.client
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web", size="s")])
+    plan = await planned(client, env["id"])
+    old = vm("data") | {"type": "disk", "links": [{"to": "web", "kind": "attach"}]}
+    async with build.app.state.sessionmaker() as session:
+        row = await session.get(Plan, plan["id"])
+        row.definitions = [*row.definitions, old]
+        saved = await session.get(Environment, env["id"])
+        saved.definitions = [*saved.definitions, old]
+        await session.commit()
+    answer = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert answer.status_code == 200, answer.text
+    done = await ended(client, plan["id"], ("applied", "failed"))
+    assert done["status"] == "failed" and done["error"]["code"] == "old_plan", done
+
+
+def test_the_state_says_where_an_attached_disk_is():
+    def one(kind, name, **attributes):
+        return {"type": kind, "name": name, "instances": [{"attributes": attributes}]}
+
+    state = {"resources": [
+        one("aws_volume_attachment", "data", device_name="/dev/sdg"),
+        one("azurerm_virtual_machine_data_disk_attachment", "logs", lun=0),
+        one("aws_instance", "vm"),
+    ]}  # fmt: skip
+    assert attached_places(state) == {"data": 2, "logs": 1}

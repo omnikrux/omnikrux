@@ -58,7 +58,7 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
     passed = {"H4", "H7", "H9", "H15", "H16", "A1", "A2", "C1"}
     assert {p["check"] for p in view["passed"]} == passed
     kept = (
-        await (await app_for("viewer")).get(f"/api/compliance/scans/{view['scan']['id']}")
+        await (await app_for("auditor")).get(f"/api/compliance/scans/{view['scan']['id']}")
     ).json()
     assert kept["facts"].pop("access_area")["leavers"] == []
     assert kept["facts"].pop("changes") == {

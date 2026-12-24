@@ -2,7 +2,10 @@
 
 import time
 
+import pytest
+
 from omnikrux.monitoring.transfer.grafana.alerts import _seconds
+from omnikrux.monitoring.transfer.grafana.expressions import convert_expr
 from omnikrux.monitoring.transfer.grafana.layout import _px
 from omnikrux.monitoring.transfer.grafana.panels import _one_panel_for_repeat
 
@@ -21,3 +24,10 @@ def test_repeat_still_swaps_the_label_compare():
     queries = [{"expr": 'up{env="$env"}', "legend": ""}]
     _one_panel_for_repeat("env", queries, "t")
     assert queries[0]["expr"] == 'up{env=~"$env"}'
+
+
+@pytest.mark.parametrize("piece", ["[[a:", "${a:", "[["])
+def test_unclosed_variables_are_cheap(piece):
+    started = time.monotonic()
+    convert_expr(piece * (200_000 // len(piece)), frozenset())
+    assert time.monotonic() - started < 1
