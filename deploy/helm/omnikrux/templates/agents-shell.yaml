@@ -1,0 +1,92 @@
+{{- if .Values.agents.enabled }}
+{{- $name := printf "%s-agents-shell" (include "omnikrux.name" .) }}
+{{- $shell := .Values.agents.shell }}
+# The agent terminal's shell: the person's home and the internet, nothing of OmniKrux's. No join
+# key, no service account token, no service links and none of the global extraEnv (it may hold
+# secrets). The process limit Compose sets (pids) is the kubelet's podPidsLimit here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "omnikrux.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}  # one writer on the home volume
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: agents-shell}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: omnikrux, app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: agents-shell}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "omnikrux.podSecurity" . | nindent 6 }}
+      # A fresh volume has no /home/agent (the image's own is hidden by the mount).
+      initContainers:
+        - name: home
+          image: {{ $shell.image.repository }}:{{ $shell.image.tag }}
+          imagePullPolicy: {{ $shell.image.pullPolicy }}
+          workingDir: /  # the image's own workdir would be made by the runtime, as root
+          command: [sh, -c, "mkdir -p -m 700 /home/agent"]
+          {{- include "omnikrux.containerSecurity" . | nindent 10 }}
+          volumeMounts: [{name: home, mountPath: /home}]
+      containers:
+        - name: agents-shell
+          image: {{ $shell.image.repository }}:{{ $shell.image.tag }}
+          imagePullPolicy: {{ $shell.image.pullPolicy }}
+          {{- include "omnikrux.containerSecurity" . | nindent 10 }}
+          env:
+            - {name: AGENTS_HUB_HOST, value: "{{ include "omnikrux.name" . }}-hub-direct"}
+          ports: [{name: shell, containerPort: 7681}]
+          readinessProbe:
+            tcpSocket: {port: shell}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: shell}
+            periodSeconds: 20
+            failureThreshold: 6
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: home, mountPath: /home}
+          resources: {{- toYaml $shell.resources | nindent 12 }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - name: home
+          persistentVolumeClaim: {claimName: {{ $name }}-home}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "omnikrux.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: agents-shell}
+  ports: [{name: shell, port: 7681, targetPort: shell}]
+---
+# The shell reaches the hub's web port through this headless Service, which answers with the hub
+# pod's own address: a network plugin that checks rules before it translates a Service address
+# (kindnet does) would block the hub's ClusterIP, which sits in a private range.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "omnikrux.name" . }}-hub-direct
+  labels: {{- include "omnikrux.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, omnikrux/component: hub}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-home
+  labels: {{- include "omnikrux.labels" . | nindent 4 }}
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $shell.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources: {requests: {storage: {{ $shell.persistence.size }}}}
+{{- end }}

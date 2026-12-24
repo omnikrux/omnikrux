@@ -289,3 +289,175 @@ def test_extra_env_and_join_key_version_reach_the_pods():
         helm_template("existingJoinKeySecret=mine", f"joinKeyVersion={v}").stdout for v in "ab"
     )
     assert first != second  # the pod annotation moves with the version
+
+
+# X181: the agent terminal in the chart, off by default.
+KEY = "joinKey=" + "k" * 40
+
+
+def _render(*sets: str, chart: Path = CHART) -> list[dict]:
+    done = helm_template(KEY, *sets, chart=chart)
+    assert done.returncode == 0, done.stderr
+    return [d for d in yaml.safe_load_all(done.stdout) if d]
+
+
+def _by(docs: list[dict], kind: str, suffix: str) -> dict:
+    return next(d for d in docs if d["kind"] == kind and d["metadata"]["name"].endswith(suffix))
+
+
+def _env(deployment: dict) -> dict:
+    return {e["name"]: e for e in deployment["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+
+@pytest.mark.helm
+def test_agents_is_off_by_default_and_changes_only_the_join_key():
+    docs = _render()
+    assert not [d for d in docs if "agents" in d["metadata"]["name"]]
+    assert "OMNIKRUX_JOIN_KEY_AGENTS" not in _env(_by(docs, "Deployment", "-hub"))
+    assert "agents" not in _env(_by(docs, "Deployment", "-hub"))["OMNIKRUX_APP_HOSTS"]["value"]
+    assert "join-key-agents" in _by(docs, "Secret", "-join-key")["data"]
+
+
+@pytest.mark.helm
+def test_agents_on_renders_the_app_and_a_closed_in_shell():
+    docs = _render("agents.enabled=true", "extraEnv.SECRET_THING=x")
+    app, shell = _by(docs, "Deployment", "-agents"), _by(docs, "Deployment", "-agents-shell")
+    assert _env(_by(docs, "Deployment", "-hub"))["OMNIKRUX_JOIN_KEY_AGENTS"]
+    assert _env(app)["OMNIKRUX_JOIN_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "join-key-agents"
+    assert _env(app)["OMNIKRUX_AGENTS_SHELL"]["value"] == "x-omnikrux-agents-shell:7681"
+    pod = shell["spec"]["template"]["spec"]
+    [container] = pod["containers"]
+    # no join key, no OmniKrux data, no token and none of the global extraEnv (it may hold secrets)
+    assert [e["name"] for e in container["env"]] == ["AGENTS_HUB_HOST"]
+    assert pod["automountServiceAccountToken"] is False and pod["enableServiceLinks"] is False
+    assert shell["spec"]["strategy"] == {"type": "Recreate"}
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert container["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+    assert pod["securityContext"]["runAsUser"] == 10001
+    mounts = {m["mountPath"]: m["name"] for m in container["volumeMounts"]}
+    assert set(mounts) == {"/tmp", "/home"}
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert "emptyDir" in volumes[mounts["/tmp"]]
+    assert set(volumes) == set(mounts.values())  # nothing else of the release is mounted
+    # a fresh volume has no /home/agent: an init container makes it
+    [init] = pod["initContainers"]
+    assert init["workingDir"] == "/"  # else the runtime makes /home/agent as root
+    assert "/home/agent" in " ".join(init["command"])
+    assert container["resources"]["limits"] == {"memory": "4Gi", "cpu": "2"}
+    claim = _by(docs, "PersistentVolumeClaim", "-agents-shell-home")
+    assert claim["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+    assert claim["spec"]["resources"]["requests"]["storage"] == "10Gi"
+    assert _by(docs, "Service", "-agents-shell")["spec"]["ports"][0]["port"] == 7681
+
+
+def _shell_policy(docs: list[dict]) -> dict:
+    return _by(docs, "NetworkPolicy", "-agents-shell")["spec"]
+
+
+@pytest.mark.helm
+def test_agents_shell_network_rules():
+    docs = _render("agents.enabled=true")
+    spec = _shell_policy(docs)
+    assert spec["podSelector"]["matchLabels"]["omnikrux/component"] == "agents-shell"
+    assert spec["policyTypes"] == ["Ingress", "Egress"]
+    # in: the agents app only, its port only
+    [rule] = spec["ingress"]
+    assert rule["ports"] == [{"port": 7681}]
+    assert rule["from"][0]["podSelector"]["matchLabels"]["omnikrux/component"] == "agents"
+    # out: DNS, the hub's web port, the internet minus every private range; nothing else
+    egress = spec["egress"]
+    assert len(egress) == 3
+    dns, hub, net = egress
+    assert {p["port"] for p in dns["ports"]} == {53}
+    assert dns["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] == (
+        "kube-system"
+    )
+    assert hub["ports"] == [{"port": 8080, "protocol": "TCP"}]
+    assert hub["to"][0]["podSelector"]["matchLabels"]["omnikrux/component"] == "hub"
+    assert "namespaceSelector" not in hub["to"][0]
+    v4, v6 = (t["ipBlock"] for t in net["to"])
+    for cidr in (
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "100.64.0.0/10",
+        "169.254.0.0/16",
+    ):
+        assert cidr in v4["except"]
+    assert "168.63.129.16/32" in v4["except"] and "100.100.100.200/32" in v4["except"]
+    assert v4["cidr"] == "0.0.0.0/0" and v6["cidr"] == "::/0"
+    assert {"fc00::/7", "fe80::/10"} <= set(v6["except"])
+    assert "ports" not in net  # the internet on any port, as Compose
+    # the hub's internal port 8081 is never opened to the shell
+    assert "8081" not in str(egress)
+    # the hub's web port admits the shell; its internal port still only the apps
+    hub_spec = _by(docs, "NetworkPolicy", "-hub")["spec"]
+    shell_rule = next(r for r in hub_spec["ingress"] if r["ports"] == [{"port": 8080}])
+    assert shell_rule["from"][0]["podSelector"]["matchLabels"]["omnikrux/component"] == (
+        "agents-shell"
+    )
+    internal = next(r for r in hub_spec["ingress"] if r["ports"] == [{"port": 8081}])
+    assert "agents-shell" not in str(internal)
+    apps = _by(docs, "NetworkPolicy", "-apps")["spec"]
+    # no other pod is allowed to reach the shell: the apps policy never lists it as a source
+    assert "agents-shell" not in str(apps["ingress"])
+
+
+@pytest.mark.helm
+def test_agents_shell_egress_allow_opens_single_ranges():
+    docs = _render("agents.enabled=true", "agents.shell.egressAllow={10.1.2.3/32}")
+    egress = _shell_policy(docs)["egress"]
+    assert {"to": [{"ipBlock": {"cidr": "10.1.2.3/32"}}]} in egress
+
+
+@pytest.mark.helm
+def test_agents_with_network_rules_off_renders_none_and_values_say_so():
+    assert not [
+        d
+        for d in _render("agents.enabled=true", "networkPolicy.enabled=false")
+        if d["kind"] == "NetworkPolicy"
+    ]
+    assert "whole cluster" in (CHART / "values.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.helm
+def test_agents_shell_reaches_the_hub_through_a_headless_service():
+    docs = _render("agents.enabled=true", "hub.service.port=9000")
+    direct = _by(docs, "Service", "-hub-direct")
+    assert direct["spec"]["clusterIP"] == "None"
+    assert direct["spec"]["ports"][0]["port"] == 8080
+    env = _env(_by(docs, "Deployment", "-agents-shell"))
+    assert env["AGENTS_HUB_HOST"]["value"] == "x-omnikrux-hub-direct"
+
+
+@pytest.mark.helm
+def test_agents_and_every_other_app_pass_the_hardening_checks():
+    docs = _render(*(f"{app}.enabled=true" for app in (*APPS, "agents")))
+    for pod, container in _containers(docs):
+        assert pod["securityContext"]["runAsNonRoot"] is True, container["name"]
+        assert container["securityContext"]["readOnlyRootFilesystem"] is True, container["name"]
+        assert pod["automountServiceAccountToken"] is False, container["name"]
+
+
+@pytest.mark.helm
+def test_an_old_secret_without_the_agents_key_only_matters_when_agents_is_on(tmp_path):
+    chart = shutil.copytree(CHART, tmp_path / "chart")
+    secret = chart / "templates" / "secret.yaml"
+    lookup = 'lookup "v1" "Secret" .Release.Namespace $name'
+    secret.write_text(
+        secret.read_text(encoding="utf-8").replace(lookup, ".Values.found"), encoding="utf-8"
+    )
+    old = [f"found.data.join-key-{app}=x" for app in APPS]
+    off = helm_template("existingJoinKeySecret=mine", *old, chart=chart)
+    assert off.returncode == 0, off.stderr
+    on = helm_template("existingJoinKeySecret=mine", *old, "agents.enabled=true", chart=chart)
+    assert on.returncode != 0 and "has no join-key-agents:" in on.stderr
+
+
+@pytest.mark.helm
+def test_the_old_keys_do_not_change_when_agents_arrives():
+    on, off = (
+        _by(_render(*sets), "Secret", "-join-key")["data"]
+        for sets in (("agents.enabled=true",), ())
+    )
+    assert on == off  # derived from the seed: an upgraded install keeps every key it had

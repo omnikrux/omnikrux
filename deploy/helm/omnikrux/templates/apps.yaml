@@ -31,6 +31,9 @@ spec:
             {{- include "omnikrux.appJoinKey" (dict "root" $ "id" $id) | nindent 12 }}
             - {name: OMNIKRUX_HUB_URL, value: "http://{{ include "omnikrux.name" $ }}-hub-internal:8081"}
             - {name: OMNIKRUX_APP_URL, value: "http://{{ $name }}:{{ $port }}"}
+            {{- if eq $id "agents" }}
+            - {name: OMNIKRUX_AGENTS_SHELL, value: "{{ $name }}-shell:7681"}
+            {{- end }}
             {{- include "omnikrux.extraEnv" (list $.Values.extraEnv $app.extraEnv) | nindent 12 }}
           ports: [{name: http, containerPort: {{ $port }}}]
           # exec, not httpGet: the hub refuses a Host header that is a pod address
