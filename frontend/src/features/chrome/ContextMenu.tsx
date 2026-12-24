@@ -35,17 +35,21 @@ export function isMenuKey(e: KeyboardEvent): boolean {
   return e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey);
 }
 
-export function ContextMenu({ anchor, label, items, onClose }: {
+export function ContextMenu({ anchor, label, items, onClose, returnTo }: {
   anchor: MenuAnchor;
   label: string;
   items: readonly MenuItem[];
   onClose(): void;
+  /** Where the keyboard goes when the menu closes by Esc or a choice; the trigger otherwise. */
+  returnTo?(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const uid = useId();
   const close = (restore: boolean) => {
     onClose();
-    if (restore && anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
+    if (!restore) return;
+    if (returnTo) returnTo();
+    else if (anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
   };
 
   useLayoutEffect(() => {
@@ -56,16 +60,27 @@ export function ContextMenu({ anchor, label, items, onClose }: {
     const top = at(anchor.y, menu.offsetHeight, window.innerHeight);
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
-    menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    // With every item off, the menu itself takes focus so Esc still works.
+    (menu.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? menu).focus({ preventScroll: true });
   }, [anchor]);
 
   useEffect(() => {
     const outside = (e: PointerEvent) => {
-      if (e.target instanceof Node && !ref.current?.contains(e.target)) onClose();
+      // The trigger toggles the menu itself: closing here would let its click reopen it.
+      if (e.target instanceof Node && !ref.current?.contains(e.target)
+        && !(anchor.trigger.hasAttribute("aria-haspopup") && anchor.trigger.contains(e.target))) onClose();
     };
     window.addEventListener("pointerdown", outside, true);
-    return () => window.removeEventListener("pointerdown", outside, true);
-  }, [onClose]);
+    // The menu sits where it opened, so a scroll elsewhere or a resize would leave it floating: close it.
+    const moved = (e: Event) => { if (e.target instanceof Node && e.target.contains(anchor.trigger)) onClose(); };
+    window.addEventListener("scroll", moved, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("scroll", moved, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose, anchor]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -91,7 +106,7 @@ export function ContextMenu({ anchor, label, items, onClose }: {
   };
 
   return createPortal(
-    <div ref={ref} role="menu" aria-label={label} className={s.menu} onKeyDown={onKeyDown}
+    <div ref={ref} role="menu" aria-label={label} tabIndex={-1} className={s.menu} onKeyDown={onKeyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onClose(); }}>
       {items.map((item) => (

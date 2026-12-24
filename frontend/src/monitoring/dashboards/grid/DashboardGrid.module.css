@@ -87,11 +87,6 @@
   }
 }
 
-/* A tile whose ⋯ menu is open draws over its neighbours, so the menu isn't hidden under them. */
-.tile:has([aria-haspopup="menu"][aria-expanded="true"]) {
-  z-index: 4;
-}
-
 .tile[data-dragging] {
   z-index: 3;
   border-color: color-mix(in srgb, var(--focus) 70%, var(--rule));

@@ -539,6 +539,17 @@ describe("Edit mode", () => {
     notBody();
   });
 
+  it("the panel menu is drawn on the page, outside the tile, and Esc goes back to the tile", async () => {
+    const { user } = await editing();
+    await user.click(within(tile("Requests")).getByRole("button", { name: "Panel actions for Requests" }));
+    const menu = screen.getByRole("menu", { name: "Panel actions for Requests" });
+    expect(menu.parentElement).toBe(document.body);
+    expect(tile("Requests").contains(menu)).toBe(false);
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(screen.queryByRole("menu", { name: "Panel actions for Requests" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(tile("Requests")));
+  });
+
   it("the panel menu duplicates and removes by mouse", async () => {
     const { user } = await editing();
     const more = within(tile("Requests")).getByRole("button", { name: "Panel actions for Requests" });
