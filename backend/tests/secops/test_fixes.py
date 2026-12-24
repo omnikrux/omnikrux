@@ -2,6 +2,7 @@
 then opens a branch and a PR; the hourly look closes the loop."""
 
 import re
+import time
 
 from sqlalchemy import select
 
@@ -170,3 +171,18 @@ def test_mask_hides_quoted_named_and_block_secrets():
         "name: DB_PASSWORD\r\n  value: secret9",
     ):
         assert "secret9" not in mask(text), mask(text)
+
+
+def test_mask_stays_quick_on_one_long_line():
+    # a scanned repository can hold such a line
+    n = 200_000
+    bad = ["a.", "password", "name: " + "password", "password" + " " * 20]
+    for piece in bad + ["name: "]:
+        text = piece * (n // len(piece))
+        start = time.monotonic()
+        mask(text)
+        assert time.monotonic() - start < 2, piece
+    text = "password" + " " * n
+    start = time.monotonic()
+    mask(text)
+    assert time.monotonic() - start < 2
