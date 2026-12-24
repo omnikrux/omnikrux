@@ -1,6 +1,7 @@
 """What the model may read: secrets hidden, long texts cut, every result a data block."""
 
 import json
+import time
 
 import pytest
 
@@ -312,3 +313,32 @@ def test_no_part_of_a_secret_env_value_is_left(yaml):
 def test_a_value_without_a_name_takes_nothing_else_with_it():
     yaml = "args:\n  - value: 5\nspec:\n  containers:\n  - image: web\n    name: auth-service\n"
     assert mask({"yaml": yaml})["yaml"] == yaml
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- name: DB_PASSWORD\n  value: hunter2\n",
+        "- name: DB_PASSWORD\n  value:\n    hunter2\n",
+        "- name: DB_PASSWORD\n  value:\n\n    hunter2\n",
+        "- value: hunter2\n  name: DB_PASSWORD\n",
+        "- value:\n    hunter2\n  name: DB_PASSWORD\n",
+        "kind: Secret\ndata:\n  pw: hunter2\n",
+    ],
+)
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_secrets_are_hidden_on_the_next_line_and_with_crlf(text, end):
+    got = mask_text(text.replace("\n", end))
+    assert "hunter2" not in got and HIDDEN in got
+    assert mask_text(got) == got
+
+
+def test_a_name_with_an_empty_value_takes_nothing_of_its_neighbour():
+    text = "- name: DB_PASSWORD\n  value:\n  valueFrom: x\n- name: A\n  value: b\n"
+    assert mask_text(text) == text
+
+
+def test_many_blank_lines_are_read_at_once():
+    started = time.monotonic()
+    mask_text("\n" * 200_000 + "kind: Secret")
+    assert time.monotonic() - started < 5

@@ -33,6 +33,7 @@ POLL_SECONDS = 0.5  # between reads of the pod while it starts
 NODE_SHELL_NAMESPACE = "default"
 NODE_SHELL_CONTAINER = "shell"
 NODE_SHELL_LABEL = "omnikrux.dev/node-shell"
+NODE_SHELL_PREFIX = "omnikrux-node-shell-"
 NODE_SHELL_DEADLINE = 900  # seconds: the pod stops by itself even if nobody deletes it
 # Into the host's mount, UTS, IPC, network and PID namespaces, through PID 1 (hostPID).
 NSENTER = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sh"]
@@ -62,7 +63,7 @@ def new_debug_container_name() -> str:
 
 def new_node_shell_pod_name() -> str:
     """Chosen before the pod is created, so its audit record can name it."""
-    return f"omnikrux-node-shell-{_suffix()}"
+    return f"{NODE_SHELL_PREFIX}{_suffix()}"
 
 
 def is_node_shell(pod: dict) -> bool:

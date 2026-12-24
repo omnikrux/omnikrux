@@ -75,3 +75,11 @@ func TestErrorsCarryOmniKruxWords(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestARefusedPlanSaysTheDraftStays(t *testing.T) {
+	c, _ := fake(t, `[{"key":"db","action":"delete"}]`)
+	err := converge(c, "e1", "dev", false, nil, map[string]bool{})
+	if err == nil || !strings.Contains(err.Error(), "stay saved as a draft") {
+		t.Fatalf("got %v", err)
+	}
+}

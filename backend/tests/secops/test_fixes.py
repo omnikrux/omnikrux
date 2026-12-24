@@ -2,11 +2,13 @@
 then opens a branch and a PR; the hourly look closes the loop."""
 
 import re
+import time
 
 from sqlalchemy import select
 
 from omnikrux.secops import scanner
 from omnikrux.secops.models import Scan
+from omnikrux.secops.rules.base import mask
 from tests.secops.conftest import connect, settled
 
 DOCKER = "FROM node:latest\nRUN npm ci\n"
@@ -147,3 +149,40 @@ def test_fix_diff_and_edits_mask_secrets_in_context_lines():
     assert "hunter2" not in fix_out(fix)["diff"]
     [edit] = masked_edits([{"path": "ci.yml", "old": "password: hunter2hunter2\nx", "new": "y"}])
     assert "hunter2" not in edit["old"] and edit["new"] == "y"
+
+
+def test_mask_hides_quoted_named_and_block_secrets():
+    text = (
+        '"password": "correct horse battery"\n'
+        "- name: DB_PASSWORD\n  value: hunter22xyz\n"
+        "-----BEGIN RSA PRIVATE KEY-----\nMIIEabc123\n-----END RSA PRIVATE KEY-----\n"
+        "token: $ALREADY_A_VARIABLE\n"
+    )
+    shown = mask(text)
+    for hidden in ("horse", "hunter22", "MIIEabc"):
+        assert hidden not in shown, shown
+    assert "$ALREADY_A_VARIABLE" in shown
+    for text in (
+        "password: abcd,secret9",
+        "password: ab,secret9",
+        'password: "secret9 and on',
+        "private_key: -----BEGIN RSA PRIVATE KEY-----\nsecret9\n",
+        "-----BEGIN RSA PRIVATE KEY-----\n-DEK-Info: AES-128-CBC\n-secret9",
+        "name: DB_PASSWORD\r\n  value: secret9",
+    ):
+        assert "secret9" not in mask(text), mask(text)
+
+
+def test_mask_stays_quick_on_one_long_line():
+    # a scanned repository can hold such a line
+    n = 200_000
+    bad = ["a.", "password", "name: " + "password", "password" + " " * 20]
+    for piece in bad + ["name: "]:
+        text = piece * (n // len(piece))
+        start = time.monotonic()
+        mask(text)
+        assert time.monotonic() - start < 2, piece
+    text = "password" + " " * n
+    start = time.monotonic()
+    mask(text)
+    assert time.monotonic() - start < 2

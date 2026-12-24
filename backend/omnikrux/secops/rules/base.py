@@ -89,15 +89,23 @@ def apply_edits(text: str, edits: Sequence[Edit]) -> str:
 
 
 _KEY = r"(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
-_ASSIGN = re.compile(rf"(?i)(\b[\w.-]*{_KEY}[\w.-]*\s*[:=]\s*)([\"']?)(?![\"']?\$)([^\s\"']{{4,}})")
+_ASSIGN = re.compile(
+    rf"(?i)({_KEY}[\w.-]{{0,100}}[\"']?\s*[:=]\s*)(?![\"']?\$)"
+    r"(?:\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"']{4,})"  # an unclosed quote hides the line
+)
+_PAIR = re.compile(  # Kubernetes: `- name: DB_PASSWORD` with the value on the next line
+    rf"(?i)(\bname:[ \t]*[\"']?[\w.-]{{0,200}}?{_KEY}[\w.-]{{0,100}}[\"']?[ \t]*\r?\n[ \t+-]*value:[ \t]*)(?![\"']?\$)(\S.*)"
+)
 _TOKENS = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|AKIA[0-9A-Z]{16}"
-    r"|xox[baprs]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
+    r"|xox[baprs]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"(?:(?!-----BEGIN)[\s\S])*?(?:-----END [A-Z ]*PRIVATE KEY-----|(?=-----BEGIN)|\Z)|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
 )
 
 
 def mask(text: str) -> str:
-    return _TOKENS.sub("***", _ASSIGN.sub(lambda m: f"{m[1]}{m[2]}***", text))
+    # key blocks go first: the assignment pattern would eat their first line
+    return _ASSIGN.sub(r"\1***", _PAIR.sub(r"\1***", _TOKENS.sub("***", text)))
 
 
 def hit(

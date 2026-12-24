@@ -52,3 +52,23 @@ async def test_a_node_shell_pod_needs_admin(app, fake_api, fake_channel):  # noq
     await start(app, ws, NODE_POD, namespace="default", **params)
     assert ws.closed == (4403, None) and "Admin" in ws.sent[0]["message"], ws.sent
     assert await records(app) == []
+
+
+async def test_without_compliance_a_node_shell(app, fake_api, fake_channel):  # noqa: F811
+    switch(app[0], False)
+    fake_api.pods[("default", NODE_POD)] = node_shell()
+    ws = BrowserSocket(app[0])
+    grant = Grant("operator", "kubernetes", cluster=app[1], namespace="default")
+    ws.scope = {SCOPE_KEY: Identity("user", "p1", "Pat", "pat@example.test", "sso", (grant,))}
+    await start(app, ws, NODE_POD, namespace="default")
+    assert ws.closed == (4403, None), ws.sent
+    ws = socket(app[0], "operator", app[1])
+    handler = start(app, ws, NODE_POD, namespace="default")
+    ws.leave()
+    await handler
+    assert len(await records(app)) == 1
+    fake_api.pods[("default", NODE_POD)] = pod(NODE_POD)  # its label taken off
+    ws = BrowserSocket(app[0])
+    ws.scope = {SCOPE_KEY: Identity("user", "p1", "Pat", "pat@example.test", "sso", (grant,))}
+    await start(app, ws, NODE_POD, namespace="default")
+    assert ws.closed == (4403, None), ws.sent
