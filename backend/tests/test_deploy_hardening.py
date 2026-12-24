@@ -73,6 +73,22 @@ def test_build_context_is_an_allow_list():
         assert [f for f in tracked if re.fullmatch(regex, f)] == [], pattern
 
 
+def test_no_google_gke_plugin_in_any_image():
+    # Its archive has no licence, so it is not republished; the hub makes that token itself.
+    text = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    assert "dl.google.com" not in text
+    assert "/usr/local/bin/gke-gcloud-auth-plugin" not in text
+    assert "GKE_PLUGIN" not in text
+    assert "COPY --from=plugins /out/kubelogin /usr/local/bin/" in text
+
+
+def test_pip_setuptools_ignore_covers_only_that_version():
+    # The "Python" path matches every image, so the entry also names the one package version.
+    text = (REPO / ".trivyignore.yaml").read_text(encoding="utf-8")
+    entry = text.split("- id: CVE-2025-47273")[1].split("\n  - id:")[0]
+    assert "- pkg:pypi/setuptools@70.3.0" in entry
+
+
 def test_every_image_ships_licences():
     ignore = (REPO / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert "!licenses" in ignore
