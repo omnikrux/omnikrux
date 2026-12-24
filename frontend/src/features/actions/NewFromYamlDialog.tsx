@@ -191,6 +191,8 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
       editor?.destroy();
     };
   }, [writing]);
+  // The plan is for the text that was sent: it cannot change under a review being read.
+  useEffect(() => editorRef.current?.setReadOnly(reviewing), [reviewing]);
   useEffect(() => {
     if (editorState === "ready" && writing) editorRef.current?.focus();
   }, [editorState]);
@@ -223,13 +225,13 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
       {writing ? <>
         <div className={s.fields}>
           {clusters.length > 1 && <label>Cluster
-            <select className={ad.input} value={cluster} onChange={(e) => setCluster(e.target.value)}>
+            <select className={ad.input} value={cluster} disabled={reviewing} onChange={(e) => setCluster(e.target.value)}>
               <option value="" disabled>Choose a cluster</option>
               {clusters.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </label>}
           <label>Namespace for documents without one
-            <input className={ad.input} list={`${id}-ns`} value={ns} maxLength={63} spellCheck={false} autoComplete="off" onChange={(e) => setNs(e.target.value)} />
+            <input className={ad.input} list={`${id}-ns`} value={ns} disabled={reviewing} maxLength={63} spellCheck={false} autoComplete="off" onChange={(e) => setNs(e.target.value)} />
             <datalist id={`${id}-ns`}>{namespacesOf(cluster).map((n) => <option key={n} value={n} />)}</datalist>
           </label>
         </div>

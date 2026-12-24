@@ -9,6 +9,7 @@ import { container, describeBody, resourceDescribe } from "../../test/describe";
 import { ActionsProvider } from "../actions/ActionsProvider";
 import { Inspector } from "../inspector/Inspector";
 import { ForwardsMenu } from "./ForwardsMenu";
+import { servicePorts } from "./ForwardDialog";
 
 afterEach(() => {
   cleanup();
@@ -343,5 +344,13 @@ describe("forwards menu", () => {
     wrap(<ForwardsMenu />);
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("service ports", () => {
+  it("offers only TCP ports", () => {
+    const row = (port: string, protocol: string) => [{ text: null }, { text: port }, { text: protocol }];
+    const sections = [{ title: "Ports", columns: ["Name", "Port", "Protocol"], rows: [row("53", "UDP"), row("53", "TCP"), row("8125", "UDP")] }];
+    expect(servicePorts(sections)).toEqual([{ port: 53, label: "53/TCP", hint: null }]);
   });
 });

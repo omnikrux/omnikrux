@@ -61,6 +61,10 @@ export function gapMarker(from: string, to: string): string {
   return `Reconnected, lines between ${formatTs(from)} and ${formatTs(to)} may be missing`;
 }
 
+function podGapMarker(pod: string, from: string, to: string): string {
+  return `Reconnected, lines from ${pod} between ${formatTs(from)} and ${formatTs(to)} may be missing`;
+}
+
 export function droppedMarker(count: number): string {
   const n = count.toLocaleString("en-US");
   return `${n} ${count === 1 ? "line" : "lines"} dropped because the page fell behind the stream`;
@@ -109,23 +113,28 @@ class ResumePoints {
     return min?.ts ?? null;
   }
 
-  /** True for a line of the reopened stream that was already shown. */
-  skipper(): (line: LogLine) => boolean {
-    const left = new Map([...this.pods].map(([pod, p]) => [pod, { key: p.key, count: p.count }]));
+  /**
+   * For the stream reopened at `since`: true for a line that was already shown. A pod whose replay
+   * starts after its last shown line, although `since` covers that line, had lines cut: its last
+   * stamp is returned, once.
+   */
+  skipper(since: string): (line: LogLine) => boolean | string {
+    const from = tsKey(since)!;
+    const left = new Map([...this.pods].map(([pod, p]) => [pod, { ts: p.ts, key: p.key, count: p.count, seen: false }]));
     return (line) => {
       const at = left.get(line.pod);
       if (at === undefined) return false;
       const key = line.ts === null ? null : tsKey(line.ts);
       if (key !== null) {
         const order = compareTs(key, at.key);
-        if (order < 0) return true;
-        if (order === 0 && at.count > 0) {
-          at.count -= 1;
+        if (order < 0 || (order === 0 && at.count > 0)) {
+          if (order === 0) at.count -= 1;
+          at.seen = true;
           return true;
         }
       }
       left.delete(line.pod); // past the resume point: everything from here on is new
-      return false;
+      return key !== null && !at.seen && compareTs(at.key, from) >= 0 && compareTs(key, at.key) > 0 ? at.ts : false;
     };
   }
 }
@@ -170,7 +179,7 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let cancelFrame: (() => void) | null = null;
     let attempt = 0;
-    let skip: ((line: LogLine) => boolean) | null = null;
+    let skip: ((line: LogLine) => boolean | string) | null = null;
     /** Set on reconnect: the stamp the gap starts at, until the first new line says where it ends. */
     let gapFrom: string | null = null;
 
@@ -192,11 +201,14 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
           out.push(entry);
           continue;
         }
-        if (skip?.(entry)) continue;
+        const seen = skip?.(entry) ?? false;
+        if (seen === true) continue;
+        const marked = gapFrom; // the stream-wide marker below may already say the same
         if (gapFrom !== null) {
           out.push({ marker: gapMarker(gapFrom, entry.ts ?? new Date().toISOString()) });
           gapFrom = null;
         }
+        if (seen && seen !== marked) out.push({ marker: podGapMarker(entry.pod, seen, entry.ts!) });
         resume.shown(entry);
         const tail = tailRef.current;
         if (!tail.full && entry.ts !== null && Date.parse(entry.ts) < tail.opened) {
@@ -212,7 +224,7 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
     const connect = () => {
       const since = resume.sinceTime();
       if (since !== null) {
-        skip = resume.skipper();
+        skip = resume.skipper(since);
         gapFrom ??= since;
       }
       const ws = new WebSocket(logsUrl(p, since));

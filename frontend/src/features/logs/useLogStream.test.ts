@@ -303,3 +303,29 @@ describe("useLogStream", () => {
     expect(FakeWebSocket.last.params.get("since_time")).toBe("2026-11-07T14:00:09Z");
   });
 });
+
+describe("useLogStream with several pods", () => {
+  it("marks a cut replay of the only pod once", () => {
+    const { result } = open();
+    const ws1 = FakeWebSocket.last;
+    act(() => ws1.emit({ type: "lines", lines: [line("2026-11-07T14:04:10.000Z", "a1")] }));
+    act(() => ws1.drop(1006));
+    act(() => void vi.advanceTimersByTime(1000));
+    act(() => FakeWebSocket.last.emit({ type: "lines", lines: [line("2026-11-07T14:09:00.000Z", "a9")] }));
+    expect(shown(result.current.buffer)).toEqual(["a1", "[Reconnected, lines between 14:04:10.000 and 14:09:00.000 may be missing]", "a9"]);
+  });
+
+  it("names a pod whose replayed lines start after its last one shown", () => {
+    const { result } = open({ ...base, pod: undefined, selector: "app=web" });
+    const ws1 = FakeWebSocket.last;
+    act(() => ws1.emit({ type: "lines", lines: [line("2026-11-07T14:04:10.000Z", "a1", "web-a"), line("2026-11-07T14:04:11.000Z", "b1", "web-b")] }));
+    act(() => ws1.drop(1006));
+    act(() => void vi.advanceTimersByTime(1000));
+    const ws2 = FakeWebSocket.last;
+    act(() => ws2.emit({ type: "lines", lines: [line("2026-11-07T14:04:10.000Z", "a1", "web-a"), line("2026-11-07T14:04:12.000Z", "a2", "web-a")] }));
+    act(() => ws2.emit({ type: "lines", lines: [line("2026-11-07T14:09:00.000Z", "b9", "web-b")] }));
+    const all = shown(result.current.buffer);
+    expect(all.filter((t) => t.includes("web-b"))).toEqual(["[Reconnected, lines from web-b between 14:04:11.000 and 14:09:00.000 may be missing]"]);
+    expect(all.filter((t) => t.includes("web-a"))).toEqual([]);
+  });
+});

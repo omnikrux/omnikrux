@@ -9,6 +9,7 @@ import { clock } from "../ChannelsSection";
 import { Drawer } from "../Drawer";
 import { useConfirm } from "../../shell/ReviewSheet";
 import { useDirectory, useReload, type Directory } from "./data";
+import { Stale } from "./Stale";
 
 const URL = "/api/hub/sso/directory";
 const OLD_MS = 2 * 24 * 3600 * 1000; // a read older than two days is shown as old, never as current
@@ -32,7 +33,7 @@ export function DirectoryCard({ admin }: { admin: boolean }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const wrap = (x: ReactNode) => <SettingsSection title="Directory" hint="Who OmniKrux counts as your people, read from your sign-in provider. Read only.">{x}</SettingsSection>;
-  if (dir.isError) return wrap(<p role="alert" className={h.err}>The directory settings could not be read. {failure(dir.error)}</p>);
+  if (dir.isLoadingError) return wrap(<p role="alert" className={h.err}>The directory settings could not be read. {failure(dir.error)}</p>);
   const d = dir.data;
   if (!d?.provider) return null; // no single sign-on: nothing to read
   if (!d.supported) return wrap(<p className={h.sm}>This sign-in provider has no directory OmniKrux reads, so the Compliance app counts the people who have signed in.</p>);
@@ -50,6 +51,7 @@ export function DirectoryCard({ admin }: { admin: boolean }) {
   }
 
   return wrap(<>
+    <Stale q={dir} />
     <SettingsCard padded={false}>
       <SettingsRow title={needs.name} hint={d.read_at ? `Read ${clock(d.read_at)}` : `Reads its people and groups, never changes them.`}>
         <span className={`${h.chip} ${tone}`}>{chip}</span>

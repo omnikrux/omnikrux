@@ -318,3 +318,12 @@ it("asks before applying until the person turns that off, and confirms each time
   await waitFor(() => expect(put).toHaveBeenCalledWith("/api/hub/my-tokens/t1/asks", { apply: true, delete: false }));
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
+
+it("says why a model's tool setting was not saved", async () => {
+  (provider.models as unknown[]).push({ id: "m-1", tools: "native", context: null, overridden: false });
+  put.mockRejectedValueOnce(new Error("The provider is not reachable."));
+  page();
+  fireEvent.change(await screen.findByRole("combobox", { name: "Tools for m-1" }), { target: { value: "none" } });
+  expect((await screen.findByRole("alert")).textContent).toBe("The provider is not reachable.");
+  (provider.models as unknown[]).length = 0;
+});

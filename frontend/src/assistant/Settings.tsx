@@ -211,10 +211,10 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
 
 const TOOLS: Record<string, string> = { native: "Uses tools", prompted: "Uses tools by prompt", none: "No tools" };
 function Model({ p, m, edit, note }: { p: Prov; m: ModelInfo; edit: boolean; note?: string }) {
-  const { run } = useDo();
-  return <SettingsRow title={m.id} hint={`${TOOLS[m.tools]}${m.context ? `. ${tokens(m.context)} context` : ""}${m.overridden ? ". Set by you" : ""}.${note ? ` ${note}` : ""}`}>
+  const { run, note: problem } = useDo();
+  return <><SettingsRow title={m.id} hint={`${TOOLS[m.tools]}${m.context ? `. ${tokens(m.context)} context` : ""}${m.overridden ? ". Set by you" : ""}.${note ? ` ${note}` : ""}`}>
     {edit && <select className={x.sel} aria-label={`Tools for ${m.id}`} value={m.tools} onChange={e => void run(() => putJson(`/api/assistant/providers/${encodeURIComponent(p.id)}/models/${encodeURIComponent(m.id)}/override`, { tools: e.target.value }))}>
-      <option value="native">Native tools</option><option value="prompted">Tools by prompt</option><option value="none">No tools</option></select>}</SettingsRow>;
+      <option value="native">Native tools</option><option value="prompted">Tools by prompt</option><option value="none">No tools</option></select>}</SettingsRow>{problem}</>;
 }
 
 function Usage({ admin, list }: { admin: boolean; list: Prov[] }) {
