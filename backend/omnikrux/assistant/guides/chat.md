@@ -19,7 +19,7 @@ Add files or pictures with the plus button, by dropping them or by pasting: 5 fi
 
 ## Model
 
-The model name in the box opens the list, grouped by provider. A model from a provider an administrator marked as running on this machine or your own network says "Your text stays on this machine". The small bar beside the model, with a percentage, shows how full the chat is for that model. When it gets full the oldest messages no longer reach the model: **Shorten** replaces them with a summary, and you can still read them on the page.
+The model name in the box opens the list, grouped by provider. A model from a provider an administrator marked as running on this machine says "Your text stays on this machine". The small bar beside the model, with a percentage, shows how full the chat is for that model. When it gets full the oldest messages no longer reach the model: **Shorten** replaces them with a summary, and you can still read them on the page.
 
 ## Uses my apps, or Just chat
 
