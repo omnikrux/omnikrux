@@ -970,6 +970,8 @@ async def collect(ctx: Ctx) -> Collected:
     # scan; keep them per region too if that shows up in use
     unread = {(_PREFIX.get(c["service"], c["service"]), None if c["region"] == "global" else c["region"])
               for c in reads if c["status"] in ("denied", "failed")}  # fmt: skip
+    if any(c["service"] == "iam-credentials" and c["status"] != "read" for c in scan.coverage):
+        unread.add(("iam:root", None))  # only the credential report lists the root user
     return Collected(found, 1, notices, problems, scan.coverage,
                      [{"region": r, "enabled": enabled[r]} for r in wanted], unread)  # fmt: skip
 

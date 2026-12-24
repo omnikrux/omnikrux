@@ -50,7 +50,10 @@ class CloudDiscovery:
 
     def schedule(self, account_id: str) -> None:
         """Start a newly connected account's check under the same limit as other checks."""
-        self._start_check(account_id)
+        if task := self._inflight.get(account_id):  # it read the old settings: check again after
+            task.add_done_callback(lambda _: self._start_check(account_id))
+        else:
+            self._start_check(account_id)
 
     async def check(self, account_id: str) -> CloudAccount:
         task = self._start_check(account_id)
