@@ -405,3 +405,4 @@ def test_a_long_title_stays_one_header_line():
     assert "\n" not in header
     [(raw, charset)] = decode_header(header)
     assert raw.decode(charset) == title
+    assert _header("Caf\u00e9\nx") == _header("Caf\u00e9 x") and "\n" not in _header("a\nb")

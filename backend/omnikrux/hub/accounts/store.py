@@ -250,7 +250,7 @@ class AccountStore:
             await session.commit()
             return _account(row)
 
-    async def set_people(self, account_id: str, **values) -> Account:
+    async def set_people(self, account_id: str, new_owner: str | None = None, **values) -> Account:
         """Sets who may use it: `shared_with`, or `owner_id` (a `Person.owner_key`)."""
         assert set(values) <= {"shared_with", "owner_id"}
         async with self._sessionmaker() as session:
@@ -259,8 +259,8 @@ class AccountStore:
                 raise KeyError(account_id)
             for key, value in values.items():
                 setattr(row, key, value)
-            if "owner_id" in values:  # the owner is not also someone it is shared with
-                owner = {"kind": "user", "id": values["owner_id"]}
+            if new_owner:  # the owner is not also someone it is shared with
+                owner = {"kind": "user", "id": new_owner}
                 row.shared_with = [s for s in row.shared_with or [] if s != owner]
             await session.commit()
             return _account(row)

@@ -121,6 +121,7 @@ def webhook_payload(out: Outgoing) -> dict:
 
 def _header(text: str) -> str:
     """HTTP headers are latin-1; ntfy reads RFC 2047 for anything else."""
+    text = " ".join(text.split())  # a header holds one line
     return (
         text if text.isascii() else Header(text, "utf-8").encode(maxlinelen=0)
     )  # one line: a header never folds

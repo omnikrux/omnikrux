@@ -1001,7 +1001,7 @@ async def remove_person(user_id: str, request: Request) -> Response:
                     accounts.drop(account.id)
                     gone.append(account.id)
                 for account, (heir, _) in handed:
-                    await accounts.store.set_people(account.id, owner_id=heir.owner_key)
+                    await accounts.store.set_people(account.id, heir.id, owner_id=heir.owner_key)
                 for account in unshare:
                     fresh = await accounts.store.get(account.id)  # a share changed meanwhile stays
                     if fresh is not None:

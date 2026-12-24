@@ -716,7 +716,7 @@ async def hand_over_account(account_id: str, body: OwnerIn, request: Request) ->
     async with audited_change(
         request, "account_owner", "Account", account.address, {"to": target["name"]}
     ):
-        moved = await service.store.set_people(account.id, owner_id=owner)
+        moved = await service.store.set_people(account.id, target["id"], owner_id=owner)
     return service.out(moved) | {"mine": moved.owner_id == account.owner_id}
 
 

@@ -256,6 +256,6 @@ def test_the_new_owner_leaves_the_share_list(hub):
     bo = _person(hub, "bo")
     shares = {"shared_with": [{"kind": "user", "id": bo.id}, {"kind": "group", "id": "ops"}]}
     hub.run(hub.app.state.accounts.store.set_people(account, **shares))
-    hub.run(hub.app.state.accounts.store.set_people(account, owner_id=bo.id))
+    hub.run(hub.app.state.accounts.store.set_people(account, bo.id, owner_id=bo.id))
     left = hub.run(hub.app.state.accounts.store.get(account)).shared_with
     assert left == [{"kind": "group", "id": "ops"}]
