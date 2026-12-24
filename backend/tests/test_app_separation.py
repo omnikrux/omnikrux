@@ -94,6 +94,28 @@ def test_no_code_imports_another_apps_code():
     assert wrong == []
 
 
+# Addresses one app may name of another: each works without that app.
+LINKS = {
+    ("agents", "/api/assistant/"),  # the Agent terminal points at the Assistant's tools
+    ("hub", "/api/agents/"),  # the hub unlocks the Agent terminal with the person's password
+}
+
+
+def test_no_app_names_another_apps_address():
+    apps = [app for app in IMAGES if app != "hub"]  # every app talks to the hub
+    wrong = []
+    for file in sorted(CODE.rglob("*.py")):
+        name = file.relative_to(CODE).with_suffix("").as_posix()
+        source = owner(name.replace("/", "."))
+        if source is None:
+            continue
+        for line, text in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
+            for target in re.findall(rf"/api/({'|'.join(apps)})/", text):
+                if target != source and (source, f"/api/{target}/") not in LINKS:
+                    wrong.append(f"{name}.py:{line} ({source}) names /api/{target}/")
+    assert wrong == []
+
+
 BLOCK = """
 import importlib, importlib.abc, sys
 

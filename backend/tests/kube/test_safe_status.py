@@ -1,4 +1,7 @@
 import json
+import time
+
+import pytest
 
 from omnikrux.kube.safe_status import MAX_MESSAGE, safe_status_body
 
@@ -61,6 +64,19 @@ def test_caps_the_message_after_redaction():
     safe = json.loads(safe_status_body(status("x " * 2000 + TOKEN), secrets=(TOKEN,)))
     assert len(safe["message"]) <= MAX_MESSAGE
     assert TOKEN[:12] not in safe["message"]
+
+
+def test_a_secret_cut_in_two_is_dropped():
+    message = "https://x/" + "a" * (4 * MAX_MESSAGE - 30) + " " + TOKEN
+    safe = json.loads(safe_status_body(status(message), secrets=(TOKEN,)))
+    assert TOKEN[:8] not in safe["message"]
+
+
+@pytest.mark.parametrize("word", ["a.", "eyJ", "ya29."])
+def test_a_long_error_text_is_reduced_at_once(word):
+    started = time.monotonic()
+    safe_status_body(status(word * (60_000 // len(word))))
+    assert time.monotonic() - started < 0.3
 
 
 def test_non_status_bodies_become_empty():

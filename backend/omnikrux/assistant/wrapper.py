@@ -54,7 +54,7 @@ _SAID = re.compile(
 )
 # `password:` alone on its line, the value (or a `|` block's first line) on the next
 _SAID_BELOW = re.compile(
-    r"(?m)^([ \t]*[\"']?([\w.-]++)[\"']?[ \t]*:[ \t]*(?:[|>][+-]?)?[ \t]*\n[ \t]+)([^\s:\[{#][^:\n]*)$"
+    r"(?m)^([ \t]*[\"']?([\w.-]++)[\"']?[ \t]*:[ \t]*(?:[|>][+-]?[ \t]*)?\n[ \t]+)([^\s:\[{#][^:\n]*)$"
 )
 # an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
 # the value may start on the next line and goes on over deeper-indented lines: `|`, `>-`, a quote

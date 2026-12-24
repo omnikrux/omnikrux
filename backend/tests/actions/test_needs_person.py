@@ -87,3 +87,10 @@ def test_other_actions_and_unreadable_objects():
     host = deployment({"hostNetwork": True})
     assert not needs_person("restart", "apps", "Deployment", T, None, host)
     assert asks("Deployment", {"spec": {"template": {"spec": {"volumes": "oops"}}}})
+
+
+def test_a_rollback_is_judged_by_the_template_it_puts_back():
+    plain = deployment()["spec"]["template"]
+    host = deployment({"hostNetwork": True, "containers": []})["spec"]["template"]
+    assert asks("Deployment", host, before=plain, action="rollback")
+    assert not asks("Deployment", plain, before=plain, action="rollback")

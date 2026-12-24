@@ -342,3 +342,9 @@ def test_many_blank_lines_are_read_at_once():
     started = time.monotonic()
     mask_text("\n" * 200_000 + "kind: Secret")
     assert time.monotonic() - started < 5
+
+
+def test_a_long_line_of_spaces_is_read_at_once():
+    started = time.monotonic()
+    mask_text("name:" + " " * 200_000)
+    assert time.monotonic() - started < 1
