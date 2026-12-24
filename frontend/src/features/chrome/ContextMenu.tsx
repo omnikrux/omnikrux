@@ -9,6 +9,8 @@ export interface MenuAnchor {
   /** Open above the trigger, and line the menu's right edge up with the trigger's (menus at the bottom or right of a page). */
   above?: boolean;
   end?: boolean;
+  /** The trigger button opens and closes the menu: its own press must not count as outside. */
+  toggle?: boolean;
 }
 
 export interface MenuItem {
@@ -36,7 +38,7 @@ export interface MenuItem {
   radio?: boolean;
 }
 
-export function menuAnchor(trigger: HTMLElement, point?: { clientX: number; clientY: number }, place?: { above?: boolean; end?: boolean }): MenuAnchor {
+export function menuAnchor(trigger: HTMLElement, point?: { clientX: number; clientY: number }, place?: { above?: boolean; end?: boolean; toggle?: boolean }): MenuAnchor {
   const bounds = trigger.getBoundingClientRect();
   return { trigger, x: point?.clientX ?? bounds.left, y: point?.clientY ?? bounds.bottom, ...place };
 }
@@ -77,11 +79,11 @@ export function ContextMenu({ anchor, label, items, onClose, roomy }: {
 
   useEffect(() => {
     const outside = (e: PointerEvent) => {
-      if (e.target instanceof Node && !ref.current?.contains(e.target)) onClose();
+      if (e.target instanceof Node && !ref.current?.contains(e.target) && !(anchor.toggle && anchor.trigger.contains(e.target))) onClose();
     };
     window.addEventListener("pointerdown", outside, true);
     return () => window.removeEventListener("pointerdown", outside, true);
-  }, [onClose]);
+  }, [onClose, anchor]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     e.stopPropagation();

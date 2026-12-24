@@ -77,3 +77,14 @@ it("opens the chat menu and the plus menu outside the list and the box, and Esca
   expect(add.closest("[class*=comp]")).toBeNull();
   expect(screen.getByText("You can also drop or paste them")).toBeTruthy();
 });
+
+it("pressing the menu button again closes its menu instead of reopening it", async () => {
+  list = [conv("c1", { title: "Pods" })];
+  render(<ChatPage />, { wrapper: wrap });
+  const more = await screen.findByRole("button", { name: "More for Pods" });
+  fireEvent.click(more);
+  await screen.findByRole("menu");
+  fireEvent.pointerDown(more);
+  fireEvent.click(more);
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+});
