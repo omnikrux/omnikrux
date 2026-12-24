@@ -141,7 +141,7 @@ def checked(
     if kind == "email":
         clean["account_id"] = str(settings.get("account_id") or "")
         to = str(settings.get("to") or "").strip()
-        if not _ADDRESS.match(to) or len(to) > 254:
+        if len(to) > 254 or not _ADDRESS.match(to):
             raise ChannelInvalid("bad_address", "Enter one mail address to send to.")
         clean["to"] = to
     return name, clean, values

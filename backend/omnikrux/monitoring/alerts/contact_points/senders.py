@@ -175,7 +175,8 @@ def _detail(text: str, secrets: Iterable[str], *, cut: bool = False) -> str:
 
 
 _PAGE_START = re.compile(
-    r"(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)*<(?:!doctype|html|head|body)\b",
+    # atomic and possessive: each comment is read one way only, never retried
+    r"(?:<\?xml[^>]*>\s*)?(?:<!--(?>.*?-->)\s*)*+<(?:!doctype|html|head|body)\b",
     re.IGNORECASE | re.DOTALL,
 )
 

@@ -63,6 +63,7 @@ def test_settings_checked(hub):
             "bad_account",
         ),
         ({"kind": "email", "name": "E", "settings": {"to": "not an address"}}, "bad_address"),
+        ({"kind": "email", "name": "E", "settings": {"to": "a" * 300 + "@b.io"}}, "bad_address"),
     ]
     for body, code in cases:
         answer = _add(hub, **body)
