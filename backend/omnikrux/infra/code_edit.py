@@ -42,6 +42,7 @@ from omnikrux.infra.environments import (
 )
 from omnikrux.infra.models import Environment, History, Plan, SplitMember
 from omnikrux.infra.routes import Session, fail, iso
+from omnikrux.security.identity import require
 
 router = APIRouter()
 
@@ -82,6 +83,12 @@ _RISKY = re.compile(
     # with the path: a new one is new
     rf"|(?:^|\{{|\*/)[ \t\r]*(?:source|source_dir|source_file|filename|{FILE_ARGS})\s*=.*",
     re.MULTILINE,
+)
+
+
+# what points a resource somewhere else inside the login, or brings another one into the state
+_REACH = re.compile(
+    r"(?:^|\{|\*/)[ \t\r]*(?:import\s*\{|(?:project|compartment_id|account_id)\s*=.*)", re.MULTILINE
 )
 
 
@@ -522,6 +529,11 @@ def invalid(file: str | None, line: int | None, message: str) -> HTTPException:
                                "line": line})  # fmt: skip
 
 
+def _reach(code: dict[str, str]) -> Counter:
+    stripped = {name: strip_comments(text) for name, text in code.items()}
+    return found_lines(code, _REACH) + found_lines(stripped, _REACH)
+
+
 async def plan_edit(request: Request, session, environment: Environment, files: dict,
                     kind: str, what: str) -> Plan:  # fmt: skip
     """The edited files as a plan on the Build plan screen. `what` names what changed, never a
@@ -531,6 +543,8 @@ async def plan_edit(request: Request, session, environment: Environment, files: 
         raise fail(422, "no_change", "This changes nothing in the code.")
     if risky(files) - risky(environment.code or {}):
         raise fail(422, "not_allowed", NOT_ALLOWED)
+    if _reach(files) - _reach(environment.code or {}):
+        require(request, "infra", "operator")  # past this environment's part: the whole app's
     edit = {"kind": kind, "base": version_of(environment.code), "what": what}
     try:
         return await make_plan(request, session, environment, code=files, edit=edit)

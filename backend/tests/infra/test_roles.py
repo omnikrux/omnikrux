@@ -6,8 +6,8 @@ import pytest_asyncio
 from fastapi.routing import APIRoute
 from sqlalchemy import select, update
 
-from omnikrux.infra import api_v1, assistant_plan, debug, roles
-from omnikrux.infra.models import Drift, Environment, Resource
+from omnikrux.infra import api_v1, assistant_plan, code_edit, debug, roles
+from omnikrux.infra.models import Account, Drift, Environment, Plan, Resource
 from omnikrux.infra.routes import router
 
 from .conftest import NOW, found, signed_in
@@ -167,6 +167,71 @@ async def test_a_scoped_caller_sees_only_accounts_that_hold_what_they_see(two):
         assert ("Elsewhere" in body) is wanted, (grants, body)
     status, body = await get(two, "/grade", ("viewer", "stage"))
     assert status == 200 and "Elsewhere" not in body
+
+
+async def test_one_environments_operator_cannot_name_another_account(two):
+    two.hub.accounts.append({"id": "az2", "provider": "azure", "name": "Elsewhere", "scope": "t"})
+    two.app.state.hub_cloud._listed = None
+    async with two.app.state.sessionmaker() as session:
+        session.add(Account(id="az2", provider="azure", name="Elsewhere"))
+        await session.commit()
+    held, whole = signed_in(("operator", "stage")), signed_in(("operator", None))
+    url = "/api/infra/environments/stage"
+
+    def saved(account_id, headers, **extras):
+        draft = {"key": "web", "type": "vm", "provider": "azure", "account_id": account_id,
+                 "extras": extras}  # fmt: skip
+        return two.client.put(f"{url}/definitions", headers=headers, json={"definitions": [draft]})
+
+    assert (await saved("az1", held)).status_code == 200
+    for extras in ({"_scope": "other"}, {"project": "other"}, {"compartment_id": "other"}):
+        assert (await saved("az1", held, **extras)).status_code == 403, extras
+    assert (await saved("az2", held)).status_code == 403
+    assert (await saved("az1", held, _scope=["not", "text"])).status_code != 500
+    for body in ({"account_id": "az2"}, {"account_id": "az2", "region": "northeurope"}):
+        preview = await two.client.post(f"{url}/rebuild/preview", headers=held, json=body)
+        assert preview.status_code == 403, preview.text
+    assert (await saved("az2", whole)).status_code == 200
+    assert (await saved("az2", held)).status_code == 200  # the environment's own account by now
+    body = {"account_id": "az2"}
+    preview = await two.client.post(f"{url}/rebuild/preview", headers=held, json=body)
+    assert preview.status_code != 403, preview.text
+
+
+async def test_one_environments_operator_cannot_edit_code_into_another_scope(two, monkeypatch):
+    async def formatted(_runs, files):
+        return files
+
+    async def make_plan(*_args, **_kw):
+        raise AssertionError("planned")
+
+    monkeypatch.setattr(code_edit, "formatted", formatted)
+    monkeypatch.setattr(code_edit, "make_plan", make_plan)
+    code = 'resource "google_compute_disk" "a" {\n  project = "mine"\n}\n'
+    async with two.app.state.sessionmaker() as session:
+        (await session.get(Environment, "stage")).code = {"main.tf": code}
+        await session.commit()
+    held = signed_in(("operator", "stage"))
+    url = "/api/infra/environments/stage/code"
+    version = (await two.client.get(url, headers=held)).json()["version"]
+    for edited in (code.replace("mine", "theirs"),
+                   code + 'import {\n  to = google_compute_disk.a\n  id = "other"\n}\n',
+                   code + 'resource "google_compute_disk" "b" {\n  /* */ project = "mine"\n}\n'):  # fmt: skip
+        body = {"files": [{"name": "main.tf", "text": edited}], "version": version}
+        answer = await two.client.post(f"{url}/plan", headers=held, json=body)
+        assert answer.status_code == 403, (edited, answer.text)
+
+
+async def test_an_environment_grant_prices_nothing_else(two):
+    async with two.app.state.sessionmaker() as session:
+        for env in ("stage", "prod"):
+            session.add(Plan(id=f"plan-{env}", environment_id=env, status="ready", definitions=[],
+                             code={}, changes=[], output=[], created_at=NOW))  # fmt: skip
+        await session.commit()
+    stage = ("viewer", "stage")
+    for path, status in (("/environments/stage/cost", 200), ("/plans/plan-stage/cost", 200),
+                         ("/environments/prod/cost", 404), ("/plans/plan-prod/cost", 404)):  # fmt: skip
+        assert (await get(two, path, stage))[0] == status, path
 
 
 async def test_spend_is_read_by_viewers_changed_by_operators_and_never_shown_per_environment(

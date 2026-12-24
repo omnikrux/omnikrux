@@ -10,12 +10,15 @@ import uuid
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from sqlalchemy import select
 
 from omnikrux.infra import codegen
+from omnikrux.infra.engine.creds import login_secrets
 from omnikrux.infra.engine.runs import _forget_destroyed, scope_variables, sensitive_variables
+from omnikrux.infra.engine.tofu import Run, TofuFailed
 from omnikrux.infra.environments import (
     attached_places,
     definitions_version,
@@ -357,6 +360,45 @@ async def test_a_failed_apply_keeps_state_and_plans_again(build):
     assert (await client.get(f"/api/infra/environments/{env['id']}")).json()["status"] == "failed"
     assert actions(build.hub)[-1] == ("infra_apply", "failed")
     await applied(client, await planned(client, env["id"]))
+
+
+async def test_a_secret_the_cloud_quotes_is_hidden_on_the_plan(build):
+    client = build.client
+    build.app.state.runs.extra_env["LOGIN_TOKEN"] = "login-token-value"
+    env = await new_env(client)
+    await define(client, env["id"], [{**vm("data"), "type": "database"}])
+    said = []
+
+    async def init(run):
+        pass
+
+    async def plan(run, *_more):
+        password = run.env["TF_VAR_data__password"]
+        said.extend([password, run.env["LOGIN_TOKEN"]])
+        run.on_line(f"refused {password} with {run.env['LOGIN_TOKEN']}")
+        raise TofuFailed(f"Invalid value {password} for {run.env['LOGIN_TOKEN']}")
+
+    with mock.patch.object(Run, "init", init), mock.patch.object(Run, "plan", plan):
+        started = await client.post(f"/api/infra/environments/{env['id']}/plans")
+        failed = await ended(client, started.json()["id"])
+    output = (await client.get(f"/api/infra/plans/{failed['id']}/output")).json()
+    assert failed["status"] == "failed"
+    assert failed["error"]["message"] == "Invalid value (secret) for (secret)"
+    assert "refused (secret) with (secret)" in output["lines"]
+    for value in said:
+        assert value not in json.dumps([failed, output])
+
+
+def test_logins_kept_in_files_count_as_secrets_and_key_ids_do_not(tmp_path):
+    (tmp_path / ".oci").mkdir()
+    (tmp_path / ".oci" / "session_token").write_text("oci-session-token")
+    (tmp_path / ".oci" / "session_key.pem").write_text("-----BEGIN KEY-----\nkey-body-line\n")
+    (tmp_path / "az-token.json").write_text('{"token": "azure-access-token"}')
+    env = {"OMNIKRUX_AZ_TOKEN": str(tmp_path / "az-token.json"), "OCI_AUTH": "SecurityToken",
+           "AWS_ACCESS_KEY_ID": "AKIDENTIFIER", "AWS_SECRET_ACCESS_KEY": "aws-secret"}  # fmt: skip
+    found = login_secrets(env, tmp_path)
+    assert {"azure-access-token", "oci-session-token", "key-body-line", "aws-secret"} <= found
+    assert "AKIDENTIFIER" not in found
 
 
 async def test_refusals_say_why(build):
