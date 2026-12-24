@@ -448,3 +448,24 @@ def test_a_broken_content_type_still_lists():
     # read alone: the fake server cannot describe the parts of such a mail
     raw = raw_mail("Content-Type", "]*0/;..*0*")
     assert header_from("INBOX", {"UID": "1", "BODY[HEADER]": raw}).subject == "broken"
+
+
+def fetched(headers: str):
+    raw = (headers + "\r\n\r\n").encode()
+    return header_from("INBOX", {"UID": "1", "BODY[HEADER]": raw})
+
+
+def test_a_date_out_of_range_still_lists():
+    assert fetched("Date: Fri, 31 Dec 9999 23:59:59 -0500").sent_at.year < 9999
+
+
+def test_long_quoted_headers_are_read_fast():
+    quotes = '"' * 10_000
+    started = time.monotonic()
+    fetched(f"From: {quotes}\r\nTo: {quotes}\r\nCc: {quotes}")
+    assert time.monotonic() - started < 1
+
+
+def test_every_recipient_of_a_large_mailing_is_counted():
+    to = ", ".join(f'"Last{i}, First" <user{i}@example.com>' for i in range(400))
+    assert fetched(f"To: {to}").to_count == 400

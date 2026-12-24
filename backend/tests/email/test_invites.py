@@ -212,3 +212,12 @@ def test_reply_subject_drops_line_breaks():
 def test_a_huge_zone_is_found_however_it_is_written(part):
     zone = "begin:vtimezone\r\n" + part * 60 + "end:vtimezone\r\n"
     assert oversized_zone(zone)
+
+
+def test_a_huge_zone_is_counted_by_its_lines():
+    for part in [
+        "BEGIN;X=1:STANDARD\r\nEND:STANDARD\r\n",
+        "BEGIN:STAND\r\n\r\n ARD\r\nEND:STANDARD\r\n",
+        "BEGIN:STANDARD\r\nCOMMENT:BEGIN:VTIMEZONE\r\nEND:STANDARD\r\n",
+    ]:
+        assert oversized_zone("BEGIN:VTIMEZONE\r\n" + part * 60 + "END:VTIMEZONE\r\n"), part

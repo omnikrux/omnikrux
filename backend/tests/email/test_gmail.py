@@ -136,3 +136,10 @@ async def test_a_broken_address_header_still_lists(gmail, value):
     good = gmail.add()
     first = await gmail.provider.changes(gmail.folders["INBOX"], None)
     assert {h.message_id for h in first.upserts} == {broken, good}
+
+
+async def test_every_recipient_of_a_large_mailing_is_counted(gmail):
+    to = ", ".join(f'"Last{i}, First" <user{i}@example.com>' for i in range(400))
+    gmail.add(to=to)
+    (row,) = (await gmail.provider.changes(gmail.folders["INBOX"], None)).upserts
+    assert row.to_count == 400 and row.to_name == "Last0, First"

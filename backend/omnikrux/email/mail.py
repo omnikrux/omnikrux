@@ -1,6 +1,7 @@
 """Reading one message and changing messages: the parts that go to the provider live."""
 
 import asyncio
+import logging
 import re
 from dataclasses import asdict
 from email import policy
@@ -18,6 +19,7 @@ from omnikrux.email.providers import Header
 from omnikrux.email.safehtml import safe_html
 
 # A real mail has far fewer; a crafted one with more would freeze Email while it is read.
+log = logging.getLogger(__name__)
 MAX_BOUNDARY_LINES = 1000
 MAX_CONTAINERS = 200
 CONTAINER = re.compile(rb"^content-type:\s*(?:multipart|message)/", re.IGNORECASE | re.MULTILINE)
@@ -27,6 +29,19 @@ TOO_COMPLEX = "Email can't show this message: it has too many parts or is nested
 
 class Unreadable(ValueError):
     pass
+
+
+class _Tolerant(policy.EmailPolicy):
+    """A stranger's header must never fail the request that reads it: a broken one is empty."""
+
+    def header_fetch_parse(self, name, value):
+        try:
+            return super().header_fetch_parse(name, value)
+        except Exception:  # noqa: BLE001  # the library raises more than one kind on broken text
+            return ""
+
+
+TOLERANT = _Tolerant()
 
 
 def parse(raw: bytes) -> EmailMessage:
@@ -39,7 +54,7 @@ def parse(raw: bytes) -> EmailMessage:
     ) > MAX_CONTAINERS:
         raise Unreadable(TOO_COMPLEX)
     try:
-        return BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[return-value]
+        return BytesParser(policy=TOLERANT).parsebytes(raw)  # type: ignore[return-value]
     except Exception:  # noqa: BLE001  # the library raises more than one kind on a broken mail
         raise Unreadable(TOO_COMPLEX) from None
 
@@ -91,7 +106,8 @@ def read_message(
     """One message to show; a mail Email can't read safely comes back with only `error` set."""
     try:
         return shown(raw, account_id, message_id, allow_images, own_addr)
-    except Exception:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001
+        log.warning("A mail could not be shown: %s", type(error).__name__)
         return {
             "message_id": message_id,
             "from_name": "",

@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import make_msgid, parsedate_to_datetime
+from functools import partial
 from typing import Literal as Lit
 
 from omnikrux import blocked_hosts, tlspin
@@ -27,6 +28,7 @@ from omnikrux.email.providers import (
     Query,
     address_of,
     addresses_of,
+    recipient_count,
 )
 from omnikrux.email.providers.imapclient import (
     AuthError,
@@ -133,10 +135,14 @@ def decoded(value) -> str:
         return ""
 
 
+def raw_header(message, name: str) -> str:
+    return next((str(v) for k, v in message.raw_items() if k.lower() == name.lower()), "")
+
+
 def header_text(message, name: str) -> str:
     """One header as text. Reading it parses it, and a stranger's header can make that raise."""
-    raw = next((v for k, v in message.raw_items() if k.lower() == name.lower()), None)
-    if raw is None:
+    raw = raw_header(message, name)
+    if not raw:
         return ""
     try:
         return str(email.policy.default.header_fetch_parse(name, raw[:HEADER_CHARS]))
@@ -150,17 +156,14 @@ def first_id(text) -> str | None:
 
 
 def moment(message, internal: str | None) -> datetime:
-    try:
-        when = parsedate_to_datetime(header_text(message, "Date"))
-    except Exception:  # noqa: BLE001
-        when = None
-    if when is None and internal:
+    # the header's date, else the server's; one that can't be converted to UTC is passed over
+    for text in (header_text(message, "Date"), internal):
         try:
-            when = parsedate_to_datetime(internal)
-        except (TypeError, ValueError):
-            when = None
-    when = when or datetime.now(UTC)
-    return (when.replace(tzinfo=UTC) if when.tzinfo is None else when).astimezone(UTC)
+            when = parsedate_to_datetime(text)
+            return (when.replace(tzinfo=UTC) if when.tzinfo is None else when).astimezone(UTC)
+        except Exception:  # noqa: BLE001, S112  # a stranger's date: nothing to log
+            continue
+    return datetime.now(UTC)
 
 
 def first_recipient(value: str) -> str:
@@ -185,13 +188,12 @@ def header_from(folder: str, item: dict) -> Header:
     )
     thread = refs or first_id(header_text(message, "Message-ID")) or f"uid-{uid}"
     to = header_text(message, "To")
-    recipients = to + "," + header_text(message, "Cc")
     return Header(
         message_id=f"{folder}|{uid}",
         thread_id=thread,
         from_name=name or address,
         from_addr=address,
-        to_count=len([a for a in recipients.split(",") if "@" in a]),
+        to_count=recipient_count(raw_header(message, "To"), raw_header(message, "Cc")),
         subject=header_text(message, "Subject"),
         sent_at=moment(message, item.get("INTERNALDATE")),
         unread="\\seen" not in flags,
@@ -371,7 +373,9 @@ class ImapProvider:
         out: list[Header] = []
         for start in range(0, len(uids), CHUNK):
             answers, _ = await conn.run("UID", "FETCH", uid_set(uids[start : start + CHUNK]), FETCH)
-            out.extend(header_from(folder, item) for item in fetch_items(answers) if "UID" in item)
+            rows = [item for item in fetch_items(answers) if "UID" in item]
+            # reading a hostile header is slow: other requests go on meanwhile
+            out.extend(await asyncio.to_thread(list, map(partial(header_from, folder), rows)))
         return out
 
     async def folders(self) -> list[Folder]:
