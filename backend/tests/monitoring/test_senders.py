@@ -9,6 +9,8 @@ import logging
 import smtplib
 import socket
 import ssl
+import subprocess
+import sys
 from datetime import UTC, datetime
 
 import pytest
@@ -648,3 +650,30 @@ async def test_pagerduty_gets_at_most_a_hundred_series_and_their_count(senders, 
     assert len(json.dumps(request.json)) < 512_000
     details = request.json["payload"]["custom_details"]
     assert details["count"] == 2000 and len(details["instances"]) == 100
+
+
+def test_a_hostile_answer_is_read_at_once():
+    """`<!--` then `--><!--` many times once made the page check try every split (22 repeats
+    took a second, each one more doubled it). In a child process, so a regression fails here
+    instead of hanging the suite."""
+    code = (
+        "import time\n"
+        "from omnikrux.monitoring.alerts.contact_points.senders import _looks_like_html\n"
+        "t = time.perf_counter()\n"
+        "assert not _looks_like_html('<!--' + '--><!--' * 290, '')\n"
+        "print(time.perf_counter() - t)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=20, check=True
+    )
+    assert float(done.stdout) < 0.5
+
+
+def test_the_page_check_gives_the_same_answers():
+    looks = senders_module._looks_like_html
+    assert looks("<!-- a --> <!-- b -->\n<html>x", "")
+    assert looks('<?xml version="1.0"?>\n<!DOCTYPE html><p>x', "")
+    assert looks("<!-- a -- b --><body>", "")
+    assert not looks("<!-- a comment --> then plain words", "")
+    assert not looks("<!-- never closed <html>", "")
+    assert not looks("no_team", "")
