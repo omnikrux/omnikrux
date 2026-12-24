@@ -194,10 +194,12 @@ def _target(c: dict, p: dict) -> bool | None:
 
 def _verdict(check: Check, bad: list[str], unsure: list[str], why: str, good: str) -> dict:
     if bad:
-        return _result(check, "fail", f"{len(bad)} {why}: {_some(bad)}.")
+        said = f"{len(bad)} {why}"  # a change names who made it
+        return _result(check, "fail", f"{said}: {_some(bad)}.", anon=f"{said}.")
     if unsure:
-        return _result(check, "unread", f"Not all could be checked: {_some(unsure)}.")
-    return _result(check, "pass", good)
+        anon = f"Not all could be checked: {len(unsure)}."
+        return _result(check, "unread", f"Not all could be checked: {_some(unsure)}.", anon=anon)
+    return _result(check, "pass", good, anon=good)
 
 
 def results(r: dict) -> list[dict]:
@@ -220,7 +222,7 @@ def results(r: dict) -> list[dict]:
     out = [_verdict(SECOND, names, errors, "without a second approver", good)]
     if not read:
         why = (got or {}).get("error") or "No audit period is open: add one in ISMS, Audit periods."
-        return out + [_result(c, "unread", why) for c in (ACTORS, PLANS, GLASS)]
+        return out + [_result(c, "unread", why, anon=why) for c in (ACTORS, PLANS, GLASS)]
     since = f"since {r['window'][0]}"
 
     bad, unsure = [], list(cut)
