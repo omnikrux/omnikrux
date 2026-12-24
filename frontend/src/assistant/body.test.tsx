@@ -430,7 +430,7 @@ it("puts the applied line where it happened, before what comes next, and keeps a
   fireEvent.click(within(await screen.findByRole("article", { name: "Make the board" })).getByRole("button", { name: "Review change" }));
   fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
   await waitFor(() => expect(lines()).toContain("On it."));
-  expect(lines()).toEqual(["make a board", "Prepared.", "Applied: Make the board", "Next: Add a panel.", "On it."]);
+  expect(lines()).toEqual(["make a board", "Prepared.", "Applied: Make the board", "Planned next: Add a panel.", "On it."]);
   expect(screen.getByRole("link", { name: "Make the board" }).getAttribute("href")).toBe("#/monitoring/dashboard/d7");
   expect(screen.getByRole("article", { name: "Change 2" })).toBeTruthy();
   expect(screen.queryByRole("article", { name: /Make the board/ })).toBeNull();
@@ -444,10 +444,10 @@ it("shows a reopened conversation with its applied line and the follow-up as one
     { role: "user", text: 'The change "Old" was applied.' }, // saved before the mark: its text stays
   ];
   body();
-  expect(await screen.findByText("Next: Add a panel.")).toBeTruthy();
+  expect(await screen.findByText("Planned next: Add a panel.")).toBeTruthy();
   expect(screen.queryByText(/LONG/)).toBeNull();
   expect(screen.getByRole("link", { name: "Make the board" })).toBeTruthy();
-  expect(lines().slice(2)).toEqual(["Applied: Make the board", "Next: Add a panel.", 'The change "Old" was applied.']);
+  expect(lines().slice(2)).toEqual(["Applied: Make the board", "Planned next: Add a panel.", 'The change "Old" was applied.']);
 });
 
 it("groups an answer's reads into one line that opens to the list, and keeps a failed one on its own", async () => {
@@ -487,6 +487,6 @@ it("sends a refused follow-up again from its error line", async () => {
   await apply();
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   await waitFor(() => expect(lines()).toContain("On it."));
-  expect(lines()).toEqual(["Prepared.", "Applied: Make the board", "Next: Add a panel.", "On it."]);
+  expect(lines()).toEqual(["Prepared.", "Applied: Make the board", "Planned next: Add a panel.", "On it."]);
   expect(turns.length).toBe(2);
 });

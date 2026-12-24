@@ -23,13 +23,14 @@ const STARTS: { q: string; n: IcName; apps?: boolean }[] = [
   { q: "What needs my attention right now?", n: "pulse", apps: true },
   { q: "What is running in my clusters?", n: "cube", apps: true },
   { q: "How do I set up OmniKrux?", n: "gear" },
+  { q: "How do I connect a cluster?", n: "cube" },
 ];
 
 export default function ChatPage() {
   const me = useMe().data, qc = useQueryClient(), providers = useProviders(), convs = useConversations();
   const can = canDo(me?.grants ?? [], "assistant", "operator"), admin = canDo(me?.grants ?? [], "omnikrux", "admin");
   const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), busy = useChat("busy"), gone = useChat("gone"), priv = useChat("priv"), chosen = useChat("chosen"), last = useChat("last"), announce = useChat("announce"), usesApps = useChat("usesApps");
-  const [ask, confirm] = useConfirm(), [drawer, setDrawer] = useState(false), [pane, setPane] = useState(false), [editing, setEditing] = useState<Editing | null>(null), [kept, setKept] = useState<Stored[]>([]);
+  const [ask, confirm] = useConfirm(), [note, setNote] = useState(""), [drawer, setDrawer] = useState(false), [pane, setPane] = useState(false), [editing, setEditing] = useState<Editing | null>(null), [kept, setKept] = useState<Stored[]>([]);
   const [renaming, setRenaming] = useState(false), [near, setNear] = useState(true), box = useRef<HTMLTextAreaElement>(null), thread = useRef<HTMLDivElement>(null), nearRef = useRef(true);
 
   const options: Opt[] = (providers.data?.providers ?? []).filter(p => p.enabled).flatMap(p => p.models.map(m => ({ p, m, v: modelId(p, m), name: m.id })));
@@ -110,7 +111,7 @@ export default function ChatPage() {
   return (
     <div className={s.page} data-drawer={drawer || undefined} data-pane={showPane || undefined}>
       <aside className={s.listcol} aria-label="Your chats" onKeyDown={e => { if (e.key === "Escape" && drawer) { setDrawer(false); } }}>
-        <ChatList ask={ask} onPick={go} onNew={fresh} />
+        <ChatList ask={ask} tell={setNote} onPick={go} onNew={fresh} />
       </aside>
       {drawer && <button type="button" className={s.scrim2} aria-label="Close the list of chats" onClick={() => setDrawer(false)} />}
       <section className={s.chat} aria-label="Chat">
@@ -122,10 +123,11 @@ export default function ChatPage() {
             {!conv && log.length === 0 && !busy && <button type="button" className={s.quiet} aria-pressed={priv} onClick={() => set({ priv: !priv })}><Ic n="eye" size={16} />Private</button>}
             {current && <>
               <button type="button" className={s.ico} aria-label={current.favourite ? "Remove from favourites" : "Add to favourites"} aria-pressed={!!current.favourite} onClick={async () => { try { await (await import("../chat")).change(current.id, { favourite: !current.favourite }); void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] }); } catch { /* unchanged */ } }}><Ic n="star" fill={!!current.favourite} /></button>
-              <ChatMenu c={current} folders={folders} ask={ask} onRename={() => setRenaming(true)} label="More: rename, move, archive, save as text, delete" /></>}
+              <ChatMenu c={current} folders={folders} ask={ask} tell={setNote} onRename={() => setRenaming(true)} label="More: rename, move, archive, save as text, delete" /></>}
             {priv && log.length > 0 && <SavePrivate />}
           </div>
         </header>
+        {note && <div className={s.banner} role="alert"><span>{note}</span><button type="button" className={s.link} onClick={() => setNote("")}>Dismiss</button></div>}
         {mine.length > 0 && <div className={s.banner} role="status"><span>{mine.length === 1 ? "1 change waits for your review" : `${mine.length} changes wait for your review`}</span><button type="button" className={`${s.btn} ${s.go}`} onClick={() => mine.length === 1 ? void onReview(mine[0]) : setPane(true)}>Review</button></div>}
         <div className={s.threadwrap}>
           <div className={s.thread} ref={thread} tabIndex={0} aria-label="Messages" onScroll={onScroll}>

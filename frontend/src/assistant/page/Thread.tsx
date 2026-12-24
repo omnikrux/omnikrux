@@ -30,7 +30,7 @@ export function Thread({ model, onEdit, onTry, onFork, onUndo, onAgain }: Thread
           <div className={s.me}>{e.text}{!!(e.files?.length) && <span className={s.files}>{e.files.map(f => <span key={f.id || f.name} className={s.file}><Ic n="text" size={14} />{f.name}</span>)}</span>}</div>
           <div className={`${s.tools} ${s.mine}`}>{!priv && e.mid !== undefined && <Tool n="edit" label="Edit and ask again" disabled={busy} onClick={() => onEdit(e)} />}<Copy text={e.text} /></div></>
         : e.k === "assistant" ? <>
-          {e.text ? <div className={an.an}><Md text={e.text} /></div> : <Waiting />}
+          {e.text ? <div className={an.an}><Md text={e.text} live={busy && i === lastAnswer} /></div> : <Waiting />}
           {!!e.text && !(busy && i === lastAnswer) && <div className={s.tools}><Copy text={e.text} />
             {!priv && e.mid !== undefined && i === lastAnswer && <Tool n="retry" label="Try again" disabled={busy || !model} onClick={() => onTry(e)} />}
             {!priv && e.mid !== undefined && <Tool n="fork" label="New chat from here" disabled={busy} onClick={() => onFork(e)} />}</div>}</>
@@ -39,7 +39,7 @@ export function Thread({ model, onEdit, onTry, onFork, onUndo, onAgain }: Thread
         : e.k === "reads" ? <span className={s.did}><Ic n="check" size={16} />{e.reads!.length === 1 ? <ReadOne r={e.reads![0]} text={readLine(e.reads!)} /> : <details><summary>{readLine(e.reads!)}</summary><ul>{e.reads!.map((r, j) => <li key={j}><ReadOne r={r} text={r.words} /></li>)}</ul></details>}</span>
         : e.act === "usage" ? <><b>Usage limit reached</b> {e.text} <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer noopener">Manage usage</a></>
         : e.act === "signin" ? <>{e.text} <a href={settingsHash("assistant")}>Sign in again</a></>
-        : e.k === "next" ? e.text.replace(/^Next: /, "Planned next: ") : e.href ? <ReadOne r={e} text={e.text} /> : e.text}
+        : e.href ? <ReadOne r={e} text={e.text} /> : e.text}
         {e.again && model && <button type="button" className={s.link} disabled={busy} onClick={() => onAgain(e)}>Try again</button>}
       </li>).reduce<React.ReactNode[]>((all, li, i) => { all.push(li); if (i === cut && cut >= 0) all.push(<li key="cut" className={s.cutline} role="separator"><span>Messages above this line reach the model as a summary.{filesAbove && " The model cannot see files above it."}</span></li>); return all; }, [])}
     </ul>

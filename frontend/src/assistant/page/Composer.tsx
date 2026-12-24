@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { attach, choose, queue, set, setUsesApps, shorten, stopAnswer, useChat } from "../chat";
 import type { ModelInfo, Prov, Stored } from "../api";
 import { Ic } from "./ic";
@@ -11,17 +11,55 @@ export interface Opt { p: Prov; m: ModelInfo; v: string; name: string }
 export interface Editing { mid: number; keep: Stored[]; applied: boolean }
 const kb = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 
+/** A panel in a portal, placed above its button like a menu so nothing clips it: Escape or a press outside closes it and the focus goes back to the button. */
+function Panel({ btn, label, onClose, children }: { btn: RefObject<HTMLButtonElement | null>; label: string; onClose(): void; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const p = panel.current!, r = btn.current!.getBoundingClientRect();
+    p.style.left = `${Math.max(8, Math.min(r.right - p.offsetWidth, window.innerWidth - p.offsetWidth - 8))}px`;
+    p.style.top = `${Math.max(8, r.top - 8 - p.offsetHeight)}px`;
+    p.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+  }, [btn]);
+  useEffect(() => {
+    const down = (e: PointerEvent) => { if (e.target instanceof Node && !panel.current?.contains(e.target) && !btn.current?.contains(e.target)) onClose(); };
+    const key = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); btn.current?.focus(); } };
+    window.addEventListener("pointerdown", down, true); document.addEventListener("keydown", key, true);
+    return () => { window.removeEventListener("pointerdown", down, true); document.removeEventListener("keydown", key, true); };
+  }, [btn, onClose]);
+  return createPortal(<div ref={panel} className={s.panel} role="dialog" aria-label={label}>{children}</div>, document.body);
+}
+
+const MANY = 8;
+/** Over 8 models the list gets a search box, so it is a panel (an input does not belong inside a menu); a short list stays a menu. */
+function ModelSearch({ options, model, onClose }: { options: Opt[]; model?: Opt; onClose(): void }) {
+  const [q, setQ] = useState("");
+  const shown = options.filter(o => `${o.name} ${o.p.name}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const pick = (o: Opt) => { choose(o.v); onClose(); };
+  return (
+    <>
+      <input className={s.psearch} type="search" aria-label="Search models" placeholder="Search models" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && shown.length) { e.preventDefault(); pick(shown[0]); } }} />
+      <div className={s.plist} role="radiogroup" aria-label="Models">
+        {shown.map(o => <button key={o.v} type="button" role="radio" aria-checked={o.v === model?.v} className={s.popt} onClick={() => pick(o)}><span>{o.name}</span><small>{o.p.name}</small>{o.v === model?.v && <Ic n="check" size={16} />}</button>)}
+        {!shown.length && <p className={s.hint}>No model has "{q}" in its name.</p>}
+      </div>
+    </>
+  );
+}
+
 function Models({ options, model, missing }: { options: Opt[]; model?: Opt; missing: boolean }) {
-  const [at, setAt] = useState<MenuAnchor | null>(null);
-  const name = missing || !model ? "Pick a model" : model.name;
+  const [at, setAt] = useState<MenuAnchor | null>(null), [open, setOpen] = useState(false), btn = useRef<HTMLButtonElement>(null);
+  const name = missing || !model ? "Pick a model" : model.name, many = options.length > MANY;
   const items: MenuItem[] = options.map((o, i) => ({
     id: o.v, label: o.name, checked: o.v === model?.v, radio: true, heading: i === 0 || options[i - 1].p.id !== o.p.id ? o.p.name : undefined, divider: i > 0 && options[i - 1].p.id !== o.p.id,
     detail: o.p.local ? "Your text stays on this machine" : undefined, onSelect: () => choose(o.v),
   }));
+  const close = useCallback(() => setOpen(false), []);
   return (
     <>
-      <button type="button" className={s.cb} data-model aria-label={`Model: ${name}`} aria-haspopup="menu" aria-expanded={!!at} onClick={e => setAt(at ? null : menuAnchor(e.currentTarget, undefined, { above: true, end: true }))}><span className={s.mname}>{name}</span><Ic n="down" size={15} /></button>
-      {at && <ContextMenu roomy anchor={at} label="Models" items={items.length ? items : [{ id: "none", label: "No model is connected", onSelect: () => {} }]} onClose={() => setAt(null)} />}
+      <button type="button" ref={btn} className={s.cb} data-model aria-label={`Model: ${name}`} aria-haspopup={many ? "dialog" : "menu"} aria-expanded={many ? open : !!at}
+        onClick={e => many ? setOpen(!open) : setAt(at ? null : menuAnchor(e.currentTarget, undefined, { above: true, end: true }))}><span className={s.mname}>{name}</span><Ic n="down" size={15} /></button>
+      {at && !many && <ContextMenu roomy anchor={at} label="Models" items={items.length ? items : [{ id: "none", label: "No model is connected", onSelect: () => {} }]} onClose={() => setAt(null)} />}
+      {open && many && <Panel btn={btn} label="Models" onClose={close}><ModelSearch options={options} model={model} onClose={close} /></Panel>}
     </>
   );
 }
@@ -29,22 +67,7 @@ function Models({ options, model, missing }: { options: Opt[]; model?: Opt; miss
 /** How full the chat is: a small bar with the number; its panel opens above, placed like a menu, so nothing clips it. */
 function Meter({ model, qc }: { model?: Opt; qc: Parameters<typeof shorten>[1] }) {
   const room = useChat("room"), priv = useChat("priv"), busy = useChat("busy"), shortening = useChat("shortening"), [open, setOpen] = useState(false), [bad, setBad] = useState("");
-  const btn = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const p = panel.current, b = btn.current;
-    if (!open || !p || !b) return;
-    const r = b.getBoundingClientRect();
-    p.style.left = `${Math.max(8, Math.min(r.right - p.offsetWidth, window.innerWidth - p.offsetWidth - 8))}px`;
-    p.style.top = `${Math.max(8, r.top - 8 - p.offsetHeight)}px`;
-    p.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-  }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => { if (e.target instanceof Node && !panel.current?.contains(e.target) && !btn.current?.contains(e.target)) setOpen(false); };
-    const key = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); btn.current?.focus(); } };
-    window.addEventListener("pointerdown", down, true); document.addEventListener("keydown", key, true);
-    return () => { window.removeEventListener("pointerdown", down, true); document.removeEventListener("keydown", key, true); };
-  }, [open]);
+  const btn = useRef<HTMLButtonElement>(null), close = useCallback(() => setOpen(false), []);
   if (!room) return null;
   const pct = Math.min(100, Math.round(room.percent));
   const go = async () => { setBad(""); const e = await shorten(model!.v, qc); if (e) setBad(e); else setOpen(false); };
@@ -52,13 +75,13 @@ function Meter({ model, qc }: { model?: Opt; qc: Parameters<typeof shorten>[1] }
     <>
       <button type="button" ref={btn} className={s.cb} aria-label={`Chat is ${pct}% full`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={s.mbar} data-hot={pct >= 85 || undefined}><i style={{ width: `${pct}%` }} /></span><span className={s.pct}>{pct}%</span></button>
-      {open && createPortal(<div ref={panel} className={s.panel} role="dialog" aria-label="How full this chat is">
+      {open && <Panel btn={btn} label="How full this chat is" onClose={close}>
         <b>This chat is {pct}% full</b>
         <div className={`${s.mbar} ${s.wide}`} role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="How full this chat is"><i style={{ width: `${pct}%` }} /></div>
         <p>When it gets full, the oldest messages no longer reach the model. Shorten it and they become a summary. You can still read them here.</p>
         {!priv && <button type="button" className={s.shorten} disabled={busy || shortening || !model} onClick={() => void go()}>{shortening ? "Shortening…" : "Shorten this chat"}</button>}
         {bad && <p role="alert" className={s.err}>{bad}</p>}
-      </div>, document.body)}
+      </Panel>}
     </>
   );
 }

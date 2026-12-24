@@ -155,3 +155,10 @@
   .row .ico { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .listcol { transition: none; } }
+.psearch { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; font-size: 14.5px; color: var(--ink); background: var(--surf); border: 1px solid var(--okx-border-strong); border-radius: 10px; }
+.plist { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; margin-top: 8px; }
+.popt { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; font: inherit; font-size: 14.5px; color: var(--ink); text-align: left; background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
+.popt span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popt small { color: var(--ink-3); font-size: 12.5px; }
+.popt:hover, .popt[aria-checked="true"] { background: var(--okx-hover); }
+.popt:focus-visible, .psearch:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

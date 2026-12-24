@@ -26,17 +26,17 @@ export function sections(list: Conversation[], now = Date.now()): Section[] {
 }
 
 /** The chat's menu: the same in the list and in the header. Opens through the house ContextMenu, so nothing clips it. */
-export function ChatMenu({ c, folders, ask, onRename, label }: { c: Conversation; folders: string[]; ask: Ask; onRename(): void; label?: string }) {
+export function ChatMenu({ c, folders, ask, tell, onRename, label }: { c: Conversation; folders: string[]; ask: Ask; tell(text: string): void; onRename(): void; label?: string }) {
   const qc = useQueryClient(), [menu, setMenu] = useState<MenuAnchor | null>(null), [pick, setPick] = useState<MenuAnchor | null>(null), [naming, setNaming] = useState(false);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] });
-  const said = (e: unknown) => ask({ title: "The chat could not be changed", text: failure(e), confirmLabel: "OK" });
-  const patch = async (p: Record<string, unknown>) => { try { await change(c.id, p); refresh(); } catch (e) { void said(e); } };
+  const said = (e: unknown) => tell(`The chat could not be changed. ${failure(e)}`);
+  const patch = async (p: Record<string, unknown>) => { try { await change(c.id, p); refresh(); } catch (e) { said(e); } };
   const save = async () => {
-    try { const log = c.id === store().conv ? store().log : (await getJson<Opened>(`/api/assistant/conversations/${encodeURIComponent(c.id)}`)).messages.flatMap(fromServer); saveText(c.title, log); } catch (e) { void said(e); }
+    try { const log = c.id === store().conv ? store().log : (await getJson<Opened>(`/api/assistant/conversations/${encodeURIComponent(c.id)}`)).messages.flatMap(fromServer); saveText(c.title, log); } catch (e) { said(e); }
   };
   const del = async () => {
     if (!await ask({ title: `Delete "${c.title}"?`, text: "The chat is removed for good. Prepared changes stay.", confirmLabel: "Delete", danger: true })) return;
-    try { await drop(c.id); refresh(); if (location.hash === `#/assistant/${c.id}`) location.hash = "#/assistant"; } catch (e) { void said(e); }
+    try { await drop(c.id); refresh(); if (location.hash === `#/assistant/${c.id}`) location.hash = "#/assistant"; } catch (e) { said(e); }
   };
   const trigger = useRef<HTMLButtonElement>(null);
   const folderMenu: MenuItem[] = [
@@ -57,7 +57,7 @@ export function ChatMenu({ c, folders, ask, onRename, label }: { c: Conversation
       <button type="button" ref={trigger} className={s.ico} aria-label={label ?? `More for ${c.title}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={e => setMenu(menu ? null : menuAnchor(e.currentTarget, undefined, { end: true }))}><Ic n="more" size={20} /></button>
       {menu && <ContextMenu roomy anchor={menu} label={c.title} items={items} onClose={() => setMenu(null)} />}
       {pick && <ContextMenu roomy anchor={pick} label="Folders" items={folderMenu} onClose={() => setPick(null)} />}
-      {naming && <NameFolder onClose={() => { setNaming(false); trigger.current?.focus(); }} onName={n => { setNaming(false); void patch({ folder: n }); }} />}
+      {naming && <NameFolder onClose={() => { setNaming(false); trigger.current?.focus(); }} onName={n => { setNaming(false); trigger.current?.focus(); void patch({ folder: n }); }} />}
     </>
   );
 }
@@ -76,7 +76,7 @@ function NameFolder({ onName, onClose }: { onName(n: string): void; onClose(): v
   );
 }
 
-export function ChatList({ ask, onPick, onNew }: { ask: Ask; onPick(id: string): void; onNew(): void }) {
+export function ChatList({ ask, tell, onPick, onNew }: { ask: Ask; tell(text: string): void; onPick(id: string): void; onNew(): void }) {
   const [q, setQ] = useState(""), [dq, setDq] = useState(""), [renaming, setRenaming] = useState<string | null>(null), qc = useQueryClient();
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 250); return () => clearTimeout(t); }, [q]);
   const list = useConversations(dq), conv = useChat("conv"), now = Date.now();
@@ -93,7 +93,7 @@ export function ChatList({ ask, onPick, onNew }: { ask: Ask; onPick(id: string):
     {renaming === c.id
       ? <input autoFocus className={s.rename} aria-label="Chat name" defaultValue={c.title} maxLength={80} onBlur={e => void rename(c, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }} />
       : <button type="button" className={s.pick} aria-current={c.id === conv ? "true" : undefined} onClick={() => onPick(c.id)}><span>{c.title}</span></button>}
-    <ChatMenu c={c} folders={folders} ask={ask} onRename={() => setRenaming(c.id)} />
+    <ChatMenu c={c} folders={folders} ask={ask} tell={tell} onRename={() => setRenaming(c.id)} />
   </li>;
   return (
     <div className={s.list}>

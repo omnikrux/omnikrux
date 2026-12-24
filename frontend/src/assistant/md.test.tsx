@@ -63,6 +63,11 @@ describe("Md lists, fences and tables", () => {
     expect(container.querySelector("hr")).not.toBeNull();
     expect(container.textContent).toContain("foo | bar");
   });
+  it("a short first paragraph already leads while the answer is still arriving", () => {
+    const { container } = render(<Md text="Two pods are failing." live />);
+    expect(container.querySelector("p.lead")?.textContent).toBe("Two pods are failing.");
+  });
+
   it("leads with a short first paragraph only when more follows", () => {
     const { container, rerender } = render(<Md text={"Two pods are failing.\n\nThe rest are fine."} />);
     expect(container.querySelector("p.lead")?.textContent).toBe("Two pods are failing.");

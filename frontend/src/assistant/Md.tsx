@@ -56,7 +56,8 @@ function list(items: Item[], at: number, key: number): [ReactNode, number] {
   return [ordered ? <ol key={key} start={start}>{lis}</ol> : <ul key={key}>{lis}</ul>, i];
 }
 
-export function Md({ text }: { text: string }) {
+/** `live`: the answer is still arriving, so a short first paragraph already leads and does not change size when the next block comes. */
+export function Md({ text, live }: { text: string; live?: boolean }) {
   const blocks: ReactNode[] = [];
   let items: Item[] = [], para: string[] = [], quote: string[] = [];
   const raw = new Map<number, string>(); // the plain text of each paragraph, by block, for the lead and the source line
@@ -104,7 +105,7 @@ export function Md({ text }: { text: string }) {
   flush();
   const mark = (at: number, className: string) => { blocks[at] = cloneElement(blocks[at] as ReactElement<{ className?: string }>, { className }); };
   const first = raw.get(0);
-  if (first !== undefined && blocks.length > 1 && first.length <= LEAD_MAX) mark(0, "lead");
+  if (first !== undefined && (blocks.length > 1 || live) && first.length <= LEAD_MAX) mark(0, "lead");
   const end = blocks.length - 1, last = raw.get(end);
   if (last?.startsWith("Read from ") && end > 0) mark(end, "src");
   return <>{blocks}</>;
