@@ -36,7 +36,8 @@ class SentMail:
 
 
 class MailSendError(Exception):
-    """`code` is `auth_failed`, `rejected`, `unreachable` or `too_large`."""
+    """`code` is `auth_failed`, `rejected`, `unreachable`, `too_large` or `unsure` (the mail may be
+    out: the server did not say, so it is never sent again on its own)."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -98,13 +99,17 @@ async def _api(
                 headers=headers,
                 timeout=SEND_SECONDS,
             )
-    except httpx.HTTPError:
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
         raise MailSendError("unreachable", f"Couldn't reach {title} to send the mail.") from None
+    except httpx.HTTPError:  # the mail may have been taken before the answer broke
+        raise _unsure(title) from None
     status = answer.status_code
     if status in (401, 403):
         raise MailSendError("auth_failed", f"{title} refused the sign-in for sending mail.")
     if status == 413:
         raise MailSendError("too_large", f"The mail is too large for {title}.")
+    if status in (502, 504):  # a gateway that did not hear back: the send may have happened
+        raise _unsure(title)
     if status >= 500:
         raise MailSendError("unreachable", f"{title} couldn't send the mail just now ({status}).")
     if status >= 300:
@@ -116,6 +121,14 @@ async def _api(
     except (ValueError, AttributeError):
         sent_id = None
     return SentMail(sent_id if isinstance(sent_id, str) else None)
+
+
+def _unsure(title: str) -> MailSendError:
+    return MailSendError(
+        "unsure",
+        f"The mail may have gone out, but {title} did not confirm it. "
+        "Check Sent before you send it again.",
+    )
 
 
 def _reason(answer: httpx.Response) -> str:
@@ -165,6 +178,7 @@ def _smtp(creds: dict, message: EmailMessage, addresses: list[str]) -> SentMail:
     host, port, security = server["host"], server["port"], server["security"]
     pin = server.get("fingerprint")
     context = tlspin.context(pin)
+    handed = False
     try:
         if security == "tls":
             conn = _SMTPSSL(addresses, host, port, timeout=SEND_SECONDS, context=context)
@@ -178,6 +192,7 @@ def _smtp(creds: dict, message: EmailMessage, addresses: list[str]) -> SentMail:
             conn.ehlo_or_helo_if_needed()
             if conn.has_extn("auth"):  # a relay with no sign-in takes the mail as it is
                 conn.login(creds["username"], creds["password"])
+            handed = True  # from here the server may have the whole mail
             refused_some = conn.send_message(message)
     except smtplib.SMTPAuthenticationError:
         raise MailSendError(
@@ -191,10 +206,14 @@ def _smtp(creds: dict, message: EmailMessage, addresses: list[str]) -> SentMail:
     except tlspin.CertChanged:
         raise MailSendError("unreachable", tlspin.CHANGED) from None
     except ssl.SSLError:
+        if handed:
+            raise _unsure("the mail server") from None
         raise MailSendError(
             "unreachable", f"Couldn't make a secure connection to {host}:{port}."
         ) from None
     except (OSError, smtplib.SMTPException):
+        if handed:
+            raise _unsure("the mail server") from None
         raise MailSendError(
             "unreachable", f"Couldn't reach the mail server at {host}:{port}."
         ) from None

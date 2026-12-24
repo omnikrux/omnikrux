@@ -321,6 +321,41 @@ async def test_a_mail_that_went_out_is_never_sent_again(app, clock, monkeypatch)
     assert len(app.graph.sent) == 1 and not await listed(app)
 
 
+async def test_a_send_the_server_did_not_confirm_is_never_sent_again(app, clock, monkeypatch):
+    from omnikrux.mailsend import MailSendError
+
+    await schedule(app)
+    clock.t = NINE
+    calls = []
+
+    async def quiet(*args, **kwargs):
+        calls.append(1)
+        raise MailSendError("unsure", "The mail may have gone out.")
+
+    monkeypatch.setattr("omnikrux.email.send.send_mail", quiet)
+    jobs = app.email.state.jobs
+    for _ in range(3):
+        await jobs.run_due()
+    assert len(calls) == 1
+    (row,) = await listed(app)
+    assert row.get("unsure") is True
+
+
+async def test_send_now_unsure_stays_unsure(app, clock, monkeypatch):
+    from omnikrux.mailsend import MailSendError
+
+    _, job_id = await schedule(app)
+
+    async def quiet(*args, **kwargs):
+        raise MailSendError("unsure", "The mail may have gone out.")
+
+    monkeypatch.setattr("omnikrux.email.send.send_mail", quiet)
+    jobs = app.email.state.jobs
+    with pytest.raises(MailSendError):
+        await jobs.send_now(job_id)
+    assert await jobs.send_now(job_id) == "running"  # unsure is busy: no second try
+
+
 async def test_a_job_whose_draft_is_gone_fails_at_once(app, clock, fake_hub):
     did, _ = await schedule(app)
     app.graph.delete(did)

@@ -318,7 +318,10 @@ class Jobs:
             return "running"
         except asyncio.CancelledError:
             raise  # the mail may be out already: it stays `sending`
-        except BaseException:
+        except BaseException as error:
+            if getattr(error, "code", "") == "unsure":  # the server may have it: never resend
+                await self._set(job_id, "unsure")
+                raise
             late = self._late(job) > LATE_LIMIT
             await self._set(
                 job_id, "failed" if was == "failed" else "missed" if late else "pending"
@@ -462,6 +465,14 @@ class Jobs:
                 )
                 await self._say(
                     f"Not sent: it was due at {at}",
+                    level="warning",
+                    link=SCHEDULED_LINK,
+                    account=job.account_id,
+                )
+            elif getattr(error, "code", "") == "unsure":  # it may be out: the person checks Sent
+                await self._set(job.id, "unsure")
+                await self._say(
+                    f"Not sent for sure: the mail due at {at} may have gone out",
                     level="warning",
                     link=SCHEDULED_LINK,
                     account=job.account_id,
