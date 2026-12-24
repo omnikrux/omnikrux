@@ -600,7 +600,12 @@ class AlertEngine:
                     if told and rule.contact_point_ids:
                         # Owed in this transaction (due in a minute: the delivery below gets the
                         # first go and clears it), so a stop before the delivery loses no resolve.
-                        notice = notifier.resolved_notice(rule, project.name, target.id, told, now)
+                        still_firing = any(
+                            i.state == "firing" and not i.silenced for i in result.instances
+                        )
+                        notice = notifier.resolved_notice(
+                            rule, project.name, target.id, told, now, still_firing=still_firing
+                        )
                         await owe(session, target.id, rule.contact_point_ids, notice, now, 1)
                 await alerts.add_history(history, session=session)
         if result is not None:
