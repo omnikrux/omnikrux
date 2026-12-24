@@ -27,7 +27,7 @@ export function useChanges(model: string | undefined, qc: Parameters<typeof send
     if (!r) return;
     // The line goes where the change happened; another conversation's shows when it is opened (the server keeps it).
     if (!d.conversation_id || d.conversation_id === convNow.current) setChat({ log: (l => { // above an answer still being written, as the server saves it
-      const line = appliedLine(d.title, d.app, d.kind, r.made?.id, r.at), at = l.findIndex(e => e.id === answeringId());
+      const line = appliedLine(d.title, d.app, d.kind, r.made?.id, r.at, d.id), at = l.findIndex(e => e.id === answeringId());
       return at < 0 ? [...l, line] : [...l.slice(0, at), line, ...l.slice(at)];
     })(getLog()) });
     setChat({ announce: `Applied: ${d.title}` });

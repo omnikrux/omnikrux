@@ -13,6 +13,8 @@ export type Entry = {
   reads?: { from: string; words: string; href?: string }[]; again?: { words: string; step: string; line: number };
   /** The server's id of a stored message: what edit, try again and a new chat from here point at. */
   mid?: number; files?: Stored[]; sent?: Att[]; apps?: string[]; model?: string;
+  /** On an applied line, the change it applied: what Undo names. */
+  undo?: string;
 };
 export interface Queued { text: string; files: Att[]; model: string }
 interface State {
@@ -55,9 +57,9 @@ export const choose = (v: string) => { try { localStorage.setItem(KEY_MODEL, v);
 const madeLink = (app: string, kind: string, id?: string | null) => app !== "monitoring" || !id ? undefined
   : /^dashboard_(create|save|copy|restore)$/.test(kind) ? dashboardHash({ id })
   : /^alert_rule_(create|save|pause|resume)$/.test(kind) ? `#/monitoring/alerts/${encodeURIComponent(id)}` : undefined;
-export const appliedLine = (title: string, app: string, kind: string, id: string | null | undefined, at?: string): Entry => ({ ...entry("applied", title), href: madeLink(app, kind, id), at });
+export const appliedLine = (title: string, app: string, kind: string, id: string | null | undefined, at?: string, undo?: string): Entry => ({ ...entry("applied", title), href: madeLink(app, kind, id), at, undo });
 export const fromServer = (m: Said): Entry[] => {
-  if (m.role === "applied") return [appliedLine(m.text, m.meta?.app ?? "", m.meta?.kind ?? "", m.meta?.made?.id, m.at)];
+  if (m.role === "applied") return [appliedLine(m.text, m.meta?.app ?? "", m.meta?.kind ?? "", m.meta?.made?.id, m.at, m.meta?.draft)];
   if (m.meta?.next) return [{ ...entry("next", `Planned next: ${m.meta.next}`), mid: m.id }];
   return [
     ...(m.text ? [{ ...entry(m.role, m.text), mid: m.id, files: m.files, at: m.at, model: m.meta?.model }, ...(m.meta?.stopped ? [entry("stopped", "This answer was stopped.")] : [])] : []),
@@ -111,7 +113,7 @@ export const setUsesApps = (on: boolean) => {
 
 const wordsOf = (e: unknown) => e instanceof HttpError && e.status === 413 ? "This message is too long for this model. Shorten it." : failure(e);
 
-export interface SendOpts { step?: string; model: string; files?: Att[]; replaceFrom?: number; keepFiles?: string[]; /** Try again: a refusal shows only the error line, nothing goes back to the box. */ retry?: boolean; qc?: { invalidateQueries: (o: { queryKey: unknown[] }) => unknown } }
+export interface SendOpts { step?: string; /** The applied change to reverse: the server hands the model its old values. */ undo?: string; model: string; files?: Att[]; replaceFrom?: number; keepFiles?: string[]; /** Try again: a refusal shows only the error line, nothing goes back to the box. */ retry?: boolean; qc?: { invalidateQueries: (o: { queryKey: unknown[] }) => unknown } }
 /** Asks. `step`: the window sends this turn by itself; the person sees the step, not the words. `replaceFrom`: edit and ask again, or try again. */
 export async function send(words: string, o: SendOpts): Promise<boolean> {
   const files = o.files ?? [];
@@ -120,7 +122,7 @@ export async function send(words: string, o: SendOpts): Promise<boolean> {
   const mine = entry("assistant", "");
   const line: Entry = o.step ? entry("next", `Planned next: ${o.step}`) : { ...entry("user", words), files: files.map(f => ({ id: "", name: f.name, type: f.type, size: f.size })), sent: priv ? files : undefined };
   const body = {
-    conversation_id: priv ? undefined : conv ?? undefined, text: words, context: contextNow(), model_id: o.model, next: o.step, uses_apps: S.usesApps,
+    conversation_id: priv ? undefined : conv ?? undefined, text: words, context: contextNow(), model_id: o.model, next: o.step, undo: o.undo, uses_apps: S.usesApps,
     files: files.map(({ name, type, data }) => ({ name, type, data })), replace_from: o.replaceFrom, keep_files: o.keepFiles?.length ? o.keepFiles : undefined,
     ...(priv ? { private: true, earlier: S.log.filter(e => e.k === "user" || (e.k === "assistant" && e.text)).slice(-40).map(e => ({ role: e.k, text: e.text, apps: e.apps ?? [], files: (e.sent ?? []).map(({ name, type, data }) => ({ name, type, data })) })) } : {}),
   };
@@ -138,7 +140,7 @@ export async function send(words: string, o: SendOpts): Promise<boolean> {
   set({ busy: true, announce: "", gone: false });
   const upd = (f: (e: Entry) => Entry) => edit(l => l.map(e => e.id === mine.id ? f(e) : e));
   let sawDone = false, cut = false, failed = false, said = false, refused = false;
-  const giveBack = () => { if (!o.step && !o.retry) set({ text: S.text || words, files: S.files.length ? S.files : files }); };
+  const giveBack = () => { if (!o.step && !o.retry && !o.undo) set({ text: S.text || words, files: S.files.length ? S.files : files }); };
   const problem = (text: string, act?: Entry["act"]): Entry => ({ ...entry("error", text, act), again: o.step ? { words, step: o.step, line: line.id } : undefined });
   try {
     for await (const ev of streamTurn(body, ctl.signal)) {

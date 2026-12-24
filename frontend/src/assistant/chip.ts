@@ -8,7 +8,9 @@ export function chip(c: AssistantContext | null, title: string, short = false): 
   if (!c) return "";
   const head = [title, c.page].filter(Boolean).join(", ");
   if (short) return head;
-  const r = c.ref && [[c.ref.kind, c.ref.name ?? readable(c.ref.id)].filter(Boolean).join(" "), c.ref.namespace, c.ref.cluster].filter(Boolean).join(", ");
+  // A dashboard on the dashboard page is not "dashboard: dashboard Pods".
+  const kind = c.ref?.kind?.toLowerCase() === c.page?.toLowerCase() ? "" : c.ref?.kind;
+  const r = c.ref && [[kind, c.ref.name ?? readable(c.ref.id)].filter(Boolean).join(" "), c.ref.namespace, c.ref.cluster].filter(Boolean).join(", ");
   const f = Object.entries(c.filters ?? {}).filter(([, v]) => v).map(([k, v]) => `filter: ${k} ${v}`);
   return [r ? `${head}: ${r}` : head, c.selection?.length ? `${c.selection.length} selected` : "", ...f].filter(Boolean).join(", ");
 }

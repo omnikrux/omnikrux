@@ -16,8 +16,8 @@ BUDGET_SECONDS = 5.0
 _INTERVALS = {"$__rate_interval": "5m", "$__interval": "1m", "$__range": "1h"}
 
 NEEDS_SOURCE = (
-    'Panel "{title}" ({id}) reads {types}, and {owner} has no such source linked. Prepare '
-    "project_add_source first (find_tools lists what the cluster has), then this dashboard."
+    'Panel "{title}" reads {types}, and {owner} has no such source. Add it first, then make '
+    "the dashboard."
 )
 
 
@@ -65,8 +65,7 @@ async def missing_sources(
             out.append(
                 NEEDS_SOURCE.format(
                     title=panel.get("title") or panel.get("id"),
-                    id=panel.get("id"),
-                    types=" and ".join(lacking),
+                    types=" and ".join(t.title() for t in lacking),
                     owner=where if owner.kind == "group" else f"project {where}",
                 )
             )

@@ -9,7 +9,7 @@ saved source."""
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from omnikrux.monitoring.assistant_plan_common import answer
 from omnikrux.monitoring.assistant_reads import pod_data
@@ -26,27 +26,26 @@ router = APIRouter()
 
 NOT_FOUND_HERE = (
     "{type} {service} in {namespace} is not among the tools OmniKrux found in that cluster. "
-    "Read find_tools and pick one of those."
+    "Pick one of the tools found there."
 )
 NOT_REACHABLE = "{service} in {namespace} was found but does not answer now. Pick another."
 PROMETHEUS_ANSWERS = (
-    "A Prometheus that answers is in this cluster and was not chosen: {names}. Pick it, or send "
-    "without_prometheus: true if the person asked for a project without one."
+    "A Prometheus that answers is in this cluster and was not chosen: {names}. Choose it, or "
+    "say that the project should have none."
 )
 PROMETHEUS_NOT_YET = (
     "A Prometheus was found in this cluster ({names}) but does not answer yet. It may still be "
-    "starting: read find_tools again in a minute. Send without_prometheus: true only if the "
-    "person asked for a project without one."
+    "starting: try again in a minute, or say that the project should have none."
 )
 NAME_EXISTS = (
-    'A project named "{name}" already exists (id {id}, sources: {sources}). Do not set it up '
-    "again: use project_add_source to add a tool found in its cluster, or project_link_source "
-    "to link a saved source."
+    'A project named "{name}" already exists (sources: {sources}). Do not set it up again: '
+    "add the tool or link a saved source to that project."
 )
 ALREADY_SAVED = (
-    "{name} already points at {service} in {namespace}. Use project_link_source with source_id "
-    "{id} to link it."
+    "{name} already points at {service} in {namespace}. Link that saved source to the project "
+    "instead."
 )
+ALREADY_SAVED_NEXT = "project_link_source with source_id {id}"  # for the model only
 NEEDS_CLUSTER_PROJECT = "That project has no cluster, so a tool found in a cluster cannot be added."
 TOOL_NEEDS_CLUSTER = "A tool found in a cluster needs the project's cluster_id."
 
@@ -66,6 +65,12 @@ class ToolIn(_Body):
     service: str
     port: str
     scheme: Literal["http", "https"] = "http"
+
+    @field_validator("port", mode="before")
+    @classmethod
+    def whole_number(cls, v: object) -> object:
+        """Models often send 3100, not "3100"; true and false stay refused."""
+        return str(v) if type(v) is int else v
 
 
 class PickIn(_Body):
@@ -104,13 +109,26 @@ async def _found(services: MonitoringServices, cluster_id: str, tool: ToolIn) ->
     raise refuse(NOT_FOUND_HERE.format(**tool.model_dump(exclude={"port", "scheme"})))
 
 
+def _shown(config: SourceConfig, new: bool, text: str, note: str | None) -> dict:
+    """A source as the person reads it: name, kind, address and the filter."""
+    c = config.cluster
+    return {
+        "source": config.name,
+        "type": config.type,
+        "address": f"{c.service}.{c.namespace}:{c.port}" if c else config.url,
+        "new": new,
+        "filter": text or None,
+        "filter_note": note,
+    }
+
+
 async def _exists(services: MonitoringServices, name: str) -> HTTPException:
     """The 409 for a project name in use, saying which project it is and what to use instead."""
     project = next(
         p for p in await services.projects.list() if p.name.casefold() == name.casefold()
     )
     names = [(await services.sources.get(link.source_id)).name for link in project.links]
-    text = NAME_EXISTS.format(name=project.name, id=project.id, sources=", ".join(names) or "none")
+    text = NAME_EXISTS.format(name=project.name, sources=", ".join(names) or "none")
     return HTTPException(409, text)
 
 
@@ -174,15 +192,7 @@ async def plan_setup(body: SetupPlanIn, request: Request) -> dict:
         entries.append(
             projects.SetupSourceIn(source_id=pick.source_id, source=new, filter=text, origin=origin)
         )
-        shown.append(
-            {
-                "source": config.name,
-                "type": config.type,
-                "new": new is not None,
-                "filter": text or None,
-                "filter_note": reason,
-            }
-        )
+        shown.append(_shown(config, new is not None, text, reason))
         if config.type == "prometheus":
             holders.append(config)
     setup = projects.SetupIn(
@@ -249,13 +259,11 @@ async def plan_add_source(id: str, body: AddSourcePlanIn, request: Request) -> d
     tool = await _found(services, project.cluster_id, body.tool)
     for saved in await services.sources.list():
         if saved.type == tool.type and _same_service(saved, project.cluster_id, tool):
-            raise refuse(
-                ALREADY_SAVED.format(
-                    name=saved.name,
-                    service=tool.service,
-                    namespace=tool.namespace,
-                    id=saved.id,
-                )
+            said = ALREADY_SAVED.format(
+                name=saved.name, service=tool.service, namespace=tool.namespace
+            )
+            raise HTTPException(
+                422, {"message": said, "hint": ALREADY_SAVED_NEXT.format(id=saved.id)}
             )
     new = SourceIn(reach="cluster", cluster_id=project.cluster_id, **tool.model_dump())
     config = await config_from_in(new, registry)
@@ -277,7 +285,7 @@ async def plan_add_source(id: str, body: AddSourcePlanIn, request: Request) -> d
         text, origin = body.filter, "user" if body.filter else "none"
     checked = projects.AddSourceIn(source=new, filter=text, origin=origin)
     _, _, _, _ = await projects.add_source_checked(id, checked, services, registry)
-    warnings = [reason] if reason else []
+    warnings = [reason] if reason and origin == "none" else []
     if config.type == "prometheus":
         kube, _, _ = await pod_data(services, config)
         if not kube:
@@ -290,12 +298,7 @@ async def plan_add_source(id: str, body: AddSourcePlanIn, request: Request) -> d
         f"Add {config.name} to {project.name}",
         {"kind": "project", "id": id, "name": project.name, "source": config.name},
         None,
-        {
-            "source": config.name,
-            "type": config.type,
-            "new": True,
-            "filter": text or None,
-        },
+        {"sources": [_shown(config, True, text, reason if origin != "none" else None)]},
         apply=checked.model_dump(mode="json", exclude_none=True),
         warnings=warnings or None,
     )
@@ -377,6 +380,9 @@ async def plan_link_source(id: str, source_id: str, body: LinkPlanIn, request: R
         None if old is None else {"linked": True, "filter": render_matchers(old.matchers) or None}
     )
     after = {"linked": True, "filter": text or None}
+    same = before == after
+    if note and origin != "none":
+        after["filter_note"], note = note, None
     verb = "Change the filter of" if old else "Link"
     return answer(
         "project_link_source",
@@ -386,7 +392,7 @@ async def plan_link_source(id: str, source_id: str, body: LinkPlanIn, request: R
         after,
         apply={"filter": text, "origin": origin},
         warnings=[note] if note else None,
-        blocked="The source is already linked with that filter." if before == after else None,
+        blocked="The source is already linked with that filter." if same else None,
     )
 
 

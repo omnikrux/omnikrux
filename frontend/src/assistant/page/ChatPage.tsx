@@ -137,7 +137,7 @@ export default function ChatPage() {
                 <p className={s.hey}>{priv ? "This chat is private. It is gone when you close it." : "What do you need?"}</p>
                 {model && <div className={s.sug} role="group" aria-label="Suggestions">{STARTS.filter(x => usesApps || !x.apps).slice(0, 3).map(x => <button key={x.q} type="button" onClick={() => void send(x.q, { model: model.v, qc })}><Ic n={x.n} size={18} />{x.q}</button>)}</div>}
               </div>}
-              <Thread model={model?.v} onEdit={edit} onTry={tryAgain} onFork={a => void fork(a)} onAgain={again} onUndo={t => model && void send(`Prepare the reverse of the applied change: ${t}.`, { model: model.v, qc })} />
+              <Thread model={model?.v} onEdit={edit} onTry={tryAgain} onFork={a => void fork(a)} onAgain={again} onUndo={e => model && void send(`Prepare the reverse of the applied change: ${e.text}.`, { model: model.v, undo: e.undo, qc })} />
               <p className={s.sr} role="status">{announce}</p>
               {mine.map(d => <Card key={d.id} draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} />)}
             </div>

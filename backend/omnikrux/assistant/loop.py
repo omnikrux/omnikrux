@@ -11,8 +11,11 @@ HTTP answers; a provider that fails mid-turn is an `error` event, and nothing fa
 another provider (a fallback could send data somewhere the person did not choose)."""
 
 import asyncio
+import difflib
+import itertools
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -45,7 +48,16 @@ from omnikrux.assistant.router import (
     signed_in,
     visible,
 )  # fmt: skip
-from omnikrux.assistant.wrapper import HIDDEN, _block, _dump, mask, mask_text, shape, wrap
+from omnikrux.assistant.wrapper import (
+    HIDDEN,
+    RESULT_CHARS,
+    _block,
+    _dump,
+    mask,
+    mask_text,
+    shape,
+    wrap,
+)
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 from omnikrux.security.identity import can, identity_of
@@ -174,6 +186,8 @@ class TurnIn(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
     context: View
     model_id: str = Field(min_length=3, max_length=300)
+    # Undo: the applied draft whose old and new values go to the model beside the words
+    undo: str | None = Field(default=None, max_length=64)
     # the planned step, when the window sends the turn by itself after an apply
     next: str | None = Field(default=None, max_length=THEN)
     uses_apps: bool = True
@@ -213,9 +227,33 @@ async def purge(session, state) -> None:
     )
 
 
+ORDINALS = ("first", "second", "third")
+
+
+def field_problem(error: dict) -> str:
+    """One refused field (FastAPI's 422) in words, from where it is only: never the value."""
+    loc = list(error.get("loc") or [])[1:]  # without "body" or "query"
+    names = [p for p in loc if isinstance(p, str)]
+    if not names:
+        return str(error.get("msg") or "A value is not valid.")
+    what, where = names[-1].replace("_", " "), ""
+    for i, (name, at) in enumerate(itertools.pairwise(loc), 1):
+        if isinstance(name, str) and isinstance(at, int):
+            nth = ORDINALS[at] if at < len(ORDINALS) else f"number {at + 1}"
+            one = f"{nth} {re.sub('s$', '', re.sub('ies$', 'y', name))}"
+            if i == len(loc) - 1:
+                what = one
+            else:
+                where = f" of the {one}"
+    return f"The {what}{where} is {'missing' if error.get('type') == 'missing' else 'not valid'}."
+
+
 def message_of(answer: Any, status: int) -> str:
     detail = answer.get("detail", answer) if isinstance(answer, dict) else None
-    said = detail.get("message") if isinstance(detail, dict) else detail
+    if isinstance(detail, list) and detail and isinstance(detail[0], dict):
+        said = field_problem(detail[0])
+    else:
+        said = detail.get("message") if isinstance(detail, dict) else detail
     return str(said)[:300] if said else f"The app answered HTTP {status}."
 
 
@@ -287,6 +325,7 @@ class Turn:
             None  # what the window offers after an error: usage, signin, retry
         )
         self.unprepared: str | None = None  # why the last change was not prepared, for the window
+        self.undo = ""  # Undo: the applied change's values, sent after the person's words
 
     def allowed(self, app: str) -> bool:
         return consent.refusal(self.p, app) is None
@@ -434,9 +473,13 @@ class Turn:
         async with self.state.sessionmaker() as s:
             return await count(s)
 
-    def refuse(self, name: str, said: str, moment: str | None = None) -> str:
+    def refuse(
+        self, name: str, said: str, moment: str | None = None, hint: str | None = None
+    ) -> str:
+        """`said` is for the person; `hint`, the next step in tool names, for the model only."""
         self.unprepared = said
-        return wrap(name, moment or iso(utcnow(self.state)), {"not_prepared": said})
+        told = {"not_prepared": said} | ({"next_step": hint} if hint else {})
+        return wrap(name, moment or iso(utcnow(self.state)), told)
 
     def full(self, name: str) -> str:
         return self.refuse(
@@ -469,7 +512,9 @@ class Turn:
         )
         moment = iso(utcnow(self.state))
         if status >= 400 or not isinstance(answer, dict):
-            return self.refuse(name, message_of(answer, status), moment), None
+            detail = answer.get("detail") if isinstance(answer, dict) else None
+            hint = detail.get("hint") if isinstance(detail, dict) else None
+            return self.refuse(name, message_of(answer, status), moment, hint), None
         plan = mask(answer)
         if plan.get("blocked"):
             blocked = plan["blocked"]
@@ -681,6 +726,52 @@ async def turn(body: TurnIn, request: Request):
     )  # fmt: skip
 
 
+def reverse_of(title: str, plan: dict) -> dict:
+    """What a reverse needs from an applied plan: the old and new values, as the app said them."""
+    diff = plan.get("diff")
+    if isinstance(diff, dict):  # two whole manifests: the lines that differ carry the values
+        sides = [str(diff.get(k) or "").splitlines() for k in ("before", "after")]
+        diff = "\n".join(difflib.unified_diff(*sides, "before", "after", lineterm=""))
+    said = {k: plan.get(k) for k in ("target", "summary", "changes")}
+    return {k: v for k, v in ({"change": title} | said | {"diff": diff}).items() if v}
+
+
+async def undone(session, t: Turn, person: str, conversation, draft_id: str) -> None:
+    """Undo: the applied draft's values, from the draft (24 hours) or the line the chat keeps,
+    go to the model as data: they come from clusters and apps, never the person's own words."""
+    found = None
+    d = await session.get(Draft, draft_id)
+    if d is not None:
+        if d.person == person and d.state == "applied":
+            found = d.app, reverse_of(d.title, d.plan)
+    elif conversation is not None:
+        lines = select(Message.meta).where(
+            Message.conversation_id == conversation.id, Message.role == "applied"
+        )
+        for (meta,) in await session.execute(lines):
+            if (meta or {}).get("draft") == draft_id:
+                found = meta["app"], meta["values"]
+    if found is None or not t.uses_apps or not t.allowed(found[0]):
+        return
+    app, values = found
+    # `allowed` is the provider's; the app answers with its pack only to a person who has it
+    if not isinstance(await t.state.assistant_hub.pack(app, person, t.identity), dict):
+        return
+    t.apps.add(app)
+    if len(_dump(values)) > RESULT_CHARS:  # half the old values would reverse as removals
+        t.undo = (
+            "\n\nThe applied change is too large to hand over. Read the object first, and ask "
+            "for any old value you cannot see: never guess one."
+        )
+        return
+    moment = iso(utcnow(t.state))
+    t.before.append({"source": f"{TITLES[app]}: applied change", "at": moment})
+    t.undo = (
+        "\n\nThe applied change as the app recorded it. To reverse it, put the old values back.\n"
+        + wrap("applied change", moment, values)
+    )
+
+
 async def prepare(t: Turn, model_name: str) -> None:
     """The fixed part of the request, known before anything is written: rules, packs, summary."""
     mode = t.mode if t.uses_apps else "none"  # just chat: no tools, whatever the model can do
@@ -696,7 +787,7 @@ async def prepare(t: Turn, model_name: str) -> None:
     if t.summary:
         t.base.append({"role": "assistant", "content": LEFT_OUT if left_out(t, t.summary_apps)
                        else history.summary_block(t.summary, t.summary_at)})  # fmt: skip
-    t.new = {"role": "user", "content": files.content(t.body.text, t.atts, t.sees)}
+    t.new = {"role": "user", "content": files.content(t.body.text + t.undo, t.atts, t.sees)}
     limit = history.budget(t.context)
     if limit is not None and files.weigh([*t.base, t.new]) // 4 > limit:
         raise too_large(model_name)
@@ -787,11 +878,17 @@ async def build(body: TurnIn, request: Request, me, ids: set[str]):
         t.mine = (await setting(session, f"instructions:{me.person}", ""))[:MY_INSTRUCTIONS]
         # a ChatGPT sign-in is a token bundle: each round asks `chatgpt.access_token` for the live one
         key = state.box.decrypt(p.key_enc).decode() if p.key_enc and p.kind != "chatgpt" else None
+        # asked again (edit, try again) with the same words, an Undo keeps its change
+        undo = body.undo or (
+            replaced.meta.get("undo") if replaced and replaced.text == body.text else None
+        )
+        if undo:
+            await undone(session, t, me.person, conversation, undo)
         await prepare(t, model_name)
         # what fits beside the rules, the tools, the summary and the new message
         t.history = history.fit(
             everything,
-            None if limit is None else limit - t.fixed - history.cost(history.Item("user", body.text, [], atts))
+            None if limit is None else limit - t.fixed - history.cost(history.Item("user", body.text + t.undo, [], atts))
             - (usage.estimate(summary) if summary else 0),
         )  # fmt: skip
         await load_bytes(session, t.history)
@@ -806,7 +903,8 @@ async def build(body: TurnIn, request: Request, me, ids: set[str]):
             first = Message(
                 conversation_id=conversation.id, role="user", text=body.text,
                 meta={"context": body.context.model_dump(exclude_none=True)}
-                | ({"next": body.next} if body.next else {}),
+                | ({"next": body.next} if body.next else {})
+                | ({"undo": undo} if undo else {}),
             )  # fmt: skip
             session.add(first)
             await session.flush()

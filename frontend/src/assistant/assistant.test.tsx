@@ -174,7 +174,8 @@ it("shows a person who cannot set it up no pill, and the sentence where they loo
 });
 
 it("shows no raw ids in the chip and starts a new window below the page header", () => {
-  expect(chip({ app: "monitoring", page: "dashboard", ref: { kind: "dashboard", id: "ready:430cd0b5:nodes" } }, "Monitoring")).toBe("Monitoring, dashboard: dashboard");
+  expect(chip({ app: "monitoring", page: "dashboard", ref: { kind: "dashboard", id: "ready:430cd0b5:nodes" } }, "Monitoring")).toBe("Monitoring, dashboard");
+  expect(chip({ app: "monitoring", page: "dashboard", ref: { kind: "dashboard", name: "Pods" } }, "Monitoring")).toBe("Monitoring, dashboard: Pods");
   expect(chip({ app: "kubernetes", ref: { kind: "Pod", name: "crasher" } }, "Kubernetes")).toBe("Kubernetes: Pod crasher");
   expect(fit({}, 1280, 800).y).toBeGreaterThanOrEqual(72);
 });

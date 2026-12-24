@@ -23,7 +23,7 @@ export interface Draft extends Proposal {
   /** The one sentence the assistant does next once this is applied. */
   then?: string | null; affects?: unknown;
 }
-export interface Said { id?: number; files?: Stored[]; role: "user" | "assistant" | "applied"; text: string; meta?: { next?: string; app?: string; kind?: string; made?: { id?: string; name?: string } | null; sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean; error?: string | null }; at?: string }
+export interface Said { id?: number; files?: Stored[]; role: "user" | "assistant" | "applied"; text: string; meta?: { next?: string; app?: string; kind?: string; made?: { id?: string; name?: string } | null; sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean; error?: string | null; draft?: string }; at?: string }
 export interface Stored { id: string; name: string; type: string; size: number }
 export interface Room { percent: number; tokens: number; context: number | null }
 export interface Conversation { id: string; title: string; created_at: string; updated_at: string; answered?: boolean; favourite?: boolean; folder?: string | null; archived?: boolean; uses_apps?: boolean }
