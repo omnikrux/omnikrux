@@ -24,7 +24,7 @@ vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()),
 
 const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ id, title: id, created_at: "2026-12-24T08:00:00Z", updated_at: "2026-12-24T08:00:00Z", ...extra } as Conversation);
-beforeEach(() => { list = []; turns = []; localStorage.clear(); location.hash = "#/assistant"; put({ base: { app: "assistant" }, proposals: [] }); });
+beforeEach(() => { list = []; turns = []; localStorage.clear(); reset(); location.hash = "#/assistant"; put({ base: { app: "assistant" }, proposals: [] }); });
 const models = provider.models;
 afterEach(() => { provider.models = models; cleanup(); reset(); put({ base: null, proposals: [] }); });
 
@@ -80,8 +80,7 @@ it("opens the chat menu and the plus menu outside the list and the box, and Esca
   expect(screen.getByText("You can also drop or paste them")).toBeTruthy();
 });
 
-// Needs the X206b fix inside ContextMenu (a real press moves focus first); turn on once it is merged.
-it.skip("pressing the menu button again closes its menu instead of reopening it", async () => {
+it("pressing the menu button again closes its menu instead of reopening it", async () => {
   list = [conv("c1", { title: "Pods" })];
   render(<ChatPage />, { wrapper: wrap });
   const more = await screen.findByRole("button", { name: "More for Pods" });
@@ -105,6 +104,26 @@ it("a long model list gets a search box in a panel, and Enter picks the first ma
   await user.type(search, "model-7{Enter}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Models" })).toBeNull());
   expect(screen.getByRole("button", { name: /^Model: .*model-7/ })).toBeTruthy();
+});
+
+const ready = async () => { render(<ChatPage />, { wrapper: wrap }); await waitFor(() => expect((screen.getByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement).disabled).toBe(false)); return userEvent.setup(); };
+it("a second press on the + or model button closes its menu", { timeout: 20000 }, async () => {
+  const user = await ready();
+  for (const name of ["Add to the message", /^Model:/]) {
+    const b = screen.getByRole("button", { name });
+    await user.click(b); expect(screen.getByRole("menu")).toBeTruthy();
+    await user.click(b); await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  }
+});
+
+it("a second press on a long model list button closes its panel", async () => {
+  provider.models = Array.from({ length: 10 }, (_, i) => ({ ...models[0], id: `model-${i}` }));
+  const user = await ready();
+  for (const name of [/^Model:/]) {
+    const b = screen.getByRole("button", { name });
+    await user.click(b); expect(await screen.findByRole("dialog")).toBeTruthy();
+    await user.click(b); await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
 });
 
 it("a failed menu action is told in a line with Dismiss, not in a dialog with Cancel", async () => {
