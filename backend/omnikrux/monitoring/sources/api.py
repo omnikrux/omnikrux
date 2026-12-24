@@ -561,6 +561,8 @@ def _applied(old: SourceConfig, change: SourceChange) -> SourceConfig:
         else kept.client_key_pem,
         headers={**kept.headers, **given.headers},
     )
+    names = change.header_names if change.header_names is not None else old.header_names
+    secrets = replace(secrets, headers={k: v for k, v in secrets.headers.items() if k in names})
     return replace(
         old,
         id="",  # unsaved: an id would let the SSL context cache keep or poison the stored source's
@@ -574,7 +576,7 @@ def _applied(old: SourceConfig, change: SourceChange) -> SourceConfig:
         if change.client_cert_pem is not None
         else old.client_cert_pem,
         ca_pem=(change.ca_pem or None) if change.ca_pem is not None else old.ca_pem,
-        header_names=change.header_names if change.header_names is not None else old.header_names,
+        header_names=names,
         secrets=secrets,
     )
 

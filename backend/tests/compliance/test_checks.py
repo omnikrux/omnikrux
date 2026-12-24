@@ -165,12 +165,12 @@ def test_https_needed_for_an_address_off_this_machine():
         assert result(run(with_("checks", "public_address", address)), "H11")["status"] == "fail"
 
 
-def test_plain_connections_are_named():
+def test_plain_connections_are_counted_not_named():
     facts = copy.deepcopy(FRESH)
     facts["plain_connections"] = [{"kind": "mail", "id": "a1", "name": "ops@example.com"}]
     found = result(run(facts), "H16")
     assert found["status"] == "fail"
-    assert "ops@example.com" in found["found"]
+    assert "ops@example.com" not in found["found"] and "1" in found["found"]
 
 
 def test_attesting_mfa_at_the_identity_provider_passes_it():

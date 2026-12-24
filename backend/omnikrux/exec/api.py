@@ -19,6 +19,7 @@ from omnikrux.audit.store import (
     no_audit_message,
 )
 from omnikrux.exec.debug import (
+    NODE_SHELL_PREFIX,
     NSENTER,
     delete_node_shell_pod,
     failure_words,
@@ -244,7 +245,8 @@ async def _exec_shell(
             return
         try:
             on = await session.run(compliance.is_on(websocket.app.state))
-            if on and is_node_shell(found):  # a node shell needs Admin on the whole cluster
+            # the name too: whoever may edit the pod can take its label off
+            if is_node_shell(found) or pod.startswith(NODE_SHELL_PREFIX):  # root on a node
                 await session.run(
                     authz.authorize(
                         identity_of(websocket),
@@ -254,7 +256,7 @@ async def _exec_shell(
                         None,
                         "pods",
                         pod,
-                        role="admin",
+                        role="admin" if on else "operator",
                     )
                 )
             why = compliance.reason_details(on, reason)

@@ -316,21 +316,29 @@ async def check_pto_change(session: AsyncSession, t: Pto, body: PtoIn) -> None:
 
 @router.post("/pto")
 async def add_pto(body: PtoIn, request: Request, session: Session) -> dict:
-    me = await check_new_pto(session, body)
-    t = Pto(id=new_id("t"), person_id=me, added_at=datetime.now(UTC))
-    t.kind, t.start_date, t.end_date, t.note = body.kind, body.start_date, body.end_date, body.note
+    async with guard("pto"):  # two saves at once must not both pass the overlap check
+        me = await check_new_pto(session, body)
+        t = Pto(id=new_id("t"), person_id=me, added_at=datetime.now(UTC))
+        t.kind, t.start_date, t.end_date, t.note = (
+            body.kind,
+            body.start_date,
+            body.end_date,
+            body.note,
+        )
 
-    async def work() -> dict:
-        session.add(t)
-        await session.flush()
-        return pto_out(t)
+        async def work() -> dict:
+            session.add(t)
+            await session.flush()
+            return pto_out(t)
 
-    return await run_audited(request, session, "calendar_pto_add", "pto", pto_name(t), None, work)
+        return await run_audited(
+            request, session, "calendar_pto_add", "pto", pto_name(t), None, work
+        )
 
 
 @router.put("/pto/{pto_id}")
 async def change_pto(pto_id: str, body: PtoIn, request: Request, session: Session) -> dict:
-    async with guard(f"pto:{pto_id}"):
+    async with guard("pto"):
         t = await find_pto(session, pto_id)
         await check_pto_change(session, t, body)
         t.kind, t.start_date, t.end_date, t.note = (

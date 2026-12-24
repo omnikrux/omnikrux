@@ -260,8 +260,12 @@ def test_an_existing_join_key_secret_must_hold_every_app(tmp_path, gone):
 
 def test_scan_covers_every_image():
     text = (REPO / "scripts" / "scan.sh").read_text(encoding="utf-8")
-    loop = re.search(r"for app in ([a-z ]+); do", text)
-    assert loop and tuple(loop.group(1).split()) == IMAGES
+    loop = re.search(r"for app in ([a-z -]+); do", text)
+    assert loop and set(loop.group(1).split()) >= set(IMAGES)
+    stages = re.findall(
+        r"^FROM \S+ AS ([\w-]+)", (REPO / "Dockerfile").read_text("utf-8"), re.MULTILINE
+    )
+    assert {"agents", "agents-shell"} <= set(loop.group(1).split()) <= set(stages)
 
 
 @pytest.mark.helm
