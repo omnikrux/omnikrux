@@ -309,3 +309,17 @@ def test_an_absurd_relative_time_is_a_problem_not_a_crash(digits):
             owner_kind="project",
         )
     assert [(p.path, p.message) for p in e.value.problems] == [("time.from", _TIME_COPY)]
+
+
+def test_a_huge_contact_list_is_checked_fast():
+    import time
+
+    notify = [f"c{i}" for i in range(100_000)]
+    panel = _stat_panel(
+        alert={"name": "A", "query": "A", "op": "above", "threshold": 1, "notify": notify}
+    )
+    start = time.monotonic()
+    with pytest.raises(DashboardInvalid) as e:
+        validate_dashboard(_doc(panel), owner_kind="project")
+    assert time.monotonic() - start < 3
+    assert e.value.problems[0].message == "At most 10 contact points."

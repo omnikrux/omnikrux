@@ -40,7 +40,9 @@ export function lostLabelsWords(of: Of, message: string): string | null {
 export type Installed = "all" | "some" | "none";
 
 /** Of the projects where the rule can run in the tool, how many run tools OmniKrux installed. */
-export function installedOf(capabilities: readonly CapabilityOut[] | undefined): Installed {
+export function installedOf(capabilities: readonly CapabilityOut[] | undefined): Installed | null {
+  // A tool that did not answer (no tool, but OmniKrux's): not known, so the saved contact points stay.
+  if ((capabilities ?? []).some((c) => c.tool === null && c.installed_by_omnikrux === true)) return null;
   const able = (capabilities ?? []).filter((c) => c.tool !== null);
   const ours = able.filter((c) => c.installed_by_omnikrux === true).length;
   return ours === 0 ? "none" : ours === able.length ? "all" : "some";

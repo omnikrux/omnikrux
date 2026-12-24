@@ -975,13 +975,14 @@ function alertNotify(w: Walk, raw: unknown, path: string): string[] {
   if (items === null) return [];
   if (items.length > MAX_NOTIFY) w.add(path, "At most 10 contact points.");
   const out: string[] = [];
+  const had = new Set<string>();
   items.forEach((item, i) => {
     const p = at(path, i);
     const t = text(w, item, p);
     if (t === null) return;
     if (!CONTACT_ID.test(t)) w.add(p, "Use a contact point id.");
-    else if (out.includes(t)) w.add(p, "Each contact point only once.");
-    else out.push(t);
+    else if (had.has(t)) w.add(p, "Each contact point only once.");
+    else { had.add(t); out.push(t); }
   });
   return out;
 }

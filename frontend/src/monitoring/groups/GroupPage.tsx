@@ -58,11 +58,11 @@ function EditProjects({ group, tabId, gone: goneProp, onDone, onGone }: { group:
   useEffect(() => { (first.current?.querySelector("input") ?? cancel.current)?.focus(); }, [projects.data?.length]);
 
   const save = async (version: string | undefined = shown) => {
-    if (busy || gone) return;
+    if (busy || gone || !projects.data) return;
     setBusy(true);
     setError(null);
     try {
-      const project_ids = (projects.data ?? []).filter((p) => picked.has(p.id)).map((p) => p.id);
+      const project_ids = projects.data.filter((p) => picked.has(p.id)).map((p) => p.id);
       await updateGroup(group.id, { project_ids, ...(version !== undefined ? { version } : {}) });
       await invalidateMonitoring(client);
       onDone();
@@ -113,7 +113,7 @@ function EditProjects({ group, tabId, gone: goneProp, onDone, onGone }: { group:
       <GoneNotice on={gone} onClose={closeGone} />
       {error !== null && !isChanged(error) && <p className={s.bad} role="alert">{failure(error, "try again")}</p>}
       <div className={s.actions}>
-        <button type="button" className={s.primary} aria-disabled={busy || gone || undefined} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className={s.primary} aria-disabled={busy || gone || !projects.data || undefined} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
         <button ref={cancel} type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => { if (!busy) leave(); }}>Cancel</button>
       </div>
     </form>
@@ -232,7 +232,9 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
 
       <section aria-labelledby="monitoring-group-projects" className={s.section}>
         <h2 id="monitoring-group-projects" className={s.heading}>Projects</h2>
-        {members.length === 0 ? <p className={s.muted}>No projects in this group yet. Use Edit projects to add some.</p> : (
+        {!projects.data && group.project_ids.length > 0 ? (
+          projects.isError ? <p className={s.bad} role="alert">{failure(projects.error)}</p> : <p className={s.muted}>Loading the projects…</p>
+        ) : members.length === 0 ? <p className={s.muted}>No projects in this group yet. Use Edit projects to add some.</p> : (
           <ul className={s.shortcuts} aria-label="Projects in this group">
             {members.map((p) => (
               <li key={p.id}>

@@ -403,6 +403,19 @@ async def test_a_release_without_our_mark_is_never_removed(env):
     assert (NS, "omnikrux-loki") in fake_api.objects["statefulsets.apps"]
 
 
+async def test_the_data_of_a_kept_release_is_never_deleted(env):
+    http, _, installed, fake_api, _, _ = env
+    _seed_volumes(fake_api)
+    _unmark(fake_api, "omnikrux-loki")
+    loki = "storage-omnikrux-loki-0"
+    plan = await uninstall_plan(http, installed.cluster_id, delete_data=True)
+    assert loki not in plan["diff"]["before"]
+    job = await wait_job(http, (await apply(http, plan))["job_id"])
+    assert job["state"] == "succeeded", job
+    left = {k[1] for k in fake_api.objects["persistentvolumeclaims"] if k[0] == NS}
+    assert left == {loki, "someone-elses-data"}
+
+
 async def test_a_mark_lost_after_the_review_is_refused(env):
     http, app, installed, fake_api, fake_helm, _ = env
     plan = await uninstall_plan(http, installed.cluster_id)

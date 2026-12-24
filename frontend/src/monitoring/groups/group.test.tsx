@@ -115,6 +115,22 @@ describe("Groups", () => {
     await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Stage" })).toBeNull());
   }, 30000);
 
+  it("Save does nothing while the projects could not be read", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({ projects: projects(), groups: [group("g1", "Prod", ["p1"])] }, fallback);
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("/api/monitoring/projects") && (init?.method ?? "GET") === "GET") return Promise.resolve(new Response(JSON.stringify({ detail: "down" }), { status: 500, headers: { "content-type": "application/json" } }));
+      return real(url, init);
+    });
+    renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g1" }) });
+    await user.click(await screen.findByRole("button", { name: "Edit projects" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByText("No projects in this group yet. Use Edit projects to add some.")).toBeNull();
+    expect(api.requests.some((r) => r.method === "PATCH")).toBe(false);
+    expect(api.state.groups[0].project_ids).toEqual(["p1"]);
+  }, 30000);
+
   it("a group the list drops while ticks are typed keeps the page and the ticks; Close leaves it", async () => {
     const user = userEvent.setup();
     const api = installFakeMonitoringApi({ projects: projects(), groups: [group("g1", "Prod", ["p1"])] }, fallback);
