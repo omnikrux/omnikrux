@@ -74,6 +74,8 @@ class _Files:
 
     def event_by_uid(self, uid: str) -> _File:
         for href in self.rows:
+            if uid not in self.rows[href]:  # skips parsing files that cannot match
+                continue
             found = self._file(href)
             if any(str(c.get("UID")) == uid for c in found.icalendar_instance.walk("VEVENT")):
                 return found

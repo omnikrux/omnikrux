@@ -1,5 +1,6 @@
 """The built-in Team calendar: no account connected, events kept in Calendar's own database."""
 
+import asyncio
 from contextlib import AsyncExitStack
 
 from sqlalchemy import create_engine, text
@@ -101,6 +102,20 @@ async def test_a_series_changes_one_the_rest_or_all(cal):
     assert [e["title"] for e in await shown(cal)] == ["Sync", "Later"]
     await remove(0, "all")
     assert [e["title"] for e in await shown(cal)] == ["Later"]
+
+
+async def test_two_saves_at_once_keep_both(cal):
+    await make(cal, meeting("Sync", repeat="weekly", count=3, zone="Europe/Berlin"))
+    events = await shown(cal)
+
+    def change(event: dict, title: str):
+        new = meeting(title, start=event["start"], end=event["end"])
+        body = TEAM | {"event_id": event["id"], "scope": "this", "event": new}
+        return cal.client.put(f"{API}/events", json=body)
+
+    answers = await asyncio.gather(change(events[0], "First"), change(events[1], "Second"))
+    assert [a.status_code for a in answers] == [200, 200], [a.text for a in answers]
+    assert [e["title"] for e in await shown(cal)] == ["First", "Second", "Sync"]
 
 
 async def test_all_day_guests_and_rights(cal):

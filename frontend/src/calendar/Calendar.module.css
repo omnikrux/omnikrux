@@ -213,6 +213,7 @@
 .field input:focus-visible, .field select:focus-visible, .field textarea:focus-visible, .notes textarea:focus-visible, .search:focus-visible { outline: none; border-color: var(--okx-focus); box-shadow: var(--okx-glow); }
 .err { color: var(--okx-danger); margin: 0; }
 .dialog { border: 1px solid var(--okx-border-strong); border-radius: 14px; background: var(--okx-surface-2); padding: 12px; display: grid; gap: 10px; }
+.dialog .row { flex-wrap: wrap; }
 .skeleton { height: 14px; border-radius: 6px; background: var(--okx-surface-3); }
 .notes { border-top: 1px solid var(--okx-border); padding: 4px 18px; display: grid; gap: 8px; max-height: 45vh; overflow-y: auto; flex: none; }
 .notes[data-open="true"] { padding-bottom: 20px; }
