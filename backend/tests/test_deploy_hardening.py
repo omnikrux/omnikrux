@@ -73,13 +73,14 @@ def test_build_context_is_an_allow_list():
         assert [f for f in tracked if re.fullmatch(regex, f)] == [], pattern
 
 
-def test_no_google_gke_plugin_in_any_image():
-    # Its archive has no licence, so it is not republished; the hub makes that token itself.
+def test_no_cloud_login_plugin_in_any_image():
+    # The hub makes those tokens itself: Google's plugin has no licence to republish it under,
+    # and Azure's kubelogin carried known holes.
     text = (REPO / "Dockerfile").read_text(encoding="utf-8")
     assert "dl.google.com" not in text
     assert "/usr/local/bin/gke-gcloud-auth-plugin" not in text
     assert "GKE_PLUGIN" not in text
-    assert "COPY --from=plugins /out/kubelogin /usr/local/bin/" in text
+    assert "Azure/kubelogin" not in text and "/bin/kubelogin" not in text
 
 
 def test_pip_setuptools_ignore_covers_only_that_version():
@@ -105,12 +106,12 @@ def test_every_image_ships_licences():
         assert "/out/licenses/ /usr/share/licenses/" in part, name
     # pip in the agent shell: one release pinned by hash, the bundled copy replaced too.
     assert "PIP_SHA256=" in dockerfile and "ensurepip" in shell and "_PIP_VERSION" in shell
-    for tool in ("kubelogin", "cosign"):  # downloaded as a bare binary or without a licence
-        assert (REPO / "licenses" / tool / "LICENSE").is_file()
+    # cosign is downloaded as a bare binary, so its licence is kept here
+    assert (REPO / "licenses" / "cosign" / "LICENSE").is_file()
     # A version bump without a notices update fails here.
     text = (REPO / "licenses" / "THIRD_PARTY.md").read_text(encoding="utf-8")
     args = dict(re.findall(r"^ARG ([A-Z0-9_]+)=(\S+)\s*$", dockerfile, re.MULTILINE))
-    tools = {"KUBELOGIN": "kubelogin", "HELM": "Helm", "TOFU": "OpenTofu", "TRIVY": "Trivy",
+    tools = {"HELM": "Helm", "TOFU": "OpenTofu", "TRIVY": "Trivy",
              "COSIGN": "cosign", "KYVERNO": "Kyverno CLI", "KPS_CHART": "kube-prometheus-stack chart",
              "LOKI_CHART": "Loki chart", "ALLOY_CHART": "Alloy chart", "PIP": "pip"}  # fmt: skip
     for key, name in tools.items():

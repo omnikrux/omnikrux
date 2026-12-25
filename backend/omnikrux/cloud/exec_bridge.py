@@ -1,13 +1,19 @@
 """Resolve kubeconfig exec authentication against mounted cloud logins."""
 
 import asyncio
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import PureWindowsPath
 
 from omnikrux.cloud import messages
 from omnikrux.cloud.aws import AwsProfileLogin, assume_role, eks_token
-from omnikrux.cloud.azure import AzureCliLogin, AzureCliMissing, AzureCliUnavailable
+from omnikrux.cloud.azure import (
+    AzureCliLogin,
+    AzureCliMissing,
+    AzureCliUnavailable,
+    AzureServicePrincipal,
+)
 from omnikrux.cloud.dirs import CloudDirs
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.cloud.gcp import GcpAdcLogin
@@ -20,6 +26,7 @@ from omnikrux.kube.plugins import EKS as _EKS
 from omnikrux.kube.plugins import EKS_OPTIONS as _EKS_OPTIONS
 from omnikrux.kube.plugins import OCI_OPTIONS as _OCI_OPTIONS
 from omnikrux.kube.plugins import OKE as _OKE
+from omnikrux.kube.plugins import base_env
 from omnikrux.kube.plugins import parse_args as _parse
 from omnikrux.kube.tokens import (
     BearerToken,
@@ -37,8 +44,24 @@ _AZURE_OPTIONS = {
     "-l": "login",
     "--server-id": "server",
     "--tenant-id": "tenant",
+    "-t": "tenant",
+    "--client-id": "client",
+    "--client-secret": "secret",
+    "--client-certificate": "certificate",
+    "--environment": "environment",
+    "-e": "environment",
 }
 _AZURE_MODES = {"azurecli", "devicecode", "interactive"}
+# kubelogin's other logins: only these names are repeated in a message.
+_OTHER_MODES = {"azd", "azurepipelines", "msi", "ropc", "workloadidentity"}
+_PUBLIC_CLOUDS = {"azurecloud", "azurepublic", "azurepubliccloud"}
+# Switches that change what a service principal login asks for, or where.
+_SPN_OTHER = {
+    "--legacy": "legacy",
+    "--pop-enabled": "PoP token",
+    "--use-azurerm-env-vars": "ARM_ variables",
+    "--authority-host": "national cloud",
+}
 _GKE = "gke-gcloud-auth-plugin"
 _ADC_FLAG = "--use_application_default_credentials"
 _CLOUD_COMMANDS = {"aws", "aws-iam-authenticator", "oci", "kubelogin", _GKE}
@@ -214,12 +237,48 @@ class ExecBridge:
             _, options = _parse(args[1:], _AZURE_OPTIONS, allow_extra=True)
         except ValueError:
             raise _invalid_config("kubelogin") from None
-        mode = options.get("login") or _env(config, "kubelogin").get("AAD_LOGIN_METHOD")
-        if mode not in _AZURE_MODES:
-            return plugin
+        switches = {arg.partition("=")[0] for arg in args if arg.partition("=")[2] != "false"}
+        # What a real kubelogin would see; it reads these after its flags.
+        env = {}
+        if "--disable-environment-override" not in switches:
+            env = base_env(os.environ) | _env(config, "kubelogin")
+        installed = self._which("kubelogin") is not None
+        mode = env.get("AAD_LOGIN_METHOD", options.get("login"))
+        if mode is None:
+            if installed:
+                return plugin
+            mode = "devicecode"  # kubelogin's default
+
+        def other(way: str) -> RunPlugin:
+            if installed:
+                return plugin
+            raise ClusterUnavailable(messages.unsupported_kubelogin_way(way))
+
+        if mode not in _AZURE_MODES and mode != "spn":
+            return other(mode if mode in _OTHER_MODES else "unknown")
         server = options.get("server")
         if not server or not server.isascii() or not server.isprintable() or " " in server:
             raise _invalid_config("kubelogin")
+        if mode == "spn":
+
+            def read(option: str, *names: str) -> str:
+                return next((env[n] for n in names if n in env), options.get(option, ""))
+
+            tenant = read("tenant", "AZURE_TENANT_ID")
+            client = read("client", "AZURE_CLIENT_ID", "AAD_SERVICE_PRINCIPAL_CLIENT_ID")
+            secret = read("secret", "AZURE_CLIENT_SECRET", "AAD_SERVICE_PRINCIPAL_CLIENT_SECRET")
+            way = next((way for switch, way in _SPN_OTHER.items() if switch in switches), None)
+            if options.get("environment", "AzurePublicCloud").casefold() not in _PUBLIC_CLOUDS:
+                way = "national cloud"
+            if not secret and read(
+                "certificate",
+                "AZURE_CLIENT_CERTIFICATE_PATH",
+                "AAD_SERVICE_PRINCIPAL_CLIENT_CERTIFICATE",
+            ):
+                way = "certificate"
+            if way:
+                return other(way)
+            return self._spn(tenant, client, secret, f"{server}/.default")
         tenant = options.get("tenant")
         login = AzureCliLogin(self._dirs.azure, self._http, self._endpoints)
 
@@ -238,6 +297,21 @@ class ExecBridge:
                 raise ClusterUnavailable(messages.unsupported_kubelogin(mode)) from None
             except AzureCliUnavailable as exc:  # a login exists: say what is wrong with it
                 raise ClusterUnavailable(exc.message) from None
+
+        return self._native(fetch)
+
+    def _spn(self, tenant: str, client: str, secret: str, scope: str) -> NativeToken:
+        for label, value in (
+            ("tenant id", tenant),
+            ("client id", client),
+            ("client secret", secret),
+        ):
+            if not value:
+                raise ClusterUnavailable(messages.incomplete_service_principal(label))
+
+        async def fetch() -> BearerToken:
+            login = AzureServicePrincipal(tenant, client, secret, self._http, self._endpoints)
+            return await login.token(tenant, scope)
 
         return self._native(fetch)
 

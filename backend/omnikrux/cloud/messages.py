@@ -200,5 +200,21 @@ def unsupported_kubelogin(mode: str) -> str:
     )
 
 
+def unsupported_kubelogin_way(way: str) -> str:
+    return (
+        f"This AKS cluster signs in with kubelogin's {way} login, which the ready image does not "
+        "support. Connect the subscription under Settings, or convert the kubeconfig with "
+        "`kubelogin convert-kubeconfig -l spn` and a client secret."
+    )
+
+
+def incomplete_service_principal(label: str) -> str:
+    return (
+        f"This AKS cluster's service principal login is missing the {label}. Convert the "
+        "kubeconfig with `kubelogin convert-kubeconfig -l spn`, giving the tenant id, client id "
+        "and client secret."
+    )
+
+
 def failed_exec(command: str, reason: str) -> str:
     return f"This cluster signs in with '{command}', which failed: {reason}"

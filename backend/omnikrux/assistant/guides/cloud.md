@@ -127,7 +127,7 @@ In Settings:
 
 ## Kubeconfigs that use cloud login plugins
 
-The image includes `kubelogin` and `gke-gcloud-auth-plugin` for kubeconfigs that name those executables, and OmniKrux handles the token commands of `aws`, `aws-iam-authenticator` and `oci` itself when those CLIs are not installed.
+The image includes no login plugin. OmniKrux makes the token itself from the mounted cloud login or the kubeconfig: for `aws`, `aws-iam-authenticator`, `oci` and `gke-gcloud-auth-plugin` when those tools are not installed, and for `kubelogin` with `-l azurecli`, `devicecode` or `interactive` (from the mounted Azure CLI login) or `-l spn` with a client secret (a service principal, on the public Azure cloud). The other `kubelogin` logins (certificate, managed identity, workload identity, password, `azd`) are not supported in the ready image: connect the subscription under Settings, or convert the kubeconfig to `spn`. Running from source, an installed `kubelogin` still handles them.
 
 OmniKrux runs only these known login tools, and only with arguments that ask for a token: an `exec` command such as `sh` or `python`, a path to a program, or arguments that read or write local files are refused when you add the kubeconfig. The command gets a small environment: what it needs to run and reach the network, never OmniKrux's own settings such as the secret key. The token of an `aws` or `aws-iam-authenticator` login goes only to an EKS address (`*.eks.amazonaws.com`), and a `kubelogin` login only to an AKS address (`*.azmk8s.io`) with the cluster's own `--server-id`.
 
