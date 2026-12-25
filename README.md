@@ -45,7 +45,7 @@ Everything works from the keyboard: `Ctrl K` opens commands, `:` jumps to a kind
 
 You need Docker with Compose and a kubeconfig (usually `~/.kube/config`). No clone, no Git program and no keys by hand.
 
-Linux and macOS:
+Linux and macOS (not tried on macOS yet):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.sh | sh
