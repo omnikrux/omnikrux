@@ -10,6 +10,7 @@ import { linkTo, watchCalls } from "../test/dashboardSeeds";
 import { installFakeMonitoringApi, type FakeMonitoringApi, type FakeQueryAnswer } from "../test/fakeMonitoringApi";
 import { renderMonitoringApp, seedProject, tabsWith } from "../test/renderMonitoringApp";
 import type { ExploreView } from "../shell/tabState";
+import { podLogSelector } from "./logLinks";
 
 type Range = { start: number; end: number };
 /** The window the stub chart selects: 10 to 20 minutes into the range it was given. */
@@ -801,5 +802,48 @@ describe("Explore with Loki: one query, one result", () => {
     await openExplore();
     await linkByChip(user);
     expect(await within(section()).findByText(/Showing the newest 1000 lines. There may be more: narrow the range or the query./)).toBeTruthy();
+  });
+});
+
+describe("Explore opened from a pod", () => {
+  it("fills the logs only when Loki has both the namespace and the Pod label", () => {
+    const pod = { namespace: "demo", name: "web-0" };
+    expect(podLogSelector(pod, ["namespace", "pod"])).toBe('{namespace="demo",pod="web-0"}');
+    for (const labels of [["namespace"], ["pod"], ["k8s_namespace_name"], ["k8s_namespace_name", "pod"]]) expect(podLogSelector(pod, labels)).toBeNull();
+  });
+
+  const view: ExploreView = { page: "explore", expr: "up", pod: { cluster: "c1", namespace: "demo", name: "crasher-1", uid: "u1" } };
+
+  it("fills the logs with the pod, draws its memory, and both the page and a line lead back to it", async () => {
+    installFakeMonitoringApi({
+      projects: [
+        { ...seedProject("p0", "Alpha"), links: [linkTo("s1")] },
+        { ...seedProject("p1", "Shop"), cluster_id: "c1", links: [linkTo("s1"), linkTo("l1", "loki")] },
+      ],
+      catalogs: { p1: catalogOf("p1", source("l1", { source_type: "loki", source_name: "l1", built_at: BUILT, streams: [stream("k8s_namespace_name", ["demo"]), stream("k8s_pod_name", ["crasher-1"])] })) },
+      queryAnswers: new Proxy({} as Record<string, FakeQueryAnswer>, {
+        get: (_, key) => String(key).replace(/^p1\|/, "").startsWith("{")
+          ? { result_type: "streams", streams: [{ labels: { k8s_namespace_name: "demo", k8s_pod_name: "crasher-1" }, entries: [[nowNs(1), "panic: boom"]] }], took_ms: 3 } as Partial<QueryResponse>
+          : metricAnswer,
+      }),
+    }, async () => json([]));
+    const sent = batchItems();
+    const user = userEvent.setup();
+    await openExplore(view);
+    const logs = await screen.findByRole("textbox", { name: "Logs query" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(logs.value).toBe('{k8s_namespace_name="demo",k8s_pod_name="crasher-1"}'));
+    const back = "#kind=pods?cluster=c1&namespace=demo&name=crasher-1&uid=u1";
+    expect(screen.getByRole("link", { name: "Back to the pod" }).getAttribute("href")).toBe(back);
+    expect(screen.getByRole("region", { name: "Memory of this pod" })).toBeTruthy();
+    await waitFor(() => expect(sent.some((q) => q.query.includes("container_memory_working_set_bytes") && q.project_id === "p1")).toBe(true));
+    await user.click(await within(section()).findByText("panic: boom"));
+    expect((await screen.findByRole("link", { name: "Open pod" })).getAttribute("href")).toBe("#kind=pods?cluster=c1&namespace=demo&name=crasher-1");
+  });
+
+  it("never shows another cluster's pod of the same name as this one", async () => {
+    installFakeMonitoringApi({ projects: [{ ...seedProject("p1", "Shop"), cluster_id: "c2", links: [linkTo("s1")] }] }, async () => json([]));
+    await openExplore(view);
+    expect(await screen.findByText(/This project watches another cluster/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Memory of this pod" })).toBeNull();
   });
 });

@@ -67,12 +67,14 @@ export interface LinkedLogsProps {
   onLabel?(key: string, value: string, mode: LabelMode): void;
   /** Why that button does nothing for this label (null when it works). */
   labelWhy?(key: string, value: string, mode: LabelMode): string | null;
+  /** The address of the pod an opened line names (null when it names none). */
+  podHref?(labels: Record<string, string>): string | null;
   showAllRef: Ref<HTMLButtonElement>;
   headingRef: Ref<HTMLHeadingElement>;
 }
 
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
-  const { mode, sourceName, field, example, chips = false, query, metricQuery, state, current, window, range, onShowAll, onZoom, onRetry, shorter, onLabel, labelWhy, showAllRef, headingRef } = props;
+  const { mode, sourceName, field, example, chips = false, query, metricQuery, state, current, window, range, onShowAll, onZoom, onRetry, shorter, onLabel, labelWhy, podHref, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
   // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
   const [content, setContent] = useState<number | null>(null);
@@ -186,7 +188,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             <div className={s.lines} style={{ height: Math.min(MAX_LIST, (content ?? state.lines.length * ROW) + 8) + openPx }}>
               <Suspense fallback={<p className={s.note}>Loading lines…</p>}>
                 <ChartView panel={panel} data={data} range={state.window ?? range} animate={false} changeId={0}
-                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} onOpenHeight={setOpenPx} onLabel={onLabel} labelWhy={labelWhy} />
+                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} onOpenHeight={setOpenPx} onLabel={onLabel} labelWhy={labelWhy} podHref={podHref} />
               </Suspense>
             </div>
           )}
