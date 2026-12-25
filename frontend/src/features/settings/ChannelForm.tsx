@@ -7,7 +7,7 @@ import { GoneNotice, isGone } from "../../api/Changed";
 import s from "./HubSettings.module.css";
 
 type Kind = Exclude<ChannelKind, "omnikrux">;
-export const KIND_NAMES: Record<ChannelKind, string> = { omnikrux: "In app", email: "Email", slack: "Slack", teams: "Teams", ntfy: "ntfy", webhook: "Webhook" };
+export const KIND_NAMES: Record<ChannelKind, string> = { omnikrux: "In app", email: "Email", slack: "Slack", teams: "Teams", ntfy: "ntfy", webhook: "Webhook", discord: "Discord", mattermost: "Mattermost", telegram: "Telegram", matrix: "Matrix" };
 interface Field { key: string; label: string; secret?: boolean; optional?: boolean; hint?: string; placeholder?: string }
 const FIELDS: Record<Kind, Field[]> = {
   email: [{ key: "to", label: "Send to" }],
@@ -15,6 +15,10 @@ const FIELDS: Record<Kind, Field[]> = {
   teams: [{ key: "webhook_url", label: "Teams webhook URL", secret: true }],
   ntfy: [{ key: "server", label: "ntfy server", optional: true, placeholder: "https://ntfy.sh" }, { key: "topic", label: "Topic" }, { key: "token", label: "Access token (optional)", secret: true, optional: true }],
   webhook: [{ key: "url", label: "Webhook URL", secret: true }, { key: "bearer_token", label: "Bearer token (optional)", secret: true, optional: true }],
+  discord: [{ key: "webhook_url", label: "Discord webhook URL", secret: true, placeholder: "https://discord.com/api/webhooks/…" }],
+  mattermost: [{ key: "webhook_url", label: "Mattermost webhook URL", secret: true }],
+  telegram: [{ key: "chat_id", label: "Chat id", placeholder: "-1001234567890 or @yourchannel" }, { key: "token", label: "Bot token", secret: true }],
+  matrix: [{ key: "server", label: "Matrix server", placeholder: "https://matrix.example.com" }, { key: "room", label: "Room id", placeholder: "!abcdef:example.com" }, { key: "token", label: "Access token", secret: true }],
 };
 
 const NTFY_DEFAULT = { server: "https://ntfy.sh" };

@@ -48,7 +48,7 @@ function LastTest({ ch, fresh }: { ch: Channel; fresh?: ChannelResult }) {
 }
 
 /** Settings, Channels: where reminders and alerts go. One is the default; each can be tested. */
-export function ChannelsSection() {
+export function ChannelsSection({ children }: { children?: React.ReactNode } = {}) {
   const heading = useRef<HTMLDivElement>(null);
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["hub", "channels"], queryFn: getChannels, retry: false });
@@ -91,5 +91,6 @@ export function ChannelsSection() {
       <ChannelForm channel={panel.edit} onDone={() => { setPanel(null); void refresh(); }} />
     </Drawer>}
     {removing && <RemoveChannel channel={removing} onClose={() => setRemoving(null)} onRemoved={() => void refresh()} focusAfter={heading} />}
+    {children}
   </SettingsPage></div>;
 }

@@ -20,7 +20,18 @@ from omnikrux.security.secrets import SecretBox
 
 log = logging.getLogger(__name__)
 BUILTIN = "ch_omnikrux"
-KINDS = ("omnikrux", "email", "slack", "teams", "ntfy", "webhook")
+KINDS = (
+    "omnikrux",
+    "email",
+    "slack",
+    "teams",
+    "ntfy",
+    "webhook",
+    "discord",
+    "mattermost",
+    "telegram",
+    "matrix",
+)
 KIND_TITLES = {
     "omnikrux": "OmniKrux",
     "email": "Email",
@@ -28,6 +39,10 @@ KIND_TITLES = {
     "teams": "Teams",
     "ntfy": "ntfy",
     "webhook": "Webhook",
+    "discord": "Discord",
+    "mattermost": "Mattermost",
+    "telegram": "Telegram",
+    "matrix": "Matrix",
 }
 SECRET_FIELDS = {
     "omnikrux": (),
@@ -36,9 +51,28 @@ SECRET_FIELDS = {
     "teams": ("webhook_url",),
     "ntfy": ("token",),
     "webhook": ("url", "bearer_token"),
+    "discord": ("webhook_url",),
+    "mattermost": ("webhook_url",),
+    "telegram": ("token",),
+    "matrix": ("token",),
 }
-REQUIRED_SECRETS = {"slack": ("webhook_url",), "teams": ("webhook_url",), "webhook": ("url",)}
-SETTING_FIELDS = {"email": ("account_id", "to"), "ntfy": ("server", "topic")}
+REQUIRED_SECRETS = {
+    "slack": ("webhook_url",),
+    "teams": ("webhook_url",),
+    "webhook": ("url",),
+    "discord": ("webhook_url",),
+    "mattermost": ("webhook_url",),
+    "telegram": ("token",),
+    "matrix": ("token",),
+}
+SETTING_FIELDS = {
+    "email": ("account_id", "to"),
+    "ntfy": ("server", "topic"),
+    "telegram": ("chat_id",),
+    "matrix": ("server", "room"),
+}
+_BOT_TOKEN = re.compile(r"^\d+:[A-Za-z0-9_-]{30,}$")
+_CHAT_ID = re.compile(r"^(-?\d+|@\w{5,})$")
 _TOPIC = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _ADDRESS = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 
@@ -109,6 +143,8 @@ def checked(
     values = {k: v for k, v in values.items() if v}
     for field in REQUIRED_SECRETS.get(kind, ()):
         if field not in values:
+            if kind in ("telegram", "matrix"):
+                raise ChannelInvalid("bad_token", "Fill in the token.")
             raise ChannelInvalid(
                 "bad_url" if kind == "webhook" else "bad_webhook_url", "Fill in the address."
             )
@@ -122,6 +158,38 @@ def checked(
         if not values["webhook_url"].startswith("https://"):
             raise ChannelInvalid("bad_webhook_url", teams)
         _web(values["webhook_url"], "bad_webhook_url", teams)  # the blocked-address check
+    if kind == "discord" and not values["webhook_url"].startswith(
+        "https://discord.com/api/webhooks/"
+    ):
+        raise ChannelInvalid(
+            "bad_webhook_url",
+            "Discord webhook addresses start with https://discord.com/api/webhooks/.",
+        )
+    if kind == "mattermost":
+        _web(
+            values["webhook_url"],
+            "bad_webhook_url",
+            "Use the https:// address Mattermost gave you (http only for this machine).",
+        )
+    if kind == "telegram":
+        if not _BOT_TOKEN.match(values["token"]):
+            raise ChannelInvalid("bad_token", "That doesn't look like a Telegram bot token.")
+        chat = str(settings.get("chat_id") or "").strip()
+        if not _CHAT_ID.match(chat):
+            raise ChannelInvalid(
+                "bad_chat", "A chat id is a number (or @name for a public channel)."
+            )
+        clean["chat_id"] = chat
+    if kind == "matrix":
+        clean["server"] = _web(
+            str(settings.get("server") or ""),
+            "bad_url",
+            "Use an https:// address for the Matrix server (http only for this machine).",
+        ).rstrip("/")
+        room = str(settings.get("room") or "").strip()
+        if not room.startswith("!") or len(room) > 255:
+            raise ChannelInvalid("bad_room", "A room id starts with ! (not the #name of a room).")
+        clean["room"] = room
     if kind == "webhook":
         values["url"] = _web(
             values["url"], "bad_url", "Use an https:// address (http only for this machine)."

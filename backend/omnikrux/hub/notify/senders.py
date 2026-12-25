@@ -2,6 +2,7 @@
 a failure is said in plain words that never carry a secret (no address, no answer body)."""
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -9,6 +10,8 @@ from datetime import datetime
 from email.header import Header
 from email.message import EmailMessage
 from email.utils import make_msgid
+from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 
@@ -16,6 +19,8 @@ from omnikrux import blocked_hosts
 from omnikrux.mailsend import SEND_SECONDS as MAIL_SEND_SECONDS
 from omnikrux.mailsend import MailSendError, send_mail
 
+# httpx logs every request line at INFO; a Telegram address holds the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 SEND_SECONDS = 10.0
 MAIL_SECONDS = MAIL_SEND_SECONDS + 5  # a mail still going out is not reported failed
 
@@ -150,17 +155,34 @@ def email_message(sender: str, to: str, out: Outgoing) -> EmailMessage:
     return message
 
 
-async def _post(http: httpx.AsyncClient, url: str, **options) -> None:
+async def _post(http: httpx.AsyncClient, url: str, method: str = "POST", **options) -> None:
     if await blocked_hosts.is_blocked(httpx.URL(url).host):
         raise DeliveryFailed(blocked_hosts.REFUSED)
-    try:
-        answer = await http.post(url, timeout=SEND_SECONDS, **options)
+    try:  # redirects are never followed; no reason below ever carries the url (a token is in it)
+        answer = await http.request(
+            method, url, timeout=SEND_SECONDS, follow_redirects=False, **options
+        )
     except httpx.TimeoutException:
         raise DeliveryFailed("Timed out") from None
     except httpx.HTTPError:
         raise DeliveryFailed("The receiver could not be reached.") from None
     if not 200 <= answer.status_code < 300:
         raise DeliveryFailed(f"The receiver answered {answer.status_code}.")
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+
+
+def chat_text(out: Outgoing) -> str:
+    return f"{out.title}, {out.when_text}" if out.when_text else out.title
+
+
+def matrix_request(settings: dict, token: str, out: Outgoing) -> tuple[str, dict, dict]:
+    room = quote(settings["room"], safe="")
+    url = f"{settings['server']}/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid4().hex}"
+    body = {"msgtype": "m.text", "body": chat_text(out)}
+    return url, {"Authorization": f"Bearer {token}"}, body
 
 
 Lend = Callable[[str], Awaitable[dict]]
@@ -192,6 +214,18 @@ async def _deliver(
             else {}
         )
         await _post(http, secret["url"], json=webhook_payload(out), headers=headers)
+    elif kind == "discord":  # no mention is ever parsed: a title can't ping a server
+        body = {"content": _cut(chat_text(out), 2000), "allowed_mentions": {"parse": []}}
+        await _post(http, secret["webhook_url"], json=body)
+    elif kind == "mattermost":
+        await _post(http, secret["webhook_url"], json={"text": chat_text(out)})
+    elif kind == "telegram":
+        url = f"https://api.telegram.org/bot{secret['token']}/sendMessage"
+        body = {"chat_id": settings["chat_id"], "text": _cut(chat_text(out), 4096)}
+        await _post(http, url, json=body)
+    elif kind == "matrix":
+        url, headers, body = matrix_request(settings, secret["token"], out)
+        await _post(http, url, "PUT", headers=headers, json=body)
     elif kind == "ntfy":
         url, headers, body = ntfy_request(
             settings["server"], settings["topic"], secret.get("token"), out

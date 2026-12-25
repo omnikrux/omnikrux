@@ -31,7 +31,9 @@ router = APIRouter(dependencies=[Depends(remember_origin)])
 internal = APIRouter(prefix="/internal", include_in_schema=False)
 
 AppId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
-ChannelKind = Literal["email", "slack", "teams", "ntfy", "webhook"]
+ChannelKind = Literal[
+    "email", "slack", "teams", "ntfy", "webhook", "discord", "mattermost", "telegram", "matrix"
+]
 Strings = dict[Annotated[str, Field(max_length=40)], Annotated[str, Field(max_length=2000)]]
 TEST_TITLE = "Test notification from OmniKrux"
 
@@ -70,9 +72,11 @@ async def _valid(
 
 def _token_again(kind: str, old: dict, new: dict, sent: dict) -> None:
     """A saved token is not sent on to a new address: it is entered again."""
-    address, token = {"webhook": ("url", "bearer_token"), "ntfy": ("server", "token")}.get(
-        kind, ("", "")
-    )
+    address, token = {
+        "webhook": ("url", "bearer_token"),
+        "ntfy": ("server", "token"),
+        "matrix": ("server", "token"),
+    }.get(kind, ("", ""))
     if token not in old or token in sent:
         return
     was, now = (httpx.URL(v[address]) for v in (old, new))

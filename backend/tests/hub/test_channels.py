@@ -166,3 +166,55 @@ def test_a_saved_token_does_not_follow_a_new_address(hub, kind, body, moved, kep
     token = "bearer_token" if kind == "webhook" else "token"
     again = moved | {"secrets": moved.get("secrets", {}) | {token: "tok"}}
     assert hub.patch(url, json=again).status_code == 200
+
+
+DISCORD = "https://discord.com/api/webhooks/1/planted-discord-secret"
+MM = "https://chat.example.com/hooks/planted-mm-secret"
+TG_TOKEN = "123456:planted-telegram-token-abcdefghijklmnopqrstuv"
+MX_TOKEN = "planted-matrix-token"
+NEW_KINDS = {
+    "discord": ({}, {"webhook_url": DISCORD}),
+    "mattermost": ({}, {"webhook_url": MM}),
+    "telegram": ({"chat_id": "-100123"}, {"token": TG_TOKEN}),
+    "matrix": (
+        {"server": "https://matrix.example.com", "room": "!abc:example.com"},
+        {"token": MX_TOKEN},
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", NEW_KINDS)
+def test_new_kinds_save_and_hide_their_secret(hub, kind):
+    settings, secrets = NEW_KINDS[kind]
+    added = _add(hub, kind=kind, name="X", settings=settings, secrets=secrets)
+    assert added.status_code == 201, added.text
+    assert list(added.json()["secret_set"].values()) == [True]
+    assert not any(v in hub.get("/api/hub/channels").text for v in secrets.values())
+
+
+@pytest.mark.parametrize(
+    ("kind", "settings", "secrets"),
+    [
+        ("discord", {}, {"webhook_url": "https://evil.example.com/x"}),
+        ("mattermost", {}, {"webhook_url": "http://10.0.0.1/hooks/x"}),
+        ("telegram", {"chat_id": "-1"}, {"token": "nope"}),
+        ("telegram", {"chat_id": "abc"}, {"token": TG_TOKEN}),
+        ("telegram", {"chat_id": "-1"}, {}),
+        ("matrix", {"server": "https://m.example.com", "room": "#room:x"}, {"token": "t"}),
+        ("matrix", {"server": "ftp://m.example.com", "room": "!r:x"}, {"token": "t"}),
+        ("matrix", {"server": "https://m.example.com", "room": "!r:x"}, {}),
+    ],
+)
+def test_new_kinds_refuse_wrong_values(hub, kind, settings, secrets):
+    answer = _add(hub, kind=kind, name="X", settings=settings, secrets=secrets)
+    assert answer.status_code == 422 and answer.json()["detail"]["message"]
+
+
+def test_matrix_server_change_needs_the_token_again(hub):
+    settings, secrets = NEW_KINDS["matrix"]
+    cid = _add(hub, kind="matrix", name="M", settings=settings, secrets=secrets).json()["id"]
+    other = {"settings": {"server": "https://other.example.org"}}
+    refused = hub.patch(f"/api/hub/channels/{cid}", json=other)
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "secret_needed"
+    ok = hub.patch(f"/api/hub/channels/{cid}", json=other | {"secrets": {"token": "fresh"}})
+    assert ok.status_code == 200
