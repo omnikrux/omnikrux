@@ -6,7 +6,7 @@ import { useCan } from "../api/useCan";
 import { useLibrary, useProcess, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
 import { Audits, ControlDocuments, Evidence, ISO_THEMES, Mine, Policies, Records, Soa } from "./Isms";
-import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
+import { ControlEvidence, controlHash, Overview, ownerDue, Risks, ScanPage } from "./Process";
 import { ControlStatus, controlState, stateWord } from "./Readiness";
 import { useInstalled } from "../features/shell/installedApps";
 import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
@@ -123,11 +123,12 @@ function Controls({ library }: { library: Library }) {
   }, [library]);
   const hit = (...words: string[]) => !q || words.some(w => w.toLowerCase().includes(q));
 
+  const owners = new Map(process.data?.control_tasks?.map(t => [t.check, t]));
   const groups: { title: string; rows: ReactElement[] }[] = [];
   const add = (title: string, row: ReactElement) => { const g = groups.at(-1); if (g?.title === title) g.rows.push(row); else groups.push({ title, rows: [row] }); };
   if (fw === "all") {
     for (const c of library.controls) if (hit(c.id, c.title, c.guidance, ...c.iso, ...c.soc2) && (!open || state(c.id)?.kind === "open")) add(library.areas[c.area] ?? c.area,
-      <li key={c.id}><a className={s.row} href={controlHash(c.id)}><span className={s.id}>{c.id}</span><b>{c.title}</b><span className={s.stcol}>{state(c.id) && <span className={s.badge} data-g={state(c.id)!.kind === "met" ? "done" : state(c.id)!.kind === "open" ? "warn" : undefined}>{stateWord(state(c.id)!)}</span>}</span><span className={s.maps}>{c.iso.map(i => <Iso key={i} id={i} />)}{c.soc2.map(i => <Soc key={i} id={i} />)}</span></a></li>);
+      <li key={c.id}><a className={s.row} href={controlHash(c.id)}><span className={s.id}>{c.id}</span><span><b>{c.title}</b>{owners.has(c.id) && <span className={s.hint}> {ownerDue(owners.get(c.id)!)}</span>}</span><span className={s.stcol}>{state(c.id) && <span className={s.badge} data-g={state(c.id)!.kind === "met" ? "done" : state(c.id)!.kind === "open" ? "warn" : undefined}>{stateWord(state(c.id)!)}</span>}</span><span className={s.maps}>{c.iso.map(i => <Iso key={i} id={i} />)}{c.soc2.map(i => <Soc key={i} id={i} />)}</span></a></li>);
   } else {
     const items = fw === "iso" ? Object.entries(iso.items).map(([id, title]) => ({ id, title, group: ISO_THEMES[id.split(".")[0]] ?? "" }))
       : Object.entries(soc2.items).map(([id, it]) => ({ id, title: it.title, group: soc2.categories[it.category] ?? it.category }));
@@ -192,7 +193,7 @@ function ControlPage({ library, id }: { library: Library; id: string }) {
           </ul>
         </section>
       </div>
-      <ControlStatus id={c.id} iso={c.iso} />
+      <ControlStatus key={c.id} id={c.id} iso={c.iso} />
       <section id="cmp-control-evidence" tabIndex={-1} className={`${s.island} ${s.card}`}><h3>Evidence</h3><ControlEvidence id={c.id} /></section>
       <ControlDocuments id={c.id} />
     </>

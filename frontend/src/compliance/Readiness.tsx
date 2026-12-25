@@ -1,5 +1,7 @@
 import { usePolicies, useLibrary, useProcess, useRecords, type Library, type Process } from "./api";
-import { day, inDays, when } from "./Process";
+import { day, GiveForm, inDays, ownerDue, when } from "./Process";
+import { useState } from "react";
+import { useCan } from "../api/useCan";
 import s from "./Compliance.module.css";
 
 /** Met: a scan check covers the control and every check that covers it passed (an accepted risk is still a failed check). */
@@ -90,7 +92,7 @@ export function DoNext({ view }: { view?: Process }) {
   const blockers = nextBlockers(view);
   const list: Next[] = [
     ...blockers.map(i => ({ key: `f:${i.check}:${i.target}`, chip: i.status === "unread" ? "Check" : "Fix", tone: "blocks" as const, text: i.title, label: "Steps", issue: issueId(i.check, i.target) })),
-    ...(view?.tasks ?? []).filter(t => !t.done_at && t.due && t.due <= inDays(7) && !blockers.some(i => i.check === t.check && i.target === t.target)).sort((a, b) => a.due!.localeCompare(b.due!)).map(t => ({ key: `t:${t.id}`, ...soon(t.due!), text: `${t.title}${t.owner ? ` (${t.owner})` : ""}`, label: "Open", ...(view?.issues.some(i => i.check === t.check && i.target === t.target) ? { issue: issueId(t.check, t.target) } : { href: "#/compliance/mine" }) })),
+    ...(view?.tasks ?? []).filter(t => !t.done_at && t.due && t.due <= inDays(7) && !blockers.some(i => i.check === t.check && i.target === t.target)).sort((a, b) => a.due!.localeCompare(b.due!)).map(t => ({ key: `t:${t.id}`, ...soon(t.due!), text: `${t.title}${t.owner ? ` (${t.owner})` : ""}`, label: "Open", ...(view?.issues.some(i => i.check === t.check && i.target === t.target) ? { issue: issueId(t.check, t.target) } : { href: `#/compliance/task/${encodeURIComponent(t.id)}` }) })),
     ...(policies.data?.policies ?? []).filter(p => p.review_due && p.review_due < today).sort((a, b) => a.review_due!.localeCompare(b.review_due!)).map(p => ({ key: `p:${p.id}`, chip: "Policy", tone: undefined, text: `${p.title}: review was due ${day(p.review_due!)}`, label: "Review", href: `#/compliance/policies/${encodeURIComponent(p.id)}` })),
   ];
   const shown = list.slice(0, 3);
@@ -120,6 +122,9 @@ export function ControlStatus({ id, iso }: { id: string; iso: string[] }) {
   const st = view?.scan ? controlState(view, id) : undefined;
   const mine = view ? new Set([...view.issues, ...view.passed].filter(r => r.controls.includes(id)).map(r => r.check)) : new Set<string>();
   const tasks = (view?.tasks ?? []).filter(t => !t.done_at && mine.has(t.check));
+  const own = view?.control_tasks?.find(t => t.check === id); // the control itself, given to someone
+  const operator = useCan("compliance", "operator");
+  const [giving, setGiving] = useState(false);
   const answers = (soa.data ?? []).filter(a => iso.includes(a.fields.title));
   return (
     <section className={`${s.island} ${s.card}`} aria-labelledby="cmp-status">
@@ -138,9 +143,15 @@ export function ControlStatus({ id, iso }: { id: string; iso: string[] }) {
         </li>
         <li className={s.li}>
           <span className={s.badge}>Tasks</span>
-          <span>{tasks.length === 0 ? "No task yet." : tasks.map(t => <span key={t.id} className={s.answer}>{t.title}{t.owner ? `, owner ${t.owner}` : ", no owner"}{t.due ? `, due ${day(t.due)}` : ", no date"}</span>)}</span>
+          <span>
+            {own && <span className={s.answer}><a href={`#/compliance/task/${encodeURIComponent(own.id)}`}>This control</a>: {ownerDue(own)}</span>}
+            {tasks.map(t => <span key={t.id} className={s.answer}>{t.title}{t.owner ? `, owner ${t.owner}` : ", no owner"}{t.due ? `, due ${day(t.due)}` : ", no date"}</span>)}
+            {!own && tasks.length === 0 && "No task yet."}
+          </span>
+          {operator && view && <button type="button" className={`${s.btn} ${s.r}`} aria-expanded={giving} onClick={() => setGiving(!giving)}>Give to…</button>}
         </li>
       </ul>
+      {giving && operator && <GiveForm check={id} target={null} task={own} onDone={() => setGiving(false)} />}
     </section>
   );
 }

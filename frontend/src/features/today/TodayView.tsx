@@ -13,18 +13,18 @@ import { useInvites, usePeople } from "../settings/access/data";
 import { appName } from "../shell/apps";
 import { READERS, useInstalled } from "../shell/installedApps";
 import { ago } from "../shell/NoticeBell";
-import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, incidentWords, setupOf, startOfDay, useAgenda, useAttention, useIncidentLines, useTakeIncident, type Severity } from "./today";
+import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, incidentWords, myWork, setupOf, startOfDay, useAgenda, useAttention, useIncidentLines, useTakeIncident, useWork, type Severity } from "./today";
 import s from "./TodayView.module.css";
 import { madeBy } from "../people/OwnerPicker";
 
 const SEVERITY: Record<Severity, [word: string, badge: string]> = { critical: ["Critical", "danger"], warning: ["Warning", "warning"], info: ["Info", "info"] };
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+const MANY = 10; // rows of My work before "Show all"
 // A task has a day, not a time: today's says Today.
 const dayWord = (iso: string, now: Date, task = false) => { const d = new Date(iso); return sameDay(d, now) ? (task ? "Today" : hhmm(iso)) : d.toLocaleDateString([], { weekday: "short" }); };
 const FEW = 3; // rows shown before "Show all"
 const HIDE_KEY = "omnikrux.today.getStarted.hidden"; // shortcut: hidden per browser, move to the person's settings if people ask
-const KIND_WORD = { meeting: "Meeting", task: "Task", window: "Maintenance", on_call: "On call" } as const;
 
 function Card({ title, extra, children, wide }: { title: string; extra?: ReactNode; children: ReactNode; wide?: boolean }) {
   return <section className={`${s.card} ${wide ? s.wide : ""}`} aria-label={title}>
@@ -43,6 +43,7 @@ export function TodayView() {
   const attention = useAttention();
   const day = startOfDay(now);
   const agenda = useAgenda(day, addDays(day, 7));
+  const work = useWork();
   return <div className={s.page}>
     <header className={s.top}>
       <h1>{now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</h1>
@@ -55,7 +56,7 @@ export function TodayView() {
         <Changes auditor={canDo(grants, "omnikrux", "auditor")} />
       </div>
       <aside className={s.side}>
-        <Agenda q={agenda} now={now} />
+        <Agenda q={agenda} work={work} now={now} />
         {canDo(grants, "omnikrux", "viewer") && <Team />}
         {admin && <GetStarted attention={attention.data?.apps} />}
       </aside>
@@ -71,6 +72,7 @@ function Attention({ q, admin }: { q: ReturnType<typeof useAttention>; admin: bo
   // A refused take must stay readable after the refresh turns the row into "X is on it".
   const [lost, setLost] = useState<Record<string, string>>({});
   const take = useTakeIncident((id, message) => setLost((m) => ({ ...m, [id]: message })));
+  const me = useMe().data?.user?.id;
   const reply = q.data;
   const rows = reply ? attentionRows(reply.apps) : [];
   const gaps = reply ? gapsOf(reply.apps) : [];
@@ -86,7 +88,7 @@ function Attention({ q, admin }: { q: ReturnType<typeof useAttention>; admin: bo
           : <>{groupByApp(rows, all ? Infinity : FEW).map((g) => <section key={g.app} className={s.group} aria-label={g.appTitle}>
             <h3 className={s.groupHead}>{g.appTitle}<span>{g.rows.length === g.total ? `${g.total}` : `${g.rows.length} of ${g.total}`}</span></h3>
             <ul className={s.rows}>{g.rows.map((r) => <li key={`${r.app}:${r.id}`} className={s.row} data-severity={r.severity}>
-            <span className={s.what}><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}{lost[r.id.slice("incident:".length)] && r.id.startsWith("incident:") && <span className={s.problem} role="alert">{lost[r.id.slice("incident:".length)]}</span>}</span>
+            <span className={s.what}><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}{r.owner ? <span>Owner: {r.owner.id === me ? "me" : r.owner.name}</span> : r.can_own && <span className={s.nobody}>Nobody yet</span>}{lost[r.id.slice("incident:".length)] && r.id.startsWith("incident:") && <span className={s.problem} role="alert">{lost[r.id.slice("incident:".length)]}</span>}</span>
             <span className={s.end}>
               <span className={`okx-badge okx-badge--${SEVERITY[r.severity][1]}`}>{SEVERITY[r.severity][0]}</span>
               {r.at ? <time dateTime={r.at}>{ago(r.at)}</time> : <span className={s.noTime} />}
@@ -123,12 +125,22 @@ function Incidents({ seen }: { seen: string[] }) {
   </Card>;
 }
 
-function Agenda({ q, now }: { q: ReturnType<typeof useAgenda>; now: Date }) {
-  const reply = q.data;
-  if (q.isError) return <Card title="My work"><p className={s.problem} role="alert">OmniKrux could not ask the apps for your work. <button type="button" className="okx-btn okx-btn--sm" onClick={() => void q.refetch()}>Try again</button></p></Card>;
-  if (!reply) return <Card title="My work"><p className={s.quiet} role="status">Asking the apps…</p></Card>;
+function Agenda({ q, work, now }: { q: ReturnType<typeof useAgenda>; work: ReturnType<typeof useWork>; now: Date }) {
+  const [all, setAll] = useState(false);
+  const reply = q.data, given = work.data;
+  const retry = () => { void q.refetch(); void work.refetch(); };
+  const failed = <p className={s.problem} role="alert">OmniKrux could not ask the apps for your work. <button type="button" className="okx-btn okx-btn--sm" onClick={retry}>Try again</button></p>;
+  const asking = <p className={s.quiet} role="status">Asking the apps…</p>;
+  if (q.isError) return <Card title="My work">{failed}</Card>;
+  if (!reply) return <Card title="My work">{asking}</Card>;
   const { mine, onCallNow, onCallNext } = agendaParts(reply.apps, now);
   const calendar = reply.apps.find((a) => a.id === "calendar");
+  const rows = myWork(mine, given?.apps ?? [], now);
+  // A cut list puts my open items first: one that holds anything else has all of mine.
+  const asked = (given?.apps ?? []).map((a) => a.items.some((i) => !i.mine || i.state !== "open") ? { ...a, partial: [] } : a);
+  // An app is asked twice (what is planned, what is given to me): counted and named once.
+  const gaps = [...new Map(gapsOf([...reply.apps, ...asked]).map((g) => [g.name, g])).values()];
+  const apps = new Set([...reply.apps, ...asked].map((a) => a.id)).size;
   return <>
     {calendar && <Card title="On call now">
       {calendar.state !== "answered" ? <p className={s.quiet}>{calendar.why ?? "Calendar did not answer."} On call is not known.</p>
@@ -136,13 +148,15 @@ function Agenda({ q, now }: { q: ReturnType<typeof useAgenda>; now: Date }) {
         : <ul className={s.list}>{onCallNow.map((i) => <li key={i.id}><b>{i.title}</b>{(i.detail || i.end) && <span className={s.faint}>{[i.detail, i.end && `until ${dayWord(i.end, now)}`].filter(Boolean).join(", ")}</span>}</li>)}</ul>}
     </Card>}
     <Card title="My work">
-      {reply.apps.length === 0 ? <p className={s.quiet}>No app you use shares meetings or tasks yet.</p> : <>
-        <Coverage total={reply.apps.length} noun="app" gaps={gapsOf(reply.apps)} onRetry={() => void q.refetch()} />
-        {mine.length === 0 ? <p className={s.quiet}>{gapsOf(reply.apps).length ? "Nothing planned in the apps that answered." : "Nothing planned for the next 7 days."}</p>
-          : <ul className={s.slots}>{mine.slice(0, 10).map((i) => <li key={`${i.app}:${i.id}`}>
-            <time dateTime={i.start}>{dayWord(i.start, now, i.kind === "task")}</time>
-            <span>{i.link ? <a href={i.link}>{i.title}</a> : i.title}<span className={s.faint}>{KIND_WORD[i.kind]}, {i.appTitle}{i.detail ? `, ${i.detail}` : ""}</span></span>
+      {work.isError ? failed : !given ? asking : apps === 0 ? <p className={s.quiet}>No app you use shares meetings or tasks yet.</p> : <>
+        <Coverage total={apps} noun="app" gaps={gaps} onRetry={retry} />
+        {rows.length === 0 ? <p className={s.quiet}>{gaps.length ? "Nothing planned in the apps that answered." : "Nothing planned for the next 7 days."}</p>
+          : <ul className={s.slots}>{rows.slice(0, all ? rows.length : MANY).map((i) => <li key={i.key} data-late={i.late || undefined}>
+            {!i.at ? <span className={s.noDate}>No date</span>
+              : <time dateTime={i.at}>{i.late || new Date(i.at) >= addDays(now, 7) ? new Date(i.at).toLocaleDateString([], { day: "numeric", month: "short" }) : dayWord(i.at, now, !i.timed)}</time>}
+            <span>{i.link ? <a href={i.link}>{i.title}</a> : i.title}<span className={s.faint}>{i.sub}</span></span>
           </li>)}</ul>}
+        {rows.length > MANY && <button type="button" className="okx-btn okx-btn--sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
       </>}
     </Card>
   </>;
