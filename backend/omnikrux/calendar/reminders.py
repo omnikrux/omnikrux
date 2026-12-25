@@ -339,7 +339,11 @@ async def channels(request: Request) -> dict:
 
 
 async def on_task_changed(state, session: AsyncSession, task: Task) -> None:
-    """A task's reminder follows its due date, and ends when the task is done."""
+    """A task's reminder follows its due date, and ends when the task is done. A finished key date
+    task also decides its date."""
+    from omnikrux.calendar import key_dates  # imports this module for fire_at
+
+    await key_dates.settle(session, task)
     r = await reminder_of(session, "task", task.id)
     if r is None or r.state != "pending":
         return
@@ -425,12 +429,16 @@ class Scheduler:
     async def tick(self) -> None:
         state = self._state
         moment = state.clock()
-        from omnikrux.calendar import checklists  # imports this module for fire_at
+        from omnikrux.calendar import checklists, key_dates  # both import this module for fire_at
 
         try:
             await checklists.run_due(state, moment)
         except Exception:
             log.exception("Recurring checklists failed")
+        try:
+            await key_dates.run_due(state, moment)
+        except Exception:
+            log.exception("Key dates failed")
         async with state.sessionmaker() as session:
             due = (
                 await session.scalars(

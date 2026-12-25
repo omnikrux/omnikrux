@@ -113,7 +113,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
           {items.some(it => it.allDay.length + it.tasks.length + it.work.length + it.pto.length > 0) && (
             <div className={styles.allDay}>
               <span className={styles.rowLab}>All day</span>
-              {days.map((day, i) => <div key={day}>{items[i].allDay.length + items[i].tasks.length + items[i].work.length + items[i].pto.length > 0 && <span className={styles.adLab} aria-hidden="true">{dayName(day)}</span>}<AllDayCell d={d} items={items[i]} grid cap={phone ? 2 : undefined} day={day} /></div>)}
+              {days.map((day, i) => <div key={day}>{items[i].allDay.length + items[i].tasks.length + items[i].work.length + items[i].keys.length + items[i].pto.length > 0 && <span className={styles.adLab} aria-hidden="true">{dayName(day)}</span>}<AllDayCell d={d} items={items[i]} grid cap={phone ? 2 : undefined} day={day} /></div>)}
             </div>
           )}
         </div>

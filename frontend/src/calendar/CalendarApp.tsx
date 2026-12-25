@@ -5,13 +5,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useNow } from "../hooks/useNow";
 import { createEvent, dismissDropped, editEvent, reminderSeen } from "./api/client";
-import { browserZone, eventsQuery, useChannels, useChecklists, useEvents, useOncall, useOncallSettings, usePeople, usePto, useStatus, useTasks, useWindows } from "./api/hooks";
+import { browserZone, eventsQuery, useChannels, useChecklists, useEvents, useKeyDates, useOncall, useOncallSettings, usePeople, usePto, useStatus, useTasks, useWindows } from "./api/hooks";
 import type { CalendarOut, Column, EventOut, Scope, TaskOut, WindowKind, WindowOut } from "./api/types";
 import Board from "./board/Board";
 import TaskPanel from "./board/TaskPanel";
 import WorkPanel from "./board/WorkPanel";
 import { useWork, type WorkItem } from "./api/work";
 import Checklists from "./recurring/Checklists";
+import KeyDates from "./keydates/KeyDates";
 import OnCall from "./rota/OnCallPage";
 import PeopleAndPto from "./rota/PeopleAndPto";
 import { isAway, isFull } from "./rota/oncall";
@@ -32,7 +33,7 @@ import MonthView from "./views/MonthView";
 import WeekView from "./views/WeekView";
 
 export interface CalendarAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void }
-export const TABS = ["Calendar", "Board", "Checklists", "On call", "People and PTO"] as const;
+export const TABS = ["Calendar", "Board", "Checklists", "Key dates", "On call", "People and PTO"] as const;
 type View = "week" | "month" | "day" | "agenda";
 type Times = { start: string; end: string };
 const VIEWS: [View, string][] = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["agenda", "Agenda"]];
@@ -184,6 +185,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   }, [client, view, anchor, zone, phone]); // eslint-disable-line react-hooks/exhaustive-deps
   const tasks = useTasks();
   const work = useWork();
+  const keyDates = useKeyDates();
   const [workPanel, setWorkPanel] = useState<WorkItem | null>(null);
   const windows = useWindows(first, last);
   const allWindows = useWindows(addDays(today, -30), addDays(today, 365));
@@ -353,7 +355,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * span(view))));
   const needs = useNeeds("calendar", "operator", "Calendar");
   const data: ViewData = {
-    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], work: work.items, onWork: (w: WorkItem) => swap(workPanel?.id === w.id, () => { setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(w); }), windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: away, peopleNames, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
+    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], work: work.items, onWork: (w: WorkItem) => swap(workPanel?.id === w.id, () => { setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(w); }), keyDates: keyDates.data, onKeyDate: id => orAsk(() => { setTab("Key dates"); setOffId(id); }), windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: away, peopleNames, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
     onEvent: e => swap(panel?.event?.key === e.key, () => setPanel({ event: e })), onTask: t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column })), onWindow: w => swap(winPanel?.window?.id === w.id, () => setWinPanel({ window: w, kind: w.kind })), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => swap(false, () => setPanel({ event: null, slot: { day, time } })),
   };
   const search = options.query.trim();
@@ -484,6 +486,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
         </div>
       )}
       {tab === "Checklists" && <div className={`${styles.island} ${styles.main}`}>{checklistProblems.length > 0 ? <div className={styles.alerts}>{checklistProblems}</div> : <Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} />}</div>}
+      {tab === "Key dates" && <div className={`${styles.island} ${styles.main}`}>{keyDates.isError ? <div className={styles.alerts}>{loadProblems([["Key dates", keyDates]])}</div> : <KeyDates keyDates={keyDates.data} open={offId} zone={zone} today={today} onChanged={() => void refresh()} />}</div>}
       {tab === "On call" && (
         <div className={`${styles.island} ${styles.main}`}>
           {rotaProblems.length > 0 ? <div className={styles.alerts}>{rotaProblems}</div> : <OnCall rota={data.rota ?? []} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} away={pto.data ?? []} settings={oncallSettings.data} today={today} now={now} zone={zone}

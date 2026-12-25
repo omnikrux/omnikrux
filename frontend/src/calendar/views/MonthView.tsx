@@ -75,7 +75,7 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
 /** A phone: one dot per event on a date grid, and the chosen day's events as a list under it. */
 function PhoneMonth({ d, grid, month, sel, onSel }: { d: ViewData; grid: string[]; month: string; sel: string; onSel(day: string): void }) {
   const it = dayItems(d, sel, false);
-  const empty = it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.freezes.length + it.maint.length + it.pto.length === 0;
+  const empty = it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.keys.length + it.freezes.length + it.maint.length + it.pto.length === 0;
   return (
     <div className={styles.phoneMonth}>
       <div className={styles.monthHead} aria-hidden="true">{NAMES.map(n => <span key={n}>{n[0]}</span>)}</div>
@@ -83,7 +83,7 @@ function PhoneMonth({ d, grid, month, sel, onSel }: { d: ViewData; grid: string[
         {grid.map(day => {
           const x = dayItems(d, day, false);
           const dots = [...x.allDay, ...x.timed.map(t => t.event)].slice(0, 3);
-          const rest = x.allDay.length + x.timed.length - dots.length + x.tasks.length + x.work.length;
+          const rest = x.allDay.length + x.timed.length - dots.length + x.tasks.length + x.work.length + x.keys.length;
           return (
             <button key={day} type="button" role="gridcell" className={styles.dotCell} data-out={!day.startsWith(month)} data-today={day === d.today} aria-selected={day === sel} aria-label={`${longDay(day)}, ${x.allDay.length + x.timed.length} events${x.freezes.length ? ", a code freeze" : ""}${x.maint.length ? ", maintenance" : ""}`} onClick={() => onSel(day)}>
               <span className={styles.dotNum}>{Number(day.slice(8))}</span>

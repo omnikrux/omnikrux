@@ -1,6 +1,6 @@
 import type { CSSProperties, KeyboardEvent } from "react";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
-import type { AwayOut, EventOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
+import type { AwayOut, EventOut, KeyDateOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import { APP_NAME, type WorkItem } from "../api/work";
 import styles from "../Calendar.module.css";
 import { PTO_NAMES, ptoTone } from "../rota/bits";
@@ -19,6 +19,9 @@ export interface ViewData {
   /** Tasks other apps gave to people, on their due day (X158). */
   work?: WorkItem[];
   onWork?(w: WorkItem): void;
+  /** Dates to decide about; each shows on its own day and on the last day to act. */
+  keyDates?: KeyDateOut[];
+  onKeyDate?(id: string): void;
   windows: WindowOut[];
   /** True when the freezes and maintenance could not be read: the week strip then says so instead of showing none. */
   windowsFailed?: boolean;
@@ -81,10 +84,12 @@ const offOf = (d: ViewData, p: AwayOut | PtoOut): Off => (isFull(p) && p.mine
   ? { ...p, text: `PTO, ${PTO_NAMES[p.kind]}`, tone: ptoTone(p.kind) }
   : { id: p.id, start_date: p.start_date, text: `${d.peopleNames?.[p.person_id] ?? "Someone"} away`, tone: ptoTone("other") });
 
-export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; work: WorkItem[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: Off[]; /** Ids of the PTO that carries its name on this day: a run is named once, on its first day, on Monday, or on the first day shown. */ ptoNamed: Set<string> }
+export interface KeyMark { id: string; text: string }
+
+export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; work: WorkItem[]; keys: KeyMark[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: Off[]; /** Ids of the PTO that carries its name on this day: a run is named once, on its first day, on Monday, or on the first day shown. */ ptoNamed: Set<string> }
 
 export function dayItems(d: ViewData, day: string, lead = true): DayItems {
-  const out: DayItems = { allDay: [], timed: [], tasks: [], work: [], freezes: [], maint: [], pto: [], ptoNamed: new Set() };
+  const out: DayItems = { allDay: [], timed: [], tasks: [], work: [], keys: [], freezes: [], maint: [], pto: [], ptoNamed: new Set() };
   for (const event of d.events) {
     for (const part of partsOf(event, event, d.zone)) {
       if (part.day !== day) continue;
@@ -96,6 +101,10 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   const match = (title: string) => !q || title.toLowerCase().includes(q);
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
   out.work = (d.work ?? []).filter(w => w.due === day && d.show.tasks && match(w.title));
+  for (const k of d.keyDates ?? []) {
+    if (k.state !== "active" || (k.date !== day && k.last_day !== day) || !match(k.name)) continue;
+    out.keys.push({ id: k.id, text: k.last_day !== day ? k.name : k.date === day ? `${k.name}: decide today` : `Last day to act: ${k.name}` });
+  }
   if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
   if (d.show.oncall) {
     const off = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date).map(p => offOf(d, p)).filter(p => match(`${p.text} ${p.note ?? ""}`));
@@ -111,7 +120,7 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
 
 /** Whether a day has anything to list. A search also counts days off and the on-call name. */
 export function hasItems(d: ViewData, day: string, it = dayItems(d, day)): boolean {
-  if (it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.freezes.length + it.maint.length > 0) return true;
+  if (it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.keys.length + it.freezes.length + it.maint.length > 0) return true;
   return !!d.query.trim() && (it.pto.length > 0 || !!onCallLine(d, day));
 }
 
@@ -230,6 +239,7 @@ export function AllDayCell({ d, items, grid, detail, keys, drag, cap, day }: { d
     ...items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />),
     ...items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
     ...items.work.map(w => <WorkChip key={w.id} d={d} w={w} />),
+    ...items.keys.map(k => <button key={k.id} type="button" className={`${styles.item} ${styles.keyDate}`} title={k.text} aria-label={`Key date: ${k.text}`} onClick={() => d.onKeyDate?.(k.id)}>{k.text}</button>),
     ...(!grid ? items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />) : []),
     ...items.pto.filter(p => !p.mine).map(p => <PtoChip key={p.id} p={p} />),
   ];

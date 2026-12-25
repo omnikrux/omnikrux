@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getChannels, getOncallSettings, getReminder, getStatus, listChecklists, listColumns, listEvents, listOncall, listPeople, listPto, listTasks, listWindows } from "./client";
+import { getChannels, getOncallSettings, getReminder, getStatus, listChecklists, listColumns, listEvents, listKeyDates, listOncall, listPeople, listPto, listTasks, listWindows } from "./client";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -44,3 +44,5 @@ export const useChecklists = () => useQuery({ queryKey: ["calendar", "checklists
 /** The reminder of an event or window (a task's comes with the task). */
 export const useReminder = (kind: "event" | "window", key: string | null) =>
   useQuery({ queryKey: ["calendar", "reminder", kind, key], queryFn: () => getReminder(kind, key!), enabled: key !== null });
+
+export const useKeyDates = () => useQuery({ queryKey: ["calendar", "key-dates"], queryFn: listKeyDates, select: d => (Array.isArray(d) ? d : []) });

@@ -9,6 +9,7 @@ from omnikrux.calendar import (
     columns,
     events,
     invites,
+    key_dates,
     notes,
     oncall,
     reminders,
@@ -65,3 +66,4 @@ router.include_router(oncall.router)
 router.include_router(time_off.router)
 router.include_router(status.router)
 router.include_router(invites.router)
+router.include_router(key_dates.router)

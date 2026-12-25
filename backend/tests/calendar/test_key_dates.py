@@ -1,0 +1,258 @@
+"""C19: renewals and key dates, the task they make for their owner, and what finishing it does.
+Now is Wednesday 2 December 2026. Ana owns, Vic only looks."""
+
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from sqlalchemy import create_engine, select, text
+
+from omnikrux.calendar import key_dates
+from omnikrux.calendar.models import KeyDateRun, Reminder, Task
+from omnikrux.db import CALENDAR_CHAIN, upgrade_chain
+from tests.signin import as_person
+
+API = "/api/calendar"
+
+
+def who(name, role="operator"):
+    return as_person("calendar", role, f"u-{name}")
+
+
+@pytest.fixture
+def team(cal):
+    for name in ("Ana", "Vic"):
+        cal.hub.join(name)
+    return cal
+
+
+def body(**over):
+    # 60 days notice on a date 67 days away: the last day to act is in a week, so the task is due
+    return {
+        "name": "Accounting software",
+        "date": "2027-02-07",
+        "repeats": "yearly",
+        "notice_days": 60,
+        "owner_id": "u-ana",
+        "amount": "SECRET-AMOUNT",
+        "link": "https://example.test/contract",
+        "note": "SECRET-NOTE",
+    } | over
+
+
+async def add(cal, **over):
+    got = await cal.client.post(f"{API}/key-dates", json=body(**over))
+    assert got.status_code == 200, got.text
+    return got.json()
+
+
+async def tasks(cal):
+    return (await cal.client.get(f"{API}/tasks")).json()["tasks"]
+
+
+async def listed(cal):
+    return (await cal.client.get(f"{API}/key-dates")).json()
+
+
+async def rows(cal, model):
+    async with cal.app.state.sessionmaker() as session:
+        return list((await session.scalars(select(model))).all())
+
+
+async def test_the_task_is_made_for_the_owner_once(team):
+    made = await add(team)
+    assert made["last_day"] == "2026-12-09"
+    [task] = await tasks(team)
+    assert task["title"] == "Decide: keep or cancel Accounting software, last day 9 December 2026"
+    assert task["due_date"] == "2026-12-09"
+    assert task["owner"] == {"id": "u-ana", "name": "Ana"}
+    assert task["key_date"] == {"id": made["id"], "name": "Accounting software"}
+    assert made["task"] == {"id": task["id"]}
+    assert task["reminder"]["state"] == "pending"
+    state = team.app.state
+    assert await key_dates.run_due(state, state.clock()) == 0  # after a restart, or a second worker
+    assert len(await tasks(team)) == 1
+    assert "SECRET" not in str(team.hub.audits)
+
+
+async def test_no_task_until_14_days_before_the_last_day(team):
+    await add(team, date="2027-03-01")  # last day 31 December
+    assert await tasks(team) == []
+    state = team.app.state
+    assert await key_dates.run_due(state, datetime(2026, 12, 16, 9, tzinfo=UTC)) == 0
+    assert await key_dates.run_due(state, datetime(2026, 12, 17, 9, tzinfo=UTC)) == 1
+
+
+async def test_a_date_already_close_reminds_at_once(team):
+    await add(
+        team, date="2026-12-03", notice_days=1
+    )  # last day today, 09:00 the day before is gone
+    [reminder] = await rows(team, Reminder)
+    assert reminder.when_kind == "at"
+    assert reminder.fire_at == team.app.state.clock().replace(tzinfo=None)
+
+
+async def test_kept_moves_a_yearly_date_on_one_year(team):
+    made = await add(team)
+    [task] = await tasks(team)
+    got = await team.client.post(
+        f"{API}/key-dates/{made['id']}/decide", json={"task_id": task["id"], "answer": "kept"}
+    )
+    assert got.status_code == 200, got.text
+    assert got.json()["date"] == "2028-02-07"
+    assert got.json()["state"] == "active"
+    assert got.json()["task"] is None  # the next one is a year away
+    [task] = await tasks(team)
+    assert task["done"] and task["key_date"] is None
+    again = await team.client.post(
+        f"{API}/key-dates/{made['id']}/decide", json={"task_id": task["id"], "answer": "kept"}
+    )
+    assert again.status_code == 409
+
+
+async def test_finishing_the_task_counts_as_kept_and_only_once(team):
+    await add(team)
+    [task] = await tasks(team)
+    for column in ("done", "todo", "done"):
+        got = await team.client.post(f"{API}/tasks/{task['id']}/move", json={"column": column})
+        assert got.status_code == 200, got.text
+    assert (await listed(team))[0]["date"] == "2028-02-07"
+
+
+async def test_cancelled_stops_the_repeating(team):
+    made = await add(team)
+    [task] = await tasks(team)
+    got = await team.client.post(
+        f"{API}/key-dates/{made['id']}/decide", json={"task_id": task["id"], "answer": "cancelled"}
+    )
+    assert (got.json()["state"], got.json()["date"]) == ("cancelled", "2027-02-07")
+    state = team.app.state
+    assert await key_dates.run_due(state, state.clock() + timedelta(days=800)) == 0
+
+
+async def test_a_one_time_date_is_done(team):
+    await add(team, repeats="never")
+    [task] = await tasks(team)
+    await team.client.post(f"{API}/tasks/{task['id']}/move", json={"column": "done"})
+    assert (await listed(team))[0]["state"] == "done"
+
+
+async def test_month_ends_go_to_february_and_back(team):
+    made = await add(team, date="2027-01-31", repeats="monthly", notice_days=200)
+    seen = []
+    for _ in range(3):
+        [open_task] = [t for t in await tasks(team) if not t["done"]]
+        got = await team.client.post(
+            f"{API}/key-dates/{made['id']}/decide",
+            json={"task_id": open_task["id"], "answer": "kept"},
+        )
+        seen.append(got.json()["date"])
+        state = team.app.state
+        await key_dates.run_due(state, state.clock())
+    assert seen == ["2027-02-28", "2027-03-31", "2027-04-30"]
+
+
+async def test_a_change_moves_the_open_task(team):
+    made = await add(team)
+    got = await team.client.put(
+        f"{API}/key-dates/{made['id']}",
+        json=body(name="Books", date="2027-02-10", owner_id="u-vic", version=made["version"]),
+    )
+    assert got.status_code == 200, got.text
+    [task] = await tasks(team)
+    assert task["title"].startswith("Decide: keep or cancel Books")
+    assert (task["due_date"], task["owner"]["name"]) == ("2026-12-12", "Vic")
+    stale = await team.client.put(
+        f"{API}/key-dates/{made['id']}", json=body(version=made["version"])
+    )
+    assert stale.status_code == 409
+
+
+async def test_deleting(team):
+    made = await add(team)
+    [task] = await tasks(team)
+    refused = await team.client.delete(f"{API}/tasks/{task['id']}")
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "key_date_task"
+    assert (await team.client.delete(f"{API}/key-dates/{made['id']}")).status_code == 204
+    assert await tasks(team) == [] and await listed(team) == []
+    assert await rows(team, Reminder) == [] and await rows(team, KeyDateRun) == []
+
+
+@pytest.mark.parametrize(
+    ("over", "code"),
+    [
+        ({"link": "javascript:alert(1)"}, "bad_link"),
+        ({"link": "example.test"}, "bad_link"),
+        ({"name": "  "}, "blank_name"),
+        ({"date": "1999-01-01"}, "bad_date"),
+        ({"owner_id": None}, "no_owner"),
+        ({"owner_id": "u-nobody"}, "unknown_owner"),
+    ],
+)
+async def test_what_is_refused(team, over, code):
+    got = await team.client.post(f"{API}/key-dates", json=body(**over))
+    assert got.status_code == 422 and got.json()["detail"]["code"] == code
+    assert await listed(team) == []
+
+
+async def test_a_viewer_reads_and_does_not_change(team):
+    await add(team)
+    assert (
+        await team.client.get(f"{API}/key-dates", headers=who("vic", "viewer"))
+    ).status_code == 200
+    got = await team.client.post(f"{API}/key-dates", json=body(), headers=who("vic", "viewer"))
+    assert got.status_code == 403
+
+
+async def test_no_audit_no_change(team):
+    team.hub.audit_down = True
+    got = await team.client.post(f"{API}/key-dates", json=body())
+    assert got.status_code == 503
+    assert await listed(team) == []
+
+
+async def test_my_work_holds_only_my_tasks(team):
+    await add(team)
+    await team.client.post(f"{API}/tasks", json={"title": "Nobody's"})
+
+    async def work(name):
+        got = await team.client.get("/internal/hub/work", headers=who(name, "viewer"))
+        return got.json()["items"]
+
+    [mine] = await work("ana")
+    assert (mine["app"], mine["mine"], mine["state"]) == ("calendar", True, "open")
+    assert mine["link"].startswith("#/calendar/task/")
+    assert await work("vic") == []
+
+
+async def test_a_task_keeps_its_owner_unless_told(team):
+    made = await team.client.post(f"{API}/tasks", json={"title": "T", "owner_id": "u-ana"})
+    task = made.json()
+    assert task["owner"]["name"] == "Ana"
+    kept = await team.client.put(f"{API}/tasks/{task['id']}", json={"title": "T2"})
+    assert kept.json()["owner"]["name"] == "Ana"
+    cleared = await team.client.put(
+        f"{API}/tasks/{task['id']}", json={"title": "T2", "owner_id": None}
+    )
+    assert cleared.json()["owner"] is None
+
+
+def test_old_tasks_stay_without_an_owner(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with engine.begin() as conn:
+        upgrade_chain(conn, CALENDAR_CHAIN, "c0007")
+        conn.execute(
+            text(
+                "INSERT INTO calendar_tasks (id, title, lane, position, due_date, notes, steps, "
+                "created_at, updated_at) VALUES ('t1', 'Old', 'todo', 1, :d, '', '[]', "
+                "'2026-11-01 10:00:00', '2026-11-01 10:00:00')"
+            ),
+            {"d": date(2026, 11, 5)},
+        )
+        upgrade_chain(conn, CALENDAR_CHAIN)
+        kept = conn.execute(text("SELECT title, owner_id, owner FROM calendar_tasks")).all()
+    assert [tuple(r) for r in kept] == [("Old", None, None)]
+
+
+async def test_task_rows_model_matches_migration(team):
+    await add(team)
+    assert len(await rows(team, Task)) == 1
