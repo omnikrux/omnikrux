@@ -38,28 +38,6 @@ RUN set -eu; mkdir /out; \
         "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-${PIP_VERSION}-py3-none-any.whl"; \
     echo "${PIP_SHA256}  /out/pip-${PIP_VERSION}-py3-none-any.whl" | sha256sum -c --strict -
 
-FROM fetch AS plugins
-ARG TARGETARCH
-# Azure kubelogin v0.2.22, from the release's linux archive .sha256 files:
-# https://github.com/Azure/kubelogin/releases/tag/v0.2.22
-ARG KUBELOGIN_VERSION=0.2.22
-ARG KUBELOGIN_AMD64_SHA256=716cbcb1880bca8f0e976b8917d06fcfe04de2c1e737eaaabbb26e2782330119
-ARG KUBELOGIN_ARM64_SHA256=306a31d80af443d06fb71e04d2feaf65a6c9cf2e7e806e87b895b77fe2093ea6
-WORKDIR /tmp/plugins
-# A static Go binary, so it runs on musl as it did on glibc. Google's GKE plugin is not shipped:
-# the hub makes that token itself from the mounted Google login.
-RUN set -eu; \
-    case "${TARGETARCH}" in \
-        amd64) kube_sha="$KUBELOGIN_AMD64_SHA256" ;; \
-        arm64) kube_sha="$KUBELOGIN_ARM64_SHA256" ;; \
-        *) echo "Unsupported plugin architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL --retry 3 -o kubelogin.zip \
-        "https://github.com/Azure/kubelogin/releases/download/v${KUBELOGIN_VERSION}/kubelogin-linux-${TARGETARCH}.zip"; \
-    printf '%s  %s\n' "$kube_sha" kubelogin.zip | sha256sum --strict -c -; \
-    unzip -q kubelogin.zip; \
-    install -Dm755 "bin/linux_${TARGETARCH}/kubelogin" /out/kubelogin
-
 FROM fetch AS monitoring-tools
 ARG TARGETARCH
 # Helm 4.3.2, from the release's linux archive .sha256sum files:
@@ -429,7 +407,6 @@ CMD ["python", "-s", "/opt/agents/server.py"]
 
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub
-COPY --from=plugins /out/kubelogin /usr/local/bin/
 # Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
 COPY --exclude=agents --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
     --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \

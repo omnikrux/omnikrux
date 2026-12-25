@@ -61,6 +61,7 @@ def no_subprocess(monkeypatch):
         # A real cloud login whose token would go to a server of the paster's choice.
         exec_user("aws", "eks", "get-token", "--cluster-name", "x"),
         exec_user("kubelogin", "get-token", "--login", "azurecli", "--server-id", AKS_SERVER_ID),
+        exec_user("kubelogin", "get-token", "--login", "spn", "--server-id", AKS_SERVER_ID),
     ],
 )
 def test_dangerous_paste_is_422_and_stores_nothing(app_with_kubeconfig, no_subprocess, user):
