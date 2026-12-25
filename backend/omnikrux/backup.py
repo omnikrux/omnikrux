@@ -176,6 +176,13 @@ def make_backup(settings: Settings, folder: Path) -> Path:
     built under another name, so a backup that stopped halfway never looks like one."""
     source = _database(settings)
     app = _own_app(source)
+    need = source.stat().st_size + 100 * 2**20  # the copy, and room for the app to go on
+    near = next(p for p in (folder, *folder.parents) if p.exists())
+    if (free := shutil.disk_usage(near).free) < need:
+        raise Refused(
+            f"Not enough free space for a backup: it needs about {need // 2**20} MB and "
+            f"{free // 2**20} MB are free in {near}."
+        )
     target = folder / f"{app}-{_stamp()}"
     partial = target.with_name(f".{target.name}.partial")
     partial.mkdir(parents=True, mode=0o700)

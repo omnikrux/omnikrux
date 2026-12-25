@@ -168,6 +168,7 @@ Action = Literal[
     "notify_send",
     "address_change",
     "alive_change",
+    "backup_plan_change",
     "oauth_client_change",
     "infra_environment_add",
     "infra_environment_change",

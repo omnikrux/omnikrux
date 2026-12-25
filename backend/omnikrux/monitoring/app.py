@@ -112,7 +112,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
             hub=hub_client,
         )
         try:
-            async with heartbeat(hub_client, me, own_url(settings, port)):
+            async with heartbeat(hub_client, me, own_url(settings, port), settings):
                 # Waits at most 15 s for the rules' targets (see `start_alerts`); the hub may
                 # still be starting, and the engine keeps trying.
                 await monitoring.start_alerts()

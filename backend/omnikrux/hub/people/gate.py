@@ -51,6 +51,7 @@ SETTINGS_READS = (
     "/api/hub/oauth-clients",
     "/api/hub/address",
     "/api/hub/alive",
+    "/api/hub/backups",
     "/api/hub/people",
     "/api/hub/invites",
     "/api/hub/grants",

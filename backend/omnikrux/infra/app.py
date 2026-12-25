@@ -137,7 +137,7 @@ def create_app(
         expiry = asyncio.create_task(approvals.loop(state)) if sync_loop else None
         agent_expiry = asyncio.create_task(agents.loop(state)) if sync_loop else None
         try:
-            async with heartbeat(hub_client, me, own_url(settings, port)):
+            async with heartbeat(hub_client, me, own_url(settings, port), settings):
                 yield
         finally:
             await state.codify.close()

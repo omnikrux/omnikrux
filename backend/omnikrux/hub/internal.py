@@ -22,6 +22,7 @@ from omnikrux.audit.store import (
     Outcome,
 )
 from omnikrux.backup import note_backup
+from omnikrux.hub.backups import after_finish
 from omnikrux.cloud.http import CloudError
 from omnikrux.clusters.registry import info_json
 from omnikrux.hub import CLOUD_APPS, HUB_VERSION
@@ -392,6 +393,7 @@ async def audit_finish(record_id: int, body: FinishIn, request: Request) -> dict
     finished = await audit.finish(record_id, body.outcome, body.message)
     if finished:
         await note_backup(request.app.state.sessionmaker, record_id)
+        await after_finish(request.app.state, record_id)
     return {"finished": finished}
 
 

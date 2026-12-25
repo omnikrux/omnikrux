@@ -67,7 +67,7 @@ def create_app(
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
         state.assistant_hub = Hub(settings.hub_url, settings.join_key or "")
         try:
-            async with heartbeat(hub_client, me, own_url(settings, port)):
+            async with heartbeat(hub_client, me, own_url(settings, port), settings):
                 yield
         finally:
             await state.assistant_hub.close()
