@@ -210,7 +210,9 @@ async def spend_aws(account_id: str, body: AwsSource, request: Request, session:
     async with guard(f"infra-spend:{account_id}"):
         source = await session.get(SpendSource, account_id)
         check(body.version, _source_version(source))
-        record = await _begin(request, "infra_spend_source_set", account_id, {"bucket": body.bucket})
+        record = await _begin(
+            request, "infra_spend_source_set", account_id, {"bucket": body.bucket}
+        )
         source = source or SpendSource(account_id=account_id)
         session.add(source)
         source.bucket, source.prefix, source.region = body.bucket, prefix, body.region
@@ -251,25 +253,24 @@ async def spend_aws_remove(account_id: str, request: Request, session: Session) 
 
 
 @router.put("/spend/{account_id}/limit")
-async def spend_limit_set(
-    account_id: str, body: Limit, request: Request, session: Session
-) -> dict:
+async def spend_limit_set(account_id: str, body: Limit, request: Request, session: Session) -> dict:
     """The most this account should spend in a month. OmniKrux only tells; it stops nothing."""
     async with guard(f"infra-spend-limit:{account_id}"):
         source = await session.get(SpendSource, account_id)
         if source is None or source.fetched_at is None or source.error:
             raise fail(409, "no_spend_yet", "Wait for the first spend figures.")
         if body.currency.upper() != (source.currency or "USD"):
-            raise fail(
-                422, "wrong_currency", f"This account bills in {source.currency or 'USD'}."
-            )
+            raise fail(422, "wrong_currency", f"This account bills in {source.currency or 'USD'}.")
         limit = await session.get(SpendLimit, account_id)
         check(body.version, _limit_version(limit))
         amount = round(body.amount, 2)
         if amount <= 0:
             raise fail(422, "invalid_limit", "The limit must be more than zero.")
         record = await _begin(
-            request, "infra_spend_limit_set", account_id, {"amount": amount, "currency": body.currency.upper()}
+            request,
+            "infra_spend_limit_set",
+            account_id,
+            {"amount": amount, "currency": body.currency.upper()},
         )
         limit = limit or SpendLimit(account_id=account_id, told_step=0)
         session.add(limit)

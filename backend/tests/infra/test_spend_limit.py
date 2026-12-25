@@ -20,7 +20,9 @@ async def _seed(infra, month_total: float | None, currency="EUR") -> None:
         s.add(SpendSource(account_id="az1", currency=currency, tried_at=NOW,
                           fetched_at=None if month_total is None else NOW))  # fmt: skip
         if month_total is not None:
-            s.add(Spend(account_id="az1", day="2026-12-03", kind="total", name="", amount=month_total))
+            s.add(
+                Spend(account_id="az1", day="2026-12-03", kind="total", name="", amount=month_total)
+            )
         await s.commit()
 
 

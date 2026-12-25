@@ -823,7 +823,9 @@ PRICED = ("unattached-disk", "stopped-vm-disks", "aws-ebs-gp2")
 
 def _disk(r: Resource) -> tuple[float, str | None] | None:
     size = (r.cells or {}).get("size")
-    return (float(size), (r.cells or {}).get("volume_type")) if isinstance(size, int | float) else None
+    return (
+        (float(size), (r.cells or {}).get("volume_type")) if isinstance(size, int | float) else None
+    )
 
 
 async def _price(state, account_id: str) -> None:
@@ -875,16 +877,24 @@ async def _price(state, account_id: str) -> None:
                 accounts = {a["id"]: a for a in await state.hub_cloud.accounts()}
             except CloudError:
                 accounts = {}
-            lines = {x["address"]: x["monthly_usd"] for x in (await estimate(state, accounts, defs))[0]}
+            lines = {
+                x["address"]: x["monthly_usd"] for x in (await estimate(state, accounts, defs))[0]
+            }
         saves: dict[str, float | None] = {}
         for fid, keys in wanted.items():
             got = [lines.get(k) for k in keys]
-            saves[fid] = None if not keys or None in got else round(
-                sum(v if k.endswith("+") else -v for k, v in zip(keys, got, strict=True)), 2
+            saves[fid] = (
+                None
+                if not keys or None in got
+                else round(
+                    sum(v if k.endswith("+") else -v for k, v in zip(keys, got, strict=True)), 2
+                )
             )
         async with state.sessionmaker() as session:  # a second, short transaction
             for fid, amount in saves.items():
-                await session.execute(update(Finding).where(Finding.id == fid).values(saves_usd=amount))
+                await session.execute(
+                    update(Finding).where(Finding.id == fid).values(saves_usd=amount)
+                )
             await session.commit()
     except Exception:
         log.exception("Pricing the findings of %s failed; they show no amount", account_id)
@@ -1317,8 +1327,10 @@ async def findings(
     written = await _written(session, {f.resource_id for f, _ in shown if f.rule in FIXES})
     cost = [f for f, _ in rows if f.category == "cost"]
     return {
-        "saving": {"usd": round(sum(f.saves_usd or 0 for f in cost), 2),
-                   "unknown": sum(f.saves_usd is None for f in cost)},  # fmt: skip
+        "saving": {
+            "usd": round(sum(f.saves_usd or 0 for f in cost), 2),
+            "unknown": sum(f.saves_usd is None for f in cost),
+        },  # fmt: skip
         "items": [
             finding_out(
                 f, r, env_of.get(f.resource_id), envs, written.get(f.resource_id, (None,))[0]

@@ -73,7 +73,8 @@ class HubCloud:
         return await self._call("POST", f"/internal/cloud/accounts/{_seg(account_id)}/state-key")
 
     async def notify(
-        self, title: str, link: str, environment: str | None = None, level: str = "warning") -> bool:
+        self, title: str, link: str, environment: str | None = None, level: str = "warning"
+    ) -> bool:
         """A bell notice for one environment (only people whose grant covers it see it); False
         when the hub did not take it, so the caller tries next time."""
         body = {
