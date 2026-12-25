@@ -686,11 +686,14 @@ def secrets(c: ClusterRead, now: datetime) -> list[Hit]:
             )
         )
 
+    cm = _d(certs.get("cert_manager"))
+    # By the Certificates that exist, never by annotation: anyone who can edit a Secret can add one.
+    managed = {(_d(t).get("namespace"), _d(t).get("secret")) for t in _l(cm.get("items"))}
+    managed.add(("cert-manager", "cert-manager-webhook-ca"))  # cert-manager rotates its own
     for t in _l(_d(certs.get("tls")).get("items")):
         t = _d(t)
-        if not t.get("certificate"):  # cert-manager ones are judged by their Certificate
+        if (t.get("namespace"), t.get("name")) not in managed:
             cert("Secret", t.get("namespace"), t.get("name"), t.get("not_after"), "")
-    cm = _d(certs.get("cert_manager"))
     for t in _l(cm.get("items")):
         t = _d(t)
         o = Obj("cert-manager.io/v1", "Certificate", str(t.get("namespace") or ""),
@@ -707,12 +710,11 @@ def secrets(c: ClusterRead, now: datetime) -> list[Hit]:
                 )
             )
         cert("Certificate", t.get("namespace"), t.get("name"), t.get("not_after"), "")
-    rotated = _target_names(c.objects) | {
-        (o.namespace, o.name)
-        for o in c.objects
-        if o.kind == "Secret"
-        and (o.owners or any(k.startswith("cert-manager.io/") for k in o.annotations))
-    }
+    rotated = (
+        managed
+        | _target_names(c.objects)
+        | {(o.namespace, o.name) for o in c.objects if o.kind == "Secret" and o.owners}
+    )
     for s in _l(_d(sec.get("secrets")).get("items")):
         s, born = _d(s), _ts(_d(s).get("created"))
         if (
@@ -780,7 +782,7 @@ def secrets(c: ClusterRead, now: datetime) -> list[Hit]:
                 and not o.owners
                 and o.namespace not in SYSTEM_NS
                 and (o.namespace, o.name) not in mine
-                and not any(k.startswith("cert-manager.io/") for k in o.annotations)
+                and (o.namespace, o.name) not in managed
             ):
                 out.append(
                     _h(
