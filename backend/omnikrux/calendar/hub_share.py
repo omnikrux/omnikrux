@@ -14,6 +14,7 @@ from omnikrux.calendar.columns import done_key
 from omnikrux.calendar.events import MAX_DAYS
 from omnikrux.calendar.models import Shift, Task, Window, utc
 from omnikrux.calendar.providers import ProviderError
+from omnikrux.calendar.tasks import DONE_STAYS
 from omnikrux.calendar.zones import get_zone
 from omnikrux.security.identity import can, identity_of
 
@@ -230,7 +231,7 @@ async def related(request: Request) -> dict:
 @internal.get("/hub/search")
 async def search(request: Request, q: str = Query(max_length=100)) -> dict:
     """Palette: the person's own events, 7 days back to 60 ahead, whose title or place matches,
-    and the tasks, open or done, whose title does (the board every Calendar viewer sees)."""
+    and the tasks on the board (open or lately done) whose title does: an older one would not open."""
     q = q.strip().lower()
     person = identity_of(request)
     if not q or not can(person, "calendar", "viewer"):
@@ -242,7 +243,15 @@ async def search(request: Request, q: str = Query(max_length=100)) -> dict:
         last = await done_key(session)
         # matched here, not in SQL: SQLite lowers ASCII only
         rows = await session.scalars(select(Task).order_by(Task.updated_at.desc(), Task.id))
-        tasks = sorted((t for t in rows if q in t.title.lower()), key=lambda t: t.lane == last)
+        cutoff = (now - DONE_STAYS).replace(tzinfo=None)
+        tasks = sorted(
+            (
+                t
+                for t in rows
+                if q in t.title.lower() and (t.lane != last or t.updated_at >= cutoff)
+            ),
+            key=lambda t: t.lane == last,
+        )
     found = [_task_item(t, last) for t in tasks[:MOST_FOUND]]
     try:
         got = await asyncio.wait_for(

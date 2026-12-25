@@ -196,3 +196,6 @@ async def test_search_finds_open_and_done_tasks_for_who_may_see_them(cal_two):  
         ("Rotate keys done", "Done, no due date"),
     ]
     assert await search(None) == []
+    # done long ago: the board no longer loads it, so search does not offer it
+    cal_two.app.state.clock = lambda: datetime(2027, 6, 1, tzinfo=UTC)
+    assert [i["title"] for i in await search("viewer")] == ["Rotate keys later"]

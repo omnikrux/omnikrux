@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayItems, onCallLine, type ViewData } from "./items";
+import { dayItems, hasItems, onCallLine, type ViewData } from "./items";
 
 const view = (query: string) => ({
   zone: "UTC", today: "2026-12-07", query, events: [], tasks: [], windows: [],
@@ -15,5 +15,10 @@ describe("calendar search", () => {
     expect(dayItems(view("zzz"), "2026-12-07").pto).toHaveLength(0);
     expect(onCallLine(view("bob"), "2026-12-07")).toBe("Bob");
     expect(onCallLine(view("zzz"), "2026-12-07")).toBeNull();
+    // a day off or an on call match is a result, so no "nothing matched" next to it
+    expect(hasItems(view("ana"), "2026-12-07")).toBe(true);
+    expect(hasItems(view("bob"), "2026-12-07")).toBe(true);
+    expect(hasItems(view("zzz"), "2026-12-07")).toBe(false);
+    expect(hasItems(view(""), "2026-12-07")).toBe(false);
   });
 });

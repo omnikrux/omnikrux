@@ -231,6 +231,8 @@ async def hub_attention(request: Request) -> dict:
         # Today counts criticals: all of them, not only those Fix first has room for
         if n < SHOWN or f["severity"] == "critical"
     ]
+    # cut in Fix first order, so the most urgent stays; then put in time order
+    total, items = len(items), items[:50]
     rank = ("critical", "warning", "info")
     items.sort(
         key=lambda i: (
@@ -239,11 +241,11 @@ async def hub_attention(request: Request) -> dict:
         )
     )
     partial = (
-        [{"name": "Security", "why": f"Only the first 50 of {len(items)} are shown."}]
-        if len(items) > 50
+        [{"name": "Security", "why": f"Only the first 50 of {total} are shown."}]
+        if total > 50
         else []
     )
-    return {"items": items[:50], "partial": partial}
+    return {"items": items, "partial": partial}
 
 
 def _about(f: Finding, q) -> bool:

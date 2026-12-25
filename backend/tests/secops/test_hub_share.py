@@ -4,6 +4,7 @@ import datetime as dt
 import re
 
 from omnikrux.hub.across import AttentionAnswer
+from omnikrux.secops import evidence
 from omnikrux.secops.models import ClusterSummary
 from tests.secops.test_evidence import finding
 
@@ -184,3 +185,19 @@ async def test_today_gets_every_critical_beyond_the_fix_first_list(sec, app_for)
     got = await ask(app_for, "viewer")
     items = got.json()["items"]
     assert [i["severity"] for i in items] == ["critical"] * 8
+
+
+async def test_the_cap_keeps_the_top_of_fix_first_however_old(sec, app_for, monkeypatch):
+    real = evidence.ranked
+
+    async def oldest_first(request):
+        rows = list((await real(request))[0])
+        top = min(rows, key=lambda r: r["first_seen"])
+        return ([top, *[r for r in rows if r is not top]], None)
+
+    monkeypatch.setattr(evidence, "ranked", oldest_first)
+    await seed(sec, *[finding(i, "code", "critical", days=i) for i in range(1, 56)])
+    got = (await ask(app_for, "viewer")).json()
+    assert len(got["items"]) == 50
+    assert "#/secops/finding/f55" in [i["link"] for i in got["items"]]
+    assert got["partial"] == [{"name": "Security", "why": "Only the first 50 of 55 are shown."}]

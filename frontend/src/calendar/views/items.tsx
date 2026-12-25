@@ -96,6 +96,12 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   return out;
 }
 
+/** Whether a day has anything to list. A search also counts days off and the on-call name. */
+export function hasItems(d: ViewData, day: string, it = dayItems(d, day)): boolean {
+  if (it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.freezes.length + it.maint.length > 0) return true;
+  return !!d.query.trim() && (it.pto.length > 0 || !!onCallLine(d, day));
+}
+
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86_400_000);
 
 const colourOf = (d: ViewData, e: EventOut): CSSProperties => ({ "--c": d.colours[e.calendar] ?? undefined } as CSSProperties);
@@ -178,7 +184,7 @@ export function WindowChip({ d, w, at }: { d: ViewData; w: WindowOut; at?: numbe
 
 /** The on-call name for a day, for the views that have no row of their own for it. */
 export function RotaNote({ d, day }: { d: ViewData; day: string }) {
-  const who = d.query.trim() ? "" : onCallLine(d, day);
+  const who = onCallLine(d, day);
   return who ? <span className={styles.rotaNote}>On call: {who}</span> : null;
 }
 
