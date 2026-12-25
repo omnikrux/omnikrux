@@ -673,7 +673,7 @@ describe("Dock", () => {
       expect(followed).toMatchObject({ follow: true, pod: "two-containers", container: "helper" });
       expect(followed.containers).toEqual(expect.arrayContaining(["web", "helper"]));
       expect(dock.state.focused).toBe(followed.id);
-      expect(live()).toHaveLength(1);
+      await waitFor(() => expect(live()).toHaveLength(1));
       expect(live()[0].params.get("container")).toBe("helper");
 
       // No annotation: the first container, even though helper is the one failing.
@@ -710,7 +710,7 @@ describe("Dock", () => {
       await flush();
       expect(dock.state.sessions).toHaveLength(1);
       expect(dock.state.sessions[0]).toMatchObject({ id, pod: "api-b" });
-      expect(live().map((w) => w.params.get("pod"))).toEqual(["api-b"]);
+      await waitFor(() => expect(live().map((w) => w.params.get("pod"))).toEqual(["api-b"]));
     });
 
     it("pinFollow copies the follow target into a pinned tab without taking focus", async () => {
