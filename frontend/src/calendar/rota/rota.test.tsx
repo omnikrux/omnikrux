@@ -425,7 +425,8 @@ describe("People and PTO", () => {
 
   it("adds a person and removes one after asking", async () => {
     rota = rota.filter(s => (s as { id: string }).id !== "a1"); // Andrei has no shift coming up, so they can go
-    pto = [off("n1", "2026-12-24", "2026-12-24", { person_id: "p_andrei", mine: false })];
+    people.push(person("p_lee", "Lee", { account_id: "u-lee" }));
+    pto = [off("n1", "2026-12-24", "2026-12-24", { person_id: "p_andrei", mine: false }), off("n2", "2026-12-24", "2026-12-24", { person_id: "p_lee", mine: false })];
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
     await user.click(screen.getByRole("button", { name: "Add person" }));
@@ -435,6 +436,9 @@ describe("People and PTO", () => {
     await user.click(within(form).getByRole("button", { name: "Add person" }));
     await waitFor(() => expect(posted("/api/calendar/people")).toMatchObject({ name: "Ola", phone: "+40 700 000 009" }));
 
+    await user.click(screen.getByRole("button", { name: "Remove Lee" }));
+    expect((await screen.findByRole("alertdialog", { name: "Remove person" })).textContent).toContain("This works only once their account is gone from OmniKrux. It also deletes one entry of their days off for good, past ones too.");
+    await user.click(screen.getByRole("button", { name: "Keep person" }));
     await user.click(screen.getByRole("button", { name: "Remove Andrei" }));
     expect((await screen.findByRole("alertdialog", { name: "Remove person" })).textContent).toContain("This also deletes one entry of their days off for good, past ones too.");
     await user.click(await screen.findByRole("button", { name: "Yes, remove person" }));
