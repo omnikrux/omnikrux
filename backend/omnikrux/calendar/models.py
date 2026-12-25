@@ -153,7 +153,7 @@ class Person(Base):
     role: Mapped[str] = mapped_column(String, default="")  # free text: SRE, DBA
     # The old single "Me" mark, from before accounts; `time_off.my_record` turns it into a join.
     is_me: Mapped[bool] = mapped_column(Boolean, default=False)
-    account_id: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
+    account_id: Mapped[str | None] = mapped_column(String, index=True, unique=True)
     approver_id: Mapped[str | None] = mapped_column(String, nullable=True)  # an OmniKrux account
     approver: Mapped[str | None] = mapped_column(String, nullable=True)  # their name when set
     pto_days: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -45,7 +45,7 @@ def upgrade() -> None:
             f"FROM calendar_settings WHERE key = '{key}') WHERE {key} IS NULL"
         )
     op.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS ix_calendar_people_account "
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_calendar_people_account_id "
         "ON calendar_people (account_id)"
     )
 
