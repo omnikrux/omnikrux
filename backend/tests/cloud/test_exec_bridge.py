@@ -396,7 +396,32 @@ async def test_kubelogin_spn_wrong_secret_is_plain(bridge, fake_cloud, caplog):
     assert SP_SECRET not in str(failure.value) + caplog.text
 
 
+async def test_kubelogin_spn_takes_a_secret_that_starts_with_a_dash(bridge, fake_cloud):
+    fake_cloud.azure.service_principals[(AZURE_TENANT, SP_CLIENT)] = "-dashed"
+    args = ["-l", "spn", "--tenant-id", AZURE_TENANT, "--client-id", SP_CLIENT]
+
+    token = await native_token(bridge, spn_config(*args, "--client-secret", "-dashed"))
+
+    assert token.value.startswith("az-")
+
+
+def test_kubelogin_spn_tenant_domain_needs_the_program(dirs, fake_cloud, http, bridge):
+    config = spn_config(**SP_ENV | {"AZURE_TENANT_ID": "contoso.onmicrosoft.com"})
+    with pytest.raises(ClusterUnavailable) as failure:
+        bridge.resolve(config)
+    assert "tenant id (a GUID)" in str(failure.value)
+
+    installed = ExecBridge(
+        dirs,
+        fake_cloud.endpoints(),
+        http,
+        which=lambda name: "/usr/bin/kubelogin" if name == "kubelogin" else None,
+    )
+    assert isinstance(installed.resolve(config), RunPlugin)
+
+
 OTHER_WAYS = [
+    (["-l", "spn", "--client-certificate", "/x.pem", "--client-secret", "s"], {}, "certificate"),
     (["-l", "msi"], {}, "msi"),
     (["-l", "workloadidentity"], {}, "workloadidentity"),
     (["-l", "ropc"], {}, "ropc"),

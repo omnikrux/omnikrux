@@ -208,6 +208,13 @@ def unsupported_kubelogin_way(way: str) -> str:
     )
 
 
+def tenant_not_an_id() -> str:
+    return (
+        "This AKS cluster's service principal login names the tenant by domain name, which the "
+        "ready image does not support. Put the tenant id (a GUID) in the kubeconfig."
+    )
+
+
 def incomplete_service_principal(label: str) -> str:
     return (
         f"This AKS cluster's service principal login is missing the {label}. Convert the "

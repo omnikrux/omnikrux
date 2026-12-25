@@ -4,6 +4,7 @@ import asyncio
 import os
 import shutil
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import PureWindowsPath
 
 from omnikrux.cloud import messages
@@ -19,7 +20,7 @@ from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.cloud.gcp import GcpAdcLogin
 from omnikrux.cloud.http import CloudError, CloudHttp
 from omnikrux.cloud.oci import OciProfileLogin, oke_token
-from omnikrux.cloud.types import AWS_REGION
+from omnikrux.cloud.types import AWS_REGION, GUID
 from omnikrux.kube.plugins import AUTHENTICATOR as _AUTHENTICATOR
 from omnikrux.kube.plugins import AUTHENTICATOR_OPTIONS as _AUTHENTICATOR_OPTIONS
 from omnikrux.kube.plugins import EKS as _EKS
@@ -45,9 +46,6 @@ _AZURE_OPTIONS = {
     "--server-id": "server",
     "--tenant-id": "tenant",
     "-t": "tenant",
-    "--client-id": "client",
-    "--client-secret": "secret",
-    "--client-certificate": "certificate",
     "--environment": "environment",
     "-e": "environment",
 }
@@ -260,24 +258,36 @@ class ExecBridge:
         if not server or not server.isascii() or not server.isprintable() or " " in server:
             raise _invalid_config("kubelogin")
         if mode == "spn":
+            # As kubelogin reads them: the next word is the value even if it starts with "-".
+            given = dict(pairwise(args)) | dict(a.split("=", 1) for a in args if "=" in a)
 
-            def read(option: str, *names: str) -> str:
-                return next((env[n] for n in names if n in env), options.get(option, ""))
+            def read(flag_value: str, *names: str) -> str:
+                return next((env[n] for n in names if n in env), flag_value)
 
-            tenant = read("tenant", "AZURE_TENANT_ID")
-            client = read("client", "AZURE_CLIENT_ID", "AAD_SERVICE_PRINCIPAL_CLIENT_ID")
-            secret = read("secret", "AZURE_CLIENT_SECRET", "AAD_SERVICE_PRINCIPAL_CLIENT_SECRET")
+            tenant = read(options.get("tenant", ""), "AZURE_TENANT_ID")
+            client = read(
+                given.get("--client-id", ""), "AZURE_CLIENT_ID", "AAD_SERVICE_PRINCIPAL_CLIENT_ID"
+            )
+            secret = read(
+                given.get("--client-secret", ""),
+                "AZURE_CLIENT_SECRET",
+                "AAD_SERVICE_PRINCIPAL_CLIENT_SECRET",
+            )
             way = next((way for switch, way in _SPN_OTHER.items() if switch in switches), None)
             if options.get("environment", "AzurePublicCloud").casefold() not in _PUBLIC_CLOUDS:
                 way = "national cloud"
-            if not secret and read(
-                "certificate",
+            if read(  # kubelogin prefers a certificate over a secret
+                given.get("--client-certificate", ""),
                 "AZURE_CLIENT_CERTIFICATE_PATH",
                 "AAD_SERVICE_PRINCIPAL_CLIENT_CERTIFICATE",
             ):
                 way = "certificate"
             if way:
                 return other(way)
+            if tenant and not GUID.fullmatch(tenant):
+                if installed:
+                    return plugin
+                raise ClusterUnavailable(messages.tenant_not_an_id())
             return self._spn(tenant, client, secret, f"{server}/.default")
         tenant = options.get("tenant")
         login = AzureCliLogin(self._dirs.azure, self._http, self._endpoints)
