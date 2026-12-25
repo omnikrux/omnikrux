@@ -140,15 +140,15 @@ const ev = (over: object = {}) => ({
 });
 
 describe("Calendar defaults, filters and moving", () => {
-  it("opens a new event at the next half hour for one hour", async () => {
+  it("opens a new event at the next full hour for one hour", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const p = zonedParts(new Date(), zone);
-    vi.setSystemTime(fromZoned(p.y, p.m, p.d, 11, 37, zone));
+    // A fixed Wednesday, so the weekend rule never changes the answer.
+    vi.setSystemTime(fromZoned(2026, 12, 23, 11, 37, zone));
     serve({ events: { calendars: [cal()], events: [] }, tasks: { tasks: [], labels: [] } });
     show();
     await userEvent.click(await screen.findByRole("button", { name: "New event" }));
-    expect((await screen.findByLabelText("Starts") as HTMLInputElement).value).toBe(label(readValue(`${today}T12:00`)!, "datetime"));
-    expect((screen.getByLabelText("Ends") as HTMLInputElement).value).toBe(label(readValue(`${today}T13:00`)!, "datetime"));
+    expect((await screen.findByLabelText("Starts") as HTMLInputElement).value).toBe(label(readValue("2026-12-23T12:00")!, "datetime"));
+    expect((screen.getByLabelText("Ends") as HTMLInputElement).value).toBe(label(readValue("2026-12-23T13:00")!, "datetime"));
     vi.useRealTimers();
   });
 
