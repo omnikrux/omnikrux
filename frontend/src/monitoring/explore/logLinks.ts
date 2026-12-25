@@ -2,6 +2,7 @@
 // the Only labels that Loki also has, values in double quotes through their escaping. A line's
 // tone comes from its level label when it has one, else from the words in it.
 
+import { podHash, podRef } from "../../route";
 import { clockText } from "../clockText";
 import { LEVEL_LABELS, type Only, UnwritableQuery, writeLogQuery } from "../build/writeQuery";
 import type { ChartLogLine } from "../dashboards/runPanel";
@@ -40,6 +41,20 @@ export function linkedLogSelector(only: Only, lokiLabels: string[]): string | nu
     if (err instanceof UnwritableQuery) return null;
     throw err;
   }
+}
+
+/** The link to the pod a log line names, when it says both its namespace and its Pod. */
+export function linePodHash(cluster: string | null | undefined, labels: Record<string, string>): string | null {
+  const pod = podRef(cluster, labels.k8s_namespace_name ?? labels.namespace, labels.k8s_pod_name ?? labels.pod, labels.k8s_pod_uid);
+  return pod && podHash(pod);
+}
+
+/** A pod's own lines, only when this Loki can tell both its namespace and its Pod apart: with one of
+ * the two, the selector would list other pods' lines under this one's name. */
+export function podLogSelector(pod: { namespace: string; name: string }, lokiLabels: string[]): string | null {
+  const has = (...keys: string[]) => keys.every((k) => lokiLabels.includes(k));
+  if (!has(OTEL_NAMES.namespace, OTEL_NAMES.pod) && !has("namespace", "pod")) return null;
+  return linkedLogSelector({ namespace: pod.namespace, pod: pod.name }, lokiLabels);
 }
 
 function toneOf(text: string): LineTone {

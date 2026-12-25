@@ -8,7 +8,7 @@ import { formatAge } from "../territories/model";
 import { ResizableInspectorTable } from "./ResizableInspectorTable";
 import { useCan } from "../../api/useCan";
 import { useHubApps } from "../shell/hubApps";
-import { podExploreHash } from "./exploreLink";
+import { podExploreHash } from "../../podExplore";
 import { podPath } from "./useDescribe";
 import k from "./MetricsView.module.css";
 import s from "./Inspector.module.css";
@@ -81,7 +81,7 @@ function ContainerRow({ c, stale, staleTitle }: { c: ContainerUsage; stale: bool
 }
 
 /** A pod's usage per container, against each container's request and limit; polls while it is open. */
-export function MetricsView({ clusterId, ns, name, podStatus }: { clusterId: string; ns: string; name: string; podStatus?: string }) {
+export function MetricsView({ clusterId, ns, name, uid, podStatus }: { clusterId: string; ns: string; name: string; uid?: string; podStatus?: string }) {
   const q = usePodMetrics(clusterId, ns, name);
   // Only for someone who can look at Monitoring, and only where it is installed.
   const mayLook = useCan("monitoring", "viewer");
@@ -93,7 +93,7 @@ export function MetricsView({ clusterId, ns, name, podStatus }: { clusterId: str
   if (hidden) return <div className={s.state} role="alert"><span className={s.err}>{hidden}</span></div>;
   const m = q.data;
   if (m === undefined || snap.awaiting) return <div className={s.state} role="status">Loading metrics…</div>;
-  const link = explore && <> <a href={podExploreHash(ns, name)}>Open in Monitoring</a></>;
+  const link = explore && <> <a href={podExploreHash({ cluster: clusterId, namespace: ns, name, uid })}>Open in Monitoring</a></>;
   if (m.state !== "ok") {
     if (podStatus && podStatus !== "Running") {
       return <div className={s.state} role="status"><span>This pod is not running ({podStatus}), so it has no metrics.{link}</span></div>;
