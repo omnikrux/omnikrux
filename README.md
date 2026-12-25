@@ -13,6 +13,15 @@ OmniKrux is a web console for your infrastructure that runs on your own machine 
 
 > **Early alpha.** Sign in with your single sign-on provider, or with the break-glass administrator created from the setup code in the log at first start. Each person gets a role on each app: Admin, Operator (changes things), Viewer (looks), Auditor (reads the audit trail), and Member (Compliance only). Give Operator and Admin only to people you trust with that app.
 
+<p align="center">
+  <img src="docs/assets/today.jpg" alt="Today: the critical findings and the crashing Pod that need someone, what changed, and the steps to get started" width="100%">
+</p>
+<p align="center">
+  <img src="docs/assets/kubernetes-pod.jpg" alt="Kubernetes: a crash looping Pod with its containers, the reason it was killed, its events, and buttons for logs, shell and port-forward" width="32%">
+  <img src="docs/assets/monitoring-dashboard.jpg" alt="Monitoring: the ready-made cluster health dashboard with nodes, Pods, CPU and memory requested" width="32%">
+  <img src="docs/assets/security-findings.jpg" alt="Security: a list of findings, worst first, each with where it was found and who owns it" width="32%">
+</p>
+
 ## What it does
 
 | App | What you get |
@@ -94,6 +103,18 @@ kubectl -n omnikrux port-forward svc/omnikrux-omnikrux-hub 8080:8080
 ```
 
 The chart has an image for the hub and one for each of the eight apps. It expects the hub's and the enabled apps' images in a registry your cluster can pull from (set `hub.image`, `kubernetes.image`, `monitoring.image` and so on). Only `kubernetes` and `monitoring` are on by default; turn another on with `--set <app>.enabled=true`. Port-forwards made from the console stay inside the pod in this setup.
+
+## What it takes
+
+Measured on 25 December 2026 on one machine (12 cores, 16 GB of memory, Windows with Docker Desktop), with a small demo cluster. Your numbers will differ.
+
+| | Kubernetes only | All apps |
+| --- | --- | --- |
+| Images on disk | about 320 MB | about 1.1 GB |
+| Memory, idle for ten minutes | about 260 MB | about 1.1 GB |
+| From `up` to the first screen, images already built | 17 to 20 s | 40 to 46 s, with other work running |
+
+The first build without a cache was not measured, and neither was anything on macOS, where the installer has not been tried.
 
 ## Good to know
 
