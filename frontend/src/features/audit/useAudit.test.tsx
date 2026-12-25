@@ -14,7 +14,7 @@ it("keeps only the newest pages: the list stops offering older ones and an inval
   }));
   const client = new QueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => useAudit({ cluster: "", action: "", text: "", outcome: "" }), { wrapper });
+  const { result } = renderHook(() => useAudit({ cluster: "", action: "", text: "", outcome: "" as const, who: "", from: "", to: "" }), { wrapper });
   await waitFor(() => expect(result.current.data?.pages.length).toBe(1));
   // A guard, not a page count: under load a fetchNextPage can land while another fetch runs.
   for (let guard = 0; guard < 100 && result.current.hasNextPage; guard++) {

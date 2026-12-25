@@ -134,7 +134,7 @@ it("#/incidents is a page of the hub, #/monitoring/incidents is the Alerts tab",
 });
 
 it("keeps the audit filters in the address", () => {
-  const filters = { cluster: "", action: "", text: "web & api", outcome: "", who: "ann (password)", from: "2026-11-07", to: "" };
+  const filters = { cluster: "", action: "", text: "web & api", outcome: "" as const, who: "ann (password)", from: "2026-11-07", to: "" };
   expect(parseHash(auditHash(filters))).toEqual({ app: "audit", query: { text: "web & api", who: "ann (password)", from: "2026-11-07" } });
   expect(auditHash({ ...filters, text: "", who: "", from: "" })).toBe("#/audit");
 });
