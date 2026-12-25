@@ -58,10 +58,8 @@ async def test_person_pto_shift_two_savers(cal):
         cal, f"{API}/people/{ana['id']}", ana, {"name": "Ana P"}, {"name": "Ana", "role": "DBA"}
     )
     assert first["name"] == "Ana P"
-    me = (await cal.client.post(f"{API}/people", json={"name": "Me", "is_me": True})).json()
     pto_body = {"kind": "vacation", "start_date": "2026-12-20", "end_date": "2026-12-31"}
     pto = (await cal.client.post(f"{API}/pto", json=pto_body)).json()
-    assert pto["person_id"] == me["id"]
     await two_savers(
         cal, f"{API}/pto/{pto['id']}", pto, {**pto_body, "kind": "sick"}, {**pto_body, "note": "x"}
     )

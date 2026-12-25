@@ -56,12 +56,12 @@ async def _rota(request: Request, now, until) -> tuple[list[Shift], list[tuple],
                 )
             )
         )
-        # Days off are only kept for the person marked as me.
+        # A request that waits or was rejected is not a day off.
         days = list(
             await session.scalars(
                 select(Pto)
                 .join(Person, Person.id == Pto.person_id)
-                .where(Pto.end_date >= now.date() - timedelta(days=1))
+                .where(Pto.state == "approved", Pto.end_date >= now.date() - timedelta(days=1))
             )
         )
         ever = await session.scalar(select(Shift.id).limit(1))

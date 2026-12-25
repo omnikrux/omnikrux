@@ -65,7 +65,7 @@ APP_SHARES = {
     "kubernetes": {"attention", "search", "related"},
     "monitoring": {"attention", "related"},
     "email": {"search"},
-    "calendar": {"agenda", "search", "related"},
+    "calendar": {"attention", "agenda", "search", "related"},
     "infra": {"attention", "related"},
     "compliance": {"attention", "agenda", "search", "related", "work"},
     "secops": {"attention", "search", "related", "work"},
