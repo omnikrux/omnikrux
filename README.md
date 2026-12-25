@@ -13,6 +13,15 @@ OmniKrux is a web console for your infrastructure that runs on your own machine 
 
 > **Early alpha.** Sign in with your single sign-on provider, or with the break-glass administrator created from the setup code in the log at first start. Each person gets a role on each app: Admin, Operator (changes things), Viewer (looks), Auditor (reads the audit trail), and Member (Compliance only). Give Operator and Admin only to people you trust with that app.
 
+<p align="center">
+  <img src="docs/assets/today.jpg" alt="Today: the critical findings and the crashing Pod that need someone, what changed, and the steps to get started" width="100%">
+</p>
+<p align="center">
+  <img src="docs/assets/kubernetes-pod.jpg" alt="Kubernetes: a crash looping Pod with its containers, the reason it was killed, its events, and buttons for logs, shell and port-forward" width="32%">
+  <img src="docs/assets/monitoring-dashboard.jpg" alt="Monitoring: the ready-made cluster health dashboard with nodes, Pods, CPU and memory requested" width="32%">
+  <img src="docs/assets/security-findings.jpg" alt="Security: a list of findings, worst first, each with where it was found and who owns it" width="32%">
+</p>
+
 ## What it does
 
 | App | What you get |
@@ -24,6 +33,7 @@ OmniKrux is a web console for your infrastructure that runs on your own machine 
 | **Cloud** | Connects Azure, AWS, Google Cloud, Oracle Cloud, Hetzner and DigitalOcean, grades their security, and finds the Kubernetes clusters of the first four for you. |
 | **Compliance** | Checks your setup against ISO 27001 and SOC 2 controls and tracks the work. It helps you meet controls; it does not certify anything. |
 | **Security** | Findings from your clusters and accounts in one list. |
+| **Incidents** | One page for everyone signed in: what is broken now and what was fixed in the last 7 days. Needs Monitoring. |
 | **Assistant** | Answers questions about what the other apps show, using a model you choose. |
 | **Today** | One page across the apps you installed: what needs attention, what changed, your work. |
 | **Agent terminal** | Terminals and agent programs on your server, in your browser. Off by default: start it with `--profile agents`. |
@@ -33,55 +43,49 @@ Everything works from the keyboard: `Ctrl K` opens commands, `:` jumps to a kind
 
 ## Quick start
 
-You need Docker with Compose and a kubeconfig (usually `~/.kube/config`).
+You need Docker with Compose and a kubeconfig (usually `~/.kube/config`). No clone, no Git program and no keys by hand.
 
-**1. Get the code and make the join keys**
-
-Each app has its own join key, a secret it shares only with the hub, so the hub knows which app is calling. The keys stay in a `.env` file next to `docker-compose.yml`.
-
-Linux and macOS:
+Linux and macOS (not tried on macOS yet):
 
 ```bash
-git clone https://github.com/omnikrux/omnikrux.git && cd omnikrux
-for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE SECOPS ASSISTANT AGENTS; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
+curl -fsSL https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.sh | sh
 ```
 
 Windows PowerShell:
 
 ```powershell
-git clone https://github.com/omnikrux/omnikrux.git; cd omnikrux
-"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS","ASSISTANT","AGENTS" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
+irm https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.ps1 | iex
 ```
 
-You only need a key for each app you start; the one-line loop above makes all nine, which is the easy way (`AGENTS` is for the agent terminal, which `all` does not start). The hub runs with any of them, or none. An app with no key stops at start and its log says which one to set (`docker compose logs <app>`); a missing key never stops the hub. The hub logs the apps that have no key. Cloud's key is `INFRA` and Security's is `SECOPS`.
+The script makes a folder `omnikrux` where you run it, gets `docker-compose.yml`, writes a random join key for every app into `.env` (only you can read it), starts the hub and Kubernetes and prints the address, `http://localhost:8080`, with the command that reads the setup code. There are no ready-made images yet, so the first run builds from source and takes several minutes.
 
-Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with one line per app you run. The hub then refuses that single key and says so.
-
-Upgrading an install that already has its own join keys: for an app you add later (`COMPLIANCE`, `SECOPS`, `ASSISTANT`, or `AGENTS` for the agent terminal), add its line with a new key of its own. That app waits until you do.
-
-**2. Build and start it**
-
-There are no ready-made images yet, so Compose builds from source.
-
-To start small, with only Kubernetes, you need just `OMNIKRUX_JOIN_KEY_KUBERNETES` in `.env`:
+**Read it first**, if you prefer:
 
 ```bash
-docker compose --profile kubernetes up -d --build
+curl -fsSLO https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.sh
+less install.sh
+sh install.sh
 ```
 
-For every app:
-
-```bash
-docker compose --profile all up -d --build
+```powershell
+irm https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.ps1 -OutFile install.ps1
+notepad install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The first build takes a few minutes. Pick the apps with the profile: `all`, or any of `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `compliance`, `secops` (Security) and `assistant`. The hub is always started. The hub alone is `docker compose up -d hub`, and you can add apps later, for example `docker compose --profile email --profile calendar up -d`.
+**More apps:** name them, or `all`: `sh install.sh monitoring calendar` or `powershell -ExecutionPolicy Bypass -File .\install.ps1 all`. From the one-line form: `curl ... | sh -s -- all`. The apps are `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `compliance`, `secops` (Security), `assistant` and `agents` (the agent terminal, which `all` does not start).
+
+**Run it again** from the same place at any time: it keeps every key and every volume, and rebuilds the apps you have from the newest code of the branch you installed. Your `docker-compose.yml` is never overwritten; delete it to get a newer one. Another port: set `OMNIKRUX_PORT` before the first run.
+
+**On macOS**, while a port-forward is open, other containers on the Mac can reach it; to stop that, run `sudo ifconfig lo0 alias 127.0.0.2` (lost at a restart), remove `OMNIKRUX_PORT_FORWARD_HOST` from `omnikrux/.env` and run the script again.
+
+**From a clone:** `git clone https://github.com/omnikrux/omnikrux.git`, then, from the folder you cloned into, `sh omnikrux/install.sh` (or `powershell -ExecutionPolicy Bypass -File .\omnikrux\install.ps1`) builds your copy.
+
+Each app has its own join key, a secret it shares only with the hub. To manage them yourself, see [Getting started](https://omnikrux.com/docs/user/getting-started). Upgrading from a single `OMNIKRUX_JOIN_KEY`: run the script, or add one line per app.
 
 To drop an app: `docker compose stop <app>`, then `docker compose rm -f <app>`, then remove its entry in Settings, Apps and versions. Running again with fewer profiles does not remove a running app, and `--remove-orphans` does not either.
 
-**3. Open http://localhost:8080**
-
-Your clusters appear on Home. The `hub-data` volume keeps your clusters, settings and audit log, and every app except Kubernetes keeps its own in a volume named after it (`monitoring-data`, `email-data` and so on). Keep them all between runs.
+Then open http://localhost:8080: your clusters appear on Home. The `hub-data` volume keeps your clusters, settings and audit log, and every app except Kubernetes keeps its own in a volume named after it (`monitoring-data`, `email-data` and so on). Keep them all between runs.
 
 **Coming from the single image?** Move your old data in once, before the first start (the old volume, `omnikrux-data` by default, is only read, never changed):
 
@@ -100,9 +104,21 @@ kubectl -n omnikrux port-forward svc/omnikrux-omnikrux-hub 8080:8080
 
 The chart has an image for the hub and one for each of the eight apps. It expects the hub's and the enabled apps' images in a registry your cluster can pull from (set `hub.image`, `kubernetes.image`, `monitoring.image` and so on). Only `kubernetes` and `monitoring` are on by default; turn another on with `--set <app>.enabled=true`. Port-forwards made from the console stay inside the pod in this setup.
 
+## What it takes
+
+Measured on 25 December 2026 on one machine (12 cores, 16 GB of memory, Windows with Docker Desktop), with a small demo cluster. Your numbers will differ.
+
+| | Kubernetes only | All apps |
+| --- | --- | --- |
+| Images on disk | about 320 MB | about 1.1 GB |
+| Memory, idle for ten minutes | about 260 MB | about 1.1 GB |
+| From `up` to the first screen, images already built | 17 to 20 s | 40 to 46 s, with other work running |
+
+The first build without a cache was not measured, and neither was anything on macOS, where the installer has not been tried.
+
 ## Good to know
 
-- **Port 8080 taken?** Change the hub's published port in `docker-compose.yml`, for example `127.0.0.1:8090:8080`.
+- **Port 8080 taken?** Put `OMNIKRUX_PORT=8090` in `.env`, or set it before you run the script.
 - **On Linux** the container cannot read a private `~/.kube/config`, and kind clusters need the host network. [Getting started](https://omnikrux.com/docs/user/getting-started#linux-specifics) has the commands.
 - **Port-forwards** use the port range `docker-compose.yml` publishes for the Kubernetes app (30000 to 30019). See [Port-forwards](https://omnikrux.com/docs/user/kubernetes#port-forwards).
 - **Cloud logins** are mounted read-only (uncomment the lines in `docker-compose.yml`), or entered in Settings and stored encrypted. See [Cloud accounts](https://omnikrux.com/docs/user/cloud).
