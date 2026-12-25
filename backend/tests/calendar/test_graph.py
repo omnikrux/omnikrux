@@ -58,7 +58,7 @@ async def test_lists_calendars_and_pages(graph):
     provider, fake, _ = graph
     fake.calendars = [
         {"id": "a", "name": "Calendar", "canEdit": True, "hexColor": "#abcdef"},
-        {"id": "b", "name": "Birthdays", "canEdit": False, "hexColor": ""},
+        {"id": "b", "name": "Birthdays", "canEdit": False, "canShare": False, "hexColor": ""},
         {"id": "c", "name": "Team", "canEdit": True},
     ]
     calendars = await provider.calendars()
@@ -67,6 +67,7 @@ async def test_lists_calendars_and_pages(graph):
         ("Birthdays", False),
         ("Team", True),
     ]
+    assert [c.own for c in calendars] == [True, False, True]  # a missing canShare is own
     assert calendars[0].colour == "#abcdef"
     series(fake)
     fake.events["x"] = raw("x", 12, 9)

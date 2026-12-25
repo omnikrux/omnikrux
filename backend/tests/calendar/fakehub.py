@@ -35,6 +35,8 @@ class FakeHub:
         default_factory=lambda: [{"id": "u-ada", "name": "Ada", "email": "ada@example.test"}]
     )
     roles: dict[str, str | None] = field(default_factory=lambda: {"u-ada": "admin"})
+    # account id -> people who see it as busy times only (the hub's second list)
+    busy: dict[str, set[str]] = field(default_factory=dict)
     away: set[str] = field(default_factory=set)  # no sign-in lately: only `standing` counts them
     team_down: bool = False
 
@@ -77,6 +79,18 @@ class FakeHub:
                     a
                     for a in hub.accounts
                     if person is None or person in hub.reach.get(a["id"], {person})
+                ]
+            }
+
+        @api.get("/internal/accounts/busy")
+        async def busy(request: Request) -> dict:
+            header = request.headers.get(HEADER)
+            person = Identity.decode(header).id if header else None
+            return {
+                "accounts": [
+                    {"id": a["id"], "name": a["name"], "owner_name": "Bo"}
+                    for a in hub.accounts
+                    if person in hub.busy.get(a["id"], set())
                 ]
             }
 

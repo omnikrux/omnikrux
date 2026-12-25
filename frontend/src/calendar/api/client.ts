@@ -1,6 +1,6 @@
 import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
-  Answer,
+  Answer, BusyAccount, FindTimeIn, FindTimeOut,
   KeyDateIn,
   KeyDateOut,
   ChecklistIn, ChecklistOut, WindowIn,
@@ -11,6 +11,8 @@ const BASE = "/api/calendar";
 const enc = encodeURIComponent;
 
 export const listEvents = (start: string, end: string) => getJson<EventsOut>(`${BASE}/events?start=${enc(start)}&end=${enc(end)}`);
+export const listBusy = (start: string, end: string) => getJson<{ accounts: BusyAccount[] }>(`${BASE}/busy?start=${enc(start)}&end=${enc(end)}`);
+export const findTime = (body: FindTimeIn) => postJson<FindTimeOut>(`${BASE}/find-time`, body);
 export const getEvent = (account_id: string, calendar_id: string, event_id: string) =>
   getJson<EventOut>(`${BASE}/events/one?account_id=${enc(account_id)}&calendar_id=${enc(calendar_id)}&event_id=${enc(event_id)}`);
 export const createEvent = (account_id: string, calendar_id: string, event: EventIn) => postJson<EventOut>(`${BASE}/events`, { account_id, calendar_id, event });

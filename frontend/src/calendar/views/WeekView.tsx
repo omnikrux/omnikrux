@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import styles from "../Calendar.module.css";
 import { clocksOf, layoutLanes, MIN_BLOCK, MIN_MINUTES, snapDelta, snapResize, snapResizeStart, zonedParts, type Placed, type Resize } from "../time";
 import type { EventOut } from "../api/types";
+import { BusyDay } from "../busy/BusyBlocks";
 import { AllDayCell, dayItems, EventChip, weekdayIndex, type ViewData } from "./items";
 import WeekStrip from "./WeekStrip";
 import { useNarrow } from "../useNarrow";
@@ -127,6 +128,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
             lanes.forEach((l, k) => { const m = more.get(l.group) ?? { n: 0, top: Infinity }; m.top = Math.min(m.top, blocks[k].part.top); if (l.hidden) m.n += 1; more.set(l.group, m); });
             return (
               <div key={day} className={styles.col} role="group" aria-label={`Events on ${dayName(day)}`} onPointerDown={e => { pressOnGrid.current = e.target === e.currentTarget; }} onClick={e => slot(day, e)}>
+                <BusyDay busy={d.busy} day={day} zone={d.zone} />
                 {blocks.map((b, k) => {
                   if (lanes[k].hidden) return null;
                   const px = (Math.max(b.part.height, MIN_BLOCK) / 60) * HOUR;

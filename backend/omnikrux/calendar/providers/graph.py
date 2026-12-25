@@ -218,6 +218,7 @@ def parse_event(raw: dict, me: str | None = None) -> Event:
             if (raw.get("responseStatus") or {}).get("response") == "declined"
             else None
         ),
+        free=raw.get("showAs") in ("free", "workingElsewhere"),
         **_people(raw, me),
     )
 
@@ -313,6 +314,7 @@ class GraphCalendar:
                 colour=item.get("hexColor") or DEFAULT_COLOUR,
                 writable=bool(item.get("canEdit")),
                 invites=bool(item.get("canEdit")),
+                own=bool(item.get("canShare", True)),  # only the creator can share a calendar
             )
             for item in await self._pages(f"{self._base}/me/calendars")
         ]

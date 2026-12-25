@@ -152,6 +152,7 @@ def parse_event(raw: dict) -> Event:
         location=raw.get("location") or None,
         etag=raw.get("etag"),
         status=_status(raw),
+        free=raw.get("transparency") == "transparent",
         **_people(raw),
     )
 
@@ -200,6 +201,7 @@ class GoogleCalendar:
                 colour=item.get("backgroundColor") or DEFAULT_COLOUR,
                 writable=item.get("accessRole") in ("owner", "writer"),
                 invites=item.get("accessRole") in ("owner", "writer"),
+                own=item.get("accessRole", "owner") == "owner",
             )
             for item in items
         ]

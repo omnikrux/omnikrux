@@ -63,6 +63,7 @@ async def test_lists_all_pages_and_occurrences(google):
         ("Holidays", False),
         ("Mine", True),
     ]
+    assert [c.own for c in calendars] == [True, False, False]
     assert calendars[0].colour == "#112233"
     series(fake)
     fake.events["x"] = raw("x", 12, 9)

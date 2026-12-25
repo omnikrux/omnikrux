@@ -347,6 +347,7 @@ def _event_of(url: str, comp: icalendar.Event, me: set[str], etag: str | None = 
         location=location or None,
         etag=etag,
         status=_status_of(comp, me),
+        free=str(comp.get("TRANSP", "")).upper() == "TRANSPARENT",
         **_people(comp, me),
     )
 

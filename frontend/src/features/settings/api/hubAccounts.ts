@@ -20,10 +20,12 @@ export interface Account {
   owner: string;
   /** Who else may use it; only the owner is told (null for the others). */
   shared_with: Share[] | null;
+  /** Who sees only when the owner is busy (calendar accounts); null for the others. */
+  busy_with?: Share[] | null;
   /** What the sharing form started from; sent back with the save (null for the others). */
   version?: string | null;
 }
-export interface Share { kind: "user" | "group"; id: string }
+export interface Share { kind: "user" | "group"; id: string; level?: "full" | "busy" }
 export interface AccountPeople { users: { id: string; name: string }[]; groups: string[]; me: string }
 export interface NextcloudStart { sign_in_id: string; login_url: string }
 export type NextcloudStatus =
@@ -93,7 +95,8 @@ export const nextcloudStatus = (id: string) => call<NextcloudStatus>("GET", `/ac
 export const nextcloudCancel = (id: string) => call<unknown>("DELETE", `/accounts/nextcloud/${encodeURIComponent(id)}`);
 export const removeAccount = (id: string) => call<{ forgotten_by: AppRef[]; unanswered: AppRef[] }>("DELETE", `/accounts/${encodeURIComponent(id)}`);
 export const getAccountPeople = () => call<AccountPeople>("GET", "/accounts/people");
-export const putShares = (id: string, shared_with: Share[], version?: string | null) => call<Account>("PUT", `/accounts/${encodeURIComponent(id)}/shares`, { shared_with, ...(version ? { version } : {}) });
+/** A share at full level is sent as it always was; only "busy" names its level. */
+export const putShares = (id: string, shared_with: Share[], version?: string | null) => call<Account>("PUT", `/accounts/${encodeURIComponent(id)}/shares`, { shared_with: shared_with.map(({ kind, id, level }) => level === "busy" ? { kind, id, level } : { kind, id }), ...(version ? { version } : {}) });
 export const handOverAccount = (id: string, user_id: string) => call<Account>("PUT", `/accounts/${encodeURIComponent(id)}/owner`, { user_id });
 export const getChannels = () => call<{ channels: Channel[]; default_id: string }>("GET", "/channels").then(r => { if (!Array.isArray(r?.channels)) throw new Error("The hub's channels came back in a form this page does not know."); return r; });
 export const addChannel = (body: ChannelBody) => call<Channel>("POST", "/channels", body);

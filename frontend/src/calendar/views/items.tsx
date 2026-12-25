@@ -1,6 +1,6 @@
 import type { CSSProperties, KeyboardEvent } from "react";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
-import type { AwayOut, EventOut, KeyDateOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
+import type { AwayOut, BusyAccount, EventOut, KeyDateOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import { APP_NAME, type WorkItem } from "../api/work";
 import styles from "../Calendar.module.css";
 import { PTO_NAMES, ptoTone } from "../rota/bits";
@@ -42,6 +42,8 @@ export interface ViewData {
   onTask(t: TaskOut): void;
   onWindow?(w: WindowOut): void;
   onPickDay?(day: string): void;
+  /** Colleagues switched on in the side list: their busy blocks, drawn in the day and week views only. */
+  busy?: BusyAccount[];
   /** A click on an empty hour in the week or day grid. */
   onSlot?(day: string, time: string): void;
 }

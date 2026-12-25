@@ -380,6 +380,35 @@ it("the owner shares with a person and a group, then hands the account over", as
   expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/owner")[0][1]!.body))).toEqual({ user_id: "u-bo" });
 });
 
+it("a person can be shared as busy only, and a mailbox without a calendar cannot", async () => {
+  const people = { users: [{ id: "u-anna", name: "Anna" }, { id: "u-bo", name: "Bo" }], groups: [], me: "u-anna" };
+  const f = fakeHub({ ...list([account({ busy_with: [{ kind: "user", id: "u-bo" }] })]), "GET /accounts/people": people, "PUT /accounts/acc_1/shares": (b: unknown) => b });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  const card = await screen.findByRole("listitem", { name: /anna@contoso.example/ });
+  await menuPick(user, within(card), "Share");
+  const drawer = await screen.findByRole("dialog", { name: /Share anna@contoso.example/ });
+  const level = await within(drawer).findByLabelText("What Bo sees");
+  expect((level as HTMLSelectElement).value).toBe("busy");
+  expect(within(drawer).getByText("They see that you are busy, not why.")).toBeTruthy();
+  await user.selectOptions(level, "full");
+  expect(within(drawer).queryByText("They see that you are busy, not why.")).toBeNull();
+  await user.selectOptions(level, "busy");
+  await user.click(within(drawer).getByRole("button", { name: "Save sharing" }));
+  await waitFor(() => expect(calls(f, "PUT /accounts/acc_1/shares")).toHaveLength(1));
+  expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/shares")[0][1]!.body))).toEqual({ shared_with: [{ kind: "user", id: "u-bo", level: "busy" }] });
+});
+
+it("a mailbox without a calendar offers no busy choice", async () => {
+  fakeHub({ ...list([account({ provider: "imap", signin: "password", shared_with: [{ kind: "user", id: "u-bo" }] })]), "GET /accounts/people": { users: [{ id: "u-bo", name: "Bo" }], groups: [], me: "u-anna" } });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  await menuPick(user, within(await screen.findByRole("listitem", { name: /anna@contoso.example/ })), "Share");
+  const drawer = await screen.findByRole("dialog", { name: /Share anna@contoso.example/ });
+  await within(drawer).findByRole("list", { name: "Shared with" });
+  expect(within(drawer).queryByLabelText("What Bo sees")).toBeNull();
+});
+
 it("a refused share keeps the typed list, and Save mine sends the stamp of a fresh read", async () => {
   let live = account({ version: "s1" });
   let refuse = true;

@@ -56,6 +56,9 @@ class CalendarInfo:
     # Changes whenever an event in the calendar changes (CalDAV ctag); None when the provider has none.
     version: str | None = None
     invites: bool = False  # the calendar's own server sends invites and answers
+    # The person's own calendar, not one they follow: only these make them busy.
+    # shortcut: CalDAV has no owner in its list, so it stays True; read it when a server shows one.
+    own: bool = True
 
 
 @dataclass
@@ -102,6 +105,7 @@ class Event:
     guests: list[Guest] = field(default_factory=list)
     invited: bool = False  # someone else organizes it: read only here, apart from the answer
     my_answer: Literal["accepted", "maybe", "declined", "none"] | None = None  # None: can't answer
+    free: bool = False  # marked "free" by its owner: it does not make them busy
 
 
 class ProviderError(Exception):

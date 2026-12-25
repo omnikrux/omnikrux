@@ -984,7 +984,11 @@ async def remove_person(user_id: str, request: Request) -> Response:
             else:
                 handed.append((account, heir))
         me = {"kind": "user", "id": user_id}
-        unshare = [a for a in everyone if a.owner_id != user_id and me in a.shared_with]
+        unshare = [
+            a
+            for a in everyone
+            if a.owner_id != user_id and (me in a.shared_with or me in a.busy_with)
+        ]
         details = {
             "user": user_id,
             "accounts": [a.address for a in personal],
@@ -1006,7 +1010,9 @@ async def remove_person(user_id: str, request: Request) -> Response:
                     fresh = await accounts.store.get(account.id)  # a share changed meanwhile stays
                     if fresh is not None:
                         await accounts.store.set_people(
-                            account.id, shared_with=[s for s in fresh.shared_with if s != me]
+                            account.id,
+                            shared_with=[s for s in fresh.shared_with if s != me],
+                            busy_with=[s for s in fresh.busy_with if s != me],
                         )
                 await people.remove_person(user_id)
         finally:  # a retry no longer sees the accounts already removed, so forget them now

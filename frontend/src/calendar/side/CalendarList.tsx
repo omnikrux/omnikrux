@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import type { CalendarOut } from "../api/types";
+import type { BusyAccount, CalendarOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { agoText, isStale } from "../time";
 
@@ -20,6 +20,10 @@ interface Props {
   now: Date;
   kept: Kept;
   options: Options;
+  /** Colleagues who share their busy times, and the ones switched on. */
+  colleagues?: BusyAccount[];
+  shown?: Set<string>;
+  onColleague?(id: string): void;
   onToggle(key: string): void;
   onKept(key: keyof Kept): void;
   onOptions(next: Options): void;
@@ -68,7 +72,7 @@ function ShowMenu({ kept, options, onKept, onOptions }: Pick<Props, "kept" | "op
   );
 }
 
-export default function CalendarList({ loading, colours, calendars, hidden, now, kept, options, onToggle, onKept, onOptions, onOpenSettings, onRetry }: Props) {
+export default function CalendarList({ colleagues, shown, onColleague, loading, colours, calendars, hidden, now, kept, options, onToggle, onKept, onOptions, onOpenSettings, onRetry }: Props) {
   return (
     <>
       <input id="cal-search" type="search" className={`okx-search ${styles.search}`} aria-label="Search calendar" placeholder="Search calendar" maxLength={100} value={options.query} onChange={e => onOptions({ ...options, query: e.target.value })} />
@@ -96,6 +100,20 @@ export default function CalendarList({ loading, colours, calendars, hidden, now,
           })}
         </div>
       ))}
+      {colleagues && colleagues.length > 0 && (
+        <div role="group" aria-label="Colleagues' busy times">
+          <span className={styles.grp}>Colleagues' busy times</span>
+          {colleagues.map(c => (
+            <label key={c.id} className={styles.cl} data-off={!shown?.has(c.id)}>
+              <input type="checkbox" checked={!!shown?.has(c.id)} onChange={() => onColleague?.(c.id)} aria-label={`Show when ${c.owner_name} is busy`} />
+              <span style={{ flex: 1, minWidth: 0 }}>
+                {c.owner_name}
+                <span className={styles.hint} style={{ display: "block" }}>{c.unknown ? "Unknown: its calendar could not be read" : "Shows when busy, not why"}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
       <button type="button" className={`${styles.link} ${styles.hint}`} style={{ padding: "10px 6px" }} onClick={onOpenSettings}>Manage accounts in Settings</button>
     </>
   );

@@ -6,6 +6,8 @@ export interface CalendarOut {
   writable: boolean; state: CalendarState; message: string | null; updated_at: string | null;
   /** The calendar sends invites and answers itself. */
   invites?: boolean;
+  /** Whose account it is: false when somebody shared it with you in full. */
+  mine?: boolean;
 }
 export interface EventOut {
   key: string; calendar: string; id: string; series_id: string | null; title: string;
@@ -22,6 +24,10 @@ export interface EventOut {
 }
 export type Answer = "accepted" | "maybe" | "declined";
 export interface Guest { address: string; name: string | null; answer: Answer | null; organizer: boolean; me: boolean }
+/** A colleague's account shared "only when I am busy": blocks of time, nothing else. `unknown`: its calendar could not be read. */
+export interface BusyAccount { id: string; name: string; owner_name: string; unknown: boolean; blocks: { start: string; end: string; all_day: boolean }[] }
+export interface FindTimeIn { accounts: string[]; start: string; end: string; minutes: number; from_hour: number; to_hour: number; weekends: boolean; zone: string }
+export interface FindTimeOut { slots: { start: string; end: string }[]; unknown: string[] }
 export interface EventsOut { calendars: CalendarOut[]; events: EventOut[]; syncing?: boolean }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "following" | "all";

@@ -40,6 +40,7 @@ class Account:
     last_error: str | None
     owner_id: str | None = None  # none: the break-glass administrator
     shared_with: list[dict] = field(default_factory=list)
+    busy_with: list[dict] = field(default_factory=list)
 
     def owned_by(self, person: Person) -> bool:
         return self.owner_id == person.owner_key
@@ -50,6 +51,14 @@ class Account:
             (s["kind"] == "user" and s["id"] == person.id)
             or (s["kind"] == "group" and s["id"] in person.groups)
             for s in self.shared_with
+        )
+
+    def busy_for(self, person: Person) -> bool:
+        """Sees when the calendar is busy and nothing else; full use wins."""
+        return not self.usable_by(person) and any(
+            (s["kind"] == "user" and s["id"] == person.id)
+            or (s["kind"] == "group" and s["id"] in person.groups)
+            for s in self.busy_with
         )
 
 
@@ -71,6 +80,7 @@ def _account(row: AccountRecord) -> Account:
         last_error=row.last_error,
         owner_id=row.owner_id,
         shared_with=list(row.shared_with or []),
+        busy_with=list(row.busy_with or []),
     )
 
 
@@ -153,6 +163,7 @@ class AccountStore:
                         created_at=datetime.now(UTC),
                         owner_id=owner,
                         shared_with=[],
+                        busy_with=[],
                     )
                     session.add(row)
                 elif row.owner_id != owner:
@@ -251,8 +262,8 @@ class AccountStore:
             return _account(row)
 
     async def set_people(self, account_id: str, new_owner: str | None = None, **values) -> Account:
-        """Sets who may use it: `shared_with`, or `owner_id` (a `Person.owner_key`)."""
-        assert set(values) <= {"shared_with", "owner_id"}
+        """Sets who may use it: `shared_with`, `busy_with`, or `owner_id` (a `Person.owner_key`)."""
+        assert set(values) <= {"shared_with", "busy_with", "owner_id"}
         async with self._sessionmaker() as session:
             row = await session.get(AccountRecord, account_id)
             if row is None:
@@ -262,6 +273,7 @@ class AccountStore:
             if new_owner:  # the owner is not also someone it is shared with
                 owner = {"kind": "user", "id": new_owner}
                 row.shared_with = [s for s in row.shared_with or [] if s != owner]
+                row.busy_with = [s for s in row.busy_with or [] if s != owner]
             await session.commit()
             return _account(row)
 
