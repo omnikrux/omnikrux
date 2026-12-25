@@ -16,7 +16,7 @@ import s from "./Incidents.module.css";
 
 export interface IncidentsTabProps {
   view: AlertsView;
-  write(patch: { incident?: string | null }): void;
+  write(patch: { incident?: string | null; tab?: "websites"; check?: string | null }): void;
 }
 
 const byOpen = (x: Incident, y: Incident) => Number(x.state === "taken") - Number(y.state === "taken");
@@ -95,7 +95,7 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
   const now = Date.now();
 
   if (view.incident) {
-    return <IncidentPage id={view.incident} back={() => write({ incident: null })} ruleHref={(r) => `#/monitoring/alerts/${encodeURIComponent(r)}`} />;
+    return <IncidentPage id={view.incident} back={() => write({ incident: null })} ruleHref={(r) => `#/monitoring/alerts/${encodeURIComponent(r)}`} openCheck={(c) => write({ tab: "websites", check: c })} />;
   }
 
   const first: Page | undefined = closedList.data;

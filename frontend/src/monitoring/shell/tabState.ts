@@ -37,10 +37,12 @@ export interface DashboardView {
 /** Alerts, its tab and the rule shown beside the list. */
 export interface AlertsView {
   page: "alerts";
-  tab?: "rules" | "incidents" | "silences" | "contacts";
+  tab?: "rules" | "incidents" | "websites" | "silences" | "contacts";
   rule?: string;
   /** The incident shown in the Incidents tab. */
   incident?: string;
+  /** The website check shown in the Websites tab. */
+  check?: string;
   /** Silence this alert: the page opens New silence prefilled once, then drops it. */
   silence?: { rule: string; target: string };
 }
@@ -251,7 +253,7 @@ function parseDashboard(x: Record<string, unknown>): DashboardView | null {
   return view;
 }
 
-const ALERTS_TABS: readonly unknown[] = ["rules", "incidents", "silences", "contacts"];
+const ALERTS_TABS: readonly unknown[] = ["rules", "incidents", "websites", "silences", "contacts"];
 
 /** Alerts: an unknown tab or a rule that isn't a short string is dropped, the view kept. */
 function parseAlerts(x: Record<string, unknown>): AlertsView {
@@ -259,6 +261,7 @@ function parseAlerts(x: Record<string, unknown>): AlertsView {
   if (ALERTS_TABS.includes(x.tab)) view.tab = x.tab as AlertsView["tab"];
   if (validId(x.rule)) view.rule = x.rule;
   if (validId(x.incident)) view.incident = x.incident;
+  if (validId(x.check)) view.check = x.check;
   const ask = x.silence;
   if (record(ask) && validId(ask.rule) && validId(ask.target)) view.silence = { rule: ask.rule, target: ask.target };
   return view;

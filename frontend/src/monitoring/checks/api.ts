@@ -1,0 +1,103 @@
+// The website checks (`/api/monitoring/checks`, M22): their shapes and hooks. A failure is an Error
+// whose message is the server's own words, so a form can show it as is.
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { NETWORK_MESSAGE, UNREADABLE_ANSWER } from "../api/query";
+
+const BASE = "/api/monitoring/checks";
+const enc = encodeURIComponent;
+
+export type CheckState = "new" | "ok" | "failing" | "cert_soon";
+export interface Check {
+  id: string;
+  name: string;
+  /** Only scheme and host below Admin. */
+  url: string;
+  url_hidden: boolean;
+  every_minutes: number;
+  expect_status: number | null;
+  expect_text: string | null;
+  cert_days: number;
+  severity: "critical" | "warning";
+  paused: boolean;
+  state: CheckState;
+  state_since: string | null;
+  /** OmniKrux has not looked for longer than two intervals. */
+  overdue: boolean;
+  last_at: string | null;
+  last_ok_at: string | null;
+  last_status: number | null;
+  last_ms: number | null;
+  last_error: string | null;
+  cert_ends_at: string | null;
+  created_by: string | null;
+}
+export interface CheckChange { id: number; at: string; state: string; text: string }
+export type CheckDetail = Check & { changes: CheckChange[]; incident_id: string | null };
+export interface CheckInput {
+  name: string;
+  url: string;
+  every_minutes: number;
+  expect_status: number | null;
+  expect_text: string | null;
+  cert_days: number;
+  severity: "critical" | "warning";
+  paused: boolean;
+}
+
+const isObject = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      ...(signal ? { signal } : {}),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new Error(NETWORK_MESSAGE);
+  }
+  if (!res.ok) throw new Error(await wordsOf(res, UNREADABLE_ANSWER));
+  try { return (await res.json()) as T; } catch { throw new Error(UNREADABLE_ANSWER); }
+}
+
+/** The server's message, or the first message of a validation error. */
+async function wordsOf(res: Response, fallback: string): Promise<string> {
+  try {
+    const body: unknown = await res.clone().json();
+    const detail = isObject(body) ? body.detail : undefined;
+    if (isObject(detail) && typeof detail.message === "string") return detail.message;
+    if (Array.isArray(detail)) {
+      const msgs = detail.flatMap((d) => (isObject(d) && typeof d.msg === "string" ? [d.msg] : []));
+      if (msgs.length) return msgs.join(" ");
+    }
+  } catch { /* keep the fallback */ }
+  return fallback;
+}
+
+const keys = { all: ["monitoring", "checks"] as const, one: (id: string) => ["monitoring", "checks", "one", id] as const };
+const REFETCH_MS = 15_000;
+
+export const useChecks = () =>
+  useQuery<{ items: Check[] }, Error>({ queryKey: keys.all, queryFn: ({ signal }) => request("GET", "", undefined, signal), refetchInterval: REFETCH_MS, retry: false });
+export const useCheck = (id: string | null) =>
+  useQuery<CheckDetail, Error>({ queryKey: keys.one(id ?? ""), queryFn: ({ signal }) => request("GET", `/${enc(id ?? "")}`, undefined, signal), enabled: id !== null, refetchInterval: REFETCH_MS, retry: false });
+
+function useChange<V, R>(fn: (v: V) => Promise<R>) {
+  const client = useQueryClient();
+  return useMutation<R, Error, V>({
+    mutationFn: fn,
+    onSuccess: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.all }),
+      client.invalidateQueries({ queryKey: ["monitoring", "incidents"] }),
+      client.invalidateQueries({ queryKey: ["audit"] }),
+    ]),
+  });
+}
+
+export const useAddCheck = () => useChange((b: CheckInput) => request<CheckDetail>("POST", "", b));
+export const useChangeCheck = () => useChange((v: { id: string; body: CheckInput }) => request<CheckDetail>("PUT", `/${enc(v.id)}`, v.body));
+export const useRemoveCheck = () => useChange((id: string) => request<unknown>("DELETE", `/${enc(id)}`));
+export const useRunCheck = () => useChange((id: string) => request<CheckDetail>("POST", `/${enc(id)}/run`));

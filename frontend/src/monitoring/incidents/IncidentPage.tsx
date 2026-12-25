@@ -21,7 +21,7 @@ export const NOTE_MAX = 2000;
 export const STILL_FIRING = "This alert is still firing. Closing the incident does not stop it. A new one opens only if it goes back to OK and fires again.";
 export const GONE = "That incident is not there. Go back to the list.";
 
-export function IncidentPage({ id, back, ruleHref }: { id: string; back(): void; ruleHref(rule: string): string }) {
+export function IncidentPage({ id, back, ruleHref, openCheck }: { id: string; back(): void; ruleHref(rule: string): string; openCheck(check: string): void }) {
   const query = useIncident(id);
   const data = query.data;
   const body = !data
@@ -33,7 +33,7 @@ export function IncidentPage({ id, back, ruleHref }: { id: string; back(): void;
         </div>
       )
       : <p className={v.empty} role="status">Loading…</p>
-    : <Loaded i={data} stale={query.isError ? query.dataUpdatedAt : null} ruleHref={ruleHref} />;
+    : <Loaded i={data} stale={query.isError ? query.dataUpdatedAt : null} ruleHref={ruleHref} openCheck={openCheck} />;
   return (
     <section className={`${v.view} ${s.page}`} aria-label="Incident">
       <button type="button" className={`${v.small} ${s.back}`} onClick={back}>All incidents</button>
@@ -42,7 +42,7 @@ export function IncidentPage({ id, back, ruleHref }: { id: string; back(): void;
   );
 }
 
-function Loaded({ i, stale, ruleHref }: { i: IncidentDetail; stale: number | null; ruleHref(rule: string): string }) {
+function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: number | null; ruleHref(rule: string): string; openCheck(check: string): void }) {
   const operator = useCan("monitoring", "operator");
   const me = useSignedIn()?.name ?? null;
   const take = useTake();
@@ -82,6 +82,7 @@ function Loaded({ i, stale, ruleHref }: { i: IncidentDetail; stale: number | nul
         <span>How bad: {SEVERITY_WORDS[i.severity]}</span>
         {i.project_name && <span>{i.project_name}</span>}
         {i.rule_id && <a className={s.link} href={ruleHref(i.rule_id)}>Alert rule</a>}
+        {!i.rule_id && i.target_id?.startsWith("check:") && <a className={s.link} href="#website" onClick={(e) => { e.preventDefault(); openCheck(i.target_id!.slice(6)); }}>Website</a>}
       </p>
       {stale !== null && <p className={v.problem} role="status">Couldn't refresh the incident. Showing what was read {ago(new Date(stale).toISOString())}.</p>}
       {error && <p className={v.formError} role="alert">{error}</p>}
