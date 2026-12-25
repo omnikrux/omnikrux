@@ -706,7 +706,7 @@ async def share_account(account_id: str, body: SharesIn, request: Request) -> di
             "account_share",
             "Account",
             account.address,
-            {"shared_with": shares, "full": len(shares), "busy": len(busy)},
+            {"shared_with": shares, "busy_with": busy, "full": len(shares), "busy": len(busy)},
         ):
             shared = await service.store.set_people(account.id, shared_with=shares, busy_with=busy)
     return service.out(shared) | {

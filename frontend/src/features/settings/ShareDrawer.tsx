@@ -7,13 +7,17 @@ import s from "./HubSettings.module.css";
 
 const key = (x: Share) => `${x.kind}:${x.id}`;
 /** What the sharing form starts from: the full list, then the busy-only one. */
-const listed = (a: Account): Share[] => [...(a.shared_with ?? []), ...(a.busy_with ?? []).map(x => ({ ...x, level: "busy" as const }))];
+const listed = (as: Account[]): Share[] => {
+  // A pair holds the list on its calendar half, never on the mailbox; full wins over busy.
+  const all = [...as.flatMap(a => a.shared_with ?? []), ...as.flatMap(a => (a.busy_with ?? []).map(x => ({ ...x, level: "busy" as const })))];
+  return all.filter((x, i) => all.findIndex(y => key(y) === key(x)) === i);
+};
 
 /** Who else may use an account (people, or single sign-on groups), and handing it to its real owner. Only the owner opens it; a mailbox and its calendar from one connect change together. */
 export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Account[]; onClose: () => void; onChanged: () => void }) {
   const account = accounts[0];
   const people = useQuery({ queryKey: ["hub", "account-people"], queryFn: getAccountPeople, retry: false });
-  const [shares, setShares] = useState<Share[]>(listed(account));
+  const [shares, setShares] = useState<Share[]>(listed(accounts));
   const [pick, setPick] = useState("");
   const [group, setGroup] = useState("");
   const [owner, setOwner] = useState("");
@@ -62,7 +66,7 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
     setBusy(true);
     try {
       const now = await fresh();
-      setShares(listed(now.find(a => a.id === refused.current) ?? now[0]));
+      setShares(listed(now));
       setVersions(Object.fromEntries(now.map(a => [a.id, a.version])));
       setError(null);
       picker.current?.focus();

@@ -178,9 +178,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const first = days[0], last = days[days.length - 1];
   const events = useEvents(startOf(first, zone), startOf(addDays(last, 1), zone));
   // Colleagues' busy times: off until switched on, drawn in the day and week views only.
-  const busyAll = useBusy(startOf(first, zone), startOf(addDays(last, 1), zone), view === "week" || view === "day");
-  const [colleagues, setColleagues] = useState<Set<string>>(() => new Set());
   const [finding, setFinding] = useState(false);
+  const busyAll = useBusy(startOf(first, zone), startOf(addDays(last, 1), zone), view === "week" || view === "day" || finding);
+  const [colleagues, setColleagues] = useState<Set<string>>(() => new Set());
   const colleagueList = busyAll.data?.accounts ?? [];
   const shownBusy = colleagueList.filter(a => colleagues.has(a.id));
   // The pages either side are fetched ahead, so Previous and Next show at once.
@@ -468,6 +468,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
               </div>
             </div>
             {(view === "week" || view === "day") && <BusyNotice busy={shownBusy} />}
+            {busyAll.isError && (colleagues.size > 0 || finding) && <div className={styles.alert} data-tone="warn" role="status"><div>Busy times could not be loaded, so colleagues are not shown as busy.</div></div>}
             {finding && <FindTime colleagues={colleagueList} calendars={calendars} zone={zone} today={today} onClose={() => setFinding(false)} onPick={(day, time) => { setFinding(false); swap(false, () => setPanel({ event: null, slot: { day, time } })); }} />}
             {search && !events.isPending && (
               <div className={styles.filtered} role="status">

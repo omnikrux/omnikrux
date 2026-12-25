@@ -19,7 +19,7 @@ export default function FindTime({ colleagues, calendars, zone, today, onPick, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [found, setFound] = useState<FindTimeOut | null>(null);
-  const mine = [...new Set(calendars.filter(c => c.state === "ok" && c.provider !== "team").map(c => c.account_id))];
+  const mine = [...new Set(calendars.filter(c => c.provider !== "team").map(c => c.account_id))];
   const name = (id: string) => colleagues.find(c => c.id === id)?.owner_name ?? "A colleague";
   const valid = !!from && !!to && from <= to;
   async function run() {
@@ -47,7 +47,7 @@ export default function FindTime({ colleagues, calendars, zone, today, onPick, o
         <label>Day starts<select value={hours[0]} onChange={e => setHours([Number(e.target.value), hours[1]])}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{two(h)}:00</option>)}</select></label>
         <label>Day ends<select value={hours[1]} onChange={e => setHours([hours[0], Number(e.target.value)])}>{Array.from({ length: 24 }, (_, h) => <option key={h + 1} value={h + 1}>{two(h + 1)}:00</option>)}</select></label>
         <label className={styles.showRow}><input type="checkbox" checked={weekends} onChange={e => setWeekends(e.target.checked)} />Weekends</label>
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !valid || hours[0] >= hours[1] || chosen.length === 0} onClick={() => void run()}>{busy ? "Looking" : "Find a time"}</button>
+        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || mine.length === 0 || !valid || hours[0] >= hours[1] || chosen.length === 0} onClick={() => void run()}>{busy ? "Looking" : "Find a time"}</button>
       </div>
       {chosen.length === 0 && <p className={styles.hint}>Choose at least one colleague.</p>}
       {error && <p role="alert">{error}</p>}

@@ -113,3 +113,24 @@ async def test_find_time_refuses_a_stranger_and_bad_input(cal_two):  # noqa: F81
         "/api/calendar/find-time", json=find(accounts=["acc_g"], from_hour=12, to_hour=8)
     )
     assert bad.status_code == 422
+
+
+def test_free_slots_edges():
+    from omnikrux.calendar.busy import FindIn, free_slots
+
+    def find(taken, **kw):
+        body = FindIn(accounts=["a"], start=at(0), end=at(0, 8), zone="UTC", **kw)
+        return [s["start"] for s in free_slots(taken, body, at(0), at(0, 8), UTC_ZONE)]
+
+    # Friday 2026-12-04 only: Thursday busy all day, weekend skipped, a 09:10 start rounds to 09:15.
+    taken = [(at(0), at(0, 4)), (at(9, 4), datetime(2026, 12, 4, 9, 10, tzinfo=UTC))]
+    assert find(taken, minutes=30, from_hour=9, to_hour=12)[:2] == [
+        "2026-12-04T09:15:00Z",
+        "2026-12-07T09:00:00Z",
+    ]
+    assert find([], minutes=60, from_hour=9, to_hour=24, weekends=True)[0] == "2026-12-03T09:00:00Z"
+    # A zero length event keeps nobody busy.
+    assert (
+        blocks([ev("2026-12-03T10:00:00Z", "2026-12-03T10:00:00Z")], at(0), at(0, 4), UTC_ZONE)
+        == []
+    )

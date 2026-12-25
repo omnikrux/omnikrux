@@ -39,7 +39,7 @@ def blocks(
         for e in events
         if not e.get("free") and e.get("status") not in ("declined", "cancelled")
         for a, b in [(_edge(e["start"], e["all_day"], zone), _edge(e["end"], e["all_day"], zone))]
-        if a < end and b > start
+        if a < end and b > start and a < b
     )
     joined: list[tuple[datetime, datetime]] = []
     for a, b in spans:

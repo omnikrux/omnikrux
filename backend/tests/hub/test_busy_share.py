@@ -77,7 +77,7 @@ def test_full_wins_and_a_group_works_and_the_owner_is_not_listed(hub):
 
 
 def test_the_same_person_at_two_levels_and_a_busy_account_without_a_calendar_are_refused(hub):
-    _, bo, account = _setup(hub)
+    ana, bo, account = _setup(hub)
     twice = [
         {"kind": "user", "id": bo.id, "level": "full"},
         {"kind": "user", "id": bo.id, "level": "busy"},
@@ -85,12 +85,12 @@ def test_the_same_person_at_two_levels_and_a_busy_account_without_a_calendar_are
     assert _put(hub, account, twice).status_code == 422
     mail = hub.run(
         hub.app.state.accounts.store.upsert_password(
-            "imap", "m@example.com", ["mail.read"], "pw", {"username": "m"}, None
+            "imap", "m@example.com", ["mail.read"], "pw", {"username": "m"}, None, owner=ana.id
         )
     )
     busy = [{"kind": "user", "id": bo.id, "level": "busy"}]
     answer = _put(hub, mail.id, busy)
-    assert (answer.status_code, answer.json()["detail"]["code"]) == (404, "account_not_found")
+    assert (answer.status_code, answer.json()["detail"]["code"]) == (422, "no_calendar")
 
 
 def test_the_audit_record_counts_both_lists_and_the_version_covers_both(hub):
