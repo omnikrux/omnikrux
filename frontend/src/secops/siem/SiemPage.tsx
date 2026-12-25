@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useInstalled } from "../../features/shell/installedApps";
 import { failure } from "../../api/http";
 import type { Plan } from "../../api/types";
 import s from "../Secops.module.css";
@@ -42,6 +43,7 @@ function Line({ st }: { st: Status }) {
 }
 
 export function SiemPage({ admin }: { admin: boolean }) {
+  const hasKube = useInstalled().has("kubernetes");
   const st = useStatus(), [view, setView] = useState<"hosts" | "sources">("hosts"), [setup, setSetup] = useState<"" | "link" | "install">("");
   const mode = st.data?.mode, on = mode === "linked" || mode === "found" || mode === "installed";
   const hosts = useHosts(on && view === "hosts"), sources = useSources(on && view === "sources"), read = useReadNow();
@@ -61,10 +63,10 @@ export function SiemPage({ admin }: { admin: boolean }) {
           <div className={i.acts}><button className="okx-btn" disabled={!admin || reset.isPending} onClick={() => reset.mutate(undefined)}>Start over</button></div>
           {reset.error && <p className={s.err} role="alert">{failure(reset.error)}</p>}</Empty>}
         {mode === "none" && !setup && <FoundWazuh admin={admin} />}
-        {mode === "none" && !setup && <Empty title="No SIEM linked">Findings, Exposure and Identity keep working without one. Link a Wazuh you run by its addresses, or install one in a cluster.
+        {mode === "none" && !setup && <Empty title="No SIEM linked">Findings, Exposure and Identity keep working without one. Link a Wazuh server you already run by its addresses{hasKube ? ", or install one in a cluster" : ""}.
           <div className={i.acts}><button className="okx-btn okx-btn--primary" disabled={!admin} title={admin ? undefined : "Only an Admin links a SIEM"} onClick={() => setSetup("link")}>Link my Wazuh</button></div>
-          <p className={s.lbl} style={{ marginTop: 12 }}>No Wazuh yet? Install it</p>
-          <div className={i.acts}><button className="okx-btn" disabled={!admin} title={admin ? undefined : "Only an Admin installs a SIEM"} onClick={() => setSetup("install")}>Install Wazuh</button></div>{!admin && <p className={s.tiny} style={{ marginTop: 8 }}>Only an Admin links or installs a SIEM.</p>}</Empty>}
+          {hasKube && <><p className={s.lbl} style={{ marginTop: 12 }}>No Wazuh yet? Install it</p>
+          <div className={i.acts}><button className="okx-btn" disabled={!admin} title={admin ? undefined : "Only an Admin installs a SIEM"} onClick={() => setSetup("install")}>Install Wazuh</button></div></>}{!admin && <p className={s.tiny} style={{ marginTop: 8 }}>Only an Admin links{hasKube ? " or installs" : ""} a SIEM.</p>}</Empty>}
         {mode === "none" && setup === "link" && <LinkForm onDone={() => setSetup("")} onCancel={() => setSetup("")} />}
         {mode === "none" && setup === "install" && <InstallFlow onCancel={() => setSetup("")} onPlan={plan => setKube({ plan, done: "Wazuh is installed. It shows here once it has been read.", abandon: true })} />}
         {kube && <KubePlanDialog key="kube" plan={kube.plan} done={kube.done} onAbandon={kube.abandon ? () => reset.mutate(undefined) : undefined} onClose={() => setKube(null)} />}

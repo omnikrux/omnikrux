@@ -194,6 +194,8 @@ function Team() {
   </Card>;
 }
 
+const CLOUD_READERS = [["infra", "Cloud"], ["kubernetes", "Kubernetes"], ["compliance", "Compliance"], ["secops", "Security"]] as const;
+const listed = (n: string[]) => n.length < 2 ? n[0] ?? "your apps" : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
 // done: null while it is being checked, "unknown" when it could not be.
 type Step = { id: string; title: string; text: string; done: boolean | null | "unknown"; href: string; action: string };
 function GetStarted({ attention }: { attention: Parameters<typeof setupOf>[0] }) {
@@ -211,8 +213,8 @@ function GetStarted({ attention }: { attention: Parameters<typeof setupOf>[0] })
   const first: Step = { id: "first", title: "Install your first app", text: "Kubernetes, Monitoring, Email and more run beside the hub.", done: false, href: "#/settings/apps", action: "Apps and versions" };
   const steps: Step[] = [
     ...(inst.none ? [first] : []),
-    ...(inst.anyOf(READERS.clusters) && !inst.none ? [{ id: "cluster", title: "Connect a cluster", text: "Add a kubeconfig or find clusters in a cloud account.", done: known(clusters, (d) => d.length > 0), href: "#/settings/clusters", action: "Add a cluster" }] : []),
-    ...(sees && inst.anyOf(READERS["cloud-accounts"]) && !inst.none ? [{ id: "cloud", title: "Add a cloud account", text: "AWS, Azure, Google Cloud and others, for Cloud, Kubernetes and Security.", done: known(cloud, (d) => d.length > 0), href: "#/settings/cloud-accounts", action: "Add an account" }] : []),
+    ...(inst.has("kubernetes") && inst.anyOf(READERS.clusters) && !inst.none ? [{ id: "cluster", title: "Connect a cluster", text: "Add a kubeconfig or find clusters in a cloud account.", done: known(clusters, (d) => d.length > 0), href: "#/settings/clusters", action: "Add a cluster" }] : []),
+    ...(sees && inst.anyOf(READERS["cloud-accounts"]) && !inst.none ? [{ id: "cloud", title: "Add a cloud account", text: `AWS, Azure, Google Cloud and others, for ${listed(CLOUD_READERS.filter(([id]) => inst.has(id)).map(([, name]) => name))}.`, done: known(cloud, (d) => d.length > 0), href: "#/settings/cloud-accounts", action: "Add an account" }] : []),
     ...(inst.anyOf(READERS["mail-accounts"]) && !inst.none ? [{ id: "mail", title: "Connect mail and calendar", text: "Your own mail, invites and meetings in OmniKrux.", done: known(mail, (d) => d.length > 0), href: "#/settings/mail-accounts", action: "Connect" }] : []),
     { id: "invite", title: "Invite someone", text: "Invite people by email, or set up single sign-on.", done: people.isError || invites.isError ? "unknown" : people.data && invites.data ? people.data.users.filter((p) => p.kind !== "break_glass").length > 1 || invites.data.length > 0 : null, href: "#/settings/people", action: "Invite people" },
     ...(monitoring === "absent" || !inst.has("monitoring") ? [] : [{ id: "monitoring", title: "Set up Monitoring", text: "Connect Prometheus, Loki or another source.", done: monitoring === "unknown" ? (attention ? "unknown" as const : null) : monitoring === "done", href: "#/monitoring/sources", action: "Set up" }]),

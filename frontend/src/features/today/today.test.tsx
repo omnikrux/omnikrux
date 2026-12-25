@@ -233,6 +233,22 @@ describe("the Today page", () => {
     expect((await screen.findByText(/report no problems here/)).textContent).toContain("Email");
   });
 
+  it("without the Kubernetes app Get started has no cluster step and the cloud step names only installed apps; with it, both read as before", async () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: ["monitoring", "infra"].map((id) => hubApp(id)), available: [] };
+    serve({ ...quiet, "/api/hub/me": me([{ role: "admin", app: "omnikrux" }, { role: "viewer", app: "monitoring" }]) });
+    show();
+    const start = await screen.findByRole("region", { name: "Get started" });
+    expect(await within(start).findByText("Add a cloud account")).toBeTruthy();
+    expect(within(start).queryByText("Connect a cluster")).toBeNull();
+    expect(within(start).getByText(/for Cloud\./)).toBeTruthy();
+    cleanup();
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: ["kubernetes", "infra"].map((id) => hubApp(id)), available: [] };
+    show();
+    const again = await screen.findByRole("region", { name: "Get started" });
+    expect(await within(again).findByText("Connect a cluster")).toBeTruthy();
+    expect(within(again).getByText(/for Cloud and Kubernetes\./)).toBeTruthy();
+  });
+
   it("asks nothing it may not read for someone without OmniKrux roles", async () => {
     const fetch = serve({
       "/api/hub/me": me([{ role: "viewer", app: "monitoring" }]),

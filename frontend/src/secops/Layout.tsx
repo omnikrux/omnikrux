@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useInstalled } from "../features/shell/installedApps";
 import type { ScanView } from "./model";
 import { PageTabs, type TabGroup, type TabPage } from "../design/PageTabs";
 import s from "./Secops.module.css";
@@ -11,12 +12,13 @@ type Props = {
 };
 
 export function Layout({ page, scan, counts, canScan, why, onScan, admin, children }: Props) {
+  const kube = useInstalled().has("kubernetes");
   const running = scan.state === "running";
   const link = (id: Page, label: string, count?: ReactNode): TabPage => ({ id, label, href: `#/secops/${id}`, count });
   const groups: TabGroup[] = [
     { name: "Overview", pages: [link("overview", "Overview")] },
     { name: "Findings", pages: [link("findings", "Findings", counts.findings ?? undefined), link("exposure", "Exposure"), link("identity", "Identity")] },
-    { name: "Assets", pages: [link("images", "Images"), link("code", "Code"), link("clusters", "Clusters", counts.clusters ?? "Not set up"), link("repos", "Repositories", counts.repos ?? undefined), link("pipelines", "Pipelines"), link("where", "Where is it running?")] },
+    { name: "Assets", pages: [link("images", "Images"), link("code", "Code"), ...(kube || counts.clusters ? [link("clusters", "Clusters", counts.clusters ?? "Not set up")] : []), link("repos", "Repositories", counts.repos ?? undefined), link("pipelines", "Pipelines"), link("where", "Where is it running?")] },
     { name: "Detections", pages: [link("detections", "Detections"), link("siem", "SIEM")] },
     { name: "Setup", pages: [link("connections", "Connections"), ...(admin ? [link("settings", "Settings")] : [])] },
   ];

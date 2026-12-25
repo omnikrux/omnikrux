@@ -9,6 +9,8 @@ import { Connections } from "./Connections";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FindingPage } from "./FindingPage";
 import { Layout } from "./Layout";
+import { hubApp, hubFixture } from "../test/hubApps";
+
 import type { Finding, FindingDetail } from "./model";
 
 afterEach(cleanup);
@@ -92,6 +94,12 @@ describe("Briefing", () => {
     expect(screen.getByRole("status").textContent).toBe("Reading sources...");
     rerender(<Briefing {...props} findings={[f("a", "high", "One")]} truncated />);
     expect(tile("High").textContent).toContain("1+");
+  });
+  it("without the Kubernetes app the prompt skips Clusters and the Clusters tab is gone", () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("secops")], available: [] };
+    render(<Briefing {...props} sources={{ total: 1, gaps: [] }} setup={{ Code: true, Clusters: false, Identity: false, Exposure: true, Images: true }} />);
+    expect(screen.queryByText(/Clusters is not set up/)).toBeNull();
+    expect(screen.getByText(/Identity is not set up/)).toBeTruthy();
   });
   it("shows no Connect button to a Viewer", () => {
     render(<Briefing {...props} admin={false} setup={{ ...all, Code: false }} />);
@@ -299,6 +307,18 @@ describe("Connections", () => {
     expect(screen.getByRole("alert").textContent).toBe("The token was refused.");
     expect(screen.queryByText("+ Add exclude")).toBeNull();
     expect((screen.getByText("Chosen repos") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("Layout without the Kubernetes app", () => {
+  it("hides the Clusters tab unless a cluster was already read", () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("secops")], available: [] };
+    const base = { page: "images", scan: { state: "idle" } as never, canScan: true, admin: true, onScan: vi.fn() } as const;
+    const { unmount } = render(<Layout {...base} counts={{ findings: null, repos: null, clusters: null }}>x</Layout>);
+    expect(screen.queryByRole("link", { name: /Clusters/ })).toBeNull();
+    unmount();
+    render(<Layout {...base} counts={{ findings: null, repos: null, clusters: "2" }}>x</Layout>);
+    expect(screen.getByRole("link", { name: /Clusters/ })).toBeTruthy();
   });
 });
 

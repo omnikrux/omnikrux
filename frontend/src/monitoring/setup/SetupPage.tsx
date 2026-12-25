@@ -4,6 +4,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
 import type { Cluster } from "../../api/types";
 import { useClusters } from "../../api/useClusters";
+import { useInstalled } from "../../features/shell/installedApps";
 import { discover, setupProject, suggestFilter } from "../api/client";
 import { discoveryKey, invalidateMonitoring, useDiscovery, useProjects, useSourceHealth, useSources } from "../api/hooks";
 import type { FoundTool, ProjectKind, ProjectOut, SourceIn, SourceOut, SuggestIn } from "../api/types";
@@ -69,6 +70,8 @@ const KINDS: { kind: ProjectKind; title: string; what: string; sub: string }[] =
   { kind: "custom", title: "Something of your own", what: "Something of your own", sub: "Any Prometheus-compatible, Loki or Alertmanager source you can reach." },
 ];
 const kindInfo = (kind: ProjectKind) => KINDS.find((k) => k.kind === kind) ?? KINDS[3];
+// Without the Kubernetes app the machines come first; clusters added in Settings are still offered, last.
+const KINDS_NO_KUBE = [KINDS[2], KINDS[1], KINDS[3], KINDS[0]];
 
 const STEPS: { n: 1 | 2 | 3 | 4; title: string }[] = [
   { n: 1, title: "What to monitor" }, { n: 2, title: "Sources" }, { n: 3, title: "Import" }, { n: 4, title: "Name and review" },
@@ -294,6 +297,7 @@ const REACH_FRESH_MS = 60_000;
 
 function KindStep({ draft, setDraft, heading, clusters, onOpenSettings }: StepProps & { clusters: ReturnType<typeof useClusters>; onOpenSettings(): void }) {
   const ids = useId();
+  const kinds = useInstalled().has("kubernetes") ? KINDS : KINDS_NO_KUBE;
   const list = clusters.data;
   // A cluster no app is watching has no state in the clusters list: Monitoring's own look inside
   // it (the one the next step reads) says whether it can be reached. Only its "can't reach" words
@@ -313,7 +317,7 @@ function KindStep({ draft, setDraft, heading, clusters, onOpenSettings }: StepPr
       <h2 id={`${ids}-h`} ref={heading} tabIndex={-1} className={s.stepTitle}>What to monitor</h2>
       <p className={s.lead}>A project shows the data of one thing you run. Pick what it is.</p>
       <div role="radiogroup" aria-labelledby={`${ids}-h`} className={s.kinds}>
-        {KINDS.map((k) => (
+        {kinds.map((k) => (
           <label key={k.kind} className={s.kind} data-kind={k.kind}>
             <input type="radio" name={`${ids}-kind`} className={s.radio} checked={draft.kind === k.kind}
               onChange={() => setDraft((d) => retarget(d, k.kind, k.kind === "kubernetes" ? d.clusterId : null))} />
