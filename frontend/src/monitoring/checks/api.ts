@@ -8,13 +8,17 @@ const BASE = "/api/monitoring/checks";
 const enc = encodeURIComponent;
 
 export type CheckState = "new" | "ok" | "failing" | "cert_soon";
+export type CheckKind = "web" | "job";
 export interface Check {
   id: string;
+  kind: CheckKind;
   name: string;
   /** Only scheme and host below Admin. */
   url: string;
   url_hidden: boolean;
   every_minutes: number;
+  /** A job: how long OmniKrux waits after the expected call before it tells. */
+  grace_minutes: number | null;
   expect_status: number | null;
   expect_text: string | null;
   cert_days: number;
@@ -35,15 +39,19 @@ export interface Check {
 export interface CheckChange { id: number; at: string; state: string; text: string }
 export type CheckDetail = Check & { changes: CheckChange[]; incident_id: string | null };
 export interface CheckInput {
+  kind: CheckKind;
   name: string;
-  url: string;
+  url?: string;
   every_minutes: number;
-  expect_status: number | null;
-  expect_text: string | null;
-  cert_days: number;
+  grace_minutes?: number;
+  expect_status?: number | null;
+  expect_text?: string | null;
+  cert_days?: number;
   severity: "critical" | "warning";
   paused: boolean;
 }
+/** The answer to adding a job or asking for a new address: the only time the address is told. */
+export type CheckCreated = CheckDetail & { ping_url: string | null };
 
 const isObject = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 
@@ -98,7 +106,8 @@ function useChange<V, R>(fn: (v: V) => Promise<R>) {
   });
 }
 
-export const useAddCheck = () => useChange((b: CheckInput) => request<CheckDetail>("POST", "", b));
+export const useAddCheck = () => useChange((b: CheckInput) => request<CheckCreated>("POST", "", b));
+export const useNewAddress = () => useChange((id: string) => request<CheckCreated>("POST", `/${enc(id)}/address`));
 export const useChangeCheck = () => useChange((v: { id: string; body: CheckInput }) => request<CheckDetail>("PUT", `/${enc(v.id)}`, v.body));
 export const useRemoveCheck = () => useChange((id: string) => request<unknown>("DELETE", `/${enc(id)}`));
 export const useRunCheck = () => useChange((id: string) => request<CheckDetail>("POST", `/${enc(id)}/run`));

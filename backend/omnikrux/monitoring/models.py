@@ -535,6 +535,7 @@ class CheckRow(Base):
     """A website check (M22): an address watched on a schedule, with its certificate."""
 
     __tablename__ = "monitoring_checks"
+    __table_args__ = (Index("ix_monitoring_checks_secret_digest", "secret_digest", unique=True),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String)
@@ -557,6 +558,11 @@ class CheckRow(Base):
     last_error: Mapped[str | None] = mapped_column(String)
     cert_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[str | None] = mapped_column(String)
+    # M23: a "job" calls in instead of being called; only the digest of its address is kept
+    kind: Mapped[str] = mapped_column(String, default="web", server_default="web")
+    secret_digest: Mapped[str | None] = mapped_column(String)
+    grace_minutes: Mapped[int | None] = mapped_column(Integer)
+    listened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CheckChangeRow(Base):
