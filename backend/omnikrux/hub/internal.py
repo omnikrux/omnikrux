@@ -67,6 +67,7 @@ async def heartbeat(beat: Heartbeat, request: Request) -> dict[str, str]:
 class RefsIn(BaseModel):
     refs: list[Annotated[str, Field(max_length=4096)]] = Field(max_length=1000)
     ids: list[Annotated[str, Field(max_length=64)]] = Field(default=[], max_length=1000)
+    standing: bool = False  # `ids` only, see `PeopleStore.by_id`
 
 
 @router.post("/people/check")
@@ -83,20 +84,21 @@ async def check_people(body: RefsIn, request: Request) -> dict[str, dict[str, li
     grants = {ref: granted(await people.by_ref(ref)) for ref in body.refs}
     by_id = {}
     for id_ in body.ids:  # users and tokens both have uuid4 ids, so one list holds either
-        who = await people.by_id(Identity("user", id_, "", "", "sso"))
+        who = await people.by_id(Identity("user", id_, "", "", "sso"), standing=body.standing)
         by_id[id_] = granted(who or await people.by_id(Identity("token", id_, "", "", "token")))
     return {"grants": grants, "by_id": by_id}
 
 
 @router.get("/team")
 async def team(request: Request) -> dict[str, list[dict[str, str | None]]]:
-    """For the apps that give work to a person or keep their days off: id, name and email of everyone not removed. The
-    app checks an owner id against this and may match an old typed owner by name or email; it
-    never passes an email on to a person who is not an administrator."""
+    """For the apps that give work to a person or keep their days off: id, name, email and kind
+    ("sso", "local" or "break_glass") of everyone not removed. The app checks an owner id against
+    this and may match an old typed owner by name or email; it never passes an email on to a
+    person who is not an administrator."""
     if caller(request) not in ("compliance", "secops", "calendar"):
         raise HTTPException(403, {"code": "not_your_app", "message": "This app does not ask this."})
     users = await request.app.state.people.users()
-    return {"people": [{"id": u["id"], "name": u["name"], "email": u["email"]}
+    return {"people": [{k: u[k] for k in ("id", "name", "email", "kind")}
                        for u in users if u["kind"] != "removed"]}  # fmt: skip
 
 

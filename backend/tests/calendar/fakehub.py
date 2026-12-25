@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from omnikrux.hub import HUB_VERSION
 from omnikrux.security.identity import HEADER, Identity
 
 
@@ -49,7 +50,7 @@ class FakeHub:
         @api.post("/internal/apps/heartbeat")
         async def beat(request: Request) -> dict:
             hub.heartbeats.append(await request.json())
-            return {"hub_version": "0.2.0", "state": "running"}
+            return {"hub_version": HUB_VERSION, "state": "running"}
 
         @api.post("/internal/audit")
         async def audit(request: Request):

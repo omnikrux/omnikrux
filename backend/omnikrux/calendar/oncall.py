@@ -34,14 +34,12 @@ PersonId = Annotated[str, Field(min_length=1, max_length=40)]
 
 
 class SettingsIn(BaseModel):
-    # Each field is optional so a form saves only what it changed.
-    handover: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
-    # None until the person sets it: no invented allowance.
-    pto_days: int | None = Field(default=None, ge=0, le=366)
-    national_days: int | None = Field(default=None, ge=0, le=366)
+    handover: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 async def read_settings(session: AsyncSession) -> dict:
+    """The handover, and the days per year a new person starts with: the single numbers from
+    before each person had their own (`time_off.set_time_off`), None when nobody set them."""
     rows = {
         s.key: s.value
         for s in await session.scalars(
@@ -63,13 +61,7 @@ async def get_settings(session: Session) -> dict:
 @router.put("/oncall-settings")
 async def put_settings(body: SettingsIn, request: Request, session: Session) -> dict:
     async def work() -> dict:
-        for key, value in (
-            ("handover", body.handover),
-            ("pto_days", body.pto_days),
-            ("national_days", body.national_days),
-        ):
-            if value is not None:
-                await session.merge(Setting(key=key, value=str(value)))
+        await session.merge(Setting(key="handover", value=body.handover))
         await session.flush()
         return await read_settings(session)
 
@@ -165,6 +157,10 @@ async def change_person(person_id: str, body: PersonIn, request: Request, sessio
     async with NAMES:
         p = await time_off.find_person(session, person_id)
         check(body.version, _person_version(p))
+        # The name is what an approver reads, so another Operator can't put theirs on it.
+        renamed = (body.name, body.email) != (p.name, p.email)
+        if p.account_id and renamed and not time_off.is_own(identity_of(request), p):
+            require(request, "calendar", "admin")
 
         async def work() -> dict:
             await session.flush()

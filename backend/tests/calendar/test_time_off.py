@@ -67,7 +67,8 @@ async def with_approver(cal, approver="u-lee"):
 
 
 async def test_a_viewer_asks_and_gets_a_record_with_their_name(team):
-    await team.client.put(f"{API}/oncall-settings", json={"pto_days": 21})
+    async with team.app.state.engine.begin() as conn:
+        await conn.execute(text("INSERT INTO calendar_settings VALUES ('pto_days', '21')"))
     row = await ask(team)
     assert (row["state"], row["mine"]) == ("requested", True)
     mine, *_ = (await team.client.get(f"{API}/people", headers=who("ana"))).json()
@@ -130,13 +131,33 @@ async def test_nobody_else_answers_changes_or_removes_and_nobody_their_own(team)
         assert (await decide(team, row, token)).status_code == 403
         assert (await team.client.post(f"{API}/pto", json=DAYS, headers=token)).status_code == 403
     assert (await decide(team, row, machine("assistant", "u-lee", "admin"))).status_code == 403
-    # her own admin account can't be moved away from the request to answer it
-    body = {"account_id": None, "approver_id": None}
-    moved = await team.client.put(
-        f"{API}/people/{row['person_id']}/time-off", json=body, headers=who("ana", "admin")
-    )
-    assert moved.json()["detail"]["code"] == "waiting"
+    # as an admin she can't move her record away from the request, or drop her approver
+    ana = f"{API}/people/{row['person_id']}/time-off"
+    for body in ({"approver_id": "u-lee"}, {"account_id": "u-ana"}):
+        moved = await team.client.put(ana, json=body, headers=who("ana", "admin"))
+        assert moved.json()["detail"]["code"] == "own_approver"
     assert (await seen(team, who("ana")))[0]["state"] == "requested"
+
+
+async def test_days_off_never_move_to_another_account(team):
+    row = await with_approver(team)
+    await decide(team, row, who("lee"), approve=False, reason="Release week")
+    url = f"{API}/people/{row['person_id']}/time-off"
+    for account in ("u-vic", None):
+        moved = await team.client.put(url, json={"account_id": account, "approver_id": "u-lee"})
+        assert moved.json()["detail"]["code"] == "holds_days"
+    assert await seen(team, who("vic")) == []
+
+
+async def test_one_person_with_the_emergency_account_too_does_not_wait_for_themselves(cal):
+    cal.hub.join("Glass", "admin")
+    cal.hub.team[-1]["kind"] = "break_glass"
+    row = (await cal.client.post(f"{API}/pto", json=DAYS)).json()
+    assert row["state"] == "approved"
+    # set as approver, or with anyone else who could be asked, it is an ask again
+    assert (await cal.client.delete(f"{API}/pto/{row['id']}")).status_code == 204
+    cal.hub.join("Vic")
+    assert (await cal.client.post(f"{API}/pto", json=DAYS)).json()["state"] == "requested"
 
 
 async def test_two_answers_the_second_is_told_and_a_rejection_says_why(team):
@@ -257,7 +278,7 @@ async def test_removing_a_person_with_days(team):
     assert await seen(team, who("ada", "admin")) == []
 
 
-# ---- whose record: the old "Me" mark and mail addresses
+# ---- whose record
 
 
 async def old_me(cal, name="Old Me", email=""):
@@ -305,27 +326,20 @@ async def test_the_old_me_waits_while_the_hub_cannot_say_who_there_is(cal):
     assert row["mine"] is True
 
 
-async def test_a_mail_joins_only_when_it_is_one_persons_and_holds_no_days(team):
-    async def mine(name):
-        headers = who(name, email=f"{name}@example.test")
-        rows = (await team.client.get(f"{API}/people", headers=headers)).json()
-        return [p["name"] for p in rows if p["is_me"]]
-
-    await person(team, "Ana P", email="Ana@Example.test ")
-    assert await mine("vic") == []
-    assert await mine("ana") == ["Ana P"]
-    # two records with one mail: nobody's
-    await person(team, "V1", email="vic@example.test")
-    await person(team, "V2", email="vic@example.test")
-    assert await mine("vic") == []
-    # two accounts with one mail: nobody's
-    await person(team, "Lee P", email="lee@example.test")
-    team.hub.team.append({"id": "u-two", "name": "Two", "email": "lee@example.test"})
-    assert await mine("lee") == []
-    # a record that holds days is an admin's to join: anyone may have typed that mail
-    team.hub.join("Bo")
-    await old_me(team, "Bo P", "bo@example.test")
-    assert await mine("bo") == []
+async def test_a_typed_name_or_mail_never_gives_a_record_away(team):
+    made = await person(team, "Ana P", email="vic@example.test")
+    headers = who("vic", "operator", email="vic@example.test")
+    [row] = (await team.client.get(f"{API}/people", headers=headers)).json()
+    assert row["is_me"] is False
+    # and a record that is Ana's keeps the name her approver reads
+    await join(team, made, "u-ana")
+    url, body = f"{API}/people/{made}", {"name": "Ana P", "email": "vic@example.test"}
+    for more in ({"name": "Bob"}, {"email": "x@example.test"}):
+        assert (await team.client.put(url, json=body | more, headers=headers)).status_code == 403
+    phone = await team.client.put(url, json=body | {"phone": "1"}, headers=headers)
+    assert phone.status_code == 200
+    renamed = await team.client.put(url, json=body | {"name": "A"}, headers=who("ana", "operator"))
+    assert renamed.json()["name"] == "A"
 
 
 async def test_a_name_in_the_list_is_not_taken_over(team):
@@ -356,6 +370,16 @@ async def test_the_assistant_plans_only_the_persons_own_days(team):
     assert (await team.client.post(url, json={"note": "x"}, headers=as_lee)).status_code == 403
     vic = machine("assistant", "u-vic", "operator")
     assert (await team.client.post(url, json={"note": "x"}, headers=vic)).status_code == 404
+
+
+async def test_the_assistant_waits_until_the_old_me_is_settled(cal):
+    await old_me(cal)
+    ada = machine("assistant", "u-ada", "admin")
+    early = await cal.client.post(f"{API}/pto/plan", json=DAYS, headers=ada)
+    assert early.json()["detail"]["code"] == "open_first"
+    await cal.client.get(f"{API}/people")
+    plan = await cal.client.post(f"{API}/pto/plan", json=DAYS, headers=ada)
+    assert plan.status_code == 200 and "warnings" not in plan.json()
 
 
 # ---- old data

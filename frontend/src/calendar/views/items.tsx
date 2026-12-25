@@ -76,7 +76,7 @@ function windowParts(w: WindowOut, day: string, zone: string): Placed[] {
 }
 
 /** Days off as a calendar shows them. */
-export interface Off { id: string; start_date: string; text: string; tone: string; note?: string }
+export interface Off { id: string; start_date: string; text: string; tone: string; note?: string; mine?: boolean }
 const offOf = (d: ViewData, p: AwayOut | PtoOut): Off => (isFull(p) && p.mine
   ? { ...p, text: `PTO, ${PTO_NAMES[p.kind]}`, tone: ptoTone(p.kind) }
   : { id: p.id, start_date: p.start_date, text: `${d.peopleNames?.[p.person_id] ?? "Someone"} away`, tone: ptoTone("other") });
@@ -97,10 +97,15 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
   out.work = (d.work ?? []).filter(w => w.due === day && d.show.tasks && match(w.title));
   if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
-  if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date).map(p => offOf(d, p)).filter(p => match(`${p.text} ${p.note ?? ""}`));
+  if (d.show.oncall) {
+    const off = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date).map(p => offOf(d, p)).filter(p => match(`${p.text} ${p.note ?? ""}`));
+    const others = off.filter(p => !p.mine), names = others.map(p => p.text.replace(/ away$/, "")).join(", ");
+    // One chip for everyone else, last on the day: a big team's days off never push out a meeting.
+    out.pto = [...off.filter(p => p.mine), ...(others.length > 1 ? [{ ...others[0], text: `${others.length} away: ${names}`, note: names }] : others)];
+  }
   // By time of day, so the rest of an event that began the day before comes first.
   out.timed.sort((a, b) => a.part.top - b.part.top);
-  for (const p of out.pto) if (lead || day === p.start_date || weekdayIndex(day) === 0) out.ptoNamed.add(p.id);
+  for (const p of out.pto) if (lead || !p.mine || day === p.start_date || weekdayIndex(day) === 0) out.ptoNamed.add(p.id);
   return out;
 }
 
@@ -221,11 +226,12 @@ export const PtoChip = ({ p, named = true }: { p: Off; named?: boolean }) => (
 export function AllDayCell({ d, items, grid, detail, keys, drag, cap, day }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean; cap?: number; day?: string }) {
   const nodes = [
     ...(!grid ? items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />) : []),
-    ...items.pto.map(p => <PtoChip key={p.id} p={p} named={items.ptoNamed.has(p.id)} />),
+    ...items.pto.filter(p => p.mine).map(p => <PtoChip key={p.id} p={p} named={items.ptoNamed.has(p.id)} />),
     ...items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />),
     ...items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
     ...items.work.map(w => <WorkChip key={w.id} d={d} w={w} />),
     ...(!grid ? items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />) : []),
+    ...items.pto.filter(p => !p.mine).map(p => <PtoChip key={p.id} p={p} />),
   ];
   // A phone gives the all-day row two lines: what does not fit is one chip that opens the day.
   if (cap && nodes.length > cap) return <>{nodes.slice(0, cap - 1)}<button type="button" className={`${styles.item} ${styles.moreChip}`} onClick={() => day && d.onPickDay?.(day)}>{nodes.length - cap + 1} more</button></>;

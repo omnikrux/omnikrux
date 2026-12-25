@@ -1015,16 +1015,18 @@ class People:
             return None
         return Person(user.id, frozenset(user.groups or []), user.kind == "break_glass")
 
-    async def by_id(self, identity: Identity) -> Identity | None:
+    async def by_id(self, identity: Identity, *, standing: bool = False) -> Identity | None:
         """The caller an app named, with their grants as they are now (an app is only told its
-        own grants), or None when they are gone."""
+        own grants), or None when they are gone. `standing`: also what they get back by signing in
+        again (a group's roles, compliance mode's authenticator), to know who could answer
+        something, never to let anyone do anything."""
         if identity.kind == "token":
             return await self.token_by_id(identity.id)
         async with self._sessionmaker() as session:
             user = await session.get(UserRecord, identity.id)
-            if user is None or locked(user, await self.strict()):
+            if user is None or locked(user, not standing and await self.strict()):
                 return None
-            grants = await self._grants(session, user, groups=await self._fresh(user))
+            grants = await self._grants(session, user, groups=standing or await self._fresh(user))
             return identity_of_user(user, identity.method, grants, None)
 
     async def by_credential(self, credential: tuple[str, str]) -> Identity | None:

@@ -62,11 +62,11 @@ def writer(request: Request) -> Identity:
 
 
 async def roles(hub, ids: list[str]) -> dict[str, set[str]]:
-    """What each account may do in Calendar now; 503 when the hub can't say."""
+    """What each account may do in Calendar, signed in lately or not; 503 when the hub can't say."""
     held: dict[str, set[str]] = {}
     try:
         for n in range(0, len(ids), 1000):  # the hub's limit for one call
-            sent = {"refs": [], "ids": ids[n : n + 1000]}
+            sent = {"refs": [], "ids": ids[n : n + 1000], "standing": True}
             by_id = (await hub.call("POST", "/internal/people/check", sent))["by_id"]
             for i, grants in by_id.items():
                 held[i] = set().union(*(SATISFIES[g["role"]] for g in grants or ()))
@@ -78,8 +78,13 @@ async def roles(hub, ids: list[str]) -> dict[str, set[str]]:
 
 async def state_of_new(hub, p: Person) -> str:
     """`requested`, or `approved` at once when nobody but the person could answer."""
-    others = [a["id"] for a in await team.people(hub) if a["id"] != p.account_id]
-    held = await roles(hub, others)
+    everyone = await team.people(hub)
+    held = await roles(hub, [a["id"] for a in everyone])
+    own = held.pop(p.account_id, set())
+    others = {a.get("kind") for a in everyone if a["id"] != p.account_id}
+    # one person's install: beside their own account only the emergency one, theirs too
+    if "admin" in own and not approver_of(p) and others <= {"break_glass"}:
+        return "approved"
     answers = any("admin" in r for r in held.values()) or "viewer" in held.get(
         approver_of(p) or "", ()
     )
@@ -94,44 +99,33 @@ async def record_of(session: AsyncSession, account_id: str) -> Person | None:
 
 
 async def my_record(request: Request, session: AsyncSession) -> Person | None:
-    """The caller's record in the on-call list. One without an account is joined to them here
-    only when it can be nobody else's:
-
-    - the old "Me" record, while the hub knows exactly one account. The first time there are more,
-      the mark is dropped for good, so it never passes to whoever is left later;
-    - a record with their mail address, when no other account or record has it and it holds no
-      days off (a mail address on a record can be typed by any Operator).
-
-    Everything else is a Calendar admin's to join. A read goes on when the hub can't answer."""
+    """The caller's record in the on-call list. The old "Me" record is joined to them here, only
+    while the hub knows exactly one account. The first time there are more, the mark is dropped
+    for good, so it never passes to whoever is left later. Every other record without an account
+    is a Calendar admin's to join: its name and mail are typed by any Operator, so they prove
+    nothing. A read goes on when the hub can't answer."""
     who = identity_of(request)
     found = await record_of(session, who.person)
     if found or who.kind != "user":
         return found
-    mail = (who.email or "").strip().casefold()
     async with NAMES:
         if found := await record_of(session, who.person):
             return found
-        rows = list(await session.scalars(select(Person)))
-        mark = next((p for p in rows if p.is_me and not p.account_id), None)
-        same = [p for p in rows if mail and p.email.strip().casefold() == mail]
-        if not mark and not same:
+        mark = await old_me(session)
+        if mark is None:
             return None
         try:
-            accounts = await team.people(request.app.state.hub)
-            if mark:
-                alone = [a["id"] for a in accounts] == [who.person]
-                await _join(request, session, mark, who.person if alone else None)
-                if alone:
-                    return mark
-            holders = [a["id"] for a in accounts if (a["email"] or "").strip().casefold() == mail]
-            if len(same) != 1 or same[0].account_id or holders != [who.person]:
-                return None
-            if await session.scalar(select(Pto.id).where(Pto.person_id == same[0].id).limit(1)):
-                return None
-            await _join(request, session, same[0], who.person)
-            return same[0]
+            alone = [a["id"] for a in await team.people(request.app.state.hub)] == [who.person]
+            await _join(request, session, mark, who.person if alone else None)
         except HTTPException:  # the hub can't say who is in the team, or can't keep the record
             return None
+        return mark if alone else None
+
+
+async def old_me(session: AsyncSession) -> Person | None:
+    return await session.scalar(
+        select(Person).where(Person.is_me, Person.account_id.is_(None)).limit(1)
+    )
 
 
 async def _join(request: Request, session: AsyncSession, p: Person, account: str | None) -> None:
@@ -251,12 +245,21 @@ async def set_time_off(person_id: str, body: TimeOffIn, request: Request, sessio
         changed = [k for k in TimeOffIn.model_fields if k != "version" and getattr(p, k) != getattr(body, k)]  # fmt: skip
         if body.account_id and body.account_id == body.approver_id:
             raise fail(422, "own_approver", "Nobody approves their own days off.")
+        if is_own(who, p) and approver_of(p) and {"account_id", "approver_id"} & set(changed):
+            # else an admin nobody else could answer for would approve themselves
+            message = "Another Calendar admin has to change who approves your days off."
+            raise fail(403, "own_approver", message)
         if "account_id" in changed:
-            # else an admin could move their own request away from themselves and approve it
-            if await session.scalar(
-                select(Pto.id).where(Pto.person_id == p.id, Pto.state == "requested").limit(1)
+            # They are private to that account, whoever gets the record next. This also keeps an
+            # admin from moving their own request away from themselves to approve it.
+            if p.account_id and await session.scalar(
+                select(Pto.id).where(Pto.person_id == p.id).limit(1)
             ):
-                raise fail(409, "waiting", f"{p.name} has a request that waits. Answer it first.")
+                message = (
+                    f"{p.name} holds days off that only their account may see. "
+                    "It can move to another account once they are removed."
+                )
+                raise fail(409, "holds_days", message)
             account, name = await team.resolve(hub, body.account_id)
             other = await record_of(session, account) if account else None
             if other:

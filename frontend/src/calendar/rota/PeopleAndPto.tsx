@@ -210,7 +210,7 @@ export default function PeopleAndPto({ people, pto, item, settings, rota, today,
               {people.length === 0 && <p className={styles.emptyRow} aria-busy={loading || undefined}>{loading ? "Loading people..." : "Nobody on the list yet. Add the people who go on call, starting with yourself."}</p>}
             </div>
             {removing && (() => {
-              const n = comingUp(removing.id);
+              const n = comingUp(removing.id), off = pto.filter(p => p.person_id === removing.id).length;
               return n > 0 ? (
                 <div className={styles.alert} data-tone="warn" role="alert" style={{ margin: "0 16px 16px" }}>
                   <div>{removing.name.split(/\s+/)[0]} has {n} coming up {n === 1 ? "shift" : "shifts"}. Removing this person leaves {n === 1 ? "it" : "them"} without a person, so remove or reassign {n === 1 ? "it" : "them"} first.</div>
@@ -218,7 +218,7 @@ export default function PeopleAndPto({ people, pto, item, settings, rota, today,
                 </div>
               ) : (
                 <div className={styles.dialog} role="alertdialog" aria-label="Remove person" style={{ margin: "0 16px 16px" }}>
-                  <span>Remove {removing.name} from the people list?</span>
+                  <span>Remove {removing.name} from the people list?{off > 0 && ` This also deletes ${off === 1 ? "one entry" : `${off} entries`} of their days off for good, past ones too.`}</span>
                   {rError && <p className={styles.err} role="alert">{rError}</p>}
                   <div className={styles.row}>
                     <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void dropP(removing)}>Yes, remove person</button>
@@ -259,7 +259,7 @@ export default function PeopleAndPto({ people, pto, item, settings, rota, today,
           <section className={css.panel} aria-labelledby="pp-off">
             <div className={css.sec} style={{ paddingBottom: 6 }}>
               <div className={css.head}>
-                <div style={{ display: "grid", gap: 2 }}><h3 id="pp-off">My days off in {year}</h3><span className={styles.hint}>{me?.approver ?? "A Calendar admin"} approves them. New dates or another type are asked again. If nobody else can approve, they are saved at once.</span></div>
+                <div style={{ display: "grid", gap: 2 }}><h3 id="pp-off">My days off in {year}</h3><span className={styles.hint}>{me?.approver ?? "A Calendar admin"} approves them. New dates or another type are asked again.{!me?.approver && " If nobody else can approve, they are saved at once."}</span></div>
                 <button type="button" className={styles.btn} onClick={() => { resetO(); setSent(null); setOffOpen(true); }}>Add days off</button>
               </div>
               {sent && <p className={styles.note} role="status">{sent}</p>}

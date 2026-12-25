@@ -220,7 +220,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     if (h === want || (offId && h === `${want}/${offId}`)) { placeSet.current = true; return; }
     writeAddress(placeSet.current && h.startsWith("#/calendar/") ? "pushState" : "replaceState", want);
     placeSet.current = true;
-  }, [tab, view, anchor]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, view, anchor, offId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const back = () => {
       const h = window.location.hash;

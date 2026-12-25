@@ -12,9 +12,18 @@ describe("days off of others", () => {
   const off = { person_id: "bo", start_date: "2026-12-07", end_date: "2026-12-08" };
   // The approver's own answer from the server holds the type and the note; the shared calendar shows neither.
   const d = (query: string) => ({ ...view(query), peopleNames: { bo: "Bo" }, pto: [{ id: "a", ...off }, { id: "b", ...off, kind: "sick", state: "approved", note: "flu", mine: false }] }) as unknown as ViewData;
-  it("say only who is away, and search finds nothing more", () => {
-    expect(dayItems(d(""), "2026-12-07").pto.map(p => [p.text, p.note])).toEqual([["Bo away", undefined], ["Bo away", undefined]]);
-    expect(dayItems(d("bo"), "2026-12-07").pto).toHaveLength(2);
+  it("say only who is away, in one chip after one's own, and search finds nothing more", () => {
+    const team = d("");
+    team.pto!.push({ id: "c", ...off, person_id: "cy", end_date: "2026-12-07" }, ...view("").pto!);
+    team.peopleNames!.cy = "Cy";
+    const day = dayItems(team, "2026-12-07", false);
+    expect(day.pto.map(p => [p.text, p.note])).toEqual([["PTO, Vacation", "With Ana"], ["3 away: Bo, Bo, Cy", "Bo, Bo, Cy"]]);
+    // one's own run is named once; who else is away differs by day, so it is always said
+    expect(dayItems(team, "2026-12-08", false).ptoNamed).toEqual(new Set(["a"]));
+    const alone = d("");
+    alone.pto!.pop();
+    expect(dayItems(alone, "2026-12-08", false).pto.map(p => [p.text, p.note])).toEqual([["Bo away", undefined]]);
+    expect(dayItems(d("bo"), "2026-12-07").pto).toHaveLength(1);
     for (const q of ["flu", "sick"]) expect(dayItems(d(q), "2026-12-07").pto).toHaveLength(0);
   });
 });

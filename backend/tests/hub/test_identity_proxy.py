@@ -179,6 +179,30 @@ async def test_an_app_asks_the_hub_for_grants_by_id_signed_in_or_not(tmp_path):
         assert await by_id(user.id, key="wrong") == 401
 
 
+async def test_who_could_answer_counts_a_role_from_a_group_after_a_day_away(tmp_path):
+    """C17: an approver off since yesterday is still the approver; nobody gets in with it."""
+    async with split(tmp_path, apps=()) as s:
+        people = s.hub.state.people
+        user = await people.sso_user("https://idp.example", "u5", "ed@example.com", "Ed", ["ops"])
+        await people.start_session(user.id, "sso")
+        await people.add_grant("group", "ops", Grant("admin", "calendar"))
+
+        async def roles(**more):
+            status, body = await call(
+                "POST",
+                f"{s.internal}/internal/people/check",
+                json={"refs": [], "ids": [user.id, "nobody"], **more},
+                headers={"x-omnikrux-join-key": KEYS["calendar"]},
+            )
+            assert status == 200 and body["by_id"]["nobody"] is None
+            return [g["role"] for g in body["by_id"][user.id]]
+
+        assert await roles() == ["admin"]
+        clock = people._clock
+        people._clock = lambda: clock() + timedelta(days=2)
+        assert await roles() == [] and await roles(standing=True) == ["admin"]
+
+
 async def test_a_token_is_checked_by_id_as_itself(tmp_path):
     """X60: a token's change request is checked again as that token: gone once it is revoked or
     expired, and never more than its maker still holds."""

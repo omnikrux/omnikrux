@@ -76,17 +76,6 @@ async def test_person_pto_shift_two_savers(cal):
     )
 
 
-async def test_settings_save_only_what_changed(cal):
-    url = f"{API}/oncall-settings"
-    await cal.client.put(url, json={"handover": "10:30"})
-    # a stale form that only changed the paid days cannot put the handover back
-    await cal.client.put(url, json={"pto_days": 26})
-    got = (await cal.client.get(url)).json()
-    assert (got["handover"], got["pto_days"]) == ("10:30", 26)
-    full = {"handover": "08:00", "pto_days": 20, "national_days": 12}
-    assert (await cal.client.put(url, json=full)).json()["handover"] == "08:00"
-
-
 async def test_note_two_savers(cal):
     body = {"kind": "day", "key": "2026-12-02"}
     start = (await cal.client.get(f"{API}/notes", params=body)).json()

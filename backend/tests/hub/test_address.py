@@ -1,6 +1,7 @@
 """The hub's public address, and the needs an app sends in its heartbeat."""
 
 from omnikrux.audit.models import AuditRecord
+from omnikrux.hub import HUB_VERSION
 from tests.hub.conftest import beat
 
 
@@ -83,6 +84,6 @@ def test_heartbeat_keeps_needs(hub):
     directory = hub.app.state.directory
     assert directory.get("calendar").needs == ("calendar",)
     assert directory.get("kubernetes").needs == ()
-    assert hub.get("/api/hub/apps").json()["hub"]["version"] == "0.2.0"
+    assert hub.get("/api/hub/apps").json()["hub"]["version"] == HUB_VERSION
     bad = hub.internal("POST", "/internal/apps/heartbeat", json=beat("x", needs=["mail.delete"]))
     assert bad.status_code == 422

@@ -9,6 +9,7 @@ import styles from "../Calendar.module.css";
 import Panel from "../Panel";
 import { Avatar, PTO_NAMES, ROLE_NAMES, dayText, ptoTone } from "./bits";
 import css from "./OnCall.module.css";
+import { daysBetween } from "../views/items";
 import { balance, isFull, workdays, workdaysByYear } from "./oncall";
 
 export const daysText = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
@@ -79,7 +80,7 @@ export function Requests({ people, pto, today, item, onRota, onChanged }: Reques
           <article key={p.id} data-off={p.id} className={css.ask} aria-current={item === p.id} aria-label={`${name}, ${spanText(p)}`}>
             <Avatar id={p.person_id} name={name} size={36} />
             <div className={css.askBody}>
-              <b>{name} asks for {daysText(workdays(p.start_date, p.end_date))}</b>
+              <b>{name} asks for {daysText(workdays(p.start_date, p.end_date) || daysBetween(p.start_date, p.end_date) + 1)}</b>
               <span className={css.askDates}>{spanText(p)}</span>
               <span className={css.small}><span className={ptoTone(p.kind)}><i className={css.kindDot} />{PTO_NAMES[p.kind]}</span>{p.note && `: ${p.note}`}</span>
               {after.length > 0 && <span className={css.small}>{after.map(a => (a.left < 0 ? `${daysText(-a.left)} more than ${name} has in ${a.y}` : `Leaves ${daysText(a.left)} in ${a.y}`)).join(". ")}.{over && " You can still approve."}</span>}
@@ -113,7 +114,7 @@ export function Requests({ people, pto, today, item, onRota, onChanged }: Reques
 }
 
 const NUMBERS = [["pto", "Vacation days per year"], ["national", "National days per year"]] as const;
-const start = (p: PersonOut) => ({ account: p.account_id ?? "", approver: p.approver_id ?? "", pto: String(p.pto_days ?? ""), national: String(p.national_days ?? ""), version: p.time_off_version });
+const start = (p: PersonOut) => ({ account: p.account_id ?? "", approver: p.approver_id === p.account_id ? "" : p.approver_id ?? "", pto: String(p.pto_days ?? ""), national: String(p.national_days ?? ""), version: p.time_off_version });
 
 /** Whose record this is, who answers their requests and how many days they have. Calendar admins only. */
 export function TimeOffPanel({ person, people, rows, onClose, onSaved }: { person: PersonOut | undefined; people: PersonOut[]; /** How many days off the record already holds. */ rows: number; onClose(): void; onSaved(): void }) {
@@ -137,6 +138,8 @@ export function TimeOffPanel({ person, people, rows, onClose, onSaved }: { perso
       onSaved(); onClose();
     } catch (err) { if (isChanged(err) || isGone(err)) setRefused(err); else setError({ text: failure(err) }); } finally { sending.current = false; setBusy(false); }
   };
+  // The server never moves days off to another account: they are private to whoever asked for them.
+  const kept = !!person?.account_id && rows > 0;
   const taken = (id: string) => people.find(p => p.id !== person?.id && p.account_id === id)?.name;
   const nameOf = (id: string) => team.data?.find(a => a.id === id)?.name;
   const missing = (id: string) => id && team.data && !nameOf(id) ? <option value={id}>An account that was removed</option> : null;
@@ -153,15 +156,15 @@ export function TimeOffPanel({ person, people, rows, onClose, onSaved }: { perso
       <GoneNotice on={!person || isGone(refused)} onClose={onClose} />
       <div className={styles.field}>
         <label htmlFor="to-account">Account</label>
-        <select id="to-account" value={form.account} disabled={!team.data} onChange={e => set({ account: e.target.value, approver: form.approver === e.target.value ? "" : form.approver })}>
+        <select id="to-account" value={form.account} disabled={!team.data || kept} onChange={e => set({ account: e.target.value, approver: form.approver === e.target.value ? "" : form.approver })}>
           <option value="">No account</option>
           {missing(form.account)}
           {team.data?.map(a => <option key={a.id} value={a.id} disabled={!!taken(a.id)}>{a.name}{taken(a.id) ? ` (is ${taken(a.id)} here)` : ""}</option>)}
         </select>
-        <span className={styles.hint}>Who signs in as this person. They see and change this person's days off.</span>
+        <span className={styles.hint}>Who signs in as this person. They see and change this person's days off.{kept && " It stays the same while days off are kept here."}</span>
       </div>
       {form.account && form.account !== (person?.account_id ?? "") && rows > 0 && (
-        <div className={styles.alert} data-tone="warn" role="status"><div>{nameOf(form.account)} will see the days off already kept here, with their types and notes.</div></div>
+        <div className={styles.alert} data-tone="warn" role="status"><div>{nameOf(form.account)} will see the days off already kept here, with their types and notes. You can't change the account again while they are kept.</div></div>
       )}
       <div className={styles.field}>
         <label htmlFor="to-approver">Approver</label>

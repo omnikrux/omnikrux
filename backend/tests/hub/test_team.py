@@ -13,7 +13,7 @@ def test_the_team_list_is_open_to_a_signed_in_person_and_the_apps_only_read_it_i
         inside = hub.internal("GET", "/internal/team", app=app)
         assert inside.status_code == 200, app
         assert {p["id"] for p in inside.json()["people"]} == {p["id"] for p in people}
-        assert all(set(p) == {"id", "name", "email"} for p in inside.json()["people"])
+        assert all(set(p) == {"id", "name", "email", "kind"} for p in inside.json()["people"])
     assert hub.internal("GET", "/internal/team", app="email").status_code == 403
 
 

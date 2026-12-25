@@ -183,11 +183,12 @@ async def test_settings_start_empty_and_are_checked(cal):
         "national_days": None,
     }
     saved = await cal.client.put(
-        f"{API}/oncall-settings", json={"handover": "08:30", "pto_days": 21, "national_days": 12}
+        f"{API}/oncall-settings", json={"handover": "08:30", "pto_days": 21}
     )
-    assert saved.json() == {"handover": "08:30", "pto_days": 21, "national_days": 12}
+    # the days per year are each person's own now, and a Calendar admin's to set
+    assert saved.json() == {"handover": "08:30", "pto_days": None, "national_days": None}
     assert (await cal.client.get(f"{API}/oncall-settings")).json()["handover"] == "08:30"
-    bad = await cal.client.put(f"{API}/oncall-settings", json={"handover": "25:00", "pto_days": 21})
+    bad = await cal.client.put(f"{API}/oncall-settings", json={"handover": "25:00"})
     assert bad.status_code == 422
 
 

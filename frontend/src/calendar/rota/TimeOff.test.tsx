@@ -44,6 +44,11 @@ describe("requests to answer", () => {
     expect(onRota).toHaveBeenCalledOnce();
   });
 
+  it("counts a weekend in plain days", () => {
+    render(<Requests {...props} pto={[ask({ on_call: [], start_date: "2026-12-26", end_date: "2026-12-27" })]} />);
+    expect(screen.getByText("Ana asks for 2 days")).toBeTruthy();
+  });
+
   it("rejects only with a reason", async () => {
     render(<Requests {...props} pto={[ask()]} />);
     await userEvent.click(screen.getByRole("button", { name: /^Reject Ana/ }));
@@ -93,6 +98,16 @@ describe("time off of a person, for admins", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save time off" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
     expect(sent).toEqual([{ url: "/api/calendar/people/ana/time-off", method: "PUT", body: { account_id: "u1", approver_id: "u2", pto_days: 21, national_days: null, version: "t1" } }]);
+  });
+});
+
+describe("the account of a person, for admins", () => {
+  it("can't change while days off are kept, and an approver who is the person is let go", async () => {
+    show(<TimeOffPanel person={{ ...ana, account_id: "u1", approver_id: "u1" }} people={[ana]} rows={1} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await screen.findAllByRole("option", { name: "Lee" });
+    expect((screen.getByLabelText("Account") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Approver") as HTMLSelectElement).value).toBe("");
+    expect(screen.getByText(/stays the same while days off are kept here/)).toBeTruthy();
   });
 });
 
