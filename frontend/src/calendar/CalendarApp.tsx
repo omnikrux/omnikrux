@@ -14,6 +14,7 @@ import { useWork, type WorkItem } from "./api/work";
 import Checklists from "./recurring/Checklists";
 import OnCall from "./rota/OnCallPage";
 import PeopleAndPto from "./rota/PeopleAndPto";
+import { isAway, isFull } from "./rota/oncall";
 import WindowPanel from "./rota/WindowPanel";
 import styles from "./Calendar.module.css";
 import EventPanel from "./events/EventPanel";
@@ -116,7 +117,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const [tab, setTabState] = useState<(typeof TABS)[number]>(() => { if (place0) return place0.tab as (typeof TABS)[number]; const t = stored<string>("omnikrux.calendar.tab", "Calendar"); return (TABS as readonly string[]).includes(t) ? (t as (typeof TABS)[number]) : "Calendar"; });
   const [view, setViewState] = useState<View>(() => { if (place0?.view) return place0.view as View; const v = stored<string>("omnikrux.calendar.view", ""); return VIEWS.some(([k]) => k === v) ? (v as View) : narrow() ? "agenda" : "week"; });
   useAssistantContext({ app: "calendar", page: tab, filters: { view } });
-  const setTab = (t: (typeof TABS)[number]) => { keep("omnikrux.calendar.tab", t); setTabState(t); };
+  // The days off a link from Today points at, until the person goes elsewhere.
+  const [offId, setOffId] = useState(place0?.item);
+  const setTab = (t: (typeof TABS)[number]) => { keep("omnikrux.calendar.tab", t); setTabState(t); setOffId(undefined); };
   // The phone bar's On call asks for its tab, also when Calendar is already open.
   useEffect(() => { const on = (e: Event) => { if ((e as CustomEvent).detail === "On call") orAsk(() => setTab("On call")); }; window.addEventListener("omnikrux:calendar-tab", on); return () => window.removeEventListener("omnikrux:calendar-tab", on); }, []);
   const setView = (v: View) => { keep("omnikrux.calendar.view", v); setViewState(v); };
@@ -189,9 +192,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const people = usePeople();
   const pto = usePto();
   const oncallSettings = useOncallSettings();
-  const me = people.data?.find(p => p.is_me);
-  // Days off are Me's only for now: other rows (none yet) are kept but not drawn.
-  const myPto = useMemo(() => (me ? (pto.data ?? []).filter(p => p.person_id === me.id) : []), [me, pto.data]);
+  const away = useMemo(() => (pto.data ?? []).filter(isAway), [pto.data]); // what waits for an answer or was rejected is not time away
+  const myPto = useMemo(() => away.filter(isFull).filter(p => p.mine), [away]);
+  const peopleNames = useMemo(() => Object.fromEntries((people.data ?? []).map(p => [p.id, p.name])), [people.data]);
   const status = useStatus();
   const channels = useChannels();
   const checklists = useChecklists();
@@ -214,7 +217,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     const h = window.location.hash;
     if (parseCalendarHash(h)) return;
     const want = placeHash(tab, view, anchor);
-    if (h === want) { placeSet.current = true; return; }
+    if (h === want || (offId && h === `${want}/${offId}`)) { placeSet.current = true; return; }
     writeAddress(placeSet.current && h.startsWith("#/calendar/") ? "pushState" : "replaceState", want);
     placeSet.current = true;
   }, [tab, view, anchor]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -229,7 +232,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       if (stay !== h && askToDiscard(onward)) { writeAddress("pushState", stay); return; }
       seen.current = h;
       const p = parseCalendarPlace(h);
-      if (p) { setTabState(p.tab as (typeof TABS)[number]); if (p.view) setViewState(p.view as View); if (p.day) setAnchor(p.day); }
+      if (p) { setTabState(p.tab as (typeof TABS)[number]); setOffId(p.item); if (p.view) setViewState(p.view as View); if (p.day) setAnchor(p.day); }
       if (!parseCalendarHash(h)) { pushed.current = false; setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(null); }
     };
     window.addEventListener("hashchange", back);
@@ -350,7 +353,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * span(view))));
   const needs = useNeeds("calendar", "operator", "Calendar");
   const data: ViewData = {
-    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], work: work.items, onWork: (w: WorkItem) => swap(workPanel?.id === w.id, () => { setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(w); }), windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
+    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], work: work.items, onWork: (w: WorkItem) => swap(workPanel?.id === w.id, () => { setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(w); }), windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: away, peopleNames, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
     onEvent: e => swap(panel?.event?.key === e.key, () => setPanel({ event: e })), onTask: t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column })), onWindow: w => swap(winPanel?.window?.id === w.id, () => setWinPanel({ window: w, kind: w.kind })), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => swap(false, () => setPanel({ event: null, slot: { day, time } })),
   };
   const search = options.query.trim();
@@ -471,7 +474,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           </div>
         </div>
       )}
-      {needs && tab !== "Calendar" && <p className={styles.hint} role="note" style={{ margin: "0 18px 8px" }}>{needs}</p>}
+      {needs && tab !== "Calendar" && tab !== "People and PTO" && <p className={styles.hint} role="note" style={{ margin: "0 18px 8px" }}>{needs}</p>}
       {tab === "Board" && (
         <div className={`${styles.island} ${styles.main}`}>
           {work.notices.map(n => <p key={n} className={styles.hint} role="status" style={{ margin: "8px 18px 0" }}>{n}</p>)}
@@ -483,13 +486,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Checklists" && <div className={`${styles.island} ${styles.main}`}>{checklistProblems.length > 0 ? <div className={styles.alerts}>{checklistProblems}</div> : <Checklists checklists={checklists.data ?? []} onChanged={() => void refresh()} />}</div>}
       {tab === "On call" && (
         <div className={`${styles.island} ${styles.main}`}>
-          {rotaProblems.length > 0 ? <div className={styles.alerts}>{rotaProblems}</div> : <OnCall rota={data.rota ?? []} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} settings={oncallSettings.data} today={today} now={now} zone={zone}
+          {rotaProblems.length > 0 ? <div className={styles.alerts}>{rotaProblems}</div> : <OnCall rota={data.rota ?? []} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} away={pto.data ?? []} settings={oncallSettings.data} today={today} now={now} zone={zone}
             onWindow={w => swap(winPanel?.window?.id === w.id, () => setWinPanel({ window: w, kind: w.kind }))} onNewWindow={kind => swap(false, () => setWinPanel({ window: null, kind }))} onPeople={() => orAsk(() => setTab("People and PTO"))} onChanged={() => void refresh()} truncated={oncall.data?.truncated} />}
         </div>
       )}
       {tab === "People and PTO" && (
         <div className={`${styles.island} ${styles.main}`}>
-          {ptoProblems.length > 0 ? <div className={styles.alerts}>{ptoProblems}</div> : <PeopleAndPto people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota ?? []} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={what => void (what === "people" ? refresh() : client.invalidateQueries({ queryKey: ["calendar", what] }))} />}
+          {ptoProblems.length > 0 ? <div className={styles.alerts}>{ptoProblems}</div> : <PeopleAndPto item={offId} people={people.data ?? []} pto={pto.data ?? []} settings={oncallSettings.data} rota={data.rota ?? []} today={today} now={now} zone={zone} onBack={() => setTab("On call")} onChanged={what => void (what === "people" ? refresh() : client.invalidateQueries({ queryKey: ["calendar", what] }))} />}
         </div>
       )}
       {pick && (

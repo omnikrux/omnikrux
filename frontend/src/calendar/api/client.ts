@@ -2,7 +2,7 @@ import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../../
 import type {
   Answer,
   ChecklistIn, ChecklistOut, WindowIn,
-  ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, PersonIn, PersonOut, PtoIn, PtoOut, OncallSettings, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, BoardColumn, ColumnsIn, WindowOut,
+  ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, PersonIn, PersonOut, AwayOut, PtoIn, PtoOut, TimeOffIn, OncallSettings, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, BoardColumn, ColumnsIn, WindowOut,
 } from "./types";
 
 const BASE = "/api/calendar";
@@ -73,7 +73,11 @@ export const listPeople = () => getJson<PersonOut[]>(`${BASE}/people`);
 export const addPerson = (body: PersonIn) => postJson<PersonOut>(`${BASE}/people`, body);
 export const updatePerson = (id: string, body: PersonIn) => putJson<PersonOut>(`${BASE}/people/${enc(id)}`, body);
 export const removePerson = (id: string) => deleteEmpty(`${BASE}/people/${enc(id)}`);
-export const listPto = () => getJson<PtoOut[]>(`${BASE}/pto`);
+/** The accounts a Calendar admin can join to a person or set as approver. */
+export const listTeam = () => getJson<{ id: string; name: string }[]>(`${BASE}/team`);
+export const setTimeOff = (id: string, body: TimeOffIn) => putJson<Partial<PersonOut>>(`${BASE}/people/${enc(id)}/time-off`, body);
+export const listPto = () => getJson<(AwayOut | PtoOut)[]>(`${BASE}/pto`);
+export const decidePto = (id: string, body: { approve: boolean; reason: string; version: string }) => postJson<PtoOut>(`${BASE}/pto/${enc(id)}/decide`, body);
 export const addPto = (body: PtoIn) => postJson<PtoOut>(`${BASE}/pto`, body);
 export const updatePto = (id: string, body: PtoIn) => putJson<PtoOut>(`${BASE}/pto/${enc(id)}`, body);
 export const removePto = (id: string) => deleteEmpty(`${BASE}/pto/${enc(id)}`);

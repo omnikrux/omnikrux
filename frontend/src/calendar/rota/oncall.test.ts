@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PtoOut } from "../api/types";
-import { balance, covered, gaps, onCallAt, onCallOnDay, ptoClashes, segments, workdays, workdaysByYear } from "./oncall";
+import { balance, covered, gaps, isAway, onCallAt, onCallOnDay, ptoClashes, ptoStatus, segments, workdays, workdaysByYear } from "./oncall";
 
 const at = (t: string) => new Date(t);
 // Maria Primary for a week from Mon 7 Dec 09:00 (UTC zone), Andrei Secondary for one day, Elena overrides Wednesday.
@@ -40,7 +40,7 @@ describe("gaps", () => {
   });
 });
 
-const pto = (start_date: string, end_date: string, kind: PtoOut["kind"] = "vacation"): PtoOut => ({ id: start_date, person_id: "pm", kind, start_date, end_date, note: "" });
+const pto = (start_date: string, end_date: string, kind: PtoOut["kind"] = "vacation"): PtoOut => ({ id: start_date, person_id: "pm", kind, start_date, end_date, note: "", version: "v1", state: "approved", reason: "", decided_by: null, mine: true });
 
 describe("days off", () => {
   it("counts weekdays only and splits at the year end", () => {
@@ -51,13 +51,20 @@ describe("days off", () => {
   it("counts each type apart: Vacation and National days have their own balance, Sick and Other none", () => {
     const rows = [pto("2026-12-24", "2026-12-31"), pto("2026-11-09", "2026-11-09", "sick"), pto("2026-06-02", "2026-06-02", "other"), pto("2026-12-30", "2027-01-04")];
     // 24 to 31 Dec: 6; 30 and 31 Dec of the last one: 2 (its 1 and 4 Jan count in 2027). Other and Sick stay out.
-    expect(balance(rows, 2026, 25, "2026-12-04")).toEqual({ allowed: 25, taken: 0, planned: 8, used: 8, left: 17 });
+    expect(balance(rows, 2026, 25, "2026-12-04")).toEqual({ allowed: 25, taken: 0, planned: 8, waiting: 0, used: 8, left: 17 });
     const nat = [...rows, pto("2026-12-07", "2026-12-12", "national")];
     expect(balance(nat, 2026, 25, "2026-12-04").used).toBe(8);
-    expect(balance(nat, 2026, 10, "2026-12-04", "national")).toEqual({ allowed: 10, taken: 0, planned: 5, used: 5, left: 5 });
+    expect(balance(nat, 2026, 10, "2026-12-04", "national")).toEqual({ allowed: 10, taken: 0, planned: 5, waiting: 0, used: 5, left: 5 });
     expect(balance(rows, 2026, 0, "2026-12-04", "other").taken).toBe(1);
     expect(balance(rows, 2027, 25, "2026-12-04").used).toBe(2);
     expect(balance([pto("2026-12-01", "2026-12-08")], 2026, 25, "2026-12-04")).toMatchObject({ taken: 3, planned: 3 });
+  });
+  it("counts what waits apart from what is left, and what was rejected not at all", () => {
+    const rows: PtoOut[] = [pto("2026-12-07", "2026-12-08"), { ...pto("2026-12-14", "2026-12-16"), state: "requested" }, { ...pto("2026-12-21", "2026-12-22"), state: "rejected" }];
+    expect(balance(rows, 2026, 25, "2026-12-04")).toEqual({ allowed: 25, taken: 0, planned: 2, waiting: 3, used: 2, left: 23 });
+    expect(rows.map(r => ptoStatus(r, "2026-12-07"))).toEqual(["Now", "Waiting", "Rejected"]);
+    expect(rows.filter(isAway)).toHaveLength(1);
+    expect(isAway({ id: "x", person_id: "p", start_date: "2026-12-07", end_date: "2026-12-08" })).toBe(true); // all a stranger gets
   });
   it("warns when Me is on call during days off, for the part nobody covers", () => {
     const off = [pto("2026-12-09", "2026-12-09")];

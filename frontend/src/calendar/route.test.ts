@@ -18,6 +18,11 @@ describe("the place in the address", () => {
     expect(parseCalendarPlace("#/calendar/on-call")).toEqual({ tab: "On call" });
     expect(parseCalendarPlace("#/calendar")).toBeNull();
   });
+  it("reads a link from Today to one person's days off", () => {
+    expect(parseCalendarPlace("#/calendar/people")).toEqual({ tab: "People and PTO" });
+    expect(parseCalendarPlace("#/calendar/people/3f2a-9b")).toEqual({ tab: "People and PTO", item: "3f2a-9b" });
+    expect(parseCalendarPlace('#/calendar/people/a"]b')).toBeNull();
+  });
   it("leaves item links and nonsense alone", () => {
     expect(parseCalendarPlace("#/calendar/task/abc")).toBeNull();
     expect(parseCalendarPlace("#/calendar/year/2026-12-22")).toBeNull();

@@ -1,10 +1,10 @@
 import type { CSSProperties, KeyboardEvent } from "react";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
-import type { EventOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
+import type { AwayOut, EventOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
 import { APP_NAME, type WorkItem } from "../api/work";
 import styles from "../Calendar.module.css";
 import { PTO_NAMES, ptoTone } from "../rota/bits";
-import { onCallOnDay } from "../rota/oncall";
+import { isFull, onCallOnDay } from "../rota/oncall";
 import { clocksOf, dayOf, longDay, placeEvent, type Placed, type Resize, snapResize, snapStep, zonedParts } from "../time";
 
 export interface ViewData {
@@ -24,8 +24,10 @@ export interface ViewData {
   windowsFailed?: boolean;
   /** undefined when the rota could not be loaded: the views then say nothing about who is on call. */
   rota: ShiftOut[] | undefined;
-  /** Me's days off: all-day blocks, shown with the rota. */
-  pto?: PtoOut[];
+  /** Everyone's approved days off: all-day blocks, shown with the rota. Only one's own say what kind they are. */
+  pto?: (AwayOut | PtoOut)[];
+  /** Names by person id, for whose days off they are. */
+  peopleNames?: Record<string, string>;
   /** Search text: tasks and windows are matched on their title (events are filtered before they get here). */
   query: string;
   show: { events: boolean; tasks: boolean; checklists: boolean; windows: boolean; oncall: boolean };
@@ -73,7 +75,13 @@ function windowParts(w: WindowOut, day: string, zone: string): Placed[] {
   return partsOf(w, { start: w.starts_at, end: w.ends_at, all_day: false } as EventOut, zone).filter(p => p.day === day);
 }
 
-export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; work: WorkItem[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: PtoOut[]; /** Ids of the PTO that carries its name on this day: a run is named once, on its first day, on Monday, or on the first day shown. */ ptoNamed: Set<string> }
+/** Days off as a calendar shows them. */
+export interface Off { id: string; start_date: string; text: string; tone: string; note?: string }
+const offOf = (d: ViewData, p: AwayOut | PtoOut): Off => (isFull(p) && p.mine
+  ? { ...p, text: `PTO, ${PTO_NAMES[p.kind]}`, tone: ptoTone(p.kind) }
+  : { id: p.id, start_date: p.start_date, text: `${d.peopleNames?.[p.person_id] ?? "Someone"} away`, tone: ptoTone("other") });
+
+export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; work: WorkItem[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: Off[]; /** Ids of the PTO that carries its name on this day: a run is named once, on its first day, on Monday, or on the first day shown. */ ptoNamed: Set<string> }
 
 export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   const out: DayItems = { allDay: [], timed: [], tasks: [], work: [], freezes: [], maint: [], pto: [], ptoNamed: new Set() };
@@ -89,7 +97,7 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
   out.work = (d.work ?? []).filter(w => w.due === day && d.show.tasks && match(w.title));
   if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
-  if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date && match(`PTO, ${PTO_NAMES[p.kind]} ${p.note ?? ""}`));
+  if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date).map(p => offOf(d, p)).filter(p => match(`${p.text} ${p.note ?? ""}`));
   // By time of day, so the rest of an event that began the day before comes first.
   out.timed.sort((a, b) => a.part.top - b.part.top);
   for (const p of out.pto) if (lead || day === p.start_date || weekdayIndex(day) === 0) out.ptoNamed.add(p.id);
@@ -204,8 +212,8 @@ export function rotaSegments(d: ViewData, days: string[]): RotaSegment[] {
 }
 
 /** One bar over a run of days: only the day that is `named` says what it is, the others are the same bar without text. */
-export const PtoChip = ({ p, named = true }: { p: PtoOut; named?: boolean }) => (
-  <span className={`${styles.item} ${styles.pto} ${ptoTone(p.kind)} ${named ? "" : styles.ptoCont}`} title={p.note || undefined}>{named ? `PTO, ${PTO_NAMES[p.kind]}` : <span className={styles.sr}>{`PTO, ${PTO_NAMES[p.kind]}`}</span>}</span>
+export const PtoChip = ({ p, named = true }: { p: Off; named?: boolean }) => (
+  <span className={`${styles.item} ${styles.pto} ${p.tone} ${named ? "" : styles.ptoCont}`} title={p.note || undefined}>{named ? p.text : <span className={styles.sr}>{p.text}</span>}</span>
 );
 
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
