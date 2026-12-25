@@ -237,7 +237,7 @@ CHANGES = [
     ),
     _change(
         "pto_create",
-        "Add the person's own days off (the person marked Me in calendar_people).",
+        "Add or ask for the person's own days off, never someone else's. The plan says when they wait for an approval.",
         "/pto/plan",
         ("POST", "/pto"),
         {
@@ -250,7 +250,7 @@ CHANGES = [
     ),
     _change(
         "pto_save",
-        "Change days off: only the fields you give change. id and version from calendar_pto.",
+        "Change the person's own days off (mine in calendar_pto): only the fields you give change. New dates are asked again.",
         "/pto/{pto_id}/plan",
         ("PUT", "/pto/{pto_id}"),
         {
@@ -383,10 +383,23 @@ PACK = {
         ),
         _tool(
             "calendar_pto",
-            "The person's own days off: id, kind, dates, note and version.",
+            "Days off, by person_id (names in calendar_people): the person's own ones (mine) and the "
+            "ones they may approve with kind, note, state and reason; of everyone else only the "
+            "approved days, never why. Approving is done in Calendar, by the person.",
             "/api/calendar/pto",
             {},
-            ["id", "kind", "start_date", "end_date", "note", "version"],
+            [
+                "id",
+                "person_id",
+                "mine",
+                "kind",
+                "start_date",
+                "end_date",
+                "note",
+                "state",
+                "reason",
+                "version",
+            ],
         ),
         _tool(
             "calendar_status",

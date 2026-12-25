@@ -17,6 +17,9 @@ const at = (local: string) => instant(local, zone).toISOString();
 const person = (id: string, name: string, extra: object = {}) => ({ id, name, email: "", phone: "", pager: "", role: "", is_me: false, ...extra });
 const shift = (id: string, person_id: string, name: string, role: string, from: string, to: string, override_of: string | null = null) =>
   ({ id, person_id, name, role, override_of, starts_at: at(from), ends_at: at(to), added_at: "2026-12-01T00:00:00Z" });
+/** Maria's own days off, as the server gives them to Maria. */
+const off = (id: string, start_date: string, end_date: string, extra: object = {}) =>
+  ({ id, person_id: "p_maria", kind: "vacation", start_date, end_date, note: "", version: "v1", state: "approved", reason: "", decided_by: null, mine: true, ...extra });
 
 let calls: { url: string; method: string; body?: Record<string, unknown> }[];
 let windows: object[];
@@ -25,7 +28,6 @@ let people: object[];
 let pto: object[];
 let ptoRefusal = "";
 let oncallFails = false;
-let days: { pto_days: number | null; national_days: number | null } = { pto_days: 25, national_days: 10 };
 let oncallCut = false;
 let postHangs = false;
 let ptoDeleteFails = false;
@@ -38,7 +40,7 @@ beforeEach(() => {
   calls = [];
   windows = [];
   people = [
-    person("p_maria", "Maria", { role: "SRE", is_me: true, email: "maria@example.com", phone: "+40 700 000 001", pager: "maria-pd" }),
+    person("p_maria", "Maria", { role: "SRE", is_me: true, email: "maria@example.com", phone: "+40 700 000 001", pager: "maria-pd", pto_days: 25, national_days: 10, approver: "Ana" }),
     person("p_andrei", "Andrei", { role: "Platform" }),
     person("p_elena", "Elena", { phone: "+40 700 000 003" }),
   ];
@@ -53,7 +55,6 @@ beforeEach(() => {
   ptoRefusal = "";
   oncallFails = oncallCut = postHangs = ptoDeleteFails = false;
   shiftRefusals = 0;
-  days = { pto_days: 25, national_days: 10 };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -62,7 +63,7 @@ beforeEach(() => {
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/windows")) return answer(windows);
-    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", ...days });
+    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: null, national_days: null });
     if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (url === "/api/calendar/people" && method === "GET") return answer(people);
     if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
@@ -76,6 +77,7 @@ beforeEach(() => {
       if (oncallFails) return { ok: false, status: 500, statusText: "", json: async () => ({ detail: "The rota could not be read." }), text: async () => "" } as Response;
       return { ...answer(rota), headers: new Headers(oncallCut ? { "X-Truncated": "1" } : {}) } as Response;
     }
+    if (url === "/api/calendar/pto" && method === "POST") return answer({ ...off("new", "", ""), ...JSON.parse(String(init!.body)), state: "requested" });
     if (postHangs && method === "POST" && url === "/api/calendar/oncall") return new Promise<Response>(() => {});
     if (url.startsWith("/api/calendar/checklists")) return answer([]);
     if (url.startsWith("/api/calendar/status")) return answer({ zone, dropped: [], reminder_problems: [] });
@@ -164,7 +166,7 @@ describe("On call", () => {
   });
 
   it("says in the dialog when days off could not be removed", async () => {
-    pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }];
+    pto = [off("t1", "2026-12-24", "2026-12-31")];
     ptoDeleteFails = true;
     const user = await open("People and PTO");
     await user.click(await screen.findByRole("button", { name: /^Remove Vacation from/ }));
@@ -237,7 +239,7 @@ describe("On call", () => {
   });
 
   it("names every overlap with PTO, the first ones and a count (R7)", async () => {
-    pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }];
+    pto = [off("t1", "2026-12-24", "2026-12-31")];
     rota = [
       shift("m1", "p_maria", "Maria", "primary", "2026-12-21T09:00", "2026-12-24T12:00"),
       shift("m2", "p_maria", "Maria", "primary", "2026-12-26T09:00", "2026-12-27T09:00"),
@@ -297,7 +299,7 @@ describe("On call", () => {
   });
 
   it("shows days off in the PTO lane, warns of the shift, and shows them in the month", async () => {
-    pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }];
+    pto = [off("t1", "2026-12-24", "2026-12-31")];
     const user = await open();
     expect(await bar(/^Vacation, Thu 24 Dec to Thu 31 Dec/)).toBeTruthy();
     expect(await screen.findByText("You are on call during your PTO.")).toBeTruthy();
@@ -344,6 +346,31 @@ describe("People and PTO", () => {
     expect(screen.getByText("You are on call.")).toBeTruthy();
     await user.click(within(screen.getByRole("dialog", { name: "Add days off" })).getByRole("button", { name: "Add days off" }));
     await waitFor(() => expect(posted("/api/calendar/pto")).toEqual({ kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }));
+    expect((await screen.findByText(/^Sent\. Ana can approve Thu 24 Dec to Thu 31 Dec/)).getAttribute("role")).toBe("status");
+  });
+
+  it("lets a person ask for more days than are left, and says so", async () => {
+    people = [person("p_maria", "Maria", { is_me: true, email: "maria@example.com", pto_days: 3, national_days: null })];
+    pto = [off("w1", "2026-12-28", "2026-12-28", { state: "requested" })];
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
+    typeDate(screen.getByLabelText("From"), "2026-12-29");
+    typeDate(screen.getByLabelText("To"), "2026-12-31");
+    expect(await screen.findByText(/That is 1 day more than you have left in 2026\. You can still ask\./)).toBeTruthy();
+    expect((within(screen.getByRole("dialog", { name: "Add days off" })).getByRole("button", { name: "Add days off" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows what waits, who answered and why it was rejected", async () => {
+    pto = [
+      off("w1", "2026-12-28", "2026-12-28", { state: "requested" }),
+      off("r1", "2026-12-30", "2026-12-30", { state: "rejected", reason: "Release week", decided_by: "Ana" }),
+    ];
+    await open("People and PTO");
+    expect(await screen.findByText("Ana: Release week")).toBeTruthy();
+    const box = within(screen.getByRole("region", { name: /PTO balance/ }));
+    expect(box.getAllByText("Waiting")[0].parentElement!.textContent).toContain("1");
+    expect(box.getByText("25", { selector: "div > b:first-child" })).toBeTruthy(); // nothing used yet
   });
 
   it("shows the server's refusal when days off overlap existing ones (R2)", async () => {
@@ -358,7 +385,7 @@ describe("People and PTO", () => {
   });
 
   it("says the days overlap existing days off instead of showing a count (R32)", async () => {
-    pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-25", note: "" }];
+    pto = [off("t1", "2026-12-24", "2026-12-25")];
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
     await user.click(screen.getByRole("button", { name: "Add days off" }));
@@ -384,47 +411,22 @@ describe("People and PTO", () => {
     await user.click(screen.getByRole("button", { name: "2027" }));
     await user.click(screen.getByRole("button", { name: "Add days off" }));
     expect(await screen.findByText("January 2027")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Days off in 2027" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "My days off in 2027" })).toBeTruthy();
   });
 
-  it("edits days per year with the stepper: Save writes, Cancel and blur do not", async () => {
-    const user = await open("People and PTO");
-    await screen.findByText("maria@example.com");
-    await user.click(screen.getByRole("button", { name: "Change days per year" }));
-    const field = screen.getByRole("textbox", { name: "Days per year" });
-    await user.keyboard("{ArrowUp}{Shift>}{ArrowUp}{/Shift}");
-    expect((field as HTMLInputElement).value).toBe("31");
-    await user.tab();
-    await user.tab(); // leaving the field saves nothing
-    expect(calls.some(c => c.method === "PUT" && c.url === "/api/calendar/oncall-settings")).toBe(false);
-    await user.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
-    expect(screen.queryByRole("textbox", { name: "Days per year" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Change days per year" }));
-    await user.keyboard("{ArrowDown}{Enter}");
-    await waitFor(() => expect(calls.find(c => c.method === "PUT" && c.url === "/api/calendar/oncall-settings")?.body).toEqual({ pto_days: 24 }));
-  });
-
-  it("invents no days per year: empty until the person sets them (work-R7)", async () => {
-    days = { pto_days: null, national_days: null };
+  it("invents no days per year: says so until an admin sets them (work-R7)", async () => {
+    people = [person("p_maria", "Maria", { is_me: true, email: "maria@example.com", pto_days: null, national_days: null })];
     await open("People and PTO");
     await screen.findByText("maria@example.com");
-    expect(screen.getByText("Not set yet. Enter your days per year.")).toBeTruthy();
-    expect(screen.getByText("Not set yet. Enter your national days per year.")).toBeTruthy();
+    expect(screen.getByText("No vacation days per year set yet. A Calendar admin sets them.")).toBeTruthy();
+    expect(screen.getByText("No national days per year set yet. A Calendar admin sets them.")).toBeTruthy();
     expect(screen.queryByText(/days left/)).toBeNull();
   });
 
-  it("refuses a days per year outside 0 to 366 right under the field", async () => {
-    const user = await open("People and PTO");
-    await screen.findByText("maria@example.com");
-    await user.click(screen.getByRole("button", { name: "Change national days" }));
-    await user.clear(screen.getByRole("textbox", { name: "National days" }));
-    await user.type(screen.getByRole("textbox", { name: "National days" }), "400{Enter}");
-    expect((await screen.findByRole("alert")).textContent).toMatch(/0 to 366/);
-    expect(calls.some(c => c.method === "PUT")).toBe(false);
-  });
-
   it("adds a person and removes one after asking", async () => {
-    rota = rota.filter(s => (s as { id: string }).id !== "a1"); // Andrei has no shift coming up, so he can go
+    rota = rota.filter(s => (s as { id: string }).id !== "a1"); // Andrei has no shift coming up, so they can go
+    people.push(person("p_lee", "Lee", { account_id: "u-lee" }));
+    pto = [off("n1", "2026-12-24", "2026-12-24", { person_id: "p_andrei", mine: false }), off("n2", "2026-12-24", "2026-12-24", { person_id: "p_lee", mine: false })];
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
     await user.click(screen.getByRole("button", { name: "Add person" }));
@@ -432,9 +434,13 @@ describe("People and PTO", () => {
     await user.type(screen.getByLabelText("Phone"), "+40 700 000 009");
     const form = screen.getByRole("dialog", { name: "Add person" });
     await user.click(within(form).getByRole("button", { name: "Add person" }));
-    await waitFor(() => expect(posted("/api/calendar/people")).toMatchObject({ name: "Ola", phone: "+40 700 000 009", is_me: false }));
+    await waitFor(() => expect(posted("/api/calendar/people")).toMatchObject({ name: "Ola", phone: "+40 700 000 009" }));
 
+    await user.click(screen.getByRole("button", { name: "Remove Lee" }));
+    expect((await screen.findByRole("alertdialog", { name: "Remove person" })).textContent).toContain("This works only once their account is gone from OmniKrux. It also deletes one entry of their days off for good, past ones too.");
+    await user.click(screen.getByRole("button", { name: "Keep person" }));
     await user.click(screen.getByRole("button", { name: "Remove Andrei" }));
+    expect((await screen.findByRole("alertdialog", { name: "Remove person" })).textContent).toContain("This also deletes one entry of their days off for good, past ones too.");
     await user.click(await screen.findByRole("button", { name: "Yes, remove person" }));
     await waitFor(() => expect(calls.some(c => c.method === "DELETE" && c.url === "/api/calendar/people/p_andrei")).toBe(true));
   });
@@ -464,16 +470,21 @@ describe("People, one save and read only", () => {
     expect(calls.filter(c => c.method === "POST" && c.url === "/api/calendar/people").length).toBe(1);
   });
 
-  it("turns every write button off for a Viewer, with the reason", async () => {
+  it("lets a Viewer ask for days off and nothing else, and shows others only as away", async () => {
     grantsFixture.current = [{ app: "calendar", role: "viewer", scope: {} }];
-    await open("People and PTO");
+    people = [person("p_maria", "Maria", { is_me: true, email: "maria@example.com" }), person("p_andrei", "Andrei")];
+    pto = [{ id: "o1", person_id: "p_andrei", start_date: "2026-12-28", end_date: "2026-12-29" }];
+    const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
-    for (const name of ["Add person", "Add days off"]) {
-      const b = screen.getByRole("button", { name }) as HTMLButtonElement;
-      expect(b.disabled).toBe(true);
-      expect(b.title).toMatch(/Operator/);
-    }
-    expect(screen.queryByRole("dialog", { name: "Add person" })).toBeNull();
+    const add = screen.getByRole("button", { name: "Add person" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    expect(add.title).toMatch(/Operator/);
+    expect(screen.queryByRole("button", { name: /^Time off for/ })).toBeNull();
+    expect(screen.queryByText("Waiting for your answer")).toBeNull();
+    const away = await screen.findByRole("region", { name: "Who else is away" });
+    expect(within(away).getByRole("listitem").textContent).toMatch(/Andrei.*Mon 28 Dec to Tue 29 Dec$/);
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
+    expect(screen.getByRole("dialog", { name: "Add days off" })).toBeTruthy();
   });
 });
 

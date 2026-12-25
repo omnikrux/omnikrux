@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from omnikrux.hub import HUB_VERSION
 from omnikrux.security.identity import HEADER, Identity
 
 
@@ -29,6 +30,19 @@ class FakeHub:
     credential_calls: list[dict] = field(default_factory=list)
     # per account id: the people who may use it; an account not here is everyone's
     reach: dict[str, set[str]] = field(default_factory=dict)
+    # everyone in OmniKrux, and the role each holds on Calendar (None: no grant)
+    team: list[dict] = field(
+        default_factory=lambda: [{"id": "u-ada", "name": "Ada", "email": "ada@example.test"}]
+    )
+    roles: dict[str, str | None] = field(default_factory=lambda: {"u-ada": "admin"})
+    away: set[str] = field(default_factory=set)  # no sign-in lately: only `standing` counts them
+    team_down: bool = False
+
+    def join(self, name: str, role: str | None = "viewer") -> None:
+        """One more account, `u-<name>`."""
+        person = f"u-{name.lower()}"
+        self.team.append({"id": person, "name": name, "email": f"{name.lower()}@example.test"})
+        self.roles[person] = role
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -37,7 +51,7 @@ class FakeHub:
         @api.post("/internal/apps/heartbeat")
         async def beat(request: Request) -> dict:
             hub.heartbeats.append(await request.json())
-            return {"hub_version": "0.2.0", "state": "running"}
+            return {"hub_version": HUB_VERSION, "state": "running"}
 
         @api.post("/internal/audit")
         async def audit(request: Request):
@@ -76,6 +90,24 @@ class FakeHub:
             if isinstance(answer, tuple):
                 return JSONResponse({"detail": answer[1]}, status_code=answer[0])
             return answer
+
+        @api.get("/internal/team")
+        async def team():
+            if hub.team_down:
+                return JSONResponse({"detail": "down"}, status_code=503)
+            return {"people": hub.team}
+
+        @api.post("/internal/people/check")
+        async def check(request: Request) -> dict:
+            body = await request.json()
+            hidden = set() if body.get("standing") else hub.away
+            held = {i: None if i in hidden else hub.roles.get(i) for i in body["ids"]}
+            return {
+                "grants": {},
+                "by_id": {
+                    i: [{"role": r, "app": "calendar"}] if r else [] for i, r in held.items()
+                },
+            }
 
         @api.post("/internal/notify")
         async def notify(request: Request):

@@ -2,7 +2,7 @@ import asyncio
 
 from sqlalchemy import create_engine, text
 
-from omnikrux.calendar import oncall
+from omnikrux.calendar import time_off
 from omnikrux.db import CALENDAR_CHAIN, upgrade_chain
 
 API = "/api/calendar"
@@ -12,6 +12,12 @@ async def person(cal, name, **more):
     made = await cal.client.post(f"{API}/people", json={"name": name, **more})
     assert made.status_code == 200, made.text
     return made.json()["id"]
+
+
+async def join(cal, person_id, account="u-ada", **more):
+    url = f"{API}/people/{person_id}/time-off"
+    joined = await cal.client.put(url, json={"account_id": account, **more})
+    assert joined.status_code == 200, joined.text
 
 
 async def shifts(cal, **body):
@@ -133,14 +139,14 @@ async def test_override_takes_the_role_and_must_fit_inside(cal):
 
 
 async def test_people_api(cal):
-    ana = await person(cal, "Ana", email="ana@example.test", phone="+40 700 000 001", is_me=True)
+    ana = await person(cal, "Ana", email="ana@example.test", phone="+40 700 000 001")
     dan = await person(cal, "Dan", pager="dan-pager", role="DBA")
     taken = await cal.client.post(f"{API}/people", json={"name": " ana "})
     assert taken.status_code == 409 and taken.json()["detail"]["code"] == "name_taken"
     bad = await cal.client.post(f"{API}/people", json={"name": "X", "email": "not an email"})
     assert bad.status_code == 422
-    # Exactly one Me: marking Dan clears Ana; Me is listed first.
-    await cal.client.put(f"{API}/people/{dan}", json={"name": "Dan", "role": "DBA", "is_me": True})
+    # The caller's own record is listed first.
+    await join(cal, dan)
     listed = (await cal.client.get(f"{API}/people")).json()
     assert [(p["name"], p["is_me"]) for p in listed] == [("Dan", True), ("Ana", False)]
     assert listed[1]["email"] == "ana@example.test"
@@ -169,35 +175,6 @@ async def test_people_api(cal):
     assert audits and all("example.test" not in str(a) and "+40" not in str(a) for a in audits)
 
 
-async def test_pto_belongs_to_me_and_blocks_removing_me(cal):
-    body = {
-        "kind": "vacation",
-        "start_date": "2026-12-24",
-        "end_date": "2026-12-31",
-        "note": "SECRET",
-    }
-    no_me = await cal.client.post(f"{API}/pto", json=body)
-    assert no_me.status_code == 422 and no_me.json()["detail"]["code"] == "no_me"
-    me = await person(cal, "Me Myself", is_me=True)
-    made = (await cal.client.post(f"{API}/pto", json=body)).json()
-    assert (made["person_id"], made["kind"], made["end_date"]) == (me, "vacation", "2026-12-31")
-    backwards = {**body, "end_date": "2026-12-20"}
-    assert (await cal.client.post(f"{API}/pto", json=backwards)).status_code == 422
-    changed = await cal.client.put(f"{API}/pto/{made['id']}", json={**body, "kind": "sick"})
-    assert changed.json()["kind"] == "sick"
-    # Me moves with the days off; nobody can stop being Me without someone else taking it.
-    other = await person(cal, "Other", is_me=True)
-    assert [p["person_id"] for p in (await cal.client.get(f"{API}/pto")).json()] == [other]
-    unmark = await cal.client.put(f"{API}/people/{other}", json={"name": "Other"})
-    assert unmark.json()["detail"]["code"] == "keep_me"
-    assert (await cal.client.delete(f"{API}/people/{me}")).status_code == 204
-    assert (await cal.client.delete(f"{API}/people/{other}")).json()["detail"]["code"] == "in_use"
-    assert (await cal.client.delete(f"{API}/pto/{made['id']}")).status_code == 204
-    assert (await cal.client.get(f"{API}/pto")).json() == []
-    audits = [a for a in cal.hub.audits if a["action"].startswith("calendar_pto_")]
-    assert len(audits) == 3 and all("SECRET" not in str(a) for a in audits)
-
-
 async def test_settings_start_empty_and_are_checked(cal):
     # No invented allowance (work-R7): empty until the person sets it.
     assert (await cal.client.get(f"{API}/oncall-settings")).json() == {
@@ -206,11 +183,12 @@ async def test_settings_start_empty_and_are_checked(cal):
         "national_days": None,
     }
     saved = await cal.client.put(
-        f"{API}/oncall-settings", json={"handover": "08:30", "pto_days": 21, "national_days": 12}
+        f"{API}/oncall-settings", json={"handover": "08:30", "pto_days": 21}
     )
-    assert saved.json() == {"handover": "08:30", "pto_days": 21, "national_days": 12}
+    # the days per year are each person's own now, and a Calendar admin's to set
+    assert saved.json() == {"handover": "08:30", "pto_days": None, "national_days": None}
     assert (await cal.client.get(f"{API}/oncall-settings")).json()["handover"] == "08:30"
-    bad = await cal.client.put(f"{API}/oncall-settings", json={"handover": "25:00", "pto_days": 21})
+    bad = await cal.client.put(f"{API}/oncall-settings", json={"handover": "25:00"})
     assert bad.status_code == 422
 
 
@@ -267,16 +245,7 @@ def test_national_days_setting_is_not_invented_and_old_data_kept(tmp_path):
     assert [tuple(k) for k in kinds] == [("sick",)]
 
 
-async def test_national_day_is_a_pto_kind(cal):
-    me = (await cal.client.post(f"{API}/people", json={"name": "Me", "is_me": True})).json()["id"]
-    body = {"kind": "national", "start_date": "2026-12-01", "end_date": "2026-12-01", "note": ""}
-    made = await cal.client.post(f"{API}/pto", json=body)
-    assert made.status_code == 200 and made.json()["kind"] == "national" and me
-
-
 async def test_overlapping_days_off_are_refused_and_named(cal):
-    await person(cal, "Me", is_me=True)
-
     def body(kind, start, end):
         return {"kind": kind, "start_date": start, "end_date": end, "note": ""}
 
@@ -305,7 +274,7 @@ async def test_overlapping_days_off_are_refused_and_named(cal):
 def test_day_names_name_each_month_and_keep_gaps() -> None:
     from datetime import date
 
-    from omnikrux.calendar.oncall import day_names
+    from omnikrux.calendar.time_off import day_names
 
     assert day_names([date(2026, 12, 10), date(2026, 12, 11)]) == "Thu 10 and Fri 11 Dec"
     assert day_names([date(2026, 11, 30), date(2026, 12, 1)]) == "Mon 30 Nov and Tue 1 Dec"
@@ -334,14 +303,13 @@ async def test_two_requests_at_once_make_one_person(cal):
 
 
 async def test_two_adds_at_once_cannot_overlap(cal, monkeypatch):
-    checked = oncall.refuse_overlap
+    checked = time_off.refuse_overlap
 
     async def slow(*args):
         await checked(*args)
         await asyncio.sleep(0.3)  # the other request gets its turn between check and save
 
-    monkeypatch.setattr(oncall, "refuse_overlap", slow)
-    await person(cal, "Me Myself", is_me=True)
+    monkeypatch.setattr(time_off, "refuse_overlap", slow)
     body = {"kind": "vacation", "start_date": "2027-02-01", "end_date": "2027-02-05"}
     both = await asyncio.gather(*(cal.client.post(f"{API}/pto", json=body) for _ in range(2)))
     assert sorted(r.status_code for r in both) == [200, 422], [r.text for r in both]

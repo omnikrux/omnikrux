@@ -60,11 +60,23 @@ export type Role = "primary" | "secondary";
 export interface ShiftOut { id: string; person_id: string | null; name: string; role: Role; override_of: string | null; starts_at: string; ends_at: string; added_at: string; version: string }
 export interface ShiftIn { person_id: string; role: Role; starts_at: string; ends_at: string; version?: string }
 export interface RotationIn { person_ids: string[]; role: Role; override_of?: string | null; starts_at: string; ends_at: string; repeat: { cycle_days: number; count: number } | null }
-export interface PersonIn { name: string; email: string; phone: string; pager: string; role: string; is_me: boolean; version?: string }
-export interface PersonOut extends PersonIn { id: string; version: string }
+export interface PersonIn { name: string; email: string; phone: string; pager: string; role: string; version?: string }
+/** `is_me` is the caller's own record. The allowance and approver come only for one's own record, for its approver and for Calendar admins; the accounts only for admins. */
+export interface PersonOut extends PersonIn {
+  id: string; version: string; is_me: boolean;
+  pto_days?: number | null; national_days?: number | null; approver?: string | null;
+  account_id?: string | null; approver_id?: string | null; time_off_version?: string;
+}
+export interface TimeOffIn { account_id: string | null; approver_id: string | null; pto_days: number | null; national_days: number | null; version?: string }
 export type PtoKind = "vacation" | "national" | "sick" | "other";
 export interface PtoIn { kind: PtoKind; start_date: string; end_date: string; note: string; version?: string }
-export interface PtoOut extends PtoIn { id: string; person_id: string; version?: string }
+/** All that others see of someone's approved days off: that the person is away. */
+export interface AwayOut { id: string; person_id: string; start_date: string; end_date: string }
+/** Days off in full: only for the person, their approver and Calendar admins. `on_call` and `also_away` come only on a request the caller can answer. */
+export interface PtoOut extends AwayOut {
+  kind: PtoKind; note: string; version: string; state: "requested" | "approved" | "rejected"; reason: string; decided_by: string | null; mine: boolean;
+  on_call?: Role[]; also_away?: string[];
+}
 export interface OncallSettings { handover: string; pto_days: number | null; national_days: number | null }
 
 export interface StatusOut {
