@@ -6,12 +6,14 @@ import { Drawer } from "./Drawer";
 import s from "./HubSettings.module.css";
 
 const key = (x: Share) => `${x.kind}:${x.id}`;
+/** What the sharing form starts from: the full list, then the busy-only one. */
+const listed = (a: Account): Share[] => [...(a.shared_with ?? []), ...(a.busy_with ?? []).map(x => ({ ...x, level: "busy" as const }))];
 
 /** Who else may use an account (people, or single sign-on groups), and handing it to its real owner. Only the owner opens it; a mailbox and its calendar from one connect change together. */
 export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Account[]; onClose: () => void; onChanged: () => void }) {
   const account = accounts[0];
   const people = useQuery({ queryKey: ["hub", "account-people"], queryFn: getAccountPeople, retry: false });
-  const [shares, setShares] = useState<Share[]>(account.shared_with ?? []);
+  const [shares, setShares] = useState<Share[]>(listed(account));
   const [pick, setPick] = useState("");
   const [group, setGroup] = useState("");
   const [owner, setOwner] = useState("");
@@ -27,6 +29,8 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
   const others = people.data?.users.filter(u => u.id !== people.data?.me) ?? [];
   const chosen = () => { const [kind, ...rest] = pick.split(":"); add({ kind: kind as Share["kind"], id: rest.join(":") }); setPick(""); };
   const target = others.find(u => u.id === owner);
+  const canBusy = accounts.some(a => a.provider !== "imap"); // only a calendar can be shared as busy times
+  const setLevel = (x: Share, level: "full" | "busy") => setShares(shares.map(y => key(y) === key(x) ? { ...y, level } : y));
 
   /** One by one, so a retry after a half done pair skips the account that is no longer ours. */
   async function handOver(to: string) {
@@ -40,7 +44,7 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
   const refused = useRef<string | null>(null); // the account whose save was refused, so "Load" shows that one's list
   async function saveShares(use: Record<string, string | null | undefined> = versions) {
     setBusy(true); setError(null);
-    const done = await Promise.allSettled(accounts.map(a => putShares(a.id, shares, use[a.id])));
+    const done = await Promise.allSettled(accounts.map(a => putShares(a.id, a.provider === "imap" ? shares.filter(x => x.level !== "busy") : shares, use[a.id])));
     setVersions(Object.fromEntries(accounts.map((a, i) => { const r = done[i]; return [a.id, r.status === "fulfilled" ? r.value.version : use[a.id]]; })));
     const bad = done.find(r => r.status === "rejected");
     refused.current = bad ? accounts[done.indexOf(bad)].id : null;
@@ -58,7 +62,7 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
     setBusy(true);
     try {
       const now = await fresh();
-      setShares((now.find(a => a.id === refused.current) ?? now[0]).shared_with ?? []);
+      setShares(listed(now.find(a => a.id === refused.current) ?? now[0]));
       setVersions(Object.fromEntries(now.map(a => [a.id, a.version])));
       setError(null);
       picker.current?.focus();
@@ -78,7 +82,10 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
     <div className={s.form}>
       {shares.length === 0 ? <p className={s.sm}>Not shared. Only you can use it.</p>
         : <ul className={s.chips} aria-label="Shared with">{shares.map(x => <li key={key(x)} className={s.chip}>{name(x)}
+          {canBusy && <select aria-label={`What ${name(x)} sees`} value={x.level === "busy" ? "busy" : "full"} onChange={e => setLevel(x, e.target.value as "full" | "busy")}>
+            <option value="full">Everything</option><option value="busy">Only when I am busy</option></select>}
           <button type="button" className={s.btn} aria-label={`Stop sharing with ${name(x)}`} onClick={() => setShares(shares.filter(y => key(y) !== key(x)))}>Remove</button></li>)}</ul>}
+      {shares.some(x => x.level === "busy") && <p className={s.sm}>They see that you are busy, not why.</p>}
       <div className={s.inline}>
         <label className={s.field}>Add a person or group
         <select ref={picker} value={pick} onChange={e => setPick(e.target.value)}>
