@@ -87,14 +87,14 @@ describe("grade", () => {
     items = [{ ...cost, id: "c1", rule: "unattached-disk", title: "Disk attached to nothing", saves_usd: 12 }, { ...cost, id: "c2", rule: "old-snapshot", title: "Old snapshot", saves_usd: null }, finding];
     saving = { usd: 12, unknown: 1 };
     open();
-    expect(await screen.findByText("About $12 a month, public list price")).toBeTruthy();
+    expect(await screen.findByText("About $12.00 a month, public list price")).toBeTruthy();
     expect(screen.getAllByText("Price not known")).toHaveLength(1);
-    expect(screen.getByText(/Cleaning these up saves about \$12 a month. 1 has no known price./)).toBeTruthy();
+    expect(screen.getByText(/Cleaning these up saves about \$12\.00 a month. 1 has no known price./)).toBeTruthy();
   });
 
   it.each([
     [{ usd: 0, unknown: 3 }, "3 have no known price.", /saves about/],
-    [{ usd: 12, unknown: 0 }, /saves about \$12 a month\./, /no known price/],
+    [{ usd: 12, unknown: 0 }, /saves about \$12\.00 a month\./, /no known price/],
   ])("says only what is true in the sum line: %o", async (sum, shown, hidden) => {
     items = [{ ...finding, category: "cost", severity: "low" as const, saves_usd: sum.usd || null }];
     saving = sum;
