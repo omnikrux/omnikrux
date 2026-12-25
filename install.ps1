@@ -1,5 +1,5 @@
-# Installs OmniKrux with Docker Compose from Windows PowerShell. It makes a folder "omnikrux"
-# here, gets docker-compose.yml, writes the join keys that are missing into .env, starts the apps
+# Installs OmniKrux with Docker Compose from Windows PowerShell. It makes a folder "omnikrux" here
+# (or uses this one, in a clone or an earlier install), gets docker-compose.yml, writes the join keys that are missing into .env, starts the apps
 # and waits until the hub answers. Running it again keeps every key and every volume.
 #   .\install.ps1                        the hub and Kubernetes
 #   .\install.ps1 monitoring calendar    add apps
@@ -13,12 +13,12 @@ function Install-OmniKrux([string[]]$Chosen) {
     $apps = 'kubernetes', 'monitoring', 'email', 'calendar', 'infra', 'compliance', 'secops', 'assistant', 'agents'
     $ProgressPreference = 'SilentlyContinue'
 
-    $profiles = @()
+    if ($env:OS -ne 'Windows_NT') { return 'On Linux and macOS use install.sh.' }
     foreach ($app in $Chosen) {
         if ((@('all') + $apps) -cnotcontains $app) { return "Unknown app `"$app`". Choose from: all $apps." }
-        $profiles += '--profile', $app
     }
-    if (-not $profiles) { $profiles = '--profile', 'kubernetes' }
+    # Either would make Compose read another project's files instead of this folder's.
+    if ($env:COMPOSE_FILE -or $env:COMPOSE_ENV_FILES) { return 'Unset COMPOSE_FILE and COMPOSE_ENV_FILES, then run this again.' }
 
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { return 'Docker is not installed: https://docs.docker.com/get-docker/' }
     docker info 2>&1 | Out-Null
@@ -26,7 +26,20 @@ function Install-OmniKrux([string[]]$Chosen) {
     docker compose version 2>&1 | Out-Null
     if ($LASTEXITCODE) { return 'Docker Compose v2 is needed.' }
 
-    $folder = Join-Path $PWD.ProviderPath 'omnikrux'
+    # In a clone or an earlier install, work there instead of nesting another folder.
+    $folder = $PWD.ProviderPath
+    $here = Join-Path $folder 'docker-compose.yml'
+    if (-not ((Test-Path $here) -and (Select-String -Path $here -Pattern 'OMNIKRUX_JOIN_KEY' -Quiet))) {
+        $folder = Join-Path $folder 'omnikrux'
+    }
+    # Whoever can write to the folder decides what Docker runs.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if (Test-Path $folder) {
+        $owner = (Get-Acl $folder).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        if ((Get-Item $folder -Force).LinkType -or @($me, 'S-1-5-18', 'S-1-5-32-544') -notcontains $owner) {
+            return "The folder $folder is a link or someone else's: run this in a folder of your own."
+        }
+    }
     $envFile = Join-Path $folder '.env'
     $project = if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'omnikrux' }
     $hubFilter = '--filter', "label=com.docker.compose.project=$project", '--filter', 'label=com.docker.compose.service=hub'
@@ -37,8 +50,8 @@ function Install-OmniKrux([string[]]$Chosen) {
     # The value .env holds for a name, empty when it has none.
     function Get-EnvValue($name) {
         if (-not (Test-Path $envFile)) { return '' }
-        $found = Get-Content $envFile | Select-String "^\s*$name\s*=\s*(.*)$" | Select-Object -Last 1
-        if ($found) { $found.Matches[0].Groups[1].Value.Trim(' ', '"', "'") } else { '' }
+        $found = Get-Content $envFile | Select-String "^\s*(?:export\s+)?$name\s*=\s*(.*)$" | Select-Object -Last 1
+        if ($found) { ($found.Matches[0].Groups[1].Value -replace '\s#.*$').Trim().Trim('"', "'") } else { '' }
     }
     # Adds NAME=value unless .env already has a value for NAME. Never changes a line.
     function Add-EnvValue($name, $value) {
@@ -48,13 +61,21 @@ function Install-OmniKrux([string[]]$Chosen) {
         [IO.File]::AppendAllText($envFile, "$start$name=$value`n")
     }
 
-    $port = $env:OMNIKRUX_PORT
-    if (-not $port) { $port = Get-EnvValue 'OMNIKRUX_PORT' }
-    if (-not $port) { $port = '8080' }
+    # Apps this install already has are updated with it.
+    $all = @($Chosen) + @(docker ps -a --filter "label=com.docker.compose.project=$project" --format '{{.Names}}' |
+        ForEach-Object { $_ -replace "^$([regex]::Escape($project))-" -replace '-\d+$' } |
+        Where-Object { $apps -ccontains $_ })
+    $all = @($all | Where-Object { $_ } | Select-Object -Unique)
+    if (-not $all) { $all = @('kubernetes') }
+    $profiles = @($all | ForEach-Object { '--profile'; $_ })
+
+    $saved = Get-EnvValue 'OMNIKRUX_PORT'
+    $port = if ($env:OMNIKRUX_PORT) { $env:OMNIKRUX_PORT } elseif ($saved) { $saved } else { '8080' }
+    $hint = if ($saved) { "change OMNIKRUX_PORT in $envFile" } else { 'set $env:OMNIKRUX_PORT to another, for example 8090, and run again' }
     if (-not (docker ps -q @hubFilter)) {
         $client = New-Object Net.Sockets.TcpClient
         $taken = try { $client.Connect('127.0.0.1', [int]$port); $true } catch { $false } finally { $client.Close() }
-        if ($taken) { return "Port $port is taken: set `$env:OMNIKRUX_PORT to another, for example 8090, and run again." }
+        if ($taken) { return "Port $port is taken: $hint." }
     }
 
     if (-not (Test-Path (Join-Path $HOME '.kube\config'))) {
@@ -62,9 +83,18 @@ function Install-OmniKrux([string[]]$Chosen) {
     }
 
     New-Item -ItemType Directory -Force $folder -ErrorAction Stop | Out-Null
-    $ref = if ($env:OMNIKRUX_REF) { $env:OMNIKRUX_REF } else { 'main' }
+    # Only this user, Windows and administrators may change what is in the folder.
+    icacls $folder /inheritance:r /grant:r "*${me}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+    if ($LASTEXITCODE) { Write-Host "Could not limit who changes $folder." }
+    $saved = if ((Get-EnvValue 'OMNIKRUX_SOURCE') -match '#(.*)$') { $Matches[1] } else { '' }
+    $ref = if ($env:OMNIKRUX_REF) { $env:OMNIKRUX_REF } elseif ($saved) { $saved } else { 'main' }
+    if ($saved -and $ref -cne $saved) {
+        return "This install follows `"$saved`": for `"$ref`", change OMNIKRUX_SOURCE in $envFile and delete docker-compose.yml."
+    }
+    # ".." would lead out of the repository.
+    if ($ref -match '\.\.|[^A-Za-z0-9._/-]') { return 'Bad OMNIKRUX_REF.' }
     $compose = Join-Path $folder 'docker-compose.yml'
-    if (-not (Test-Path $compose)) {
+    if (Test-Path $compose) { Write-Host "Using the docker-compose.yml in $folder." } else {
         try {
             Invoke-WebRequest "https://raw.githubusercontent.com/$repo/$ref/docker-compose.yml" -UseBasicParsing -OutFile "$compose.part" -ErrorAction Stop
         } catch { return "Could not download docker-compose.yml of `"$ref`": $($_.Exception.Message)" }
@@ -73,11 +103,10 @@ function Install-OmniKrux([string[]]$Chosen) {
 
     if (-not (Test-Path $envFile)) { New-Item -ItemType File $envFile -ErrorAction Stop | Out-Null }
     # .env holds the keys: only this user may read it, set before a key goes in.
-    if ($env:OS -eq 'Windows_NT') {
-        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        icacls $envFile /inheritance:r /grant:r "*${user}:F" | Out-Null
-        if ($LASTEXITCODE) { Write-Host "Could not limit who reads $envFile." }
-    } else { chmod 600 $envFile }
+    # /reset first: an entry someone added by hand would survive /grant:r.
+    icacls $envFile /reset | Out-Null
+    icacls $envFile /inheritance:r /grant:r "*${me}:F" | Out-Null
+    if ($LASTEXITCODE) { Write-Host "Could not limit who reads $envFile." }
 
     # Without a clone next to it, Compose builds from the public repository.
     if (-not (Test-Path (Join-Path $folder 'Dockerfile'))) { Add-EnvValue 'OMNIKRUX_SOURCE' "https://github.com/$repo.git#$ref" }
@@ -101,7 +130,7 @@ function Install-OmniKrux([string[]]$Chosen) {
     Push-Location $folder
     try {
         docker compose @profiles up -d @build | Out-Host
-        if ($LASTEXITCODE) { return 'Docker Compose could not start OmniKrux, see above.' }
+        if ($LASTEXITCODE) { return 'Docker Compose could not start OmniKrux, see above. If an app is new, delete docker-compose.yml and run again.' }
     } finally { Pop-Location }
 
     $up = $false

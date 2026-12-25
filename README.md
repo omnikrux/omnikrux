@@ -64,11 +64,13 @@ notepad install.ps1
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-**More apps:** name them, or `all`: `sh install.sh monitoring calendar`, `.\install.ps1 all`. From the one-line form: `curl ... | sh -s -- all`. The apps are `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `compliance`, `secops` (Security), `assistant` and `agents` (the agent terminal, which `all` does not start).
+**More apps:** name them, or `all`: `sh install.sh monitoring calendar` or `powershell -ExecutionPolicy Bypass -File .\install.ps1 all`. From the one-line form: `curl ... | sh -s -- all`. The apps are `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `compliance`, `secops` (Security), `assistant` and `agents` (the agent terminal, which `all` does not start).
 
-**Run it again** from the same place at any time: it keeps every key and every volume, and builds the newest version. Your `docker-compose.yml` is never overwritten; delete it to get a newer one. Another port: set `OMNIKRUX_PORT` before the first run.
+**Run it again** from the same place at any time: it keeps every key and every volume, and rebuilds the apps you have from the newest code of the branch you installed. Your `docker-compose.yml` is never overwritten; delete it to get a newer one. Another port: set `OMNIKRUX_PORT` before the first run.
 
-**From a clone:** `git clone https://github.com/omnikrux/omnikrux.git`, then `sh omnikrux/install.sh` (or `.\omnikrux\install.ps1`) builds your copy.
+**On macOS**, while a port-forward is open, other containers on the Mac can reach it; to stop that, run `sudo ifconfig lo0 alias 127.0.0.2` (lost at a restart), remove `OMNIKRUX_PORT_FORWARD_HOST` from `omnikrux/.env` and run the script again.
+
+**From a clone:** `git clone https://github.com/omnikrux/omnikrux.git`, then run `sh install.sh` (or `install.ps1`) inside it: it builds your copy.
 
 Each app has its own join key, a secret it shares only with the hub. To manage them yourself, see [Getting started](https://omnikrux.com/docs/user/getting-started). Upgrading from a single `OMNIKRUX_JOIN_KEY`: run the script, or add one line per app.
 
