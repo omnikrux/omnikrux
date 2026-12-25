@@ -5,7 +5,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from email.header import Header
 from email.message import EmailMessage
@@ -59,7 +59,7 @@ def slack_text(text: str) -> str:
 
 
 def teams_text(text: str) -> str:
-    """Teams reads markdown in a TextBlock: a title can't make links, bold or mentions."""
+    """Teams, Discord and Mattermost read markdown: a title can't make links, images, bold or mentions."""
     return re.sub(r"[\\`*_{}\[\]()<>#+!|~@-]", lambda m: "\\" + m.group(), text)
 
 
@@ -219,10 +219,12 @@ async def _deliver(
         )
         await _post(http, secret["url"], json=webhook_payload(out), headers=headers)
     elif kind == "discord":  # no mention is ever parsed: a title can't ping a server
-        body = {"content": chat_text(out, 2000), "allowed_mentions": {"parse": []}}
+        safe = replace(out, title=teams_text(out.title))
+        body = {"content": chat_text(safe, 2000), "allowed_mentions": {"parse": []}}
         await _post(http, secret["webhook_url"], json=body)
     elif kind == "mattermost":
-        text = chat_text(out).replace("@", "@\u200b")  # no @channel ping
+        safe = replace(out, title=teams_text(out.title).replace("@", "@\u200b"))  # no @channel ping
+        text = chat_text(safe)
         await _post(http, secret["webhook_url"], json={"text": text})
     elif kind == "telegram":
         url = f"https://api.telegram.org/bot{secret['token']}/sendMessage"

@@ -530,9 +530,9 @@ def test_discord_mattermost_telegram_matrix_bodies(hub):
     result = _notify(hub, channels=ids, title=title)
     assert [r["ok"] for r in result["results"]] == [True] * 4
     body = json.loads(hub.outside.to(discord)[0].content)
-    assert body["allowed_mentions"] == {"parse": []} and body["content"].startswith("@everyone")
+    assert body["allowed_mentions"] == {"parse": []} and body["content"].startswith("\\@everyone")
     mm_text = json.loads(hub.outside.to(mm)[0].content)["text"]
-    assert mm_text.startswith("@\u200beveryone") and "/#/calendar/42" in mm_text
+    assert mm_text.startswith("\\@\u200beveryone") and "/#/calendar/42" in mm_text
     sent = json.loads(hub.outside.to(tg)[0].content)
     assert sent["chat_id"] == "-5" and "parse_mode" not in sent
     (put,) = hub.outside.to(MX)
@@ -582,3 +582,28 @@ async def test_a_long_title_is_cut_and_the_link_stays():
         await senders.deliver("telegram", tg, {"token": TG_TOKEN}, out, http, None)
     assert len(sent[0]["content"]) == 2000 and sent[0]["content"].endswith("https://o.example/#/a")
     assert len(sent[1]["text"]) == 4096 and sent[1]["text"].endswith("https://o.example/#/a")
+
+
+def test_a_markdown_title_makes_no_link_or_mention(hub):
+    discord = "https://discord.com/api/webhooks/1/secret"
+    mm = "https://chat.example.com/hooks/secret"
+    ids = [
+        _channel(hub, kind="discord", name="D", secrets={"webhook_url": discord}),
+        _channel(hub, kind="mattermost", name="M", secrets={"webhook_url": mm}),
+    ]
+    hub.outside.on("POST", discord, _ok)
+    hub.outside.on("POST", mm, _ok)
+    link = "/#/calendar/a@b"
+    _notify(
+        hub,
+        channels=ids,
+        title="[Reset](https://evil.example) @everyone ![x](https://e.example/p.png)",
+        link=link,
+    )
+    d = json.loads(hub.outside.to(discord)[0].content)
+    m = json.loads(hub.outside.to(mm)[0].content)["text"]
+    for text in (d["content"], m):
+        assert "[Reset](" not in text and "![x](" not in text
+        assert text.endswith(link)  # our own link arrives unchanged, even with an @ in it
+    assert d["allowed_mentions"] == {"parse": []}
+    assert "@everyone" not in m
