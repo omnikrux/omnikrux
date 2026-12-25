@@ -1,14 +1,14 @@
 """Renewals and key dates, and an optional owner on a task. Old tasks stay without an owner.
 
 Revision ID: c0009
-Revises: c0007
+Revises: c0008
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "c0009"
-down_revision = "c0007"
+down_revision = "c0008"
 branch_labels = None
 depends_on = None
 

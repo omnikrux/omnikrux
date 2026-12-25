@@ -288,7 +288,7 @@ async def test_a_task_keeps_its_owner_unless_told(team):
 def test_old_tasks_stay_without_an_owner(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
     with engine.begin() as conn:
-        upgrade_chain(conn, CALENDAR_CHAIN, "c0007")
+        upgrade_chain(conn, CALENDAR_CHAIN, "c0008")
         conn.execute(
             text(
                 "INSERT INTO calendar_tasks (id, title, lane, position, due_date, notes, steps, "
