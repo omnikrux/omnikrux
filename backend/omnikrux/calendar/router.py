@@ -14,6 +14,7 @@ from omnikrux.calendar import (
     reminders,
     status,
     tasks,
+    time_off,
     windows,
     zones,
 )
@@ -28,9 +29,21 @@ ROLES = role_check(
             "/api/calendar/guests/suggest",
             "/api/calendar/reminders/check",
             "/api/calendar/reminders/{reminder_id}/seen",
+            # a person's own days off, and the answer to a request: `time_off` checks whose
+            "/api/calendar/pto",
+            "/api/calendar/pto/plan",
+            "/api/calendar/pto/{pto_id}",
+            "/api/calendar/pto/{pto_id}/plan",
+            "/api/calendar/pto/{pto_id}/decide",
         }
     ),
-    admin=frozenset({"/api/calendar/zone", "/api/calendar/invite-calendar"}),
+    admin=frozenset(
+        {
+            "/api/calendar/zone",
+            "/api/calendar/invite-calendar",
+            "/api/calendar/people/{person_id}/time-off",
+        }
+    ),
 )
 router = APIRouter(
     prefix="/api/calendar", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]
@@ -49,5 +62,6 @@ router.include_router(reminders.router)
 router.include_router(checklists.router)
 router.include_router(windows.router)
 router.include_router(oncall.router)
+router.include_router(time_off.router)
 router.include_router(status.router)
 router.include_router(invites.router)

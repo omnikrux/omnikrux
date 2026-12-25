@@ -1,49 +1,58 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { failure } from "../../api/http";
 import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
+import { useCan } from "../../api/useCan";
 import { useNeeds } from "../../api/useNeeds";
 import { useReread } from "../api/reread";
-import { addPerson, addPto, putOncallSettings, removePerson, removePto, updatePerson, updatePto } from "../api/client";
-import type { OncallSettings, PersonIn, PersonOut, PtoKind, PtoOut, ShiftOut } from "../api/types";
+import { addPerson, addPto, removePerson, removePto, updatePerson, updatePto } from "../api/client";
+import type { AwayOut, OncallSettings, PersonIn, PersonOut, PtoKind, PtoOut, ShiftOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { monthGrid, weekStart } from "../time";
 import { weekdayIndex } from "../views/items";
 import Panel from "../Panel";
 import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, intent, ptoTone, useLoading, when } from "./bits";
-import Stepper from "./Stepper";
-import { balance, ptoClashes, ptoStatus, workdays, workdaysByYear } from "./oncall";
+import { balance, isAway, isFull, ptoClashes, ptoStatus, workdays, workdaysByYear } from "./oncall";
+import { Elsewhere, Requests, TimeOffPanel, daysText, spanText } from "./TimeOff";
 import css from "./OnCall.module.css";
 
 interface Props {
   people: PersonOut[];
-  /** Every PTO row; only Me's are shown and counted. */
-  pto: PtoOut[];
+  /** One's own in full; of others only the days, unless this person is their approver or an admin. */
+  pto: (AwayOut | PtoOut)[];
+  /** The days off a link from Today points at. */
+  item?: string;
   settings: OncallSettings | undefined;
   rota: ShiftOut[];
   today: string;
   now: Date;
   zone: string;
   onBack(): void;
-  onChanged(what: "people" | "pto" | "oncall-settings"): void; // only that list is refetched (R20)
+  onChanged(what: "people" | "pto"): void; // only that list is refetched (R20)
 }
 
-const EMPTY: PersonIn = { name: "", email: "", phone: "", pager: "", role: "", is_me: false };
+const EMPTY: PersonIn = { name: "", email: "", phone: "", pager: "", role: "" };
 const ROLE_CHIPS = ["SRE", "DBA", "Platform", "Network", "Security"];
-const STATUS_TONE = { Taken: "okx-badge--plain", Planned: "okx-badge--info", Now: "okx-badge--warning" } as const;
+const STATUS_TONE = { Taken: "okx-badge--plain", Planned: "okx-badge--info", Now: "okx-badge--warning", Waiting: "okx-badge--warning", Rejected: "okx-badge--danger" } as const;
 const PEN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M11 2.5l2.5 2.5L6 12.5 3 13l.5-3z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>;
+const SUN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.8" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>;
 const BIN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>;
 
-export default function PeopleAndPto({ people, pto, settings, rota, today, now, zone, onBack, onChanged }: Props) {
+export default function PeopleAndPto({ people, pto, item, settings, rota, today, now, zone, onBack, onChanged }: Props) {
   const reread = useReread();
   const needs = useNeeds("calendar", "operator", "Calendar");
+  const isAdmin = useCan("calendar", "admin");
   const me = people.find(p => p.is_me) ?? null;
-  const mine = me ? pto.filter(p => p.person_id === me.id).sort((a, b) => a.start_date.localeCompare(b.start_date)) : [];
+  const byStart = (a: AwayOut, b: AwayOut) => a.start_date.localeCompare(b.start_date);
+  const mine = pto.filter(isFull).filter(p => p.mine).sort(byStart);
+  const awaySoon = pto.filter(p => isAway(p) && !(isFull(p) && p.mine) && p.end_date >= today).sort(byStart);
   const thisYear = Number(today.slice(0, 4));
   const [year, setYear] = useState(thisYear);
-  const allowed = settings?.pto_days ?? null;
-  const nationalAllowed = settings?.national_days ?? null;
-  const allowanceOf = (k: PtoKind) => (k === "national" ? nationalAllowed : allowed);
+  // A link to one of my own rows shows the year it is in.
+  const linkedYear = mine.find(p => p.id === item)?.start_date.slice(0, 4);
+  useEffect(() => { if (linkedYear) setYear(Number(linkedYear)); }, [linkedYear, item]);
+  // Without a record yet, the days a new one starts with.
+  const allowanceOf = (k: PtoKind) => (k === "national" ? (me ?? settings)?.national_days : (me ?? settings)?.pto_days) ?? null;
   const comingUp = (id: string) => rota.filter(s => s.person_id === id && new Date(s.ends_at) > now).length;
 
   // People form
@@ -51,14 +60,16 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const [form, setForm] = useState<{ id: string | null; body: PersonIn; version?: string } | null>(() => {
     if (!intent.addPerson) return null; // sent here by "Add a person" in a popover
     intent.addPerson = false;
-    return { id: null, body: { ...EMPTY, is_me: !people.some(p => p.is_me) } };
+    return { id: null, body: EMPTY };
   });
   const [rError, setRError] = useState<string | null>(null);
   const addBtn = useRef<HTMLButtonElement>(null);
   const [removing, setRemoving] = useState<PersonOut | null>(null);
   const [pError, setPError] = useState<string | null>(null);
   const [pRefused, setPRefused] = useState<unknown>(null); // a 409 or 404 on save: shown as a notice, the typed text stays
-  const editP = (p: PersonOut | null) => { setForm({ id: p?.id ?? null, version: p?.version, body: p ? { name: p.name, email: p.email, phone: p.phone, pager: p.pager, role: p.role, is_me: p.is_me } : { ...EMPTY, is_me: !me } }); setPError(null); setPRefused(null); setRemoving(null); setRError(null); };
+  const editP = (p: PersonOut | null) => { setForm({ id: p?.id ?? null, version: p?.version, body: p ? { name: p.name, email: p.email, phone: p.phone, pager: p.pager, role: p.role } : EMPTY }); setPError(null); setPRefused(null); setRemoving(null); setRError(null); setTimeOffFor(null); };
+  const [timeOffFor, setTimeOffFor] = useState<string | null>(null);
+  const openTimeOff = (p: PersonOut) => { setForm(null); setRemoving(null); setTimeOffFor(p.id); };
   const setP = (patch: Partial<PersonIn>) => { setForm(f => f && { ...f, body: { ...f.body, ...patch } }); setPError(null); };
   const [busyP, setBusyP] = useState(false);
   const sending = useRef(false); // a second click or Enter before the first save answers must not send again
@@ -93,53 +104,65 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const [dropError, setDropError] = useState<string | null>(null);
   const [oError, setOError] = useState<string | null>(null);
   const [offOpen, setOffOpen] = useState(false);
+  const [sent, setSent] = useState<string | null>(null); // what the server did with the days just saved
   const resetO = () => { setOffOpen(false); setKind("vacation"); setFrom(""); setTo(""); setNote(""); setPtoId(null); setPtoVersion(undefined); setPickEnd(false); setOError(null); setORefused(null); };
-  const editO = (p: PtoOut) => { setOffOpen(true); setKind(p.kind); setFrom(p.start_date); setTo(p.end_date); setNote(p.note); setPtoId(p.id); setPtoVersion(p.version); setMonth(p.start_date.slice(0, 7)); setOError(null); setORefused(null); };
+  const editO = (p: PtoOut) => { setSent(null); setOffOpen(true); setKind(p.kind); setFrom(p.start_date); setTo(p.end_date); setNote(p.note); setPtoId(p.id); setPtoVersion(p.version); setMonth(p.start_date.slice(0, 7)); setOError(null); setORefused(null); };
   const pickDay = (d: string) => {
     setOError(null);
     setYear(Number(d.slice(0, 4)));
     if (!pickEnd || !from || d < from) { setFrom(d); setTo(d); setPickEnd(true); } else { setTo(d); setPickEnd(false); }
   };
   const range = /^\d{4}-\d\d-\d\d$/.test(from) && /^\d{4}-\d\d-\d\d$/.test(to) && from <= to;
-  const others = mine.filter(p => p.id !== ptoId);
-  const candidate: PtoOut | null = range && me ? { id: ptoId ?? "new", person_id: me.id, kind, start_date: from, end_date: to, note } : null;
-  const byYear = range ? workdaysByYear(from, to) : {};
+  const others = mine.filter(p => p.id !== ptoId && p.state !== "rejected");
+  const candidate = range ? { person_id: me?.id ?? "", id: "new", kind, state: "requested" as const, start_date: from, end_date: to } : null;
+  // What is left once everything that waits, this too, is approved.
+  const years = range ? Object.keys(workdaysByYear(from, to)) : [];
+  const after = candidate ? (years.length ? years : [from.slice(0, 4)]).map(y => { const x = balance([...others, candidate], Number(y), allowanceOf(kind) ?? 0, today, kind); return { y, n: x.left - x.waiting }; }) : [];
   const overlap = candidate ? others.find(o => o.start_date <= to && o.end_date >= from) : undefined; // the server refuses it too; say so before showing days
-  const clash = candidate && !overlap ? ptoClashes(rota, [candidate], me!.id, zone).filter(c => c.end > now)[0] : undefined;
+  const clash = candidate && !overlap ? ptoClashes(rota, [candidate], me?.id ?? null, zone).filter(c => c.end > now)[0] : undefined;
   const [busyO, setBusyO] = useState(false);
   const sendingO = useRef(false);
   const sendO = async (body: { kind: PtoKind; start_date: string; end_date: string; note: string }, version?: string) => {
     if (sendingO.current) return;
     sendingO.current = true; setBusyO(true); setORefused(null);
-    try { await (ptoId ? updatePto(ptoId, { ...body, version }) : addPto(body)); resetO(); onChanged("pto"); } catch (err) {
+    try {
+      const row = await (ptoId ? updatePto(ptoId, { ...body, version }) : addPto(body));
+      resetO();
+      setSent(row.state === "requested" ? `Sent. ${me?.approver ?? "A Calendar admin"} can approve ${spanText(row)} now; until then the days do not count as away.` : `Saved: ${spanText(row)}.`);
+      onChanged(me ? "pto" : "people"); // the first days off also make the person's own record
+    } catch (err) {
       if (isChanged(err) || isGone(err)) { setORefused(err); if (isGone(err)) onChanged("pto"); } else setOError(failure(err));
     } finally { sendingO.current = false; setBusyO(false); }
   };
   const saveO = async (version = ptoVersion) => {
-    if (!me) return setOError("Mark yourself as Me in the people list first.");
     if (!range) return setOError("Pick the first and the last day off.");
     await sendO({ kind, start_date: from, end_date: to, note: note.trim() }, version);
   };
-  const livePto = ptoId ? pto.find(x => x.id === ptoId) : undefined;
+  const livePto = ptoId ? mine.find(x => x.id === ptoId) : undefined;
   const oGone = !!ptoId && !livePto;
-  const dropO = async (p: PtoOut) => { setDropError(null); try { await removePto(p.id); setDropping(null); if (ptoId === p.id) resetO(); onChanged("pto"); } catch (err) { setDropError(failure(err)); } };
+  const dropO = async (p: PtoOut) => { setDropError(null); try { await removePto(p.id); setDropping(null); setSent(null); if (ptoId === p.id) resetO(); onChanged("pto"); } catch (err) { setDropError(failure(err)); } };
 
   // Balance
-  const b = balance(mine, year, allowed ?? 0, today);
-  const nb = balance(mine, year, nationalAllowed ?? 0, today, "national");
-  const [stepping, setStepping] = useState<"pto_days" | "national_days" | null>(null);
-  const back = useRef<string | null>(null); // the pen to give focus back to when its stepper closes
-  const saveAllowance = async (field: "pto_days" | "national_days", v: number) => {
-    if (!settings) return;
-    await putOncallSettings({ [field]: v }); // only the changed field, so a stale copy of the others cannot put old values back
-    onChanged("oncall-settings");
+  const allowance = (k: "vacation" | "national", what: string, label: string) => {
+    const days = allowanceOf(k);
+    if (days === null) return <p className={css.muted}>{`No ${what} per year set yet. A Calendar admin sets them.`}</p>;
+    const x = balance(mine, year, days, today, k);
+    const part = (n: number) => ({ width: `${Math.min(100, x.allowed ? (n / x.allowed) * 100 : 0)}%` });
+    return (
+      <>
+        <div className={css.big}><b>{x.left}</b><span className={css.muted}>{what} left in {year}</span></div>
+        <div className={css.meter} role="img" aria-label={`${label}: ${x.taken} taken and ${x.planned} planned of ${x.allowed} days`} style={{ margin: "10px 0" }}><i style={part(x.taken)} /><i style={part(x.planned)} /></div>
+        <div className={css.boxes}>
+          <div><small>Days per year</small><b>{x.allowed}</b></div>
+          <div><small>Used</small><b>{x.used}</b><small>{x.taken} taken, {x.planned} planned</small></div>
+          <div><small>Waiting</small><b>{x.waiting}</b><small>not counted as used yet</small></div>
+        </div>
+      </>
+    );
   };
-  const allowanceBox = (field: "pto_days" | "national_days", label: string, value: number | null) => stepping === field
-    ? <div style={{ gridColumn: "1 / -1" }}><small>{label}</small><Stepper label={label} value={value} onSave={v => saveAllowance(field, v)} onClose={() => { back.current = field; setStepping(null); }} /></div>
-    : <div><small>{label}</small><b>{value ?? "Not set"}<button type="button" ref={el => { if (el && back.current === field) { back.current = null; el.focus(); } }} className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} disabled={!!needs} title={needs ?? `Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
   const taken = (k: PtoKind) => { const n = balance(mine, year, 0, today, k).taken; return `${n} ${n === 1 ? "day" : "days"}`; };
   const yearRows = mine.filter(p => p.start_date <= `${year}-12-31` && p.end_date >= `${year}-01-01`);
-  const next = yearRows.find(p => p.end_date >= today); // none when the shown year has no coming days off (R18)
+  const next = yearRows.find(p => isAway(p) && p.end_date >= today); // none when the shown year has no coming days off (R18)
   const nextClashes = next && me ? ptoClashes(rota, [next], me.id, zone) : [];
 
   return (
@@ -149,12 +172,14 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
         <span className={styles.hint}>Both belong to the On call page and are kept in OmniKrux only.</span>
         <button type="button" className={`${styles.btn} ${styles.push}`} onClick={onBack}>Back to On call</button>
       </div>
+      <Elsewhere item={item} people={people} pto={pto} loading={loading} />
       <div className={css.pbody}>
         <div className={css.col}>
+          <Requests people={people} pto={pto} today={today} item={item} onRota={onBack} onChanged={() => onChanged("pto")} />
           <section className={css.panel} aria-labelledby="pp-people">
             <div className={css.sec} style={{ paddingBottom: 6 }}>
               <div className={css.head}>
-                <div style={{ display: "grid", gap: 2 }}><h3 id="pp-people">On-call people</h3><span className={styles.hint}>Picked from this list when you add a shift. One person is marked Me.</span></div>
+                <div style={{ display: "grid", gap: 2 }}><h3 id="pp-people">On-call people</h3><span className={styles.hint}>Picked from this list when you add a shift.{needs && ` To change it: ${needs}`}</span></div>
                 <button type="button" ref={addBtn} className={styles.btn} disabled={!!needs} title={needs ?? undefined} onClick={() => editP(null)}>Add person</button>
               </div>
             </div>
@@ -166,15 +191,16 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                     const n = comingUp(p.id);
                     return (
                       <tr key={p.id} aria-current={form?.id === p.id}>
-                        <td><span className={css.nameCell}><Avatar id={p.id} name={p.name} size={28} /><b>{p.name}</b>{p.is_me && <span className="okx-badge okx-badge--success">Me</span>}</span></td>
+                        <td><span className={css.nameCell}><Avatar id={p.id} name={p.name} size={28} /><b>{p.name}</b>{p.is_me && <span className="okx-badge okx-badge--success">Me</span>}{isAdmin && !p.account_id && <span className="okx-badge okx-badge--plain" title="Nobody signs in as this person, so nobody can ask for their days off">No account</span>}</span></td>
                         <td>{p.role ? <span className="okx-badge okx-badge--plain">{p.role}</span> : <span className={css.faint}>None</span>}</td>
                         {!p.email && !p.phone && !p.pager ? <td colSpan={3}><span className={css.faint}>No contact details</span></td> : (["email", "phone", "pager"] as const).map(k => (
                           <td key={k}>{p[k] ? <span className={css.cell2}><span>{p[k]}</span><Copy text={p[k]} label={`Copy ${k} of ${p.name}`} /></span> : <span className={css.faint}>Not set</span>}</td>
                         ))}
                         <td className={n ? undefined : css.faint}>{n ? `${n} coming up` : "None coming up"}</td>
                         <td><span className={css.acts}>
+                          {isAdmin && <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Time off for ${p.name}`} title={`Time off for ${p.name}`} onClick={() => openTimeOff(p)}>{SUN}</button>}
                           <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${p.name}`} disabled={!!needs} title={needs ?? `Edit ${p.name}`} onClick={() => editP(p)}>{PEN}</button>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${p.name}`} disabled={!!needs} title={needs ?? `Remove ${p.name}`} onClick={() => { setForm(null); setPError(null); setRError(null); setRemoving(p); }}>{BIN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${p.name}`} disabled={!!needs} title={needs ?? `Remove ${p.name}`} onClick={() => { setForm(null); setPError(null); setRError(null); setTimeOffFor(null); setRemoving(p); }}>{BIN}</button>
                         </span></td>
                       </tr>
                     );
@@ -184,7 +210,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               {people.length === 0 && <p className={styles.emptyRow} aria-busy={loading || undefined}>{loading ? "Loading people..." : "Nobody on the list yet. Add the people who go on call, starting with yourself."}</p>}
             </div>
             {removing && (() => {
-              const n = comingUp(removing.id);
+              const n = comingUp(removing.id), off = pto.filter(p => p.person_id === removing.id).length;
               return n > 0 ? (
                 <div className={styles.alert} data-tone="warn" role="alert" style={{ margin: "0 16px 16px" }}>
                   <div>{removing.name.split(/\s+/)[0]} has {n} coming up {n === 1 ? "shift" : "shifts"}. Removing this person leaves {n === 1 ? "it" : "them"} without a person, so remove or reassign {n === 1 ? "it" : "them"} first.</div>
@@ -192,7 +218,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                 </div>
               ) : (
                 <div className={styles.dialog} role="alertdialog" aria-label="Remove person" style={{ margin: "0 16px 16px" }}>
-                  <span>Remove {removing.name} from the people list?</span>
+                  <span>Remove {removing.name} from the people list?{off > 0 && ` ${removing.account_id ? "This works only once their account is gone from OmniKrux. It" : "This"} also deletes ${off === 1 ? "one entry" : `${off} entries`} of their days off for good, past ones too.`}</span>
                   {rError && <p className={styles.err} role="alert">{rError}</p>}
                   <div className={styles.row}>
                     <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void dropP(removing)}>Yes, remove person</button>
@@ -225,19 +251,18 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                 <input id="pp-role" placeholder="Free text, for example SRE" maxLength={40} value={form.body.role} onChange={e => setP({ role: e.target.value })} />
                 <div className={css.chips}>{ROLE_CHIPS.map(r => <button key={r} type="button" onClick={() => setP({ role: r })}>{r}</button>)}</div>
               </div>
-              <label className={css.switch}><input type="checkbox" role="switch" checked={form.body.is_me} disabled={!!me && me.id === form.id} onChange={e => setP({ is_me: e.target.checked })} />This is me</label>
-              {me && me.id !== form.id && <span className={styles.hint}>{me.name} is Me today. Turning this on moves Me and your days off to this person.</span>}
-              {me && me.id === form.id && <span className={styles.hint}>To change who is Me, turn it on for another person.</span>}
-              {!me && <span className={styles.hint}>Nobody is Me yet. Your days off and the PTO lane follow the person marked Me.</span>}
             </Panel>
           )}
+
+          {timeOffFor && isAdmin && <TimeOffPanel key={timeOffFor} person={people.find(p => p.id === timeOffFor)} people={people} rows={pto.filter(p => p.person_id === timeOffFor).length} onClose={() => setTimeOffFor(null)} onSaved={() => onChanged("people")} />}
 
           <section className={css.panel} aria-labelledby="pp-off">
             <div className={css.sec} style={{ paddingBottom: 6 }}>
               <div className={css.head}>
-                <div style={{ display: "grid", gap: 2 }}><h3 id="pp-off">Days off in {year}</h3><span className={styles.hint}>Only yours for now. The list is ready to show a team later.</span></div>
-                <button type="button" className={styles.btn} disabled={!!needs} title={needs ?? undefined} onClick={() => { resetO(); setOffOpen(true); }}>Add days off</button>
+                <div style={{ display: "grid", gap: 2 }}><h3 id="pp-off">My days off in {year}</h3><span className={styles.hint}>{me?.approver ?? "A Calendar admin"} approves them. New dates or another type are asked again.{!me?.approver && " If nobody else can approve, they are saved at once."}</span></div>
+                <button type="button" className={styles.btn} onClick={() => { resetO(); setSent(null); setOffOpen(true); }}>Add days off</button>
               </div>
+              {sent && <p className={styles.note} role="status">{sent}</p>}
             </div>
             <div style={{ overflowX: "auto" }}>
               <table className={css.table}>
@@ -246,16 +271,16 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                   {yearRows.map(p => {
                     const st = ptoStatus(p, today);
                     return (
-                      <tr key={p.id} aria-current={ptoId === p.id}>
+                      <tr key={p.id} data-off={p.id} aria-current={ptoId === p.id || item === p.id}>
                         <td><span className={`okx-badge okx-badge--plain ${ptoTone(p.kind)}`}><i className={css.kindDot} />{PTO_NAMES[p.kind]}</span></td>
                         <td>{dayText(p.start_date)}</td>
                         <td>{dayText(p.end_date)}</td>
                         <td style={{ fontVariantNumeric: "tabular-nums" }}>{workdaysByYear(p.start_date, p.end_date)[String(year)] ?? 0}</td>
                         <td>{p.note}</td>
-                        <td><span className={`okx-badge ${STATUS_TONE[st]}`}>{st}</span></td>
+                        <td><span className={`okx-badge ${STATUS_TONE[st]}`}>{st}</span>{p.decided_by && <small className={css.said}>{p.state === "rejected" ? `${p.decided_by}: ${p.reason}` : `by ${p.decided_by}`}</small>}</td>
                         <td><span className={css.acts}>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} disabled={!!needs} title={needs ?? undefined} onClick={() => editO(p)}>{PEN}</button>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} disabled={!!needs} title={needs ?? undefined} onClick={() => { setDropError(null); setDropping(p); }}>{BIN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} onClick={() => editO(p)}>{PEN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} onClick={() => { setDropError(null); setDropping(p); }}>{BIN}</button>
                         </span></td>
                       </tr>
                     );
@@ -276,6 +301,18 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
             )}
           </section>
 
+          {awaySoon.length > 0 && (
+            <section className={css.panel} aria-labelledby="pp-away">
+              <div className={css.sec} style={{ paddingBottom: 6 }}><h3 id="pp-away">Who else is away</h3></div>
+              <ul className={css.away}>
+                {awaySoon.map(p => {
+                  const name = people.find(x => x.id === p.person_id)?.name ?? "Someone";
+                  return <li key={p.id}><Avatar id={p.person_id} name={name} size={24} /><b>{name}</b><span>{spanText(p)}</span>{isFull(p) && <span className={css.small}><span className={ptoTone(p.kind)}><i className={css.kindDot} />{PTO_NAMES[p.kind]}</span></span>}</li>;
+                })}
+              </ul>
+            </section>
+          )}
+
           {next && (
             <section className={`${css.panel} ${css.sec}`} aria-labelledby="pp-shows">
               <h3 id="pp-shows" style={{ fontSize: 14 }}>How it shows in Calendar</h3>
@@ -291,55 +328,29 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
         <div className={css.col}>
           <section className={`${css.panel} ${css.sec}`} aria-labelledby="pp-balance">
             <div className={css.head}>
-              <h3 id="pp-balance">PTO balance</h3>
+              <h3 id="pp-balance">PTO balance{me && isAdmin && <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Change my days per year" title="Change my days per year" onClick={() => openTimeOff(me)}>{PEN}</button>}</h3>
               <div className={styles.seg} role="group" aria-label="Year">
                 {[thisYear - 1, thisYear, thisYear + 1].map(y => <button key={y} type="button" aria-pressed={year === y} onClick={() => { setYear(y); setMonth(y === thisYear ? today.slice(0, 7) : `${y}-01`); }}>{y}</button>)}
               </div>
             </div>
-            <div className={ptoTone("vacation")}>
-              {allowed === null ? <><p className={css.muted}>Not set yet. Enter your days per year.</p><div className={css.boxes}>{allowanceBox("pto_days", "Days per year", allowed)}</div></> : <>
-              <div className={css.big}><b>{b.left}</b><span className={css.muted}>vacation days left in {year}</span></div>
-              <div className={css.meter} role="img" aria-label={`Vacation: ${b.taken} taken and ${b.planned} planned of ${b.allowed} days`} style={{ margin: "10px 0" }}>
-                <i style={{ width: `${Math.min(100, b.allowed ? (b.taken / b.allowed) * 100 : 0)}%` }} />
-                <i style={{ width: `${Math.min(100, b.allowed ? (b.planned / b.allowed) * 100 : 0)}%` }} />
-              </div>
-              <div className={css.boxes}>
-                {allowanceBox("pto_days", "Days per year", allowed)}
-                <div><small>Used</small><b>{b.used}</b><small>{b.taken} taken, {b.planned} planned</small></div>
-                <div><small>Left</small><b>{b.left}</b><small>after planned days</small></div>
-              </div></>}
-            </div>
-            <div className={`${css.sec3} ${ptoTone("national")}`}>
-              {nationalAllowed === null ? <><p className={css.muted}>Not set yet. Enter your national days per year.</p><div className={css.boxes}>{allowanceBox("national_days", "National days", nationalAllowed)}</div></> : <>
-              <div className={css.big}><b>{nb.left}</b><span className={css.muted}>national days left in {year}</span></div>
-              <div className={css.meter} role="img" aria-label={`National days: ${nb.taken} taken and ${nb.planned} planned of ${nb.allowed} days`}>
-                <i style={{ width: `${Math.min(100, nb.allowed ? (nb.taken / nb.allowed) * 100 : 0)}%` }} />
-                <i style={{ width: `${Math.min(100, nb.allowed ? (nb.planned / nb.allowed) * 100 : 0)}%` }} />
-              </div>
-              <div className={css.boxes}>
-                {allowanceBox("national_days", "National days", nationalAllowed)}
-                <div><small>Used</small><b>{nb.used}</b><small>{nb.taken} taken, {nb.planned} planned</small></div>
-                <div><small>Left</small><b>{nb.left}</b><small>after planned days</small></div>
-              </div></>}
-            </div>
+            <div className={ptoTone("vacation")}>{allowance("vacation", "vacation days", "Vacation")}</div>
+            <div className={`${css.sec3} ${ptoTone("national")}`}>{allowance("national", "national days", "National days")}</div>
             <p className={css.small} style={{ margin: 0 }}>
               <span className={ptoTone("sick")}><i className={css.kindDot} />Sick</span> {taken("sick")} taken. <span className={ptoTone("other")}><i className={css.kindDot} />Other</span> {taken("other")} taken.
             </p>
-            <p className={styles.hint} style={{ margin: 0 }}>Weekends are not counted. Days per year and National days are the same every year. Vacation and National days are counted apart, and Sick and Other have no allowance. Days off live in OmniKrux only and show in every Calendar view as all-day blocks.</p>
+            <p className={styles.hint} style={{ margin: 0 }}>Weekends are not counted. A Calendar admin sets the days per year. Sick and Other have no allowance. Only you, your approver and Calendar admins see your balance, types and notes.</p>
           </section>
 
-
-          {offOpen && !needs && (
+          {offOpen && (
             <Panel label={ptoId ? "Edit days off" : "Add days off"} title={ptoId ? "Edit days off" : "Add days off"} onClose={resetO} onSubmit={() => void saveO()} onEdit={() => setOError(null)} busy={busyO} error={oError ? { text: oError } : null}
               footer={<>
                 <button type="button" className={`${styles.btn} ${styles.push}`} data-keep onClick={resetO}>Cancel</button>
-                <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!me || busyO || oGone}>{ptoId ? "Save days off" : "Add days off"}</button>
+                <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busyO || oGone}>{ptoId ? "Save days off" : "Add days off"}</button>
               </>}>
             <ChangedNotice error={oRefused} busy={busyO} reread={reread} ready={!!livePto}
               onLoad={() => { if (livePto) editO(livePto); }}
               onKeep={() => { if (livePto) void saveO(livePto.version); }} />
             <GoneNotice on={oGone || isGone(oRefused)} onClose={resetO} />
-            {!me && <p className={styles.note} role="note">Mark yourself as Me in the people list to add days off.</p>}
             <div className={styles.field} role="group" aria-labelledby="pp-kind">
               <span id="pp-kind">Type</span>
               <div className={styles.segWrap}>{(Object.keys(PTO_NAMES) as PtoKind[]).map(k => <button key={k} type="button" className={ptoTone(k)} aria-pressed={kind === k} onClick={() => setKind(k)}><i className={css.kindDot} />{PTO_NAMES[k]}</button>)}</div>
@@ -361,7 +372,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               <div className={styles.alert} data-tone="ok" role="status">
                 <div>
                   <b>{workdays(from, to)} working {workdays(from, to) === 1 ? "day" : "days"}.</b>
-                  {kind === "sick" || kind === "other" ? `${PTO_NAMES[kind]} days have no allowance.` : allowanceOf(kind) === null ? "Set your days per year to see how many are left." : `After this you have ${Object.keys(byYear).map(y => `${balance([...others, candidate], Number(y), allowanceOf(kind) ?? 0, today, kind).left} ${kind === "national" ? "national days" : "days"} left in ${y}`).join(" and ") || `${balance(others, Number(from.slice(0, 4)), allowanceOf(kind) ?? 0, today, kind).left} ${kind === "national" ? "national days" : "days"} left in ${from.slice(0, 4)}`}.`}
+                  {kind === "sick" || kind === "other" ? `${PTO_NAMES[kind]} days have no allowance.` : allowanceOf(kind) === null ? "No days per year are set for you yet, so what is left is not shown." : after.map(a => (a.n < 0 ? `That is ${daysText(-a.n)} more than you have left in ${a.y}. You can still ask.` : `After this you have ${daysText(a.n)} left in ${a.y}.`)).join(" ")}
                 </div>
               </div>
             )}

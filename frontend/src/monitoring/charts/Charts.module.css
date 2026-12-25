@@ -991,3 +991,11 @@
 .barsV[data-nameless] .barName {
   display: none;
 }
+
+/* The pod a log line names: a link that looks like the line's other actions. */
+.logPod {
+  align-self: flex-start;
+  margin: 0 8px;
+  text-decoration: none;
+  line-height: 1.8;
+}

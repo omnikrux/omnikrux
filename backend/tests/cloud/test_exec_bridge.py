@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 from copy import deepcopy
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -58,6 +59,9 @@ def keep_auth_local(monkeypatch):
         pytest.fail("Unexpected exec plugin subprocess")
 
     monkeypatch.setattr(URLLib3Session, "send", send_local)
+    # kubelogin's own variables: a developer's shell must not change what the bridge reads.
+    for name in [n for n in os.environ if n.upper().startswith(("AZURE_", "AAD_"))]:
+        monkeypatch.delenv(name)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", no_subprocess)
 
 
@@ -305,7 +309,164 @@ async def test_kubelogin_devicecode_without_azure_login_plain(bridge):
     )
 
 
-async def test_kubelogin_spn_runs_binary_with_azure_config_dir(bridge, dirs, monkeypatch):
+SP_CLIENT = "7e1f9a50-3c6d-4f0b-9a7e-2d1c5b8a4e63"
+SP_SECRET = "synthetic-bridge-sp-secret"
+
+
+def spn_config(*args, **env):
+    return exec_config("kubelogin", "get-token", "--server-id", AZURE_SERVER, *args, **env)
+
+
+SP_ARGS = ["-l", "spn", "--client-id", SP_CLIENT, "--client-secret", SP_SECRET, "-t", AZURE_TENANT]
+SP_ENV = {
+    "AAD_LOGIN_METHOD": "spn",
+    "AZURE_CLIENT_ID": SP_CLIENT,
+    "AZURE_CLIENT_SECRET": SP_SECRET,
+    "AZURE_TENANT_ID": AZURE_TENANT,
+}
+AAD_ENV = {
+    "AAD_SERVICE_PRINCIPAL_CLIENT_ID": SP_CLIENT,
+    "AAD_SERVICE_PRINCIPAL_CLIENT_SECRET": SP_SECRET,
+    "AZURE_TENANT_ID": AZURE_TENANT,
+}
+STALE = ["--client-id", "stale", "--client-secret", "stale", "--tenant-id", "stale"]
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "hub_env"),
+    [
+        (SP_ARGS, {}, {}),
+        ([], SP_ENV, {}),
+        (["--login", "spn"], AAD_ENV, {}),
+        ([], {}, SP_ENV),
+        # As kubelogin reads them: the environment beats a flag, AZURE_ beats AAD_.
+        (["-l", "azurecli", *STALE], SP_ENV, {}),
+        (["-l", "spn"], {**dict.fromkeys(AAD_ENV, "stale"), **SP_ENV}, {}),
+        ([*SP_ARGS, "--disable-environment-override"], dict.fromkeys(SP_ENV, "stale"), {}),
+        ([*SP_ARGS, "--environment", "AzurePublicCloud"], {}, {}),
+    ],
+)
+async def test_kubelogin_spn_gives_a_token_without_the_program(
+    bridge, fake_cloud, monkeypatch, args, env, hub_env
+):
+    fake_cloud.azure.service_principals[(AZURE_TENANT, SP_CLIENT)] = SP_SECRET
+    for name, value in hub_env.items():
+        monkeypatch.setenv(name, value)
+
+    token = await native_token(bridge, spn_config(*args, **env))
+
+    assert token.value.startswith("az-")
+    (request,) = fake_cloud.requests
+    assert (request.method, request.path) == ("POST", f"/{AZURE_TENANT}/oauth2/v2.0/token")
+    assert request.body == {
+        "client_id": SP_CLIENT,
+        "client_secret": SP_SECRET,
+        "grant_type": "client_credentials",
+        "scope": f"{AZURE_SERVER}/.default",
+    }
+
+
+@pytest.mark.parametrize(
+    ("missing", "label"),
+    [
+        ("AZURE_TENANT_ID", "tenant id"),
+        ("AZURE_CLIENT_ID", "client id"),
+        ("AZURE_CLIENT_SECRET", "client secret"),
+    ],
+)
+async def test_kubelogin_spn_says_what_is_missing(bridge, fake_cloud, missing, label):
+    env = {name: value for name, value in SP_ENV.items() if name != missing}
+
+    with pytest.raises(ClusterUnavailable) as failure:
+        await native_token(bridge, spn_config(**env))
+
+    assert f"is missing the {label}." in str(failure.value)
+    assert SP_SECRET not in str(failure.value)
+    assert fake_cloud.requests == []
+
+
+async def test_kubelogin_spn_wrong_secret_is_plain(bridge, fake_cloud, caplog):
+    fake_cloud.azure.service_principals[(AZURE_TENANT, SP_CLIENT)] = "another"
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(ClusterUnavailable) as failure:
+        await native_token(bridge, spn_config(*SP_ARGS))
+
+    assert "credentials were rejected" in str(failure.value)
+    assert SP_SECRET not in str(failure.value) + caplog.text
+
+
+async def test_kubelogin_spn_takes_a_secret_that_starts_with_a_dash(bridge, fake_cloud):
+    fake_cloud.azure.service_principals[(AZURE_TENANT, SP_CLIENT)] = "-dashed"
+    args = ["-l", "spn", "--tenant-id", AZURE_TENANT, "--client-id", SP_CLIENT]
+
+    token = await native_token(bridge, spn_config(*args, "--client-secret", "-dashed"))
+
+    assert token.value.startswith("az-")
+
+
+def test_kubelogin_spn_tenant_domain_needs_the_program(dirs, fake_cloud, http, bridge):
+    config = spn_config(**SP_ENV | {"AZURE_TENANT_ID": "contoso.onmicrosoft.com"})
+    with pytest.raises(ClusterUnavailable) as failure:
+        bridge.resolve(config)
+    assert "tenant id (a GUID)" in str(failure.value)
+
+    installed = ExecBridge(
+        dirs,
+        fake_cloud.endpoints(),
+        http,
+        which=lambda name: "/usr/bin/kubelogin" if name == "kubelogin" else None,
+    )
+    assert isinstance(installed.resolve(config), RunPlugin)
+
+
+OTHER_WAYS = [
+    (["-l", "spn", "--client-certificate", "/x.pem", "--client-secret", "s"], {}, "certificate"),
+    (["-l", "msi"], {}, "msi"),
+    (["-l", "workloadidentity"], {}, "workloadidentity"),
+    (["-l", "ropc"], {}, "ropc"),
+    (["-l", "a-secret-word"], {}, "unknown"),
+    (["-l", "spn", "--client-certificate", "/x.pem"], {}, "certificate"),
+    (["-l", "spn"], {"AZURE_CLIENT_CERTIFICATE_PATH": "/x.pem"}, "certificate"),
+    ([*SP_ARGS, "--legacy"], {}, "legacy"),
+    ([*SP_ARGS, "--pop-enabled", "--pop-claims", "u=x"], {}, "PoP token"),
+    ([*SP_ARGS, "--environment", "AzureChinaCloud"], {}, "national cloud"),
+    ([*SP_ARGS, "--authority-host", "https://evil.example/"], {}, "national cloud"),
+    ([*SP_ARGS, "--use-azurerm-env-vars"], {}, "ARM_ variables"),
+]
+
+
+@pytest.mark.parametrize(("args", "env", "way"), OTHER_WAYS)
+def test_kubelogin_other_ways_say_what_to_use(bridge, args, env, way):
+    with pytest.raises(ClusterUnavailable) as failure:
+        bridge.resolve(spn_config(*args, **env))
+
+    assert str(failure.value) == (
+        f"This AKS cluster signs in with kubelogin's {way} login, which the ready image does not "
+        "support. Connect the subscription under Settings, or convert the kubeconfig with "
+        "`kubelogin convert-kubeconfig -l spn` and a client secret."
+    )
+
+
+@pytest.mark.parametrize(("args", "env", "way"), OTHER_WAYS)
+def test_kubelogin_other_ways_run_the_installed_program(dirs, fake_cloud, http, args, env, way):
+    bridge = ExecBridge(
+        dirs,
+        fake_cloud.endpoints(),
+        http,
+        which=lambda name: "/usr/bin/kubelogin" if name == "kubelogin" else None,
+    )
+
+    assert isinstance(bridge.resolve(spn_config(*args, **env)), RunPlugin)
+
+
+async def test_kubelogin_spn_runs_binary_with_azure_config_dir(dirs, fake_cloud, http, monkeypatch):
+    bridge = ExecBridge(
+        dirs,
+        fake_cloud.endpoints(),
+        http,
+        which=lambda name: f"/usr/bin/{name}" if name in {"kubelogin", "az"} else None,
+    )
     config = exec_config("kubelogin", "get-token", "-l", "spn", AZURE_CLIENT_ID="synthetic-client")
     original = deepcopy(config)
     executable = str(dirs.azure / "bin" / "kubelogin")

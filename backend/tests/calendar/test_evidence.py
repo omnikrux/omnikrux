@@ -1,6 +1,6 @@
 """The on-call summary Compliance takes through the hub relay."""
 
-from tests.calendar.test_oncall import API, person, shifts
+from tests.calendar.test_oncall import API, join, person, shifts
 
 
 async def test_no_rota_is_not_configured(cal):
@@ -9,7 +9,8 @@ async def test_no_rota_is_not_configured(cal):
 
 
 async def test_gaps_count_days_off_and_overrides(cal):
-    me = await person(cal, "Ana", is_me=True, email="ana@x.io")
+    me = await person(cal, "Ana", email="ana@x.io")
+    await join(cal, me)
     dan = await person(cal, "Dan", phone="555")
     # NOW is 2026-12-02 10:00 UTC; Ana covers the whole window, then is off on the 4th and 5th
     made = await shifts(
@@ -64,7 +65,8 @@ async def test_oncall_now_names_primary_and_secondary_without_an_address(cal):
 
 
 async def test_oncall_now_an_override_wins_and_a_day_off_is_away(cal):
-    me = await person(cal, "Ana", is_me=True)
+    me = await person(cal, "Ana")
+    await join(cal, me)
     dan = await person(cal, "Dan")
     week = (
         await shifts(

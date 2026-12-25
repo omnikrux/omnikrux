@@ -4,14 +4,14 @@ import { useReread } from "../api/reread";
 import { failure } from "../../api/http";
 import { addShifts, updateShift } from "../api/client";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
-import type { PersonOut, PtoOut, Role, ShiftOut, WindowOut } from "../api/types";
+import type { AwayOut, PersonOut, PtoOut, Role, ShiftOut, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import Panel from "../Panel";
 import { DateField } from "../picker/DateField";
 import { addDays, dayOf } from "../time";
 import { weekdayIndex } from "../views/items";
 import { Avatar, ROLE_NAMES, dayText, instant, lengthText, personLine, stamp, valid, when, wkTime } from "./bits";
-import { gaps } from "./oncall";
+import { gaps, isAway } from "./oncall";
 import css from "./OnCall.module.css";
 
 type Length = "day" | "weekend" | "week" | "custom";
@@ -34,7 +34,8 @@ export function nextHandover(now: Date, zone: string, handover: string): string 
 interface Props {
   people: PersonOut[];
   rota: ShiftOut[];
-  pto: PtoOut[];
+  /** Everyone's days off. */
+  pto: (AwayOut | PtoOut)[];
   windows: WindowOut[];
   handover: string;
   zone: string;
@@ -92,8 +93,8 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
       const end = instant(`${addDays(to.slice(0, 10), k * step)}${to.slice(10)}`, zone);
       return { p: named[k % named.length], fromDay: addDays(dayOf(a, zone), k * step), toDay: dayOf(new Date(end.getTime() - 1), zone) };
     });
-    const off = runs.map(r => (r.p.is_me ? pto.find(x => x.person_id === r.p.id && x.start_date <= r.toDay && x.end_date >= r.fromDay) : undefined)).find(Boolean);
-    if (off) { warn = true; notes.push(`You have days off from ${dayText(off.start_date)} to ${dayText(off.end_date)}.`); }
+    const off = pto.find(x => isAway(x) && runs.some(r => x.person_id === r.p.id && x.start_date <= r.toDay && x.end_date >= r.fromDay));
+    if (off) { warn = true; const who = named.find(p => p.id === off.person_id)!; notes.push(`${who.is_me ? "You are" : `${who.name} is`} away from ${dayText(off.start_date)} to ${dayText(off.end_date)}.`); }
     const frozen = windows.find(w => isFreezeWin(w) && runs.some(r => w.start_date <= r.toDay && w.end_date >= r.fromDay));
     if (frozen) { warn = true; notes.push(`During ${KIND_NAMES[frozen.kind].toLowerCase()} ${frozen.title}.`); }
     if (!warn) notes.push("No PTO or freeze conflict.");

@@ -1,8 +1,6 @@
-"""The on-call rota: people, their Primary and Secondary shifts, overrides, the handover time and
-the user's own days off (PTO). PTO stays in OmniKrux and is never written to a provider. Contact
-details and PTO notes never go into audit records."""
+"""The on-call rota: people, their Primary and Secondary shifts, overrides and the handover time.
+Days off are in `time_off`. Contact details never go into audit records."""
 
-import asyncio
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -12,11 +10,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from omnikrux import team
+from omnikrux.calendar import time_off
 from omnikrux.calendar.audit import run_audited
 from omnikrux.calendar.models import Person, Pto, Setting, Shift, utc
 from omnikrux.calendar.status import iso
+from omnikrux.calendar.time_off import NAMES
 from omnikrux.calendar.web import Session, fail, new_id
 from omnikrux.calendar.zones import get_zone, local_to_utc
+from omnikrux.security.identity import Identity, identity_of, require
 from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter()
@@ -32,14 +34,12 @@ PersonId = Annotated[str, Field(min_length=1, max_length=40)]
 
 
 class SettingsIn(BaseModel):
-    # Each field is optional so a form saves only what it changed.
-    handover: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
-    # None until the person sets it: no invented allowance.
-    pto_days: int | None = Field(default=None, ge=0, le=366)
-    national_days: int | None = Field(default=None, ge=0, le=366)
+    handover: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 async def read_settings(session: AsyncSession) -> dict:
+    """The handover, and the days per year a new person starts with: the single numbers from
+    before each person had their own (`time_off.set_time_off`), None when nobody set them."""
     rows = {
         s.key: s.value
         for s in await session.scalars(
@@ -61,13 +61,7 @@ async def get_settings(session: Session) -> dict:
 @router.put("/oncall-settings")
 async def put_settings(body: SettingsIn, request: Request, session: Session) -> dict:
     async def work() -> dict:
-        for key, value in (
-            ("handover", body.handover),
-            ("pto_days", body.pto_days),
-            ("national_days", body.national_days),
-        ):
-            if value is not None:
-                await session.merge(Setting(key=key, value=str(value)))
+        await session.merge(Setting(key="handover", value=body.handover))
         await session.flush()
         return await read_settings(session)
 
@@ -85,7 +79,6 @@ class PersonIn(BaseModel):
     phone: str = Field(default="", max_length=40)
     pager: str = Field(default="", max_length=80)
     role: str = Field(default="", max_length=40)
-    is_me: bool = False
     version: str | None = None
 
     @field_validator("name", "email", "phone", "pager", "role")
@@ -103,10 +96,10 @@ class PersonIn(BaseModel):
 
 
 def _person_version(p: Person) -> str:
-    return stamp(p.name, p.email, p.phone, p.pager, p.role, p.is_me)
+    return stamp(p.name, p.email, p.phone, p.pager, p.role)
 
 
-def person_out(p: Person) -> dict:
+def person_out(who: Identity, p: Person) -> dict:
     return {
         "version": _person_version(p),
         "id": p.id,
@@ -115,19 +108,7 @@ def person_out(p: Person) -> dict:
         "phone": p.phone,
         "pager": p.pager,
         "role": p.role,
-        "is_me": p.is_me,
-    }
-
-
-async def find_person(session: AsyncSession, person_id: str) -> Person:
-    p = await session.get(Person, person_id)
-    if p is None:
-        raise fail(404, "not_found", "That person no longer exists.")
-    return p
-
-
-# Names are unique, so the check and the insert run one request at a time (one process serves Calendar).
-_names = asyncio.Lock()
+    } | time_off.private(who, p)
 
 
 async def fill_person(session: AsyncSession, p: Person, body: PersonIn) -> None:
@@ -136,39 +117,35 @@ async def fill_person(session: AsyncSession, p: Person, body: PersonIn) -> None:
     )
     if clash:
         raise fail(409, "name_taken", f"{body.name} is already in the list.")
-    if p.is_me and not body.is_me:
-        raise fail(422, "keep_me", "One person is always Me. Mark another person as Me instead.")
     p.name, p.email, p.phone, p.pager = body.name, body.email, body.phone, body.pager
-    p.role, p.is_me = body.role, body.is_me
-
-
-async def only_me(session: AsyncSession, p: Person) -> None:
-    """Exactly one person is Me: marking one clears the others, and the days off move along,
-    since PTO is only ever Me's."""
-    if p.is_me:
-        await session.execute(update(Person).where(Person.id != p.id).values(is_me=False))
-        await session.execute(update(Pto).where(Pto.person_id != p.id).values(person_id=p.id))
+    p.role = body.role
 
 
 @router.get("/people")
-async def list_people(session: Session) -> list[dict]:
-    rows = await session.scalars(
-        select(Person).order_by(Person.is_me.desc(), func.lower(Person.name))
-    )
-    return [person_out(p) for p in rows]
+async def list_people(request: Request, session: Session) -> list[dict]:
+    await time_off.my_record(request, session)
+    who = identity_of(request)
+    rows = await session.scalars(select(Person).order_by(func.lower(Person.name)))
+    return sorted((person_out(who, p) for p in rows), key=lambda p: not p["is_me"])
 
 
 @router.post("/people")
 async def add_person(body: PersonIn, request: Request, session: Session) -> dict:
-    p = Person(id=new_id("p"), added_at=datetime.now(UTC))
+    days = await read_settings(session)
+    p = Person(
+        id=new_id("p"),
+        is_me=False,
+        pto_days=days["pto_days"],
+        national_days=days["national_days"],
+        added_at=datetime.now(UTC),
+    )
 
     async def work() -> dict:
         session.add(p)
         await session.flush()
-        await only_me(session, p)
-        return person_out(p)
+        return person_out(identity_of(request), p)
 
-    async with _names:
+    async with NAMES:
         await fill_person(session, p, body)
         return await run_audited(
             request, session, "calendar_person_add", "person", p.name, None, work
@@ -177,15 +154,18 @@ async def add_person(body: PersonIn, request: Request, session: Session) -> dict
 
 @router.put("/people/{person_id}")
 async def change_person(person_id: str, body: PersonIn, request: Request, session: Session) -> dict:
-    async with _names:
-        p = await find_person(session, person_id)
+    async with NAMES:
+        p = await time_off.find_person(session, person_id)
         check(body.version, _person_version(p))
+        # The name is what an approver reads, so another Operator can't put theirs on it.
+        renamed = (body.name, body.email) != (p.name, p.email)
+        if p.account_id and renamed and not time_off.is_own(identity_of(request), p):
+            require(request, "calendar", "admin")
 
         async def work() -> dict:
             await session.flush()
-            await only_me(session, p)
             await session.execute(update(Shift).where(Shift.person_id == p.id).values(name=p.name))
-            return person_out(p)
+            return person_out(identity_of(request), p)
 
         await fill_person(session, p, body)
         return await run_audited(
@@ -195,176 +175,35 @@ async def change_person(person_id: str, body: PersonIn, request: Request, sessio
 
 @router.delete("/people/{person_id}", status_code=204)
 async def remove_person(person_id: str, request: Request, session: Session) -> None:
-    p = await find_person(session, person_id)
-    moment = request.app.state.clock().replace(tzinfo=None)
-    busy = await session.scalar(
-        select(Shift.id).where(Shift.person_id == p.id, Shift.ends_at > moment).limit(1)
-    ) or await session.scalar(select(Pto.id).where(Pto.person_id == p.id).limit(1))
-    if busy:
-        raise fail(
-            409,
-            "in_use",
-            f"{p.name} still has shifts to come or days off. Move or remove them first.",
-        )
+    """A person with an account is a Calendar admin's to remove. Their days off go along only
+    when nobody can still ask for them: the account is gone, or there never was one."""
+    async with guard("pto"), NAMES:
+        p = await time_off.find_person(session, person_id)
+        moment = request.app.state.clock().replace(tzinfo=None)
+        if await session.scalar(
+            select(Shift.id).where(Shift.person_id == p.id, Shift.ends_at > moment).limit(1)
+        ):
+            message = f"{p.name} still has shifts to come. Move or remove them first."
+            raise fail(409, "in_use", message)
+        days = await session.scalar(select(Pto.id).where(Pto.person_id == p.id).limit(1))
+        if p.account_id or days:
+            require(request, "calendar", "admin")
+        time_off.check_own_approver(identity_of(request), p)
+        if p.account_id and days:
+            accounts = await team.people(request.app.state.hub)
+            if p.account_id in {a["id"] for a in accounts}:
+                message = f"{p.name} still has days off. They can remove them in People and PTO."
+                raise fail(409, "in_use", message)
 
-    async def work() -> None:
-        # Past shifts keep the name they were drawn with.
-        await session.execute(update(Shift).where(Shift.person_id == p.id).values(person_id=None))
-        await session.delete(p)
+        async def work() -> None:
+            # Past shifts keep the name they were drawn with.
+            await session.execute(
+                update(Shift).where(Shift.person_id == p.id).values(person_id=None)
+            )
+            await session.execute(delete(Pto).where(Pto.person_id == p.id))
+            await session.delete(p)
 
-    await run_audited(request, session, "calendar_person_remove", "person", p.name, None, work)
-
-
-# ---- days off (PTO)
-
-
-class PtoIn(BaseModel):
-    kind: Literal["vacation", "national", "sick", "other"]
-    start_date: date
-    end_date: date
-    note: str = Field(default="", max_length=300)
-    version: str | None = None
-
-    @model_validator(mode="after")
-    def _ordered(self) -> "PtoIn":
-        if self.end_date < self.start_date:
-            raise ValueError("The last day can't be before the first.")
-        if (self.end_date - self.start_date).days >= MAX_SHIFT_DAYS:
-            raise ValueError("Days off can last at most a year.")
-        return self
-
-
-def _pto_version(t: Pto) -> str:
-    return stamp(t.kind, t.start_date, t.end_date, t.note)
-
-
-def pto_out(t: Pto) -> dict:
-    return {
-        "version": _pto_version(t),
-        "id": t.id,
-        "person_id": t.person_id,
-        "kind": t.kind,
-        "start_date": t.start_date.isoformat(),
-        "end_date": t.end_date.isoformat(),
-        "note": t.note,
-    }
-
-
-def pto_name(t: Pto) -> str:
-    return f"{t.kind} {t.start_date.isoformat()} to {t.end_date.isoformat()}"
-
-
-async def find_pto(session: AsyncSession, pto_id: str) -> Pto:
-    t = await session.get(Pto, pto_id)
-    if t is None:
-        raise fail(404, "not_found", "Those days off no longer exist.")
-    return t
-
-
-def day_names(days: list[date]) -> str:
-    """ "Thu 10 and Fri 11 Dec"; a long unbroken overlap reads "Thu 10 Dec to Mon 14 Dec"."""
-    full = [f"{d:%a} {d.day} {d:%b}" for d in days]
-    if len(days) > 4 and (days[-1] - days[0]).days == len(days) - 1:
-        return f"{full[0]} to {full[-1]}"
-    suffix = ""
-    if len({(d.year, d.month) for d in days}) == 1:  # one month: say it once, at the end
-        full = [f"{d:%a} {d.day}" for d in days]
-        suffix = f" {days[-1]:%b}"
-    return (full[0] if len(full) == 1 else ", ".join(full[:-1]) + " and " + full[-1]) + suffix
-
-
-async def refuse_overlap(session: AsyncSession, body: PtoIn, own: str | None) -> None:
-    """Days off may not overlap, so the balance never counts a day twice."""
-    rows = await session.scalars(
-        select(Pto).where(
-            Pto.start_date <= body.end_date, Pto.end_date >= body.start_date, Pto.id != (own or "")
-        )
-    )
-    taken: set[date] = set()
-    for t in rows:
-        low, high = max(t.start_date, body.start_date), min(t.end_date, body.end_date)
-        taken.update(low + timedelta(n) for n in range((high - low).days + 1))
-    if taken:
-        raise fail(422, "pto_overlap", f"You already have days off on {day_names(sorted(taken))}.")
-
-
-@router.get("/pto")
-async def list_pto(session: Session) -> list[dict]:
-    # shortcut: every row at once, fine for one person's days off; page by year if teams get PTO.
-    rows = await session.scalars(select(Pto).order_by(Pto.start_date))
-    return [pto_out(t) for t in rows]
-
-
-async def check_new_pto(session: AsyncSession, body: PtoIn) -> str:
-    """The checks of `POST /pto`: the id of the person it is for."""
-    me = await session.scalar(select(Person.id).where(Person.is_me))
-    if me is None:
-        raise fail(422, "no_me", "Mark yourself as Me in the people list first.")
-    await refuse_overlap(session, body, None)
-    return me
-
-
-async def check_pto_change(session: AsyncSession, t: Pto, body: PtoIn) -> None:
-    """The checks of `PUT /pto/{id}`."""
-    check(body.version, _pto_version(t))
-    if (body.start_date, body.end_date) != (
-        t.start_date,
-        t.end_date,
-    ):  # a note edit never trips on older overlaps
-        await refuse_overlap(session, body, t.id)
-
-
-@router.post("/pto")
-async def add_pto(body: PtoIn, request: Request, session: Session) -> dict:
-    async with guard("pto"):  # two saves at once must not both pass the overlap check
-        me = await check_new_pto(session, body)
-        t = Pto(id=new_id("t"), person_id=me, added_at=datetime.now(UTC))
-        t.kind, t.start_date, t.end_date, t.note = (
-            body.kind,
-            body.start_date,
-            body.end_date,
-            body.note,
-        )
-
-        async def work() -> dict:
-            session.add(t)
-            await session.flush()
-            return pto_out(t)
-
-        return await run_audited(
-            request, session, "calendar_pto_add", "pto", pto_name(t), None, work
-        )
-
-
-@router.put("/pto/{pto_id}")
-async def change_pto(pto_id: str, body: PtoIn, request: Request, session: Session) -> dict:
-    async with guard("pto"):
-        t = await find_pto(session, pto_id)
-        await check_pto_change(session, t, body)
-        t.kind, t.start_date, t.end_date, t.note = (
-            body.kind,
-            body.start_date,
-            body.end_date,
-            body.note,
-        )
-
-        async def work() -> dict:
-            await session.flush()
-            return pto_out(t)
-
-        return await run_audited(
-            request, session, "calendar_pto_change", "pto", pto_name(t), None, work
-        )
-
-
-@router.delete("/pto/{pto_id}", status_code=204)
-async def remove_pto(pto_id: str, request: Request, session: Session) -> None:
-    t = await find_pto(session, pto_id)
-
-    async def work() -> None:
-        await session.delete(t)
-
-    await run_audited(request, session, "calendar_pto_remove", "pto", pto_name(t), None, work)
+        await run_audited(request, session, "calendar_person_remove", "person", p.name, None, work)
 
 
 # ---- shifts

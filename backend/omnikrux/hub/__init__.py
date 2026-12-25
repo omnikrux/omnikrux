@@ -3,7 +3,7 @@
 It forwards each app's paths to the app's own process (`omnikrux.hub.proxy`) and lends apps
 what they need to reach a cluster themselves (`omnikrux.hub.internal`). It imports no app."""
 
-HUB_VERSION = "0.2.0"
+HUB_VERSION = "0.3.0"
 PUBLIC_PORT = 8080
 INTERNAL_PORT = 8081
 
@@ -65,7 +65,7 @@ APP_SHARES = {
     "kubernetes": {"attention", "search", "related"},
     "monitoring": {"attention", "related"},
     "email": {"search"},
-    "calendar": {"agenda", "search", "related"},
+    "calendar": {"attention", "agenda", "search", "related"},
     "infra": {"attention", "related"},
     "compliance": {"attention", "agenda", "search", "related", "work"},
     "secops": {"attention", "search", "related", "work"},

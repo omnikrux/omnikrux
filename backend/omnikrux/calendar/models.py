@@ -151,7 +151,13 @@ class Person(Base):
     phone: Mapped[str] = mapped_column(String, default="")
     pager: Mapped[str] = mapped_column(String, default="")
     role: Mapped[str] = mapped_column(String, default="")  # free text: SRE, DBA
+    # The old single "Me" mark, from before accounts; `time_off.my_record` turns it into a join.
     is_me: Mapped[bool] = mapped_column(Boolean, default=False)
+    account_id: Mapped[str | None] = mapped_column(String, index=True, unique=True)
+    approver_id: Mapped[str | None] = mapped_column(String, nullable=True)  # an OmniKrux account
+    approver: Mapped[str | None] = mapped_column(String, nullable=True)  # their name when set
+    pto_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    national_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
@@ -165,6 +171,10 @@ class Pto(Base):
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
     note: Mapped[str] = mapped_column(Text, default="")
+    state: Mapped[str] = mapped_column(String, default="approved")  # requested, approved, rejected
+    reason: Mapped[str] = mapped_column(Text, default="")  # why it was rejected
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)  # None: saved at once
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

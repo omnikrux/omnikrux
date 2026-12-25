@@ -115,7 +115,7 @@ async def test_only_apps_the_person_uses_are_asked_with_only_their_grants(tmp_pa
             cookie = {"Cookie": f"{SESSION_COOKIE}={await people.start_session(user.id, 'sso')}"}
             status, body = await call("GET", f"{s.public}/api/hub/across/attention", headers=cookie)
             assert status == 200, body
-            assert list(by_id(body)) == ["monitoring"]  # infra: no grant; calendar: no attention
+            assert set(by_id(body)) == {"monitoring", "calendar"}  # infra: no grant
             assert made["monitoring"].state.seen == [
                 {"grants": ["monitoring"], "query": {"owners": "1"}}
             ]
@@ -129,7 +129,7 @@ async def test_only_apps_the_person_uses_are_asked_with_only_their_grants(tmp_pa
             )
             assert status == 200, body
             assert list(by_id(body)) == ["calendar"]
-            assert made["calendar"].state.seen[0]["query"] == {
+            assert made["calendar"].state.seen[1]["query"] == {
                 "start": "2026-12-17T00:00:00+01:00",
                 "end": "2026-12-18T00:00:00+01:00",
             }
