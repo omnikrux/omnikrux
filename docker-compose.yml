@@ -17,6 +17,10 @@
 # browser. Keep it on 127.0.0.1, or use HTTPS in front of it for any other address.
 # Each app has its own network with the hub, so apps never reach each other.
 # There are no ready-made images yet: build from source, with `--build` on the commands above.
+# OMNIKRUX_SOURCE: where to build from, this folder unless set (install.sh sets the public
+# repository, so no clone is needed). OMNIKRUX_PORT: the hub's port on this machine.
+
+x-source: &source "${OMNIKRUX_SOURCE:-.}"
 
 # Every container: the image's non-root user, a read-only root filesystem (only /data and /tmp
 # are writable), no Linux capabilities and no privilege gain.
@@ -60,11 +64,11 @@ x-keys:
 services:
   hub:
     <<: [*host, *app]
-    build: {context: ., target: hub}
+    build: {context: *source, target: hub}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-hub:${OMNIKRUX_TAG:-dev}
     profiles: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant, agents, all]
     ports:
-      - 127.0.0.1:8080:8080
+      - 127.0.0.1:${OMNIKRUX_PORT:-8080}:8080
     environment:
       OMNIKRUX_JOIN_KEY_KUBERNETES: *key-kubernetes
       OMNIKRUX_JOIN_KEY_MONITORING: *key-monitoring
@@ -93,7 +97,7 @@ services:
 
   kubernetes:
     <<: [*host, *app]
-    build: {context: ., target: kubernetes}
+    build: {context: *source, target: kubernetes}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-kubernetes:${OMNIKRUX_TAG:-dev}
     profiles: [kubernetes, all]
     # 8 s for open streams to end, then up to 30 s of cleanup (node shell pods).
@@ -116,7 +120,7 @@ services:
 
   monitoring:
     <<: [*host, *app]
-    build: {context: ., target: monitoring}
+    build: {context: *source, target: monitoring}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-monitoring:${OMNIKRUX_TAG:-dev}
     profiles: [monitoring, all]
     networks: [monitoring]
@@ -129,7 +133,7 @@ services:
 
   email:
     <<: [*host, *app]
-    build: {context: ., target: email}
+    build: {context: *source, target: email}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-email:${OMNIKRUX_TAG:-dev}
     profiles: [email, all]
     networks: [email]
@@ -142,7 +146,7 @@ services:
 
   calendar:
     <<: [*host, *app]
-    build: {context: ., target: calendar}
+    build: {context: *source, target: calendar}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-calendar:${OMNIKRUX_TAG:-dev}
     profiles: [calendar, all]
     networks: [calendar]
@@ -156,7 +160,7 @@ services:
   # Cloud: reads what runs in the clouds through the hub's logins; it holds no cloud login.
   infra:
     <<: *app
-    build: {context: ., target: infra}
+    build: {context: *source, target: infra}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-infra:${OMNIKRUX_TAG:-dev}
     profiles: [infra, all]
     stop_grace_period: 90s  # a running OpenTofu apply gets time to save its state
@@ -171,7 +175,7 @@ services:
   # Compliance: reads facts from the hub only; it holds no cluster or cloud login.
   compliance:
     <<: *app
-    build: {context: ., target: compliance}
+    build: {context: *source, target: compliance}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-compliance:${OMNIKRUX_TAG:-dev}
     profiles: [compliance, all]
     networks: [compliance]
@@ -186,7 +190,7 @@ services:
   # tokens you add, and opens fix PRs only when you apply one.
   secops:
     <<: *app
-    build: {context: ., target: secops}
+    build: {context: *source, target: secops}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-secops:${OMNIKRUX_TAG:-dev}
     profiles: [secops, all]
     networks: [secops]
@@ -201,7 +205,7 @@ services:
   # you give it) and reads other apps only through the hub, as the person asking.
   assistant:
     <<: [*host, *app]
-    build: {context: ., target: assistant}
+    build: {context: *source, target: assistant}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-assistant:${OMNIKRUX_TAG:-dev}
     profiles: [assistant, all]
     networks: [assistant]
@@ -217,7 +221,7 @@ services:
   # shell below holds the person's home and nothing of OmniKrux's.
   agents:
     <<: *app
-    build: {context: ., target: agents}
+    build: {context: *source, target: agents}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-agents:${OMNIKRUX_TAG:-dev}
     profiles: [agents]
     networks: [agents, agents-shell]
@@ -235,7 +239,7 @@ services:
   # the host serves only on 127.0.0.1.
   agents-shell:
     <<: *app
-    build: {context: ., target: agents-shell}
+    build: {context: *source, target: agents-shell}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-agents-shell:${OMNIKRUX_TAG:-dev}
     profiles: [agents]
     networks: [agents-shell, agents-out]
@@ -252,7 +256,7 @@ services:
   # The old volume is mounted read-only and never changed. OMNIKRUX_OLD_VOLUME: its name.
   migrate:
     <<: *hardened
-    build: {context: ., target: hub}
+    build: {context: *source, target: hub}
     image: ${OMNIKRUX_IMAGES:-omnikrux}-hub:${OMNIKRUX_TAG:-dev}
     profiles: [migrate]
     command: [python, -m, omnikrux.hub.migrate, --from, /old, --hub, /migrate/hub, --monitoring, /migrate/monitoring]
