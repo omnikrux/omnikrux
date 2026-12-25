@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
+import { grantsFixture, admin } from "../../test/grants";
 import type { SpendPage } from "./api";
 
 const at = new Date().toISOString();
@@ -29,7 +30,7 @@ beforeEach(() => {
     return answer({ detail: { code: "not_found", message: "No such thing." } }, 404);
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); location.hash = ""; });
+afterEach(() => { grantsFixture.current = admin(); cleanup(); vi.unstubAllGlobals(); location.hash = ""; });
 const open = () => { location.hash = "#/infra/spend"; return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><InfraApp /></QueryClientProvider>); };
 
 describe("spend", () => {
@@ -78,6 +79,53 @@ describe("spend", () => {
     expect(calls.some(c => c.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(calls.find(c => c.method === "DELETE")?.url).toBe("/api/infra/spend/accounts/aw/aws"));
+  });
+});
+
+describe("spending limit", () => {
+  const withLimit = (limit: unknown, over: object = {}) => {
+    const p = page();
+    p.accounts[0] = { ...p.accounts[0], limit, ...over } as never;
+    const real = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (url === "/api/infra/spend" ? ({ ok: true, status: 200, json: async () => p }) as Response : real(url, init))));
+  };
+  it("offers to set a limit when there is none", async () => {
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Set a limit" }));
+    expect(screen.getByText(/never turns anything off. Clouds report spend up to a day late/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Limit per month/), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save limit" }));
+    await waitFor(() => expect(calls.find(c => c.method === "PUT" && c.url.endsWith("/limit"))?.body).toEqual({ amount: 50, currency: "EUR", version: "none" }));
+  });
+  it.each([
+    [{ amount: 50, percent: 20, state: "ok" }, "€10.00 of €50.00 this month, 20%"],
+    [{ amount: 12, percent: 83, state: "near" }, "€10.00 of €12.00 this month, 83%, close to the limit"],
+    [{ amount: 8, percent: 125, state: "over" }, "€10.00 of €8.00 this month, 125%, over the limit"],
+  ])("says how much is used in words: %o", async (limit, words) => {
+    withLimit({ currency: "EUR", version: "v", ...limit });
+    open();
+    expect(await screen.findByText(words)).toBeTruthy();
+  });
+  it("never says under the limit when the spend could not be read", async () => {
+    withLimit({ amount: 50, currency: "EUR", percent: null, state: "unknown", version: "v" });
+    open();
+    expect(await screen.findByText(/limit cannot be checked/)).toBeTruthy();
+    expect(screen.queryByText(/of €50/)).toBeNull();
+  });
+  it("asks to set the limit again when the currency changed, and removes on Remove", async () => {
+    withLimit({ amount: 50, currency: "USD", percent: null, state: "currency_changed", version: "v" });
+    open();
+    expect(await screen.findByText(/Set it again/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Set again" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(calls.find(c => c.method === "DELETE")?.url).toBe("/api/infra/spend/az/limit"));
+  });
+  it("shows no buttons without the right", async () => {
+    grantsFixture.current = [{ app: "infra", role: "viewer", scope: {} }];
+    withLimit(null);
+    open();
+    await screen.findByText("No spending limit.");
+    expect(screen.queryByRole("button", { name: "Set a limit" })).toBeNull();
   });
 });
 

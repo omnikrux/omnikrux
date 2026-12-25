@@ -91,6 +91,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
         <span>{f.resource_type}, {providerOf(f.provider).label}{f.region ? `, ${f.region}` : ""}{f.environment_name ? `, state ${f.environment_name}` : ""}</span>
       </p>
       <p className={styles.why}>{f.why}</p>
+      {f.category === "cost" && <p className={styles.note}>{f.saves_usd == null ? "Price not known" : `About $${f.saves_usd.toLocaleString("en-US", { maximumFractionDigits: 2 })} a month, public list price`}</p>}
       {f.expires && <p className={styles.note}>Expiry date: {new Date(f.expires).toLocaleDateString()}</p>}
       <p className={styles.fix}><b>Fix</b> {f.fix}</p>
       {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}</p>}
@@ -222,6 +223,7 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
         <Pick label="Category" all="All categories" value={category} options={CATEGORIES.map(c => [c, cap(c)])} onChange={setCategory} />
         <Pick label="Severity" all="All severities" value={severity} options={SEVERITIES.map(s => [s, cap(s)])} onChange={setSeverity} />
       </div>
+      {status === "open" && list.data?.saving && (list.data.saving.usd > 0 || list.data.saving.unknown > 0) && <p className={shared.hint}>Cleaning these up saves about ${list.data.saving.usd.toLocaleString("en-US", { maximumFractionDigits: 2 })} a month. {list.data.saving.unknown} {list.data.saving.unknown === 1 ? "has" : "have"} no known price.</p>}
       {done && <p ref={said} tabIndex={-1} className={styles.done} role="status">{done}</p>}
       {list.isPending && <Skeleton what="findings" lines={4} />}
       {list.isError && <Failed error={list.error} kept={!!list.data} retry={() => void list.refetch()} />}

@@ -8,7 +8,7 @@ import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import { ago, providerOf } from "../api";
 import { Failed, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
-import { SPEND_KEY, money, readSpend, refreshSpend, removeSource, saveSource, useInvalidateSpend, useSpend, type Named, type SpendAccount } from "./api";
+import { SPEND_KEY, money, readSpend, refreshSpend, removeLimit, removeSource, saveLimit, saveSource, useInvalidateSpend, useSpend, type Named, type SpendAccount } from "./api";
 import styles from "./Spend.module.css";
 
 function Table({ title, rows, currency }: { title: string; rows: Named[]; currency: string }) {
@@ -68,6 +68,43 @@ function RemoveSource({ a }: { a: SpendAccount }) {
   );
 }
 
+/** The monthly limit of one account. It only tells; it never turns anything off. */
+function LimitBox({ a }: { a: SpendAccount }) {
+  const operator = useCan("infra", "operator");
+  const invalidate = useInvalidateSpend();
+  const l = a.limit ?? null;
+  const cur = a.currency ?? "USD";
+  const [editing, setEditing] = useState(false);
+  const [amount, setAmount] = useState("");
+  const save = useMutation({ mutationFn: () => saveLimit(a.id, { amount: Number(amount), currency: cur, version: l?.version ?? "none" }), onSuccess: () => { setEditing(false); invalidate(); } });
+  const remove = useMutation({ mutationFn: () => removeLimit(a.id), onSuccess: invalidate });
+  const open = () => { save.reset(); setAmount(l && l.state !== "currency_changed" ? String(l.amount) : ""); setEditing(true); };
+  const words = !l ? "No spending limit."
+    : l.state === "currency_changed" ? `The limit of ${money(l.amount, l.currency)} was set in ${l.currency}, but this account now bills in ${cur}. Set it again.`
+    : l.state === "unknown" || l.percent === null ? "The limit cannot be checked: this month's spend could not be read."
+    : `${money(a.month ?? 0, cur)} of ${money(l.amount, cur)} this month, ${l.percent}%${l.state === "over" ? ", over the limit" : l.state === "near" ? ", close to the limit" : ""}`;
+  const tone = l?.state === "over" ? "bad" : l?.state === "near" || l?.state === "unknown" || l?.state === "currency_changed" ? "warn" : undefined;
+  return (
+    <div className={styles.limit} data-tone={tone}>
+      {l && (l.state === "ok" || l.state === "near" || l.state === "over") && l.percent !== null &&
+        <div className={styles.meter} role="progressbar" aria-label={`Spending limit of ${a.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(l.percent, 100)}><span style={{ width: `${Math.min(l.percent, 100)}%` }} /></div>}
+      <p className={styles.words}>{words}</p>
+      {operator && !editing && <span className={styles.actions}>
+        {(a.state === "ok" || l) && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={open}>{!l ? "Set a limit" : l.state === "currency_changed" ? "Set again" : "Change"}</button>}
+        {l && <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} disabled={remove.isPending} onClick={() => remove.mutate()}>Remove</button>}
+      </span>}
+      {operator && editing && <form className={styles.setup} onSubmit={e => { e.preventDefault(); save.mutate(); }}>
+        <label><span>Limit per month ({cur})</span><input className={shared.field} type="number" min="0.01" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
+        <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={save.isPending}>Save limit</button>
+        <button type="button" className={`${shared.btn} ${shared.btnGhost}`} onClick={() => setEditing(false)}>Cancel</button>
+        <p className={`${shared.hint} ${styles.note}`}>OmniKrux tells you at 80% and 100%. It never turns anything off. Clouds report spend up to a day late.</p>
+        {save.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(save.error)}</p>}
+      </form>}
+      {remove.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(remove.error)}</p>}
+    </div>
+  );
+}
+
 function Account({ a, now }: { a: SpendAccount; now: Date }) {
   const operator = useCan("infra", "operator");
   const tone = a.state === "failed" ? "bad" : a.state === "setup" ? "warn" : undefined;
@@ -85,6 +122,7 @@ function Account({ a, now }: { a: SpendAccount; now: Date }) {
           {!!a.environments?.length && <Table title="Environment" rows={a.environments} currency={cur} />}
         </div>
       </>}
+      {(a.state === "ok" || a.limit) && <LimitBox a={a} />}
       {a.state === "failed" && <p className={`${shared.alert} ${styles.note}`} data-tone="bad" role="alert"><span><b>Could not read the spend.</b> {a.message} {a.fix}</span></p>}
       {a.state === "waiting" && <p className={shared.hint}>{a.running ? "Reading the billing data…" : "Not read yet. Press Refresh."}</p>}
       {(a.state === "unavailable") && <p className={styles.note}>{a.message}</p>}
