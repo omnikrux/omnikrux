@@ -139,7 +139,6 @@ class CheckRunner:
         self._running: set[asyncio.Task] = set()
         self._tls = ssl.create_default_context()  # built once: building it takes real time
         self._asked_at: datetime | None = None
-        self._hub_answers = False
 
     def start(self) -> None:
         if self.enabled and (self._task is None or self._task.done()):
@@ -163,13 +162,13 @@ class CheckRunner:
     async def tick(self, at: datetime, *, wait: bool = True) -> None:
         """Starts what is due. The loop does not wait for the calls (a slow site must not delay
         the others, or make a check late); tests do."""
-        await self._judge_jobs(at)
         due = [r for r in await self._store.due(at) if r.id not in self._busy]
         self._busy.update(r.id for r in due)
         tasks = [asyncio.create_task(self._one(row)) for row in due]
         self._running.update(tasks)
         for task in tasks:
             task.add_done_callback(self._running.discard)
+        await self._judge_jobs(at)  # after the websites are started: a sick hub never delays them
         if wait:
             await asyncio.gather(*tasks)
 
@@ -180,18 +179,17 @@ class CheckRunner:
         hub = self._services.hub
         if hub is None:
             return
-        if self._asked_at is None or (at - self._asked_at).total_seconds() >= ASK_HUB_EVERY:
-            self._asked_at = at
-            try:
-                await hub.call("GET", "/internal/public-address")
-                self._hub_answers = True
-            except HubUnreachable:
-                self._hub_answers = False
-            except HubAnswered:  # the hub answered, with an error: it is listening
-                self._hub_answers = True
-        if self._hub_answers:
-            await self._store.listening(at)
-            await self._store.late(at)
+        if self._asked_at is not None and (at - self._asked_at).total_seconds() < ASK_HUB_EVERY:
+            return
+        self._asked_at = at
+        try:
+            await hub.call("GET", "/internal/public-address")
+        except HubUnreachable:
+            return  # judged only right after an answer, never on an old one
+        except HubAnswered:  # the hub answered, with an error: it is listening
+            pass
+        await self._store.listening(at)
+        await self._store.late(at)
 
     async def run_now(self, id: str) -> None:
         row = await self._store.get(id)

@@ -3,6 +3,7 @@ state: two failures in a row, 30 seconds apart, make `failing`; one good answer 
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -50,9 +51,22 @@ def overdue(row: CheckRow, at: datetime) -> bool:
     )
 
 
+def _locked(fn):
+    """One write at a time for a job's state: a call and the judging of its silence read the row,
+    decide and write, so two at once could drop the call."""
+
+    async def wrapper(self, *args, **kwargs):
+        async with self._lock:
+            return await fn(self, *args, **kwargs)
+
+    wrapper.__name__ = fn.__name__
+    return wrapper
+
+
 class CheckStore:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]):
         self._sessionmaker = sessionmaker
+        self._lock = asyncio.Lock()
 
     async def list(self) -> list[CheckRow]:
         async with self._sessionmaker() as session:
@@ -77,6 +91,7 @@ class CheckStore:
             session.add(row)
         return row
 
+    @_locked
     async def change(self, id: str, values: dict, at: datetime) -> CheckRow | None:
         async with self._sessionmaker.begin() as session:
             row = await session.get(CheckRow, id)
@@ -100,15 +115,18 @@ class CheckStore:
     @staticmethod
     def _change_job(row: CheckRow, values: dict) -> CheckRow:
         resumed = row.paused and values.get("paused") is False
+        before = row.every_minutes + (row.grace_minutes or 0)
         for name in ("name", "every_minutes", "grace_minutes", "severity", "paused"):
             setattr(row, name, values.get(name, getattr(row, name)))
-        last = utc(row.last_at)
         if resumed:  # an old call is not the new one: wait for the first call again
             row.state, row.state_since, row.last_at, row.next_at = "new", None, None, None
-        elif last is not None and row.state != "failing":
-            row.next_at = last + timedelta(minutes=row.every_minutes + row.grace_minutes)
+        elif row.next_at is not None and row.state != "failing":
+            # move the moment by what changed: a rename keeps a gap's fresh moment
+            after = row.every_minutes + (row.grace_minutes or 0)
+            row.next_at = utc(row.next_at) + timedelta(minutes=after - before)
         return row
 
+    @_locked
     async def new_address(self, id: str, digest: str) -> bool:
         async with self._sessionmaker.begin() as session:
             row = await session.get(CheckRow, id)
@@ -117,6 +135,7 @@ class CheckStore:
             row.secret_digest = digest
             return True
 
+    @_locked
     async def remove(self, id: str) -> bool:
         async with self._sessionmaker.begin() as session:
             await session.execute(delete(CheckChangeRow).where(CheckChangeRow.check_id == id))
@@ -198,6 +217,7 @@ class CheckStore:
 
     # Jobs (M23): they call in, so what is judged is the silence
 
+    @_locked
     async def ping(self, digest: str, failed: bool, at: datetime) -> bool:
         """A call from a job. False when nobody has this address; a paused job says True and
         records nothing. The same answer again inside 5 seconds writes nothing."""
@@ -232,6 +252,7 @@ class CheckStore:
             await self._trim(session, row.id)
             return True
 
+    @_locked
     async def late(self, at: datetime) -> None:
         """Jobs past their moment fail. No second try: the grace was the second try."""
         async with self._sessionmaker.begin() as session:
@@ -250,10 +271,11 @@ class CheckStore:
                 await session.flush()
                 await self._trim(session, row.id)
 
+    @_locked
     async def listening(self, at: datetime) -> None:
         """Called while the hub answers. If OmniKrux was not listening for a while, a call may
-        have been lost: jobs expected inside the gap (one grace wider on both sides) get a
-        fresh time and one change that says so. Then everyone's `listened_at` moves on."""
+        have been lost: every job that is not failing gets a fresh time and one change that says
+        so (a job may have called early, so no window of "expected" is trusted). Then everyone's `listened_at` moves on."""
         async with self._sessionmaker.begin() as session:
             rows = await session.scalars(
                 select(CheckRow).where(CheckRow.kind == "job", CheckRow.paused.is_(False))
@@ -263,12 +285,11 @@ class CheckStore:
                 if began is None or due is None or at - began < GAP or row.state == "failing":
                     continue
                 grace = timedelta(minutes=row.grace_minutes or 0)
-                if began - grace <= due - grace <= at + grace:
-                    row.next_at = at + timedelta(minutes=row.every_minutes) + grace
-                    text = f"Not listening from {clock(began)} to {clock(at)}: OmniKrux could not be reached"
-                    session.add(CheckChangeRow(check_id=row.id, at=at, state=row.state, text=text))
-                    await session.flush()
-                    await self._trim(session, row.id)
+                row.next_at = at + timedelta(minutes=row.every_minutes) + grace
+                text = f"Not listening from {clock(began)} to {clock(at)}: OmniKrux could not be reached"
+                session.add(CheckChangeRow(check_id=row.id, at=at, state=row.state, text=text))
+                await session.flush()
+                await self._trim(session, row.id)
             await session.execute(
                 update(CheckRow)
                 .where(

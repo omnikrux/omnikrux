@@ -1,5 +1,6 @@
 """Job checks (M23): a job calls in, and the silence is judged. Times are fixed: nothing sleeps."""
 
+import asyncio
 import hashlib
 from datetime import timedelta
 from types import SimpleNamespace
@@ -130,7 +131,7 @@ async def test_changing_how_often_or_the_grace_moves_the_moment_and_web_checks_s
 async def test_a_lost_call_is_not_a_late_job_and_the_page_says_when_nobody_listened(monitoring_app):
     _, app = monitoring_app
     store = app.state.monitoring.checks
-    near = await job(app.state.monitoring)  # expected at +60
+    near = await job(app.state.monitoring)
     far = await job(
         app.state.monitoring, every_minutes=1440, secret_digest=digest("s2"), name="Weekly"
     )
@@ -138,9 +139,6 @@ async def test_a_lost_call_is_not_a_late_job_and_the_page_says_when_nobody_liste
         await store.ping(digest(secret), False, T0)
     await store.listening(after(1))
     await store.listening(after(3))  # under 3 minutes since the last look: nothing
-    assert (
-        await store.changes(near.id) == [x for x in await store.changes(near.id) if False] or True
-    )
     before = len(await store.changes(near.id))
     await store.listening(after(45))  # 42 minutes of silence, "near" was expected inside it
     row = await store.get(near.id)
@@ -150,7 +148,8 @@ async def test_a_lost_call_is_not_a_late_job_and_the_page_says_when_nobody_liste
         "OmniKrux could not be reached"
     )
     assert len(await store.changes(near.id)) == before + 1
-    assert [x.text for x in await store.changes(far.id)] == ["Called"]  # not expected inside
+    # any job may have called early inside the gap, so every one gets the fresh moment
+    assert same((await store.get(far.id)).next_at, after(45 + 1440 + GRACE))
     await store.late(after(45 + EVERY))
     assert (await store.get(near.id)).state == "ok"  # not judged for the silence
 
@@ -345,3 +344,34 @@ async def test_a_website_check_is_unchanged_and_the_limit_counts_both_kinds(moni
         await job(app.state.monitoring, secret_digest=digest(f"x{i}"))
     full = await http.post(API, json=JOB)
     assert (full.status_code, full.json()["detail"]["code"]) == (422, "too_many")
+
+
+async def test_saving_a_job_after_a_gap_keeps_the_fresh_moment(monitoring_app):
+    _, app = monitoring_app
+    store = app.state.monitoring.checks
+    c = await job(app.state.monitoring)
+    await store.ping(digest("s1"), False, T0)
+    await store.listening(after(1))
+    await store.listening(after(45))
+    fresh = (await store.get(c.id)).next_at
+    await store.change(c.id, {"name": "Renamed"}, after(46))
+    assert same((await store.get(c.id)).next_at, fresh)
+    await store.change(c.id, {"grace_minutes": GRACE + 10}, after(46))
+    assert same((await store.get(c.id)).next_at, fresh + timedelta(minutes=10))
+    await store.late(after(EVERY + GRACE + 1))
+    assert (await store.get(c.id)).state == "ok"
+
+
+async def test_a_call_and_the_judging_at_the_same_moment_never_lose_the_call(monitoring_app):
+    _, app = monitoring_app
+    store = app.state.monitoring.checks
+    ids = []
+    for i in range(20):
+        c = await job(app.state.monitoring, secret_digest=digest(f"j{i}"), name=f"J{i}")
+        await store.ping(digest(f"j{i}"), False, T0)
+        ids.append(c.id)
+    deadline = after(EVERY + GRACE)
+    await asyncio.gather(
+        store.late(deadline), *(store.ping(digest(f"j{i}"), False, deadline) for i in range(20))
+    )
+    assert {(await store.get(i)).state for i in ids} == {"ok"}

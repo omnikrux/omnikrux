@@ -18,6 +18,7 @@ SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")  # what `secrets.token_urlsafe(32)` mak
 ASK_SECONDS = 4
 HEADERS = {"Cache-Control": "no-store"}
 NO_SUCH = "There is no such address."
+TOO_MANY = "Too many wrong tries. Wait 15 minutes and try again."
 
 
 def _text(text: str, status: int, **more: str) -> Response:
@@ -32,9 +33,10 @@ async def _take(secret: str, request: Request, failed: bool) -> Response:
         state.ping_failures = Failures()  # its own count: sign-in tries never lock a job out
     failures: Failures = state.ping_failures
     who = request.client.host if request.client else "unknown"
-    if not failures.under(who):
-        return _text("Too many wrong tries. Wait 15 minutes and try again.", 429)
+    locked = not failures.under(who)
     if not SHAPE.fullmatch(secret):  # a wrong shape never asks Monitoring
+        if locked:
+            return _text(TOO_MANY, 429)
         failures.add(who)
         return _text(NO_SUCH, 404)
     directory = state.directory
@@ -56,7 +58,9 @@ async def _take(secret: str, request: Request, failed: bool) -> Response:
         known = None
     if known is None:
         return _text("OmniKrux cannot take this call now. Try again.", 503)
-    if not known:
+    if not known:  # the tries only turn a wrong address away: a right one is never locked out
+        if locked:
+            return _text(TOO_MANY, 429)
         failures.add(who)
         return _text(NO_SUCH, 404)
     return _text("OK", 200)

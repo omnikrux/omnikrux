@@ -73,6 +73,17 @@ async def test_wrong_tries_lock_one_address_out(tmp_path):
     assert codes == [404] * 5 + [429] * 2
 
 
+async def test_a_right_address_is_never_locked_out_by_wrong_ones(tmp_path):
+    async with split(tmp_path, apps=()) as s:
+        sock = bind()
+        async with serving(monitoring_fake({digest(SECRET)}), [sock]):
+            await register(s, "monitoring", sock)
+            for _ in range(6):  # an old job still calling a removed address
+                await take("GET", f"{s.public}/ping/{'a' * 43}")
+            assert (await take("GET", f"{s.public}/ping/{'b' * 43}"))[0] == 429
+            assert (await take("GET", f"{s.public}/ping/{SECRET}"))[0] == 200
+
+
 async def test_monitoring_off_or_failing_gives_503_so_curl_retries(tmp_path):
     async with split(tmp_path, apps=()) as s:
         assert (await take("GET", f"{s.public}/ping/{SECRET}"))[0] == 503  # not installed
