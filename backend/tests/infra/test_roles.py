@@ -259,6 +259,12 @@ async def test_spend_is_read_by_viewers_changed_by_operators_and_never_shown_per
     aws = {"bucket": "bills", "region": "eu-west-1"}
     assert await send("PUT", "/spend/accounts/az1/aws", ("viewer", None), **aws) == 403
     assert await send("PUT", "/spend/accounts/az1/aws", ("operator", None), **aws) != 403
+    # the limit follows the same rule: a whole-app operator only, never one environment's
+    limit = {"amount": 50, "currency": "USD"}
+    assert await send("PUT", "/spend/az1/limit", ("viewer", None), **limit) == 403
+    assert await send("PUT", "/spend/az1/limit", ("operator", "stage"), **limit) == 403
+    assert await send("DELETE", "/spend/az1/limit", ("operator", "stage")) == 403
+    assert await send("PUT", "/spend/az1/limit", ("operator", None), **limit) != 403
 
 
 async def test_an_environments_operator_cannot_copy_it_or_reach_another(two):

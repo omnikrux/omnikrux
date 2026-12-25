@@ -28,6 +28,7 @@ from omnikrux.infra.models import (
     Properties,
     Resource,
     Spend,
+    SpendLimit,
     SpendSource,
     utc,
 )
@@ -395,6 +396,7 @@ class Syncer:
                 Grade,
                 Spend,
                 SpendSource,
+                SpendLimit,
             ):
                 await session.execute(delete(table).where(table.account_id.in_(drop)))
             await session.execute(delete(Account).where(Account.id.in_(drop)))

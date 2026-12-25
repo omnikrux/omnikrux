@@ -19,16 +19,17 @@ const finding: Finding = {
 
 let grade: Summary;
 let items: Finding[];
+let saving: { usd: number; unknown: number } | undefined;
 let calls: { method: string; url: string; body?: unknown }[];
 beforeEach(() => {
-  grade = summary(); items = [finding]; calls = [];
+  grade = summary(); items = [finding]; saving = undefined; calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
     if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (method === "POST") { items = []; return answer({ ...finding, status: "dismissed" }); }
-    if (url.startsWith("/api/infra/grade/findings")) return answer({ items, total: items.length });
+    if (url.startsWith("/api/infra/grade/findings")) return answer({ items, total: items.length, saving });
     if (url.startsWith("/api/infra/grade")) return answer(grade);
     if (url === "/api/infra/resources/res1") return answer({ resource: { id: "res1", name: "web-sg", type: "aws_security_group", provider: "aws", account: "main", scope: "1", native_id: "sg-1", tags: {}, current: true, ips: [], first_seen: null, last_seen: null }, detail: null });
     if (url === "/api/infra/overview") return answer({ accounts: [], has_logins: true, totals: { resources: 0, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] });
@@ -79,6 +80,27 @@ describe("grade", () => {
     open("#/infra/resource/res1");
     expect(await screen.findByText("Only tag rules apply to this, so it has no score")).toBeTruthy();
     expect(screen.getByText("Not run: Database open to the internet. Access denied.")).toBeTruthy();
+  });
+
+  it("says what a cost finding saves a month, or that the price is not known, and sums them", async () => {
+    const cost = { ...finding, category: "cost", severity: "low" as const };
+    items = [{ ...cost, id: "c1", rule: "unattached-disk", title: "Disk attached to nothing", saves_usd: 12 }, { ...cost, id: "c2", rule: "old-snapshot", title: "Old snapshot", saves_usd: null }, finding];
+    saving = { usd: 12, unknown: 1 };
+    open();
+    expect(await screen.findByText("About $12.00 a month, public list price")).toBeTruthy();
+    expect(screen.getAllByText("Price not known")).toHaveLength(1);
+    expect(screen.getByText(/Cleaning these up saves about \$12\.00 a month. 1 has no known price./)).toBeTruthy();
+  });
+
+  it.each([
+    [{ usd: 0, unknown: 3 }, "3 have no known price.", /saves about/],
+    [{ usd: 12, unknown: 0 }, /saves about \$12\.00 a month\./, /no known price/],
+  ])("says only what is true in the sum line: %o", async (sum, shown, hidden) => {
+    items = [{ ...finding, category: "cost", severity: "low" as const, saves_usd: sum.usd || null }];
+    saving = sum;
+    open();
+    expect(await screen.findByText(shown)).toBeTruthy();
+    expect(screen.queryByText(hidden)).toBeNull();
   });
 
   it("offers an operator of a state-bucket environment no Dismiss or Fix", async () => {
