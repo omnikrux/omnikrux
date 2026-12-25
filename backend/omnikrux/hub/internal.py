@@ -25,7 +25,7 @@ from omnikrux.backup import note_backup
 from omnikrux.cloud.http import CloudError
 from omnikrux.clusters.registry import info_json
 from omnikrux.hub import CLOUD_APPS, HUB_VERSION
-from omnikrux.hub.address import public_address
+from omnikrux.hub.address import public_address, saved_address
 from omnikrux.hub.apps import (
     CLUSTER_APPS,
     AnswerTooLarge,
@@ -103,8 +103,14 @@ async def team(request: Request) -> dict[str, list[dict[str, str | None]]]:
 
 
 @router.get("/public-address")
-async def internal_public_address(request: Request) -> dict[str, str]:
-    return {"address": await public_address(request.app.state)}
+async def internal_public_address(request: Request) -> dict[str, str | bool]:
+    state = request.app.state
+    # `saved`: the address was set in Settings, not guessed; `ping`: this hub takes job calls
+    return {
+        "address": await public_address(state),
+        "saved": bool(await saved_address(state.sessionmaker)),
+        "ping": True,
+    }
 
 
 @router.get("/clusters")

@@ -2,13 +2,16 @@
 delete with Admin (`roles.py`), because they make the server call an address. Below Admin an
 address shows only its scheme and host: it may hold a key."""
 
+import hashlib
+import secrets
 from datetime import datetime, timedelta
 from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.addresses import BLOCKED, resolves_blocked
 from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.checks.store import CheckStore, overdue
@@ -24,9 +27,11 @@ RUN_EVERY = timedelta(seconds=10)
 class CheckIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    kind: Literal["web", "job"] = "web"
     name: str = Field(min_length=1, max_length=100)
-    url: str = Field(min_length=1, max_length=2000)
-    every_minutes: Literal[1, 5, 15, 60] = 5
+    url: str = Field(default="", max_length=2000)
+    every_minutes: int = Field(default=5, ge=1, le=50400)  # a job: up to 35 days
+    grace_minutes: int | None = Field(default=None, ge=1, le=1440)
     expect_status: int | None = Field(default=None, ge=100, le=599)
     expect_text: str | None = Field(default=None, max_length=200)
     cert_days: int = Field(default=14, ge=0, le=90)
@@ -40,9 +45,27 @@ class CheckIn(BaseModel):
             raise ValueError("This can't be empty.")
         return value.strip()
 
+    @model_validator(mode="after")
+    def _kind(self) -> "CheckIn":
+        if self.kind == "web":
+            if not self.url:
+                raise ValueError("This can't be empty.")
+            if self.every_minutes not in (1, 5, 15, 60):
+                raise ValueError("Pick 1, 5, 15 or 60 minutes.")
+            if self.grace_minutes is not None:
+                raise ValueError("Only a job waits before telling.")
+        else:
+            if self.every_minutes < 5 or self.grace_minutes is None:
+                raise ValueError("A job needs how often it runs (5 minutes or more) and a wait.")
+            if self.model_fields_set & {"url", "expect_status", "expect_text", "cert_days"}:
+                raise ValueError("A job has no address to call, status, text or certificate.")
+        return self
+
     @field_validator("url")
     @classmethod
     def _web(cls, value: str) -> str:
+        if not value:
+            return value
         try:
             parts = urlsplit(value)
             ok = parts.scheme in ("http", "https") and parts.hostname
@@ -63,6 +86,8 @@ class CheckIn(BaseModel):
 
 class CheckOut(BaseModel):
     id: str
+    kind: Literal["web", "job"]
+    grace_minutes: int | None
     name: str
     url: str  # only scheme and host below Admin
     url_hidden: bool
@@ -82,6 +107,12 @@ class CheckOut(BaseModel):
     last_error: str | None
     cert_ends_at: datetime | None
     created_by: str | None
+
+
+class CheckCreated(CheckOut):
+    """The only answers that hold a job's address: right after it is made, and a new address."""
+
+    ping_url: str | None = None
 
 
 class CheckChange(BaseModel):
@@ -114,8 +145,12 @@ def _out(row: CheckRow, admin: bool, at: datetime) -> CheckOut:
     parts = urlsplit(row.url)
     return CheckOut(
         id=row.id,
+        kind=row.kind,  # type: ignore[arg-type]
+        grace_minutes=row.grace_minutes,
         name=row.name,
-        url=row.url if admin else f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}",
+        url=row.url
+        if admin or row.kind == "job"
+        else f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}",
         url_hidden=not admin,
         every_minutes=row.every_minutes,
         expect_status=row.expect_status,
@@ -154,7 +189,8 @@ async def _allowed(url: str) -> None:
 
 def _details(body: CheckIn) -> dict:
     # names and settings, never the path or key of the address
-    return {"host": urlsplit(body.url).hostname, "every_minutes": body.every_minutes}
+    host = urlsplit(body.url).hostname if body.kind == "web" else "job"
+    return {"host": host, "every_minutes": body.every_minutes}
 
 
 async def _audited(request, action, name, details, change):
@@ -171,6 +207,31 @@ async def _audited(request, action, name, details, change):
     return done
 
 
+async def _ping_base(request: Request) -> str:
+    """The hub's public address, for the address of a job. 409 in plain words when the hub
+    cannot take calls or has no address saved."""
+    hub = request.app.state.monitoring.hub
+    old = _fail(409, "hub_old", "Update the hub first")
+    if hub is None:
+        raise old
+    try:
+        answer = await hub.call("GET", "/internal/public-address")
+    except (HubUnreachable, HubAnswered):
+        raise _fail(
+            503, "hub_unreachable", "OmniKrux could not reach the hub. Try again."
+        ) from None
+    if not answer.get("ping"):
+        raise old
+    if not answer.get("saved"):
+        raise _fail(409, "no_public_address", "Set the public address first, in Settings")
+    return answer["address"].rstrip("/") + "/ping/"
+
+
+def _new_secret() -> tuple[str, str]:
+    secret = secrets.token_urlsafe(32)  # the hub's own `new_secret`: 43 URL-safe characters
+    return secret, hashlib.sha256(secret.encode()).hexdigest()
+
+
 @router.get("/checks")
 async def list_checks(request: Request) -> list[CheckOut]:
     admin, at = _admin(request), now()
@@ -178,17 +239,24 @@ async def list_checks(request: Request) -> list[CheckOut]:
 
 
 @router.post("/checks", status_code=201)
-async def add_check(body: CheckIn, request: Request) -> CheckOut:
+async def add_check(body: CheckIn, request: Request) -> CheckCreated:
     store = _store(request)
     if len(await store.list()) >= MOST:
         raise _fail(422, "too_many", f"There can be {MOST} checks. Delete one first.")
-    await _allowed(body.url)
-    at = now()
     values = {**body.model_dump(), "created_by": who_of(request)}
+    base = None
+    if body.kind == "job":
+        base = await _ping_base(request)
+        secret, values["secret_digest"] = _new_secret()
+    else:
+        await _allowed(body.url)
+    at = now()
     row = await _audited(
         request, "check_add", body.name, _details(body), lambda: store.add(values, at)
     )
-    return _out(row, True, at)
+    return CheckCreated(
+        **_out(row, True, at).model_dump(), ping_url=base + secret if base else None
+    )
 
 
 @router.get("/checks/{id}")
@@ -207,6 +275,10 @@ async def get_check(id: str, request: Request) -> CheckDetail:
 @router.put("/checks/{id}")
 async def change_check(id: str, body: CheckIn, request: Request) -> CheckOut:
     row = await _found(request, id)
+    if body.kind != row.kind:
+        raise _fail(
+            422, "wrong_kind", "A website check and a job cannot be turned into each other."
+        )
     if body.url != row.url:
         await _allowed(body.url)
     at = now()
@@ -235,9 +307,31 @@ async def delete_check(id: str, request: Request) -> None:
     )
 
 
+@router.post("/checks/{id}/address")
+async def new_address(id: str, request: Request) -> CheckCreated:
+    """A new secret for a job: the old address stops at once."""
+    row = await _found(request, id)
+    if row.kind != "job":
+        raise _fail(409, "not_a_job", "Only a job has an address to call.")
+    base = await _ping_base(request)
+    secret, digest = _new_secret()
+    await _audited(
+        request,
+        "check_change",
+        row.name,
+        {"host": "job", "new_address": True},
+        lambda: _store(request).new_address(id, digest),
+    )
+    return CheckCreated(
+        **_out(await _found(request, id), True, now()).model_dump(), ping_url=base + secret
+    )
+
+
 @router.post("/checks/{id}/run")
 async def run_now(id: str, request: Request) -> CheckOut:
     row = await _found(request, id)
+    if row.kind == "job":
+        raise _fail(409, "job", "A job is not called by OmniKrux: it calls in.")
     at = now()
     last = utc(row.last_at)
     if last is not None and at - last < RUN_EVERY:

@@ -62,6 +62,7 @@ from omnikrux.hub.people.routes import Failures
 from omnikrux.hub.people.routes import router as people_router
 from omnikrux.hub.people.store import People
 from omnikrux.hub.people.streams import Streams
+from omnikrux.hub.ping import router as ping_router
 from omnikrux.hub.proxy import CONNECT_SECONDS
 from omnikrux.hub.proxy import router as proxy_router
 from omnikrux.hub.secops import internal as secops_internal
@@ -344,6 +345,7 @@ def create_app(
 
     for app_id in KNOWN_APPS:
         mount_ui(app, app_id, settings.ui_root / app_id)
+    app.include_router(ping_router)
     app.include_router(proxy_router)  # after the hub's own routes: it takes the rest of /api
     if settings.static_dir is not None and settings.static_dir.is_dir():
         mount_spa(app, settings.static_dir)  # last: must not shadow /api/* or /apps/*

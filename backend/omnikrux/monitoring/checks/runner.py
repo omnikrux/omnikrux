@@ -19,6 +19,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.addresses import resolves_blocked
 from omnikrux.monitoring.checks.store import CheckStore, Result
 from omnikrux.monitoring.models import CheckRow, now
@@ -32,6 +33,7 @@ EVERY_SECONDS = 5.0
 TIMEOUT = 10.0  # one call, connecting or reading
 TOTAL = 20.0  # a check with all its redirects
 AT_ONCE = 10
+ASK_HUB_EVERY = 60.0  # jobs are judged only while the hub answers: their calls come through it
 REDIRECTS = 5
 BODY_MAX = 1_000_000
 BLOCKED = (
@@ -136,6 +138,8 @@ class CheckRunner:
         self._busy: set[str] = set()  # a slow call is never started twice
         self._running: set[asyncio.Task] = set()
         self._tls = ssl.create_default_context()  # built once: building it takes real time
+        self._asked_at: datetime | None = None
+        self._hub_answers = False
 
     def start(self) -> None:
         if self.enabled and (self._task is None or self._task.done()):
@@ -159,6 +163,7 @@ class CheckRunner:
     async def tick(self, at: datetime, *, wait: bool = True) -> None:
         """Starts what is due. The loop does not wait for the calls (a slow site must not delay
         the others, or make a check late); tests do."""
+        await self._judge_jobs(at)
         due = [r for r in await self._store.due(at) if r.id not in self._busy]
         self._busy.update(r.id for r in due)
         tasks = [asyncio.create_task(self._one(row)) for row in due]
@@ -167,6 +172,26 @@ class CheckRunner:
             task.add_done_callback(self._running.discard)
         if wait:
             await asyncio.gather(*tasks)
+
+    async def _judge_jobs(self, at: datetime) -> None:
+        """Once a minute ask the hub (the lightest internal call). While it does not answer, no
+        job is judged: a call may have been lost. When it answers again, the gap is looked at
+        before anything is called late."""
+        hub = self._services.hub
+        if hub is None:
+            return
+        if self._asked_at is None or (at - self._asked_at).total_seconds() >= ASK_HUB_EVERY:
+            self._asked_at = at
+            try:
+                await hub.call("GET", "/internal/public-address")
+                self._hub_answers = True
+            except HubUnreachable:
+                self._hub_answers = False
+            except HubAnswered:  # the hub answered, with an error: it is listening
+                self._hub_answers = True
+        if self._hub_answers:
+            await self._store.listening(at)
+            await self._store.late(at)
 
     async def run_now(self, id: str) -> None:
         row = await self._store.get(id)
