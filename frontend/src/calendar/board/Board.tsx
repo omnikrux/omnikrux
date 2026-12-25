@@ -115,9 +115,10 @@ export default function Board({ work = [], onWork, tasks: recent, today, shifted
                       <div className={styles.cardTitle}>
                         <button type="button" data-open className={styles.link} onClick={() => onOpen(t)}>{t.title}</button>
                       </div>
-                      {(t.label || t.due_date) && (
+                      {(t.label || t.due_date || t.owner) && (
                         <div className={styles.meta}>
                           {t.label && <span className={styles.lbl}>{t.label}</span>}
+                          {t.owner && <span>{t.owner.name}</span>}
                           {t.due_date && (late ? <span className="okx-badge okx-badge--danger">Overdue, {dueText(t.due_date)}</span>
                             : dueToday ? <span className="okx-badge okx-badge--warning">Due today</span>
                             : <span>Due {dueText(t.due_date)}</span>)}

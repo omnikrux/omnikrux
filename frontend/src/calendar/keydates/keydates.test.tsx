@@ -71,6 +71,7 @@ describe("Key dates", () => {
     await waitFor(() => expect(calls.some(c => c.url === "/api/hub/across/work")).toBe(true));
     await new Promise(r => setTimeout(r, 0)); // let the answer render
     expect(screen.getAllByText(task.title)).toHaveLength(1);
+    expect(screen.getByText(owner.name)).toBeTruthy(); // the card says who owns it
   });
 
   it("answers Cancelled from the task only after a yes", async () => {

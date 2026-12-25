@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import create_engine, select, text
 
 from omnikrux.calendar import key_dates
-from omnikrux.calendar.models import KeyDateRun, Reminder, Task
+from omnikrux.calendar.models import KeyDateRun, Reminder
 from omnikrux.db import CALENDAR_CHAIN, upgrade_chain
 from tests.signin import as_person
 
