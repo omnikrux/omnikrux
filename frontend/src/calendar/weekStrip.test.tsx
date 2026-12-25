@@ -8,6 +8,8 @@ import CalendarApp from "./CalendarApp";
 import { FOUR_COLUMNS } from "./testColumns";
 import { addDays, dayOf } from "./time";
 
+// A Wednesday morning, so a new event opens today: from 16:00 and at a weekend it opens on the next working day.
+vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T10:00:00") });
 const zone = browserZone();
 const today = dayOf(new Date(), zone);
 const freeze = (id: string, title: string) => ({ id, kind: "code_freeze", title, notes: "", start_date: today, end_date: today, applies_to: null, exceptions: null });
