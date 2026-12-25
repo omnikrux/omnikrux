@@ -45,9 +45,10 @@ import { BrowseList } from "./BrowseList";
 import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder, metricMatch } from "./builderState";
 import { LabelChips } from "./LabelChips";
 import { LinkedLogs } from "./LinkedLogs";
+import { PodMemory, PodStrip } from "./PodContext";
 import { dataStarts } from "./dataStart";
 import { quoteValue, withLabel, type LabelMode } from "./labelFilter";
-import { linkedLogSelector, logMarks } from "./logLinks";
+import { linePodHash, linkedLogSelector, logMarks, podLogSelector } from "./logLinks";
 import { FAILED_TITLE, MetaLine, NO_SUCH_METRIC, QueryBar } from "./QueryBar";
 import { Trail, trailKey } from "./Trail";
 import { heldWords, languageOf, textLanguage, useLanguageHold, type Language } from "./languageHold";
@@ -148,7 +149,10 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   // Opened from an address: a project or source it names that can't be found is said, never swapped for another.
   const [fromLink] = useState(explore.linked === true);
   const projectGone = fromLink && !!projectId && tree.data !== undefined && !tree.data.projects.some((p) => p.id === projectId);
-  const project = tree.data && !projectGone ? defaultExploreProject({ project: projectId }, tree.data, recent) : null;
+  // From a pod, before anything is picked: the project that watches its cluster.
+  const pod = explore.pod;
+  const podProject = pod && tree.data?.projects.find((p) => p.cluster_id === pod.cluster)?.id;
+  const project = tree.data && !projectGone ? defaultExploreProject({ project: projectId ?? podProject }, tree.data, recent) : null;
   const projectQuery = useQuery({ queryKey: projectKey(project ?? ""), queryFn: () => getProject(project as string), enabled: project !== null });
   const projectOut = project !== null && projectQuery.data?.id === project ? projectQuery.data : null;
   const sourceGone = fromLink && !!sourceId && projectOut !== null && !projectOut.links.some((l) => l.source_id === sourceId && isQueryable(l.source_type));
@@ -205,6 +209,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     if (source) next.source = source.source_id;
     if (expr) next.expr = expr;
     if (logs) next.logs = logs;
+    if (pod) next.pod = pod;
     pending.current = next;
     const timer = setTimeout(() => {
       pending.current = null;
@@ -212,7 +217,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       write(next);
     }, EXPLORE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [ready, projectGone, sourceGone, project, source, expr, time, logs, write]);
+  }, [ready, projectGone, sourceGone, project, source, expr, time, logs, pod, write]);
   // Leaving before the pause is over (another tab, another app): the last change still goes to this
   // tab's own view, and only if that view is still the one this page wrote (not a page opened since).
   useEffect(() => () => {
@@ -502,7 +507,14 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     return st ? `{${st.name}=${quoteValue(st.values.find(plain) ?? st.values[0])}}` : undefined;
   }, [catalog, linesSource]);
   // The Only chips' labels that Loki has, written by the Task 5 writer (F16).
-  const linked = !logsMode && builder.metric !== null ? linkedLogSelector(builder.only, lokiLabels) : null;
+  // A project that watches another cluster may have a pod of the same name: not this one.
+  const podSeen = !projectOut?.cluster_id || projectOut.cluster_id === pod?.cluster;
+  const linked = logsMode ? null
+    : builder.metric !== null ? linkedLogSelector(builder.only, lokiLabels)
+    : pod && podSeen ? podLogSelector(pod, lokiLabels) : null;
+  // A log line that names a pod opens it, in the cluster this project watches.
+  const podCluster = projectOut?.cluster_id ?? pod?.cluster;
+  const podHref = useCallback((labels: Record<string, string>) => linePodHash(podCluster, labels), [podCluster]);
   const fieldText = logsText ?? linked ?? "";
   // An emptied field (or one of only spaces) follows the chips again.
   const editLogs = (text: string) => setLogsText(text.trim() === "" ? null : text);
@@ -873,6 +885,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           )}
           <div className={s.work}>
           <div className={s.card}>
+            {pod && <PodStrip pod={pod} seen={podSeen} />}
             <QueryBar ref={queryField} expr={expr} language={language} example={language === "LogQL" ? logExample : metricExample} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
             {chipsShown && (
               <LabelChips key={`${pickSeq}-${chipsSeq}-${chipLabels.length > 0}`} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
@@ -907,13 +920,16 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
             <RecommendationBar context={recContext} scope={`explore:${project}`} onApply={applyRec}
               onDone={() => queryField.current?.focus()} />
             <div className={s.result}>{result}</div>
+            {pod && podSeen && (
+              <PodMemory pod={pod} project={projectOut} time={time} tick={tick} tabId={tabId} reduced={reduced} />
+            )}
             {linesShown && linesSource && (
               <div className={stoppedNote && kind === "logs" && answerShown ? s.dim : undefined}>
               <LinkedLogs ref={linesBox} headingRef={linesHeading} showAllRef={showAll}
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
                 example={logExample} field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
-                window={chosen} range={linesRange} onShowAll={showAllLines} onZoom={zoomToWindow} onRetry={retryLines} shorter={shorter} onLabel={labelLine} labelWhy={labelWhy} />
+                window={chosen} range={linesRange} onShowAll={showAllLines} onZoom={zoomToWindow} onRetry={retryLines} shorter={shorter} onLabel={labelLine} labelWhy={labelWhy} podHref={podHref} />
               </div>
             )}
           </div>

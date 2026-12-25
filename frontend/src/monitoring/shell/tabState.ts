@@ -1,5 +1,6 @@
 // The Monitoring app's workspace tabs. Loaded with the shell (the only Monitoring module in the
-// initial bundle), so it imports nothing at run time: types only from the shell's workspace.
+// initial bundle), so its only run-time import is the shell's own route.ts; the rest is types.
+import { podRef, type PodRef } from "../../route";
 import type { AppTabs, Tab } from "../../features/shell/workspace";
 
 export type MonitoringView =
@@ -52,6 +53,8 @@ export interface ExploreView {
   expr?: string;
   logs?: string;
   time?: { from: string; to: string };
+  /** The pod this was opened from: its memory and logs show too, and it links back. */
+  pod?: PodRef;
   /** Opened from an address: a project or source it names that is gone is said, never swapped for another. */
   linked?: boolean;
 }
@@ -271,6 +274,12 @@ function parseExplore(x: Record<string, unknown>): ExploreView {
   if (shortText(x.expr, MAX_QUERY)) view.expr = x.expr;
   if (shortText(x.logs, MAX_QUERY)) view.logs = x.logs;
   if (record(x.time) && shortText(x.time.from, 40) && shortText(x.time.to, 40)) view.time = { from: x.time.from, to: x.time.to };
+  if (record(x.pod)) {
+    const p = x.pod as Record<string, unknown>;
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const pod = podRef(text(p.cluster), text(p.namespace), text(p.name), text(p.uid));
+    if (pod) view.pod = pod;
+  }
   return view;
 }
 

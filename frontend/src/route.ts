@@ -65,6 +65,17 @@ export function dashboardHash(view: { id: string; time?: { from: string; to: str
   return `#/monitoring/dashboard/${encodeURIComponent(view.id)}${text ? `?${text}` : ""}`;
 }
 const ID_PART = /^[A-Za-z0-9_-]{1,64}$/;
+/** The pod Explore was opened from, and where its "back" goes. */
+export interface PodRef { cluster: string; namespace: string; name: string; uid?: string }
+const K8S_NAME = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
+export function podRef(cluster?: string | null, namespace?: string | null, name?: string | null, uid?: string | null): PodRef | null {
+  if (!cluster || !namespace || !name || !ID_PART.test(cluster) || !K8S_NAME.test(namespace) || !K8S_NAME.test(name)) return null;
+  return { cluster, namespace, name, ...(uid && ID_PART.test(uid) && { uid }) };
+}
+/** The pod in Kubernetes: its list filtered to it; with the uid it opens too. */
+export function podHash(p: PodRef): string {
+  return `#kind=pods?${new URLSearchParams({ cluster: p.cluster, namespace: p.namespace, name: p.name, ...(p.uid && { uid: p.uid }) })}`;
+}
 /** The parts of an Explore address that read: a query up to 10000 characters, a project and a source id, a range that runs forwards. */
 function exploreQuery(text: string): Record<string, string> {
   const q = new URLSearchParams(text);
@@ -74,12 +85,14 @@ function exploreQuery(text: string): Record<string, string> {
   for (const key of ["project", "source"]) { const v = q.get(key); if (v && ID_PART.test(v)) out[key] = v; }
   const from = q.get("from"), to = q.get("to");
   if (from !== null && to !== null && readTime(from) && readTime(to) && endMs(from) < endMs(to)) { out.from = from; out.to = to; }
+  const pod = podRef(q.get("cluster"), q.get("namespace"), q.get("pod"), q.get("uid"));
+  if (pod) Object.assign(out, { cluster: pod.cluster, namespace: pod.namespace, pod: pod.name, ...(pod.uid && { uid: pod.uid }) });
   return out;
 }
 /** The address of Explore as it is now: the query, project, source and range (relative ranges stay relative). */
-export function exploreHash(view: { expr?: string; project?: string; source?: string; time?: { from: string; to: string } }): string {
+export function exploreHash(view: { expr?: string; project?: string; source?: string; time?: { from: string; to: string }; pod?: PodRef }): string {
   const q = new URLSearchParams();
-  for (const [k, v] of Object.entries({ expr: view.expr, project: view.project, source: view.source, from: view.time?.from, to: view.time?.to })) if (v) q.set(k, v);
+  for (const [k, v] of Object.entries({ expr: view.expr, project: view.project, source: view.source, from: view.time?.from, to: view.time?.to, cluster: view.pod?.cluster, namespace: view.pod?.namespace, pod: view.pod?.name, uid: view.pod?.uid })) if (v) q.set(k, v);
   const text = q.toString();
   return `#/monitoring/explore${text ? `?${text}` : ""}`;
 }

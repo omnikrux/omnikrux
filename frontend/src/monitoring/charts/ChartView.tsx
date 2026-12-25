@@ -45,6 +45,7 @@ export interface ChartViewProps {
   /** Logs only (Explore): an opened line's label values become buttons that narrow the query. */
   onLabel?: LogsChartProps["onLabel"];
   labelWhy?: LogsChartProps["labelWhy"];
+  podHref?: LogsChartProps["podHref"];
   /**
    * An alert rule's threshold (the Alerts page, the rule form). Given (null too), it wins over the
    * panel's own alert; absent, the panel's alert draws it. A time series draws the dashed line and
@@ -71,7 +72,7 @@ function usePanelBand(panel: PanelSpec): AlertBand | null {
 const NO_LOGS: ChartLogLine[] = [];
 
 export default function ChartView({
-  panel, data, range, animate, changeId, selection, onSelect, marks, step, exactStep, lineTone, listKeyshortcuts, alert, onContentHeight, onOpenHeight, onLabel, labelWhy,
+  panel, data, range, animate, changeId, selection, onSelect, marks, step, exactStep, lineTone, listKeyshortcuts, alert, onContentHeight, onOpenHeight, onLabel, labelWhy, podHref,
 }: ChartViewProps) {
   // A panel that couldn't answer draws nothing, whatever its type: never the old answer.
   const answered = data.state !== "unreachable" && data.state !== "error" && data.state !== "noQuery";
@@ -95,7 +96,7 @@ export default function ChartView({
     case "logs":
       return (
         <LogsChart panel={panel} logs={answered ? data.logs : NO_LOGS} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts}
-          onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} labelWhy={labelWhy} />
+          onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} labelWhy={labelWhy} podHref={podHref} />
       );
   }
 }

@@ -617,3 +617,34 @@
   .header { position: sticky; top: 0; }
   .browse { top: 49px; height: calc(100vh - 49px); }
 }
+
+/* Opened from a pod: which one, and the way back. */
+.podStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.podStrip strong {
+  flex-basis: 100%;
+  color: var(--warn);
+}
+
+.podMemory {
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.podMemory h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}

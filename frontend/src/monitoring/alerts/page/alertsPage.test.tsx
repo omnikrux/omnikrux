@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { Plan } from "../../../api/types";
 import { AllShortcuts } from "../../../features/chrome/AllShortcuts";
 import type { LinkOut } from "../../api/types";
+import { grantsFixture } from "../../../test/grants";
 import { installFakeMonitoringApi, type FakeMonitoringState } from "../../test/fakeMonitoringApi";
 import { renderMonitoringApp, seedProject, tabsWith } from "../../test/renderMonitoringApp";
 import { alertsKeys, type FiringOut, type OverviewOut, type RuleOut, type TargetOut } from "../api";
@@ -747,5 +748,56 @@ describe("the Alerts page", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       await waitFor(() => expect(listReads(api)).toBe(2));
     });
+  });
+});
+
+describe("the crash loop offer", () => {
+  const metrics = { "p1|__name__": ["kube_pod_container_status_restarts_total"] };
+  const offer = () => screen.queryByText(/No rule watches for crash looping pods/);
+
+  it("offers the filled-in form where the metrics are there and no rule reads them; nothing is made", async () => {
+    const user = userEvent.setup();
+    const { api } = open({ labelValues: metrics });
+    expect((await screen.findByText(/No rule watches/)).textContent).toBe("No rule watches for crash looping pods in kind-omnikrux-dev.");
+    await user.click(screen.getByRole("button", { name: "Review the rule" }));
+    const forSelect = await screen.findByLabelText("For") as HTMLSelectElement;
+    await waitFor(() => expect(forSelect.selectedOptions[0]?.textContent).toBe("kind-omnikrux-dev"));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Crash looping pods");
+    expect(screen.getByDisplayValue(/CrashLoopBackOff/)).toBeTruthy();
+    expect(api.requests.filter((c) => c.method === "POST" && /\/rules$/.test(c.url))).toEqual([]);
+    expect(offer()).toBeNull();
+  });
+
+  it("is never offered to a person who may not add rules", async () => {
+    const before = grantsFixture.current;
+    grantsFixture.current = [{ app: "monitoring", role: "viewer", scope: {} }];
+    try {
+      const { api } = open({ labelValues: metrics });
+      await waitFor(() => expect(options().length).toBeGreaterThan(0));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(offer()).toBeNull();
+      expect(api.requests.filter((c) => c.url.includes("label-values"))).toEqual([]);
+    } finally { grantsFixture.current = before; }
+  });
+
+  it("asks every Prometheus of a project, not only its first", async () => {
+    const two = { ...dev, links: [link, { ...link, source_id: "s2", source_name: "Prometheus 2" }] };
+    open({ labelValues: metrics, projects: [two, east] });
+    const fake = globalThis.fetch;
+    // Only the second one has the series.
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url.includes("label-values") && url.includes("source_id=s1")
+      ? Promise.resolve(new Response(JSON.stringify({ values: [], truncated: false }), { headers: { "content-type": "application/json" } }))
+      : fake(url, init)));
+    expect((await screen.findByText(/No rule watches/)).textContent).toContain("kind-omnikrux-dev");
+  });
+
+  it("says nothing when a rule already reads them, even a paused one", async () => {
+    const watching = rule("r4", "Restarts", dev, { expr: "increase(kube_pod_container_status_restarts_total[15m])", paused: true });
+    const { api } = open({ labelValues: metrics, rules: [crash, watching] });
+    await waitFor(() => expect(options().length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(offer()).toBeNull();
+    // Only the project nobody watches is asked about.
+    expect(api.requests.filter((c) => c.url.includes("label-values")).every((c) => c.url.includes("project_id=p2"))).toBe(true);
   });
 });

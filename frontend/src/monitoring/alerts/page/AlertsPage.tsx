@@ -18,6 +18,7 @@ import type { MonitoringPageProps } from "../../MonitoringApp";
 import { useMonitoringTree } from "../../api/hooks";
 import { currentOwner } from "../../dashboards/create/currentOwner";
 import { readRecent } from "../../home/recent";
+import { CrashOffer } from "./CrashOffer";
 import { keyboardIsFree } from "../../pages/Gone";
 import type { AlertsView, MonitoringView } from "../../shell/tabState";
 import {
@@ -517,7 +518,8 @@ function RulesView({
   if (form) {
     details = (
       <RuleForm key={formKey} ref={formRef} initial={form.mode === "edit" ? form.rule : undefined}
-        scope={form.mode === "new" ? form.scope : undefined} headingRef={detailsHeading} tabId={tabId}
+        scope={form.mode === "new" ? form.scope : undefined}
+        prefill={form.mode === "new" ? form.prefill : undefined} headingRef={detailsHeading} tabId={tabId}
         onSaved={saved} onCancel={cancelForm} onOpenContactPoints={() => { closeForm(); openContactPoints(); }} />
     );
   } else if (rule) {
@@ -542,6 +544,9 @@ function RulesView({
           </>
         )}
       </div>
+    {data && !rules.isError && !form && (
+      <CrashOffer rules={data} preferred={tree.data ? currentOwner(alerts, tree.data, readRecent())?.id : undefined} onReview={openForm} />
+    )}
     <div className={s.split} data-narrow={narrow || undefined} onFocus={onFocus}>
       <div className={s.left} data-alerts-list="" hidden={stacked && showDetails}>
         {list}
