@@ -21,6 +21,7 @@ export function FirstUse({ clusters, mayFocus, onSetup, onOpenSettings }: Props)
   const list = clusters.data;
   const admin = useCan("monitoring", "admin");
   // Without the Kubernetes app, and no cluster added in Settings, nothing here speaks of clusters.
+  // shortcut: plain also shows while the clusters load, so a cluster added in Settings can flash the plain text once; upgrade if it is noticed.
   const plain = !useInstalled().has("kubernetes") && !list?.length;
   useEffect(() => { if (mayFocus()) first.current?.focus(); }, [mayFocus, list?.length]);
 
