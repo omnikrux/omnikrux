@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TodayView } from "./TodayView";
 import { hubApp, hubFixture } from "../../test/hubApps";
 import { grantsFixture } from "../../test/grants";
-import { agendaParts, attentionRows, groupByApp, gapsOf, localIso, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem } from "./today";
+import { agendaParts, attentionRows, groupByApp, gapsOf, localIso, myWork, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem, type WorkItem } from "./today";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({ id, severity: "warning", label: "Alert", title: `Item ${id}`, detail: null, link: `#/monitoring/alerts/${id}`, at: null, ...over });
 const answer = <T,>(id: string, items: T[], over: Partial<AppAnswer<T>> = {}): AppAnswer<T> => ({ id, title: id[0].toUpperCase() + id.slice(1), state: "answered", why: null, partial: [], items, ...over });
@@ -60,6 +60,17 @@ describe("reading the apps' answers", () => {
     const evening = agendaParts([answer("calendar", [a("shift-now", "on_call", at(6), at(18)), a("shift-next", "on_call", at(18), at(23))])], new Date(at(19)));
     expect(evening.onCallNow.map((i) => i.id)).toEqual(["shift-next"]);
     expect(evening.onCallNext).toBeNull();
+  });
+
+  it("lists what is given to me: overdue first, then the 7 days together with what is planned, then at most 5 with no date", () => {
+    const now = new Date(2026, 11, 17, 10);
+    const w = (id: string, due: string | null, over: Partial<WorkItem> = {}): WorkItem => ({ id, app: "compliance", title: id, detail: null, due, state: "open", mine: true, link: `#/x/${id}`, ...over });
+    const planned = agendaParts([answer("calendar", [{ id: "meet", kind: "meeting", title: "meet", detail: null, start: new Date(2026, 11, 19, 9).toISOString(), end: null, link: null, shared: false }]),
+      answer("compliance", [{ id: "tomorrow", kind: "task", title: "tomorrow", detail: null, start: new Date(2026, 11, 18).toISOString(), end: null, link: null, shared: false }])], now).mine;
+    const rows = myWork(planned, [answer("compliance", [w("tomorrow", "2026-12-18"), w("late", "2026-12-01"), w("week", "2026-12-24"), w("far", "2027-02-01"), w("theirs", "2026-12-01", { mine: false }), w("closed", "2026-12-01", { state: "done" }),
+      ...[1, 2, 3, 4, 5, 6].map((n) => w(`undated${n}`, null))])], now);
+    expect(rows.map((r) => r.title)).toEqual(["late", "tomorrow", "meet", "week", "undated1", "undated2", "undated3", "undated4", "undated5"]);
+    expect(rows[0].sub).toBe("Overdue, Task, Compliance");
   });
 
   it("keeps a task due today all day, and sends days in the browser's own zone", () => {
@@ -119,8 +130,25 @@ describe("the Today page", () => {
     expect(localStorage.getItem("omnikrux.today.getStarted.hidden")).toBe("1");
   });
 
-  const quiet = { "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [] }, "/api/hub/across/agenda": { read_at: new Date().toISOString(), apps: [] },
+  const quiet = { "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [] }, "/api/hub/across/agenda": { read_at: new Date().toISOString(), apps: [] }, "/api/hub/across/work": { read_at: new Date().toISOString(), apps: [] },
     "/api/audit": { records: [], next_before: null }, "/api/hub/people": { users: [], grants: [] }, "/api/hub/invites": [], "/api/clusters": [], "/api/cloud/accounts": [], "/api/hub/accounts": { accounts: [] } };
+
+  it("says who has each row that can have an owner, and lists mine under My work", async () => {
+    serve({ ...quiet, "/api/hub/me": me([]),
+      "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [answer("secops", [
+        item("mine", { title: "Mine", can_own: true, owner: { id: "u1", name: "Ana" } }), item("theirs", { title: "Theirs", can_own: true, owner: { id: "u2", name: "Gus Hale" } }),
+        item("free", { title: "Free", can_own: true }), item("pod", { title: "Pod" })])] },
+      "/api/hub/across/work": { read_at: new Date().toISOString(), apps: [answer("secops", [{ id: "mine", app: "secops", title: "Mine to do", detail: null, due: null, state: "open", mine: true, link: "#/secops/findings/mine" }])] } });
+    show();
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    await within(attention).findByText("Mine");
+    expect(within(attention).getByText("Owner: me")).toBeTruthy();
+    expect(within(attention).getByText("Owner: Gus Hale")).toBeTruthy();
+    expect(within(attention).getAllByText("Nobody yet")).toHaveLength(1);
+    const work = screen.getByRole("region", { name: "My work" });
+    expect((await within(work).findByRole("link", { name: "Mine to do" })).getAttribute("href")).toBe("#/secops/findings/mine");
+    expect(within(work).queryByText(/Nothing planned/)).toBeNull();
+  });
 
   it("does not call the week empty when an app could not be read", async () => {
     serve({ ...quiet, "/api/hub/me": me([{ role: "admin", app: "omnikrux" }]),

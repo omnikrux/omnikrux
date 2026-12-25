@@ -201,3 +201,35 @@ async def test_the_cap_keeps_the_top_of_fix_first_however_old(sec, app_for, monk
     assert len(got["items"]) == 50
     assert "#/secops/finding/f55" in [i["link"] for i in got["items"]]
     assert got["partial"] == [{"name": "Security", "why": "Only the first 50 of 55 are shown."}]
+
+
+async def test_attention_says_who_has_a_finding_only_to_who_may_see_the_name(sec, app_for):
+    mine, theirs, free, typed = (finding(n, "code", "critical") for n in (31, 32, 33, 34))
+    mine.owner_id, mine.owner = "u-ada", "Ada Admin"
+    theirs.owner_id, theirs.owner = "u-bob", "Bob Builder"
+    typed.owner = "Platform team"
+    await seed(sec, mine, theirs, free, typed)
+
+    async def rows(role, **params):
+        client = await app_for(role, "u-ada")
+        got = (await client.get("/internal/hub/attention", params=params)).json()
+        AttentionAnswer.model_validate(got)
+        return {
+            i["id"][8:]: (i.get("can_own"), (i.get("owner") or {}).get("name"))
+            for i in got["items"]
+        }
+
+    assert set((await rows("operator")).values()) == {(None, None)}  # an older hub
+    assert await rows("operator", owners="1") == {
+        "f31": (True, "Ada Admin"),
+        "f32": (True, "Bob Builder"),
+        "f33": (True, None),
+        "f34": (None, None),
+    }
+    # a Viewer sees their own name and "nobody", never someone else's
+    assert await rows("viewer", owners="1") == {
+        "f31": (True, "Ada Admin"),
+        "f32": (None, None),
+        "f33": (True, None),
+        "f34": (None, None),
+    }

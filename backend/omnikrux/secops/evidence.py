@@ -205,6 +205,18 @@ async def _cluster_names(session: AsyncSession) -> dict[str, str]:
     return dict((await session.execute(query)).all())
 
 
+def _who_has(f: dict, person: str | None, hidden: bool) -> dict:
+    """Who has a finding, for Today: a name only to who may see it, and nothing rather than
+    "nobody" when it is given to someone the reader may not name."""
+    if f["target"]["kind"] == "cloud":  # an exposure entry is nobody's to take
+        return {}
+    owner_id = f["owner_id"]
+    if owner_id and (not hidden or owner_id == person):
+        name = (f["owner"] or "Unnamed person")[:200]
+        return {"can_own": True, "owner": {"id": owner_id, "name": name}}
+    return {} if owner_id or f["owner"] else {"can_own": True}
+
+
 @internal.get("/hub/attention")
 async def hub_attention(request: Request) -> dict:
     """The hub's Today view (X71): the person's Fix first list and every other open critical finding,
@@ -213,9 +225,12 @@ async def hub_attention(request: Request) -> dict:
         return {"items": [], "partial": []}
     async with request.app.state.sessionmaker() as session:
         names = await _cluster_names(session)
+    asked = request.query_params.get("owners")
+    person, hidden = identity_of(request).person, names_hidden(request)
 
     items = [
         {
+            **(_who_has(f, person, hidden) if asked else {}),
             "id": f"finding:{f['id']}",
             "severity": _HUB_SEVERITY.get(f["severity"], "info"),
             "label": "Finding",

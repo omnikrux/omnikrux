@@ -116,9 +116,11 @@ async def work(request: Request) -> dict:
                 "mine": mine, "link": f"#/secops/finding/{f.id}",
             })  # fmt: skip
     items.sort(key=lambda i: i["state"] == "done")
+    # the cut drops other people's before the reader's own; the order stays (Calendar draws it)
+    kept = sorted(items, key=lambda i: (i["state"] == "done", not i["mine"]))[:50]
     partial = (
         [{"name": "Security", "why": f"Only the first 50 of {len(items)} are shown."}]
         if len(items) > 50
         else []
     )
-    return {"items": items[:50], "partial": partial}
+    return {"items": [i for i in items if i in kept], "partial": partial}
