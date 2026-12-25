@@ -83,8 +83,6 @@ async def _settled(state: Any, app: str) -> dict[str, Any]:
     """`_app_state`, after one more check: a scheduled backup the process was killed in (its
     audit record became `unknown` and nothing reported it) counts as a failure."""
     now = await _app_state(state.sessionmaker, app)
-    if now["failed_at"]:
-        return now
     async with state.sessionmaker() as session:
         cut = await session.scalar(
             select(AuditRecord)
@@ -97,6 +95,8 @@ async def _settled(state: Any, app: str) -> dict[str, Any]:
             .order_by(AuditRecord.id.desc())
             .limit(1)
         )
+        if cut is None:
+            return now
         # A restore of the hub puts a copy made while the record was open: not a cut-off run.
         restored = await session.scalar(
             select(AuditRecord.started_at)
@@ -108,11 +108,10 @@ async def _settled(state: Any, app: str) -> dict[str, Any]:
             .order_by(AuditRecord.started_at.desc())
             .limit(1)
         )
-    last = now["last_backup"]
-    if (
-        cut is None
-        or (restored is not None and cut.started_at <= restored)
-        or (last and datetime.fromisoformat(last) >= cut.started_at.replace(tzinfo=UTC))
+    started = cut.started_at.replace(tzinfo=UTC)
+    # Already told: a later good backup, or a failure (of either kind) noted after the cut.
+    if (restored is not None and cut.started_at <= restored) or any(
+        t and datetime.fromisoformat(t) >= started for t in (now["last_backup"], now["failed_at"])
     ):
         return now
     await record(state, app, "backup", False, "The backup was cut off when the process stopped.")

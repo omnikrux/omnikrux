@@ -94,6 +94,16 @@ def test_a_backup_the_process_was_killed_in_counts_as_a_failure(hub):
     assert _titles(hub).count("A scheduled backup failed: email") == 1
 
 
+def test_a_killed_backup_is_told_even_when_a_restore_test_failed_before(hub):
+    hub.register("email")
+    _run_by_app(hub, "restore_test", "failed", "damaged")
+    entry = {"by": "email", "scope": "app", "actor": "schedule", "action": "backup", "app": "email"}
+    hub.internal("POST", "/internal/audit", app="email", json=entry | {"kind": "Backup"})
+    hub.run(hub.app.state.audit.mark_interrupted())
+    assert "cut off" in hub.internal("GET", "/internal/backup-plan", app="email").json()["message"]
+    assert "A scheduled backup failed: email" in _titles(hub)
+
+
 def test_a_failed_run_by_hand_gives_no_notice(hub):
     hub.register("email")
     _run_by_app(hub, "backup", "failed", actor="command line")
@@ -140,3 +150,7 @@ def test_a_copy_made_while_a_record_was_open_and_then_restored_is_not_a_failure(
     row = next(a for a in hub.get("/api/hub/backups").json()["apps"] if a["app"] == "hub")
     assert row["failed_at"] is None
     assert not [t for t in _titles(hub) if "failed" in t]
+    hub.run(start("backup", "schedule"))  # a later cut-off run is still a failure
+    hub.run(audit.mark_interrupted())
+    row = next(a for a in hub.get("/api/hub/backups").json()["apps"] if a["app"] == "hub")
+    assert row["failed_at"]
