@@ -357,6 +357,16 @@ HOW_TO_CHECK = (
 )
 
 
+# The audit actions that change a cluster or a cloud environment (G6b, OPS-17), through the action
+# pipeline or Cloud's plans. Compliance judges them; Monitoring lists them next to an incident.
+KUBE_CHANGES = ("create", "edit", "scale", "restart", "rollback", "delete", "evict", "cordon",
+                "uncordon", "drain", "suspend", "resume", "run_now")  # fmt: skip
+CHANGES = or_(
+    and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(KUBE_CHANGES)),
+    AuditRecord.action.in_(("infra_apply", "infra_protect")),
+)
+
+
 def actor_of(conn: HTTPConnection) -> str:
     """Who is acting: the signed-in caller the hub vouched for (`security.identity`), else the
     single local user (the all-in-one process, internal calls)."""
@@ -789,6 +799,7 @@ class AuditLog:
         text: str | None = None,
         outcome: Outcome | None = None,
         actor: str | None = None,
+        changes: bool = False,
         since: datetime | None = None,
         until: datetime | None = None,
         before: int | None = None,
@@ -805,6 +816,8 @@ class AuditLog:
             query = query.where(AuditRecord.outcome == outcome)
         if actor is not None:
             query = query.where(AuditRecord.actor == actor)
+        if changes:
+            query = query.where(CHANGES)
         if since is not None:
             query = query.where(AuditRecord.started_at >= since)
         if until is not None:

@@ -13,6 +13,7 @@ import { clockTime } from "../alerts/page/words";
 import {
   useAddNote, useClose, useIncident, useSetSeverity, useTake, type IncidentDetail, type IncidentError, type Severity,
 } from "./api";
+import { ChangesBefore } from "./Before";
 import { EVENT_WORDS, NO_ROLE, SEVERITY_WORDS, stateWords, takeAction, timeWords } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "./Incidents.module.css";
@@ -143,6 +144,8 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
           </form>
         )}
       </div>
+
+      <ChangesBefore openedAt={i.opened_at} />
 
       {closing && (
         <DeleteReviewDialog title="Close this incident?" action="Close incident" busy={close.isPending} error={null} restoreFocusTo={closeButton}

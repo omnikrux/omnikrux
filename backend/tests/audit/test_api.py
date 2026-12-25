@@ -191,3 +191,13 @@ def test_the_access_log_does_not_keep_who_was_looked_up():
     record = logging.LogRecord("uvicorn.access", 20, "x", 1, "%s %s %s %s %s", args, None)
     HIDE_CALLBACK.filter(record)
     assert record.args[2] == "/api/audit"
+
+
+async def test_changes_filter_keeps_only_changes_made_through_omnikrux(http):
+    client, audit = http
+    changed = await audit.begin(entry(action="scale"))
+    await audit.begin(entry(action="shell"))  # a shell is not a change
+    await audit.begin(entry(action="sign_in"))
+    r = await client.get("/api/audit", params={"changes": "true"})
+    assert [rec["id"] for rec in r.json()["records"]] == [changed]
+    assert len((await client.get("/api/audit")).json()["records"]) > 1

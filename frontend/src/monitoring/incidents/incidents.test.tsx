@@ -20,9 +20,11 @@ const inc = (over: Partial<IncidentDetail> = {}): IncidentDetail => ({
 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+const auditAnswer = { current: { records: [] as unknown[], next_before: null } };
+const auditor = { current: false };
 function setup(role: "viewer" | "operator" | "admin", routes: Record<string, (init?: RequestInit) => Response> = {}, one = inc()) {
   const calls: { method: string; url: string; body: unknown }[] = [];
-  grantsFixture.current = [{ app: "monitoring", role, scope: null }];
+  grantsFixture.current = [{ app: "monitoring", role, scope: null }, ...(auditor.current ? [{ app: "omnikrux", role: "auditor" as const, scope: null }] : [])];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -31,6 +33,7 @@ function setup(role: "viewer" | "operator" | "admin", routes: Record<string, (in
     if (url === "/api/hub/me") return Promise.resolve(json({ setup: "done", user: null, grants: [{ app: "monitoring", role, scope: null }], sso: { configured: false, provider: null, label: null } }));
     if (url.startsWith("/api/monitoring/incidents?state=open")) return Promise.resolve(json({ items: [one], next: null, told: "on" }));
     if (url.startsWith("/api/monitoring/incidents?state=closed")) return Promise.resolve(json({ items: [], next: null, told: "on" }));
+    if (url.startsWith("/api/audit?")) return Promise.resolve(json(auditAnswer.current));
     if (url === "/api/monitoring/incidents/i1") return Promise.resolve(json(one));
     if (url === "/api/hub/across/agenda" || url.startsWith("/api/hub/across/agenda")) return Promise.resolve(json({ read_at: mins(0), apps: [] }));
     return Promise.resolve(json({ detail: { code: "not_found", message: "no" } }, 404));
@@ -69,6 +72,25 @@ describe("the incident page", () => {
     const link = await screen.findByRole("link", { name: "https://wiki.test/runbook" });
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noreferrer");
+  });
+
+  it("lists the changes made just before, asking for the hour before it opened", async () => {
+    auditor.current = true;
+    auditAnswer.current = { records: [{ id: 5, started_at: mins(10), finished_at: mins(10), app: "kubernetes", actor: "Ann (password)", action: "scale", cluster_id: "c1", cluster_name: "dev", provider: "k", namespace: "demo", kind: "deployments.apps", name: "web", outcome: "succeeded" }], next_before: null };
+    const { calls } = setup("viewer");
+    expect(await screen.findByText(/Scaled .*web/)).toBeTruthy();
+    expect(screen.getByText(/lists only changes made through OmniKrux/)).toBeTruthy();
+    const url = calls.find((c) => c.url.startsWith("/api/audit?"))!.url;
+    expect(url).toContain("changes=true");
+    expect(url).toContain("limit=20");
+    auditor.current = false;
+    auditAnswer.current = { records: [], next_before: null };
+  });
+
+  it("says who may see the changes when the person is no Auditor, and does not ask", async () => {
+    const { calls } = setup("viewer");
+    expect(await screen.findByText(/Only people with the Auditor role/)).toBeTruthy();
+    expect(calls.some((c) => c.url.startsWith("/api/audit"))).toBe(false);
   });
 
   it("a Viewer sees no buttons and one line why", async () => {
