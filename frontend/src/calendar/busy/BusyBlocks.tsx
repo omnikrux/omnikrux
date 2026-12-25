@@ -13,7 +13,7 @@ export function BusyDay({ busy, day, zone }: { busy?: BusyAccount[]; day: string
   return <>{shown.flatMap((a, i) => a.blocks.flatMap(b => placeEvent({ start: b.start, end: b.end, all_day: false } as never, zone)
     .filter(p => p.day === day)
     .map(p => {
-      const text = `${a.owner_name} is busy ${clock(p.top)} to ${clock(p.top + p.height)}`;
+      const text = `${a.owner_name} is busy ${b.all_day ? "all day" : `${clock(p.top)} to ${clock(p.top + p.height)}`}`;
       return <div key={`${a.id}-${b.start}`} className={styles.busyBlock} role="note" aria-label={text}
         style={{ top: (p.top / 60) * HOUR, height: Math.max((p.height / 60) * HOUR, 12), left: `${(i / shown.length) * 100}%`, width: `${100 / shown.length}%` } as CSSProperties}>
         <span aria-hidden="true">Busy: {a.owner_name}</span>
