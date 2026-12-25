@@ -88,7 +88,7 @@ const KIND_WORD = { meeting: "Meeting", task: "Task", window: "Maintenance", on_
 export interface MyRow { key: string; at: string | null; late?: boolean; timed: boolean; title: string; sub: string; link: string | null }
 /**
  * My work: what is given to me and past its date, then the next 7 days (what is planned and what
- * falls due, together), then at most 5 given to me with no date.
+ * falls due, together), then at most 5 due later, then at most 5 given to me with no date.
  */
 export function myWork(planned: ReturnType<typeof agendaParts>["mine"], work: AppAnswer<WorkItem>[], now: Date): MyRow[] {
   const given = work.flatMap((a) => a.state === "answered" ? a.items.filter((i) => i.mine && i.state === "open").map((i) => ({ ...i, appTitle: a.title })) : []);
@@ -108,7 +108,8 @@ export function myWork(planned: ReturnType<typeof agendaParts>["mine"], work: Ap
       sub: [KIND_WORD[i.kind], i.appTitle, i.detail].filter(Boolean).join(", "),
     })),
   ].sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!));
-  return [...dated.filter((i) => day(i.due!) < today).map((i) => row(i, true)), ...soon, ...given.filter((i) => !i.due).slice(0, 5).map((i) => row(i))];
+  return [...dated.filter((i) => day(i.due!) < today).map((i) => row(i, true)), ...soon,
+    ...dated.filter((i) => day(i.due!) > end).slice(0, 5).map((i) => row(i)), ...given.filter((i) => !i.due).slice(0, 5).map((i) => row(i))];
 }
 
 const byStart = (x: { start: string }, y: { start: string }) => Date.parse(x.start) - Date.parse(y.start);

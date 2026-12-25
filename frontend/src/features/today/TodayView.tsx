@@ -153,7 +153,7 @@ function Agenda({ q, work, now }: { q: ReturnType<typeof useAgenda>; work: Retur
         {rows.length === 0 ? <p className={s.quiet}>{gaps.length ? "Nothing planned in the apps that answered." : "Nothing planned for the next 7 days."}</p>
           : <ul className={s.slots}>{rows.slice(0, all ? rows.length : MANY).map((i) => <li key={i.key} data-late={i.late || undefined}>
             {!i.at ? <span className={s.noDate}>No date</span>
-              : <time dateTime={i.at}>{i.late ? new Date(i.at).toLocaleDateString([], { day: "numeric", month: "short" }) : dayWord(i.at, now, !i.timed)}</time>}
+              : <time dateTime={i.at}>{i.late || new Date(i.at) >= addDays(now, 7) ? new Date(i.at).toLocaleDateString([], { day: "numeric", month: "short" }) : dayWord(i.at, now, !i.timed)}</time>}
             <span>{i.link ? <a href={i.link}>{i.title}</a> : i.title}<span className={s.faint}>{i.sub}</span></span>
           </li>)}</ul>}
         {rows.length > MANY && <button type="button" className="okx-btn okx-btn--sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}

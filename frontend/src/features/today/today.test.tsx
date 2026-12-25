@@ -62,14 +62,14 @@ describe("reading the apps' answers", () => {
     expect(evening.onCallNext).toBeNull();
   });
 
-  it("lists what is given to me: overdue first, then the 7 days together with what is planned, then at most 5 with no date", () => {
+  it("lists what is given to me: overdue first, then the 7 days together with what is planned, then at most 5 due later and 5 with no date", () => {
     const now = new Date(2026, 11, 17, 10);
     const w = (id: string, due: string | null, over: Partial<WorkItem> = {}): WorkItem => ({ id, app: "compliance", title: id, detail: null, due, state: "open", mine: true, link: `#/x/${id}`, ...over });
     const planned = agendaParts([answer("calendar", [{ id: "meet", kind: "meeting", title: "meet", detail: null, start: new Date(2026, 11, 19, 9).toISOString(), end: null, link: null, shared: false }]),
       answer("compliance", [{ id: "tomorrow", kind: "task", title: "tomorrow", detail: null, start: new Date(2026, 11, 18).toISOString(), end: null, link: null, shared: false }])], now).mine;
-    const rows = myWork(planned, [answer("compliance", [w("tomorrow", "2026-12-18"), w("late", "2026-12-01"), w("week", "2026-12-24"), w("far", "2027-02-01"), w("theirs", "2026-12-01", { mine: false }), w("closed", "2026-12-01", { state: "done" }),
+    const rows = myWork(planned, [answer("compliance", [w("tomorrow", "2026-12-18"), w("late", "2026-12-01"), w("week", "2026-12-24"), ...["2027-07-01", "2027-02-01", "2027-03-01", "2027-04-01", "2027-05-01", "2027-06-01"].map((d) => w(`far ${d}`, d)), w("theirs", "2026-12-01", { mine: false }), w("closed", "2026-12-01", { state: "done" }),
       ...[1, 2, 3, 4, 5, 6].map((n) => w(`undated${n}`, null))])], now);
-    expect(rows.map((r) => r.title)).toEqual(["late", "tomorrow", "meet", "week", "undated1", "undated2", "undated3", "undated4", "undated5"]);
+    expect(rows.map((r) => r.title)).toEqual(["late", "tomorrow", "meet", "week", "far 2027-02-01", "far 2027-03-01", "far 2027-04-01", "far 2027-05-01", "far 2027-06-01", "undated1", "undated2", "undated3", "undated4", "undated5"]);
     expect(rows[0].sub).toBe("Overdue, Task, Compliance");
   });
 
