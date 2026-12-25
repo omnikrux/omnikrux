@@ -6,9 +6,10 @@ import { hubApp, hubFixture } from "../test/hubApps";
 
 const put = vi.fn(), post = vi.fn(), patch = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
+const stored: { retention_days?: number; oldest_chat?: string | null } = {};
 const tokenRows: unknown[] = [], del = vi.fn(), broken = { connections: false, personal: false };
 vi.mock("../api/http", () => ({
-  getJson: vi.fn(async (url: string) => url.includes("/connections") ? (broken.connections ? Promise.reject(new Error("down")) : [ { token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }]) : url.includes("/providers") ? { personal_keys: broken.personal, providers: [provider] } : url.includes("/api/hub/my-tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
+  getJson: vi.fn(async (url: string) => url.includes("/connections") ? (broken.connections ? Promise.reject(new Error("down")) : [ { token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }]) : url.includes("/providers") ? { personal_keys: broken.personal, providers: [provider] } : url.includes("/api/hub/my-tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0, ...stored } : { instructions: "" }),
   postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: (...a: unknown[]) => patch(...a), deleteEmpty: (...a: unknown[]) => del(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
@@ -43,6 +44,47 @@ it("turns it on only after the person confirms", async () => {
 it("says that keeping conversations for 0 days keeps nothing and deletes the stored ones", async () => {
   page();
   expect(await screen.findByText("0 keeps nothing: new chats are not saved, and every stored conversation of everyone is deleted.")).toBeTruthy();
+});
+
+it("asks before saving 0 deletes every stored chat, with Cancel focused", async () => {
+  page();
+  const days = await screen.findByRole("spinbutton", { name: /Keep conversations/ });
+  // The stored value is 0, so go up first: only a lower number deletes.
+  put.mockResolvedValue({ personal_keys: false, team_instructions: "", retention_days: 30 });
+  const save = screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement;
+  // Typed again until the saved rules have arrived, which replace what was typed.
+  await waitFor(() => { fireEvent.change(days, { target: { value: "30" } }); expect(save.disabled).toBe(false); });
+  fireEvent.click(save);
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  fireEvent.change(days, { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  const dlg = await screen.findByRole("alertdialog");
+  expect(dlg.textContent).toContain("Every stored conversation of everyone is deleted");
+  const cancel = within(dlg).getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(put).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["an old chat", "2020-01-01T00:00:00Z", true],
+  ["only new chats", new Date().toISOString(), false],
+  ["no chats", null, false],
+  ["a server that does not say", undefined, true],
+])("asks before a shorter time only when it deletes something: %s", async (_, oldest_chat, asks) => {
+  Object.assign(stored, { retention_days: 30, oldest_chat });
+  put.mockResolvedValue({ personal_keys: false, team_instructions: "", retention_days: 7 });
+  page();
+  const days = await screen.findByRole("spinbutton", { name: /Keep conversations/ });
+  await waitFor(() => expect((days as HTMLInputElement).value).toBe("30"));
+  fireEvent.change(days, { target: { value: "7" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  if (asks) expect((await screen.findByRole("alertdialog")).textContent).toContain("nothing new for 7 days");
+  else await waitFor(() => expect(put).toHaveBeenCalled());
+  expect(screen.queryByRole("alertdialog") !== null).toBe(asks);
+  delete stored.retention_days; delete stored.oldest_chat;
 });
 
 it("shows the connection token once, with the setup filled in", async () => {

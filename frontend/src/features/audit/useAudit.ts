@@ -11,16 +11,29 @@ export interface AuditFilters {
   text: string;
   /** An empty value shows all activity. */
   outcome: "" | "failed";
+  /** An actor exactly as recorded; "" for everyone. */
+  who: string;
+  /** The reader's own days (YYYY-MM-DD), both included; "" for no limit. */
+  from: string;
+  to: string;
 }
 
-export const NO_AUDIT_FILTER: AuditFilters = { cluster: "", action: "", text: "", outcome: "" };
+export const NO_AUDIT_FILTER: AuditFilters = { cluster: "", action: "", text: "", outcome: "", who: "", from: "", to: "" };
 
 export const AUDIT_PAGE_SIZE = 100;
 /** The list keeps the newest 20 pages (2000 records) in memory; an invalidation refetches no more than that. */
 export const AUDIT_MAX_PAGES = 20;
 
 export function auditQueryKey(filters: AuditFilters) {
-  return ["audit", filters.cluster, filters.action, filters.text.trim(), filters.outcome] as const;
+  return ["audit", filters.cluster, filters.action, filters.text.trim(), filters.outcome, filters.who, filters.from, filters.to] as const;
+}
+
+/** Midnight where the reader is, `after` days past the day; undefined for no (or no whole) date. */
+function midnight(day: string, after = 0): string | undefined {
+  const d = new Date(`${day}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return undefined;
+  d.setDate(d.getDate() + after);
+  return d.toISOString();
 }
 
 function path(filters: AuditFilters, before: number | undefined): string {
@@ -29,6 +42,10 @@ function path(filters: AuditFilters, before: number | undefined): string {
   if (filters.action) q.set("action", filters.action);
   if (filters.text.trim()) q.set("q", filters.text.trim());
   if (filters.outcome) q.set("outcome", filters.outcome);
+  if (filters.who) q.set("who", filters.who);
+  const since = midnight(filters.from), until = midnight(filters.to, 1);
+  if (since) q.set("since", since);
+  if (until) q.set("until", until);
   if (before !== undefined) q.set("before", String(before));
   q.set("limit", String(AUDIT_PAGE_SIZE));
   return `/api/audit?${q.toString()}`;

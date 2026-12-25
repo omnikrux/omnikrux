@@ -51,6 +51,7 @@ function serve(pages: (url: URL) => { records: AuditRecord[]; next_before: numbe
     if (url === "/api/clusters") return json(CLUSTERS);
     if (url === "/api/audit/chain") return json(chain);
     if (url === "/api/audit/clusters") return json([]);
+    if (url === "/api/audit/actors") return json(["ann (password)", "local"]);
     if (url === "/api/audit/size") return json({ records: total });
     if (url === "/api/hub/me") return json({ setup: false, user: { id: "u", name: "Ann" }, grants: [{ role: "auditor", app: "omnikrux" }], sso: false });
     const u = new URL(url, "http://x");
@@ -87,6 +88,21 @@ function auditWidths(byRow: Record<string, number>, column = 80) {
 }
 
 describe("audit view", () => {
+  it("asks the server for one person and the reader's own days, and clears it all again", async () => {
+    const urls = serve(() => ({ records: [], next_before: null }));
+    show();
+    await screen.findByRole("option", { name: "local" });
+    fireEvent.change(screen.getByLabelText("Who"), { target: { value: "local" } });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-07" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-11-08" } });
+    await waitFor(() => expect(urls.at(-1)?.searchParams.get("until")).toBe(new Date(2026, 10, 9).toISOString()));
+    expect(urls.at(-1)?.searchParams.get("since")).toBe(new Date(2026, 10, 7).toISOString());
+    expect(urls.at(-1)?.searchParams.get("who")).toBe("local");
+    fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
+    await screen.findByText("Nothing has been changed from OmniKrux yet.");
+    expect((screen.getByLabelText("From") as HTMLInputElement).value).toBe("");
+  });
+
   it("shows an Email or Calendar record with its app name in Where, not a cluster", async () => {
     const event = record(1, { app: "calendar", action: "calendar_event_add", kind: "event", name: "Work", cluster_id: null as never,
       cluster_name: null as never, provider: null as never, namespace: null, message: null });
@@ -804,6 +820,8 @@ describe("audit sentences and layout", () => {
     const b = { app: "secops" as const, kind: "finding", action: "secops_owner_set", name: "Public bucket" };
     expect(sentenceOf({ ...b, details: { owner: "Ann", due: "2027-01-05" } })).toBe("Set the owner of the finding Public bucket to Ann, due 2027-01-05");
     expect(sentenceOf({ ...b, details: { owner: null, due: null } })).toBe("Set the owner of the finding Public bucket to nobody");
+    expect(sentenceOf({ ...b, details: { was: "Ann", owner: null, due: null } })).toBe("Removed Ann from the finding Public bucket");
+    expect(sentenceOf({ ...b, details: { was: "Ann", owner: "Bo", due: null } })).toBe("Changed the owner of the finding Public bucket from Ann to Bo");
   });
 
   it("tells the odd labels as a person would, and never tells a failure as done", () => {

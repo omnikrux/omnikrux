@@ -60,7 +60,7 @@ export function workspaceReducer(ws: Workspace, action: PreparedWorkspaceAction)
   }
   if (action.type === "auditFilters") {
     const a = ws.audit.filters, b = action.filters;
-    return a.cluster === b.cluster && a.action === b.action && a.text === b.text && a.outcome === b.outcome
+    return a.cluster === b.cluster && a.action === b.action && a.text === b.text && a.outcome === b.outcome && a.who === b.who && a.from === b.from && a.to === b.to
       ? ws
       : { ...ws, audit: { filters: b } };
   }

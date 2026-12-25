@@ -388,3 +388,15 @@ def test_a_table_rebuild_keeps_its_rows(tmp_path):
     upgrade_file(path, chain)
     with closing(sqlite3.connect(path)) as con:
         assert con.execute("SELECT id, name, extra FROM t").fetchall() == [(1, "kept", None)]
+
+
+async def test_a_database_error_does_not_hold_the_saved_values(tmp_settings):
+    engine = make_engine(tmp_settings.db_url)
+    await init_db(engine)
+    with pytest.raises(Exception) as failed:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql(
+                "INSERT INTO nowhere (v) VALUES (?)", ("kept-private-value",)
+            )
+    await engine.dispose()
+    assert "nowhere" in str(failed.value) and "kept-private-value" not in str(failed.value)

@@ -29,11 +29,19 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from omnikrux.assistant import chatgpt, consent, usage
 from omnikrux.assistant.egress import EgressRefused, reach, split_url
-from omnikrux.assistant.models import Provider, ProviderModel, Setting, Usage, new_id, now
+from omnikrux.assistant.models import (
+    Conversation,
+    Provider,
+    ProviderModel,
+    Setting,
+    Usage,
+    new_id,
+    now,
+)
 from omnikrux.assistant.probe import KINDS, PROBE_SECONDS, loaded_notes, probe
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.security.identity import SATISFIES, Identity, can, identity_of, require
@@ -563,7 +571,10 @@ async def put_setting(session, key: str, value) -> None:
 
 
 async def settings_of(session) -> dict:
+    # The settings page asks before a shorter time deletes something; no count, only the age.
+    oldest = await session.scalar(select(func.min(Conversation.updated_at)))
     return {
+        "oldest_chat": f"{oldest.isoformat()}Z" if oldest else None,
         "personal_keys": await personal_keys_on(session),
         "team_instructions": (team := await setting(session, "team_instructions", "")),
         "version": stamp(team),

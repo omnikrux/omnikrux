@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHash, hashFor, dashboardHash, settingsHash, exploreHash } from "./route";
+import { parseHash, hashFor, dashboardHash, settingsHash, exploreHash, auditHash } from "./route";
 
 describe("hash routing", () => {
   it("takes any Email address as Email", () => {
@@ -131,4 +131,10 @@ it("an unknown settings page keeps its address and names the word", () => {
 it("#/incidents is a page of the hub, #/monitoring/incidents is the Alerts tab", () => {
   expect(parseHash("#/incidents")).toEqual({ app: "incidents" });
   expect(hashFor("incidents")).toBe("#/incidents");
+});
+
+it("keeps the audit filters in the address", () => {
+  const filters = { cluster: "", action: "", text: "web & api", outcome: "" as const, who: "ann (password)", from: "2026-11-07", to: "" };
+  expect(parseHash(auditHash(filters))).toEqual({ app: "audit", query: { text: "web & api", who: "ann (password)", from: "2026-11-07" } });
+  expect(auditHash({ ...filters, text: "", who: "", from: "" })).toBe("#/audit");
 });

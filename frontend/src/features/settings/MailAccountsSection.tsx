@@ -11,7 +11,7 @@ import {
 } from "./api/hubAccounts";
 import { HelpTip } from "../chrome/HelpTip";
 import { Drawer } from "./Drawer";
-import { domainOf, guessByDomain, guessByMx, PROVIDERS, type Guess, type MailProvider } from "./mailProviders";
+import { domainOf, GMAIL, guessByDomain, guessByMx, PROVIDERS, type Guess, type MailProvider } from "./mailProviders";
 import { NextcloudSignIn } from "./NextcloudSignIn";
 import { PasswordAccountForm, forgetTypedAddress } from "./PasswordAccountForm";
 import { ShareDrawer } from "./ShareDrawer";
@@ -202,7 +202,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     setProblem(null);
     const cfg = clientFor(provider);
     if (!accountId && !(cfg && isSet(cfg))) {
-      go({ kind: "guide", provider, notice: `Add the ${provider === "google" ? "Google" : "Microsoft"} client ID and secret first. The setup guide shows where to find them.` });
+      go({ kind: "guide", provider });
       return;
     }
     try { leave.to((await oauthStart(provider, accountId)).authorize_url); } catch (err) {
@@ -272,7 +272,9 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     </Drawer>}
     {panel?.kind === "guide" && <Drawer wide onBack={back ? () => setPanel({ kind: "picker" }) : undefined} title={`Sign in with ${panel.provider === "google" ? "Google" : "Microsoft"}: setup`} onClose={() => setPanel(null)}>
       {guideClient ? <ProviderGuide key={panel.provider} client={guideClient} notice={panel.notice}
-        onSaved={() => void client.invalidateQueries({ queryKey: ["hub", "oauth-clients"] })} onSignIn={() => void signIn(panel.provider)} />
+        onSaved={() => void client.invalidateQueries({ queryKey: ["hub", "oauth-clients"] })} onSignIn={() => void signIn(panel.provider)}
+        // Not go(): Back keeps leading to the list the guide was opened from.
+        onAppPassword={() => setPanel({ kind: "password", mode: "imap", provider: GMAIL })} />
         : <p className={s.err} role="alert">{oauth.isError ? words(oauth.error) : "Loading the setup guide…"}</p>}
     </Drawer>}
     {panel?.kind === "nextcloud" && <Drawer title="Nextcloud" hint="Calendar. Signs in on your Nextcloud's own page." onClose={() => setPanel(null)}>
