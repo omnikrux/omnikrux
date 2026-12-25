@@ -97,8 +97,23 @@ async def _settled(state: Any, app: str) -> dict[str, Any]:
             .order_by(AuditRecord.id.desc())
             .limit(1)
         )
+        # A restore of the hub puts a copy made while the record was open: not a cut-off run.
+        restored = await session.scalar(
+            select(AuditRecord.started_at)
+            .where(
+                AuditRecord.app == "hub",
+                AuditRecord.action == "restore",
+                AuditRecord.outcome == "succeeded",
+            )
+            .order_by(AuditRecord.started_at.desc())
+            .limit(1)
+        )
     last = now["last_backup"]
-    if cut is None or (last and datetime.fromisoformat(last) >= cut.started_at.replace(tzinfo=UTC)):
+    if (
+        cut is None
+        or (restored is not None and cut.started_at <= restored)
+        or (last and datetime.fromisoformat(last) >= cut.started_at.replace(tzinfo=UTC))
+    ):
         return now
     await record(state, app, "backup", False, "The backup was cut off when the process stopped.")
     return await _app_state(state.sessionmaker, app)

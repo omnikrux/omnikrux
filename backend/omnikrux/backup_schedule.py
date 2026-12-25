@@ -125,9 +125,10 @@ async def _in_thread(work: Awaitable[str]) -> str:
 async def run_once(
     settings: Settings, plan: dict, report: Callable[[str, bool, str], Awaitable[None]] | None
 ) -> None:
-    """One look: a backup when one is due, then the monthly restore test of the newest backup.
+    """One look: a backup when one is due, then, when a month has passed, a restore test of it.
     `plan` is what the hub answers: the schedule and this app's own times. A failure is
-    reported and ends the look; the next try is an hour later."""
+    reported and ends the look; a failed backup is tried again an hour later, a failed test with
+    the next backup."""
     now = datetime.now(UTC)
     failed = _when(plan.get("failed_at"))
     folder = settings.data_dir / FOLDER
@@ -146,16 +147,15 @@ async def run_once(
             await report(kind, True, message)
         return True
 
-    if due(plan, _when(plan.get("last_backup")), failed, now):
-        leftovers(folder, _database(settings).parent, app, now)
-        if not await step("backup", backup_command(settings, folder, ACTOR)):
-            return
-        tidy(folder, app, plan["keep"])
-    elif failed is not None and now - failed < RETRY_AFTER:
+    if not due(plan, _when(plan.get("last_backup")), failed, now):
         return
-    newest = backups(folder, app)[-1:]
-    if newest and plan["every"] != "off" and test_due(_when(plan.get("last_restore_test")), now):
-        await step("restore_test", restore_test(settings, newest[0], ACTOR))
+    leftovers(folder, _database(settings).parent, app, now)
+    if not await step("backup", backup_command(settings, folder, ACTOR)):
+        return
+    tidy(folder, app, plan["keep"])
+    # Only right after a new backup: a failing test then runs once per backup, not every hour.
+    if test_due(_when(plan.get("last_restore_test")), now):
+        await step("restore_test", restore_test(settings, backups(folder, app)[-1], ACTOR))
 
 
 async def scheduled_backups(

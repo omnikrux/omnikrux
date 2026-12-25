@@ -2,7 +2,10 @@
 
 import json
 
+from omnikrux.audit.store import AppAuditEntry
 from omnikrux.hub.backups import record
+from omnikrux.security.identity import Grant
+from tests.hub.test_account_owners import _as, _person
 
 PLAN = {"every": "day", "hour": 4, "keep": 5}
 
@@ -107,3 +110,33 @@ def test_the_hubs_own_failure_is_recorded_the_same_way(hub):
     row = hub.get("/api/hub/backups").json()["apps"][0]
     assert row["failed_at"] is None
     json.dumps(row)
+
+
+def test_viewers_read_the_plan_and_only_administrators_change_it(hub):
+    viewer = _person(hub, "vic", grant=Grant("viewer", "omnikrux"))
+    nobody = _person(hub, "nan", grant=Grant("viewer", "email"))
+    admin = _person(hub, "ada", grant=Grant("admin", "omnikrux"))
+    version = hub.get("/api/hub/backups").json()["version"]
+    _as(hub, nobody)
+    assert hub.get("/api/hub/backups").status_code == 403
+    _as(hub, viewer)
+    assert hub.get("/api/hub/backups").status_code == 200
+    assert hub.put("/api/hub/backups", json=PLAN | {"version": version}).status_code == 403
+    _as(hub, admin)
+    assert hub.put("/api/hub/backups", json=PLAN | {"version": version}).status_code == 200
+
+
+def test_a_copy_made_while_a_record_was_open_and_then_restored_is_not_a_failure(hub):
+    audit = hub.app.state.audit
+
+    async def start(action, actor):
+        entry = AppAuditEntry(actor=actor, app="hub", action=action, kind="Backup", name="hub")
+        return await audit.begin_app(entry)
+
+    hub.run(start("backup", "schedule"))
+    hub.run(audit.mark_interrupted())  # the restored copy had the record still open
+    record_id = hub.run(start("restore", "command line"))
+    hub.run(audit.finish(record_id, "succeeded", "restored"))
+    row = next(a for a in hub.get("/api/hub/backups").json()["apps"] if a["app"] == "hub")
+    assert row["failed_at"] is None
+    assert not [t for t in _titles(hub) if "failed" in t]

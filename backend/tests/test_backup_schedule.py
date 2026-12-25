@@ -150,6 +150,31 @@ async def test_a_real_hub_backup_and_restore_test_end_in_the_facts(tmp_path):
     assert {"last_backup:hub", "last_restore_test:hub"} <= noted
 
 
+async def test_a_failed_restore_test_waits_for_the_next_backup(tmp_path, monkeypatch):
+    settings = _database(tmp_path / "hub")
+    SecretBox.from_settings(settings)
+    told = []
+
+    async def report(kind, ok, message):
+        told.append((kind, ok))
+
+    async def broken(*args):
+        raise RuntimeError("damaged")
+
+    monkeypatch.setattr(sched, "restore_test", broken)
+    await sched.run_once(settings, DAY | FRESH, report)
+    assert told == [("backup", True), ("restore_test", False)]
+    told.clear()
+    now = datetime.now(UTC)
+    later = DAY | {
+        "last_backup": now.isoformat(),
+        "last_restore_test": None,
+        "failed_at": (now - timedelta(hours=2)).isoformat(),
+    }
+    await sched.run_once(settings, later, report)  # two hours on, no backup due
+    assert told == []
+
+
 async def test_not_enough_space_writes_nothing_and_says_how_much(tmp_path, monkeypatch):
     settings = _database(tmp_path / "hub")
     monkeypatch.setattr(backup.shutil, "disk_usage", lambda p: type("U", (), {"free": 5 * 2**20})())
