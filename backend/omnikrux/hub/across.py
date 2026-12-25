@@ -68,7 +68,7 @@ class WorkItem(_Strict):
     """A task a person owns or gave to someone, as Calendar's board and days show it (X158)."""
 
     id: str = Field(min_length=1, max_length=200)
-    app: Literal["compliance", "secops"]
+    app: Literal["compliance", "secops", "calendar"]
     title: str = Field(min_length=1, max_length=200)
     detail: str | None = Field(default=None, max_length=300)
     due: date | None = None

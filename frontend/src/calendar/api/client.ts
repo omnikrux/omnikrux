@@ -1,6 +1,8 @@
 import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../../api/http";
 import type {
   Answer,
+  KeyDateIn,
+  KeyDateOut,
   ChecklistIn, ChecklistOut, WindowIn,
   ChannelsOut, InviteCalendarOut, EventIn, EventOut, EventsOut, NoteOut, ReminderIn, ReminderOut, RotationIn, PersonIn, PersonOut, AwayOut, PtoIn, PtoOut, TimeOffIn, OncallSettings, Scope, ShiftIn, ShiftOut, StatusOut, TaskIn, TaskOut, TasksOut, Column, BoardColumn, ColumnsIn, WindowOut,
 } from "./types";
@@ -63,6 +65,11 @@ export const getReminder = (target_kind: "task" | "event" | "window", target_key
 export const createChecklist = (body: ChecklistIn) => postJson<ChecklistOut>(`${BASE}/checklists`, body);
 export const updateChecklist = (id: string, body: ChecklistIn) => putJson<ChecklistOut>(`${BASE}/checklists/${enc(id)}`, body);
 export const removeChecklist = (id: string) => deleteEmpty(`${BASE}/checklists/${enc(id)}`);
+export const listKeyDates = () => getJson<KeyDateOut[]>(`${BASE}/key-dates`);
+export const createKeyDate = (body: KeyDateIn) => postJson<KeyDateOut>(`${BASE}/key-dates`, body);
+export const updateKeyDate = (id: string, body: KeyDateIn) => putJson<KeyDateOut>(`${BASE}/key-dates/${enc(id)}`, body);
+export const removeKeyDate = (id: string) => deleteEmpty(`${BASE}/key-dates/${enc(id)}`);
+export const decideKeyDate = (id: string, task_id: string, answer: "kept" | "cancelled") => postJson<KeyDateOut>(`${BASE}/key-dates/${enc(id)}/decide`, { task_id, answer });
 export const createWindow = (body: WindowIn) => postJson<WindowOut>(`${BASE}/windows`, body);
 export const updateWindow = (id: string, body: WindowIn) => putJson<WindowOut>(`${BASE}/windows/${enc(id)}`, body);
 export const removeWindow = (id: string) => deleteEmpty(`${BASE}/windows/${enc(id)}`);

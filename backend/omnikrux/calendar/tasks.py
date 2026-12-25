@@ -10,6 +10,8 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
+from omnikrux import team
+from omnikrux.calendar import key_dates
 from omnikrux.calendar.audit import run_audited
 from omnikrux.calendar.columns import check, done_key, first_key
 from omnikrux.calendar.models import Reminder, Task, now
@@ -34,13 +36,17 @@ class TaskIn(BaseModel):
     notes: str = Field(default="", max_length=20_000)
     steps: list[Step] = Field(default_factory=list, max_length=100)
     version: int | None = None  # the version the form was opened on; only a change checks it
+    # Left out: keep. Never in an assistant plan's `apply`, which does not show it.
+    owner_id: str | None = Field(default=None, max_length=64, exclude=True)
 
 
 class MoveIn(BaseModel):
     column: str
 
 
-def task_out(task: Task, last: str, reminder: dict | None = None) -> dict:
+def task_out(
+    task: Task, last: str, reminder: dict | None = None, key_date: dict | None = None
+) -> dict:
     return {
         "id": task.id,
         "title": task.title,
@@ -53,6 +59,8 @@ def task_out(task: Task, last: str, reminder: dict | None = None) -> dict:
         "steps": task.steps,
         "checklist": {"id": task.checklist_id} if task.checklist_id else None,
         "reminder": reminder,
+        "owner": {"id": task.owner_id, "name": task.owner} if task.owner_id else None,
+        "key_date": key_date,  # set while this task waits for Kept or Cancelled
         "version": task.version,
     }
 
@@ -88,8 +96,16 @@ def fill(task: Task, body: TaskIn) -> None:
 
 async def out(session: AsyncSession, task: Task) -> dict:
     return task_out(
-        task, await done_key(session), reminder_out(await reminder_of(session, "task", task.id))
+        task,
+        await done_key(session),
+        reminder_out(await reminder_of(session, "task", task.id)),
+        (await key_dates.open_for_tasks(session, [task.id])).get(task.id),
     )
+
+
+async def assign(request: Request, task: Task, body: TaskIn) -> None:
+    if "owner_id" in body.model_fields_set and body.owner_id != task.owner_id:
+        task.owner_id, task.owner = await team.resolve(request.app.state.hub, body.owner_id)
 
 
 @router.get("/tasks")
@@ -136,8 +152,11 @@ async def list_tasks(
             )
         )
     }
+    waiting = await key_dates.open_for_tasks(session, [t.id for t in tasks])
     return {
-        "tasks": [task_out(t, last, reminder_out(reminders.get(t.id))) for t in tasks],
+        "tasks": [
+            task_out(t, last, reminder_out(reminders.get(t.id)), waiting.get(t.id)) for t in tasks
+        ],
         "labels": sorted(labels),
         "more": more,
     }
@@ -148,6 +167,7 @@ async def create_task(body: TaskIn, request: Request, session: Session) -> dict:
     column = await check(session, body.column) if body.column else await first_key(session)
     task = Task(id=new_id("t"), lane=column, position=await end_of(session, column))
     fill(task, body)
+    await assign(request, task, body)
 
     async def work() -> dict:
         session.add(task)
@@ -164,6 +184,7 @@ async def change_task(task_id: str, body: TaskIn, request: Request, session: Ses
         raise changed()
 
     column = await check(session, body.column) if body.column else task.lane
+    await assign(request, task, body)
 
     async def work() -> dict:
         if column != task.lane:
@@ -212,6 +233,14 @@ async def move_task(task_id: str, body: MoveIn, request: Request, session: Sessi
 @router.delete("/tasks/{task_id}", status_code=204)
 async def delete_task(task_id: str, request: Request, session: Session) -> None:
     task = await find(session, task_id)
+    if waiting := (await key_dates.open_for_tasks(session, [task.id])).get(task.id):
+        # deleting it would leave the date with no task and nothing to move it on
+        raise fail(
+            409,
+            "key_date_task",
+            f'This task waits for a decision on "{waiting["name"]}". Choose Kept or Cancelled, '
+            "or delete the key date.",
+        )
 
     async def work() -> None:
         await session.execute(

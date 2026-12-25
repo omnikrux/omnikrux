@@ -12,7 +12,7 @@ export function useWork() {
     queryKey: ["hub", "across", "work"], retry: false, refetchInterval: 60_000,
     queryFn: ({ signal }) => getJson<{ apps: Answer[] }>("/api/hub/across/work", signal),
   });
-  const apps = q.data?.apps ?? [];
+  const apps = (q.data?.apps ?? []).filter(a => a.id !== "calendar"); // Calendar's own owned tasks are on the board already
   return {
     items: apps.flatMap(a => a.items),
     notices: [

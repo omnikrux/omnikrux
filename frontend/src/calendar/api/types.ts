@@ -43,10 +43,20 @@ export interface ReminderIn { when: ReminderWhen; time: string | null; at: strin
 export interface TaskOut {
   id: string; title: string; column: Column; /** In the last column of the board. */ done: boolean; position: number; due_date: string | null; label: string | null; notes: string;
   steps: Step[]; checklist: { id: string } | null; reminder: ReminderOut | null;
+  owner?: { id: string; name: string } | null;
+  /** Set on the task that asks whether to keep a key date, while it waits for the answer. */
+  key_date?: { id: string; name: string } | null;
   /** Changes with every edit or move; sent back on save so a task changed elsewhere is not overwritten. */
   version: number;
 }
-export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[]; version?: number }
+export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[]; version?: number; owner_id?: string | null }
+export type Repeats = "never" | "monthly" | "yearly";
+export interface KeyDateIn { name: string; date: string; repeats: Repeats; notice_days: number; owner_id: string | null; amount: string; link: string; note: string; version?: number }
+export interface KeyDateOut extends Omit<KeyDateIn, "owner_id" | "version"> {
+  id: string; version: number;
+  /** The date less the days of notice. */
+  last_day: string; owner: { id: string; name: string }; state: "active" | "done" | "cancelled"; task: { id: string } | null;
+}
 export interface TasksOut { tasks: TaskOut[]; labels: string[]; more?: boolean }
 
 export interface FreezeOut { version: string; id: string; kind: "code_freeze" | "maintenance_freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }

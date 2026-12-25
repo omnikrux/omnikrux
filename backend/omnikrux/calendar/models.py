@@ -9,6 +9,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
 
+Day = date  # `KeyDate.date` hides the type's name inside its class
+
 
 def now() -> datetime:
     return datetime.now(UTC)
@@ -38,6 +40,8 @@ class Task(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     steps: Mapped[list] = mapped_column(JSON, default=list)
     checklist_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String, nullable=True)  # an OmniKrux account
+    owner: Mapped[str | None] = mapped_column(String, nullable=True)  # their name when set
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     # goes up by one with every saved change; a form that saw an older one is refused
@@ -176,6 +180,35 @@ class Pto(Base):
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)  # None: saved at once
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class KeyDate(Base):
+    __tablename__ = "calendar_key_dates"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    date: Mapped[Day] = mapped_column(Date)  # the occurrence that is coming
+    day: Mapped[int] = mapped_column(Integer)  # the day of month it was given, kept past February
+    repeats: Mapped[str] = mapped_column(String)  # never, monthly, yearly
+    notice_days: Mapped[int] = mapped_column(Integer)
+    owner_id: Mapped[str] = mapped_column(String)
+    owner: Mapped[str] = mapped_column(String)
+    amount: Mapped[str] = mapped_column(String)
+    link: Mapped[str] = mapped_column(String)
+    note: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String)  # active, done, cancelled
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    __mapper_args__: ClassVar[dict] = {"version_id_col": version}
+
+
+class KeyDateRun(Base):
+    """The task made for one occurrence of a key date."""
+
+    __tablename__ = "calendar_key_date_runs"
+    key_date_id: Mapped[str] = mapped_column(String, primary_key=True)
+    occurrence: Mapped[date] = mapped_column(Date, primary_key=True)
+    task_id: Mapped[str] = mapped_column(String)
+    settled: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Dropped(Base):

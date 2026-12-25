@@ -151,6 +151,7 @@
 .band small { font-weight: 500; color: var(--okx-text-muted); font-size: 12px; }
 .bandOn { background: color-mix(in srgb, var(--okx-green) 16%, transparent); color: var(--okx-text); }
 .bandCover { background: color-mix(in srgb, var(--okx-cyan) 18%, transparent); box-shadow: inset 0 0 0 1px var(--okx-cyan); color: var(--okx-text); }
+.keyDate { --c: var(--okx-violet); font-weight: 600; }
 .freeze { background: repeating-linear-gradient(135deg, var(--okx-warning-bg) 0 6px, transparent 6px 12px); color: var(--okx-warning); border: 0; border-left: 0; font-weight: 600; }
 .freeze:hover { background: repeating-linear-gradient(135deg, var(--okx-warning-bg) 0 6px, transparent 6px 12px); }
 .maint { background: var(--okx-warning-bg); border-left-color: var(--okx-warning); }

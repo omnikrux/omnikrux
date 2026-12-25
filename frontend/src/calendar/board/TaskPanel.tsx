@@ -3,11 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChangedNotice } from "../../api/Changed";
 import { failure, HttpError } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
-import { checkTaskReminder, createTask, removeTask, setReminder, updateTask } from "../api/client";
+import { checkTaskReminder, createTask, decideKeyDate, removeTask, setReminder, updateTask } from "../api/client";
 import type { ChannelsOut, ChecklistOut, Column, ReminderIn, TaskOut, TasksOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { fromZoned } from "../time";
+import { OwnerPicker } from "../../features/people/OwnerPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import ReminderPicker, { reminderIn as asIn, reminderProblem } from "./ReminderPicker";
 import { useColumns } from "../api/hooks";
@@ -43,6 +44,9 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const [label, setLabel] = useState(task?.label ?? "");
   const [notes, setNotes] = useState(task?.notes ?? "");
   const [steps, setSteps] = useState(task?.steps ?? []);
+  const [ownerId, setOwnerId] = useState(task?.owner?.id ?? null);
+  const [cancelling, setCancelling] = useState(false);
+  const keyDate = task?.key_date;
   // Reminders start off; the person turns one on.
   const initial = task ? asIn(task.reminder) : null;
   const [reminder, setReminderValue] = useState<ReminderIn | null>(initial);
@@ -52,6 +56,8 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const finished = col === columns.at(-1)?.key;
   // A finished task has nothing left to remind about.
   const shown = finished ? null : reminder && reminder.when !== "at" && !due ? null : reminder;
+  // Answering moves the task, so typed changes would be lost.
+  const edited = !!task && (JSON.stringify([title, col, due, label, notes, steps, ownerId]) !== JSON.stringify([task.title, task.column, task.due_date ?? "", task.label ?? "", task.notes, task.steps, task.owner?.id ?? null]) || !sameReminder(shown, asIn(task.reminder)));
   const [error, setError] = useState<FormError | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -65,7 +71,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const load = () => {
     const fresh = freshTask();
     if (!fresh) return;
-    setTitle(fresh.title); setCol(fresh.column); setDue(fresh.due_date ?? ""); setLabel(fresh.label ?? ""); setNotes(fresh.notes); setSteps(fresh.steps); setVersion(fresh.version);
+    setTitle(fresh.title); setCol(fresh.column); setDue(fresh.due_date ?? ""); setLabel(fresh.label ?? ""); setNotes(fresh.notes); setSteps(fresh.steps); setOwnerId(fresh.owner?.id ?? null); setVersion(fresh.version);
     setRefused(null); setError(null);
   };
   const save = async (over?: number) => {
@@ -79,7 +85,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
     const [y, m, d] = (due || "2000-01-01").split("-").map(Number);
     const stale = !touched && !task && shown?.when === "day_before" && fromZoned(y, m, d - 1, 9, 0, zone) <= new Date();
     const reminderChanged = !sameReminder(shown, id ? asIn(task?.reminder ?? null) : null);
-    const body = { title: title.trim(), column: col, due_date: due || null, label: label.trim() || null, notes, steps: steps.filter(s => s.text.trim()).map(s => ({ ...s, text: s.text.trim() })) };
+    const body = { title: title.trim(), column: col, due_date: due || null, label: label.trim() || null, notes, steps: steps.filter(s => s.text.trim()).map(s => ({ ...s, text: s.text.trim() })), ...(ownerId !== (task?.owner?.id ?? null) ? { owner_id: ownerId } : {}) };
     try {
       // The server says first whether the reminder would be refused, so a task is never saved without it.
       if (reminderChanged && shown && !stale) await checkTaskReminder(shown, due || null);
@@ -99,6 +105,10 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
     setBusy(true);
     try { await removeTask(id!); onChanged(); onClose(); } catch (err) { setError({ text: failure(err) }); setConfirm(false); } finally { setBusy(false); }
   };
+  const decide = async (answer: "kept" | "cancelled") => {
+    setBusy(true);
+    try { await decideKeyDate(keyDate!.id, id!, answer); onChanged(); onClose(); } catch (err) { setError({ text: failure(err) }); setCancelling(false); onChanged(); } finally { setBusy(false); }
+  };
   const setStep = (i: number, patch: Partial<{ text: string; done: boolean }>) => setSteps(s => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
   return (
@@ -106,10 +116,30 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
       footer={(
         <>
           <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save task</button>
-          {id && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete task</button>}
+          {id && !keyDate && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete task</button>}
         </>
       )}>
         <ChangedNotice error={refused} busy={busy} reread={reread} ready={!!freshTask()} onLoad={load} onKeep={() => { const v = freshTask()?.version; if (v !== undefined) void save(v); }} />
+        {keyDate && (
+          <div className={styles.dialog} role="group" aria-label="Keep or cancel">
+            <span>Do you keep or cancel {keyDate.name}?</span>
+            {cancelling ? (
+              <div className={styles.dialog} role="alertdialog" aria-label="Cancel the key date">
+                <span>Mark {keyDate.name} cancelled? It stops repeating.</span>
+                <div className={styles.row}>
+                  <button type="button" data-keep className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void decide("cancelled")}>Yes, it is cancelled</button>
+                  <button type="button" data-keep className={styles.btn} autoFocus onClick={() => setCancelling(false)}>Go back</button>
+                </div>
+              </div>
+            ) : (
+              <div className={styles.row}>
+                <button type="button" data-keep className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || edited} onClick={() => void decide("kept")}>Kept</button>
+                <button type="button" data-keep className={styles.btn} disabled={busy || edited} onClick={() => setCancelling(true)}>Cancelled</button>
+              </div>
+            )}
+            {edited && <span className={styles.hint}>Save your changes first.</span>}
+          </div>
+        )}
         <div className={styles.field}><label htmlFor="tk-title">Title</label><input id="tk-title" maxLength={200} {...invalidProps(error, "tk-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>
         <div className={styles.field}>
           <span id="tk-col">Board column</span>
@@ -122,6 +152,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
           <DateField id="tk-due" mode="date" zone={zone} value={due} onChange={setDue} />
           <span className={styles.hint}>{due ? `${due === today ? "Due today. " : ""}Shows on the calendar on ${dayText(due)}` : "No date, so it stays off the calendar"}</span>
         </div>
+        <OwnerPicker name="owner_id" optional className={styles.field} id={ownerId} current={task?.owner?.name} onPick={setOwnerId} />
         <div className={styles.field}>
           <label htmlFor="tk-label">Label</label>
           <input id="tk-label" maxLength={40} list="tk-labels" value={label} onChange={e => setLabel(e.target.value)} />
