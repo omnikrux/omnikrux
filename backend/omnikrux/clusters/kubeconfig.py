@@ -71,7 +71,7 @@ def detect_provider(context_name: str, server: str, exec_command: str | None) ->
         return Provider.EKS
     if context_name.startswith("gke_") or exe == "gke-gcloud-auth-plugin":
         return Provider.GKE
-    if ".oraclecloud.com" in host or exe == "oci":
+    if host.endswith(".oraclecloud.com") or exe == "oci":
         return Provider.OKE
     if context_name.startswith("kind-"):
         return Provider.KIND

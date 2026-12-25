@@ -152,7 +152,7 @@ it("the Other IMAP form asks for the servers, and the named providers are cards"
   await user.click(screen.getByRole("button", { name: "Add an account" }));
   const picker = within(await screen.findByRole("dialog", { name: "Connect an account" }));
   for (const n of ["Yahoo", "AOL", "iCloud", "Proton Mail", "Fastmail", "Zoho Mail", "GMX", "mail.com", "Yandex", "Other (IMAP and SMTP)", "Other calendar (CalDAV)"])
-    expect(picker.getByRole("button", { name: new RegExp(`^${n.replace(/[().]/g, "\\$&")}`) })).toBeTruthy();
+    expect(picker.getByRole("button", { name: (label) => label.startsWith(n) })).toBeTruthy();
   await user.click(picker.getByRole("button", { name: /^Other \(IMAP and SMTP\)/ }));
   const form = within(await screen.findByRole("dialog", { name: "IMAP and SMTP" }));
   await user.type(form.getByLabelText("IMAP server"), "mail.example.org");

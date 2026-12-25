@@ -654,7 +654,7 @@ describe("EmailApp", () => {
     installFakeEmailApi();
     show();
     await screen.findByText("Subject 1");
-    expect(row("Unread,\s?Sender 1")).toBeTruthy();
+    expect(row("Unread,\\s?Sender 1")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Sender 2/ })).toBeTruthy();
     expect(document.querySelectorAll('button[data-row][tabindex="0"]').length).toBe(1);
   });
