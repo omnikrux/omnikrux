@@ -100,6 +100,7 @@ def event_out(account_id: str, calendar_id: str, event: Event) -> dict:
         "guests": [asdict(guest) for guest in event.guests],
         "invited": event.invited,
         "my_answer": event.my_answer,
+        "free": event.free,
     }
 
 

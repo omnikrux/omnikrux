@@ -72,6 +72,8 @@ class AccountRecord(Base):
     owner_id: Mapped[str | None] = mapped_column(String, nullable=True)
     # [{"kind": "user" | "group", "id": user id or group name}]: who else may use it
     shared_with: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # Same shape: who sees only when the calendar is busy, never why (never in `shared_with` too)
+    busy_with: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
 
 class ChannelRecord(Base):

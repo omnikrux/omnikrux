@@ -152,6 +152,7 @@ def parse_event(raw: dict) -> Event:
         location=raw.get("location") or None,
         etag=raw.get("etag"),
         status=_status(raw),
+        free=raw.get("transparency") == "transparent",
         **_people(raw),
     )
 

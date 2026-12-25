@@ -218,6 +218,7 @@ def parse_event(raw: dict, me: str | None = None) -> Event:
             if (raw.get("responseStatus") or {}).get("response") == "declined"
             else None
         ),
+        free=raw.get("showAs") == "free",
         **_people(raw, me),
     )
 

@@ -102,6 +102,7 @@ class Event:
     guests: list[Guest] = field(default_factory=list)
     invited: bool = False  # someone else organizes it: read only here, apart from the answer
     my_answer: Literal["accepted", "maybe", "declined", "none"] | None = None  # None: can't answer
+    free: bool = False  # marked "free" by its owner: it does not make them busy
 
 
 class ProviderError(Exception):

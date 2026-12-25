@@ -621,6 +621,7 @@ async def list_accounts(request: Request) -> dict[str, Any]:
             "mine": mine,
             "owner": owner,
             "shared_with": account.shared_with if mine else None,
+            "busy_with": account.busy_with if mine else None,
             "version": shares_version(account) if mine else None,
         }
 
@@ -628,8 +629,11 @@ async def list_accounts(request: Request) -> dict[str, Any]:
 
 
 def shares_version(account: Account) -> str:
-    """What the sharing form started from: the people list, in any order."""
-    return stamp(sorted(f"{s['kind']}:{s['id']}" for s in account.shared_with))
+    """What the sharing form started from: both people lists, in any order."""
+    return stamp(
+        sorted(f"{s['kind']}:{s['id']}" for s in account.shared_with),
+        sorted(f"{s['kind']}:{s['id']}" for s in account.busy_with),
+    )
 
 
 async def _takers(service) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -668,6 +672,7 @@ async def account_people(request: Request) -> dict[str, Any]:
 class ShareIn(BaseModel):
     kind: Literal["user", "group"]
     id: str = Field(min_length=1, max_length=200)
+    level: Literal["full", "busy"] = "full"
 
 
 class SharesIn(BaseModel):
@@ -681,20 +686,35 @@ async def share_account(account_id: str, body: SharesIn, request: Request) -> di
     service = _service(request)
     account = await _account(request, account_id)
     users = {u["id"] for u in await service.people.users() if u["kind"] != "removed"}
-    shares = list({(s.kind, s.id): s.model_dump() for s in body.shared_with}.values())
-    unknown = [s["id"] for s in shares if s["kind"] == "user" and s["id"] not in users]
+    levels = {(s.kind, s.id): s.level for s in body.shared_with}
+    if len(levels) != len({(s.kind, s.id, s.level) for s in body.shared_with}):
+        raise fail(422, "twice", "Somebody is listed twice with different choices.")
+    shares, busy = (
+        [{"kind": k, "id": i} for (k, i), level in levels.items() if level == want]
+        for want in ("full", "busy")
+    )
+    if busy and "calendar" not in GRANTABLE[account.provider]:
+        raise fail(422, "no_calendar", "Only an account with a calendar can be shared as busy.")
+    unknown = [s["id"] for s in shares + busy if s["kind"] == "user" and s["id"] not in users]
     if unknown:
         raise fail(422, "unknown_person", "That person isn't in OmniKrux.")
     async with guard(f"account_share:{account.id}"):
         account = await _account(request, account_id)  # read again inside the guard
         check(body.version, shares_version(account))
         async with audited_change(
-            request, "account_share", "Account", account.address, {"shared_with": shares}
+            request,
+            "account_share",
+            "Account",
+            account.address,
+            {"shared_with": shares, "full": len(shares), "busy": len(busy)},
         ):
-            shared = await service.store.set_people(account.id, shared_with=shares)
+            shared = await service.store.set_people(
+                account.id, shared_with=shares, busy_with=busy
+            )
     return service.out(shared) | {
         "mine": True,
         "shared_with": shared.shared_with,
+        "busy_with": shared.busy_with,
         "version": shares_version(shared),
     }
 
@@ -845,6 +865,28 @@ async def internal_accounts(
     except LendError as exc:
         raise fail(exc.status, exc.code, exc.message) from None
     return {"accounts": await service.accounts_for(app_id, person)}
+
+
+@internal.get("/accounts/busy")
+async def internal_busy(request: Request) -> dict[str, Any]:
+    """For Calendar only: the accounts the person sees as busy times and nothing else."""
+    service = _service(request)
+    if caller(request) != "calendar":
+        raise fail(403, "not_your_app", "Only Calendar asks for busy accounts.")
+    try:
+        person = await service.person_for_app(request)
+    except LendError as exc:
+        raise fail(exc.status, exc.code, exc.message) from None
+    if person is None:
+        return {"accounts": []}
+    names = {None if u["kind"] == "break_glass" else u["id"]: u["name"] for u in await service.people.users()}
+    return {
+        "accounts": [
+            {"id": a.id, "name": a.name, "owner_name": names.get(a.owner_id, "")}
+            for a in await service.store.list()
+            if "calendar" in GRANTABLE[a.provider] and a.busy_for(person)
+        ]
+    }
 
 
 class LendIn(BaseModel):

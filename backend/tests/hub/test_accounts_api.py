@@ -86,6 +86,7 @@ def test_list_shape(hub):
                 "mine": True,
                 "owner": "admin",
                 "shared_with": [],
+                "busy_with": [],
             }
         ]
     }
