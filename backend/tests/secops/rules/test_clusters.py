@@ -272,7 +272,7 @@ def test_certificates_and_old_secrets():
                 {"namespace": "a", "name": "bad", "error": "can't be read"},
             ]},
             "cert_manager": {"installed": True, "items": [
-                {"namespace": "a", "name": "x", "ready": False, "not_after": "2026-12-20T00:00:00Z"}]},
+                {"namespace": "a", "name": "x", "secret": "cm", "ready": False, "not_after": "2026-12-20T00:00:00Z"}]},
         },
         "secrets": {"items": [
             {"namespace": "a", "name": "old", "type": "Opaque", "created": "2024-01-01T00:00:00Z"},
@@ -283,6 +283,31 @@ def test_certificates_and_old_secrets():
         "clusters.secrets.cert-expired", "clusters.secrets.cert-expiring",
         "clusters.secrets.cert-expiring", "clusters.secrets.cert-not-ready", "clusters.secrets.old",
     ]  # fmt: skip
+
+
+def test_an_annotation_does_not_hide_a_secret_only_a_real_certificate_does():
+    names = ("claimed", "made")
+    objs = [sec(n, annotations={"cert-manager.io/certificate-name": "x"}) for n in names]
+    security = {
+        "certificates": {
+            "tls": {"items": [
+                {"namespace": "a", "name": n, "certificate": "x", "not_after": "2026-12-01T00:00:00Z"}
+                for n in names]},
+            "cert_manager": {"installed": True, "items": [
+                {"namespace": "a", "name": "x", "secret": "made", "ready": True,
+                 "not_after": "2027-12-20T00:00:00Z"}]},
+        },
+        "secrets": {"items": [
+            {"namespace": "a", "name": n, "type": "Opaque", "created": "2024-01-01T00:00:00Z"}
+            for n in names]},
+    }  # fmt: skip
+    store = ext("ok", "True", "2026-12-14T23:30:00Z")
+    hits = rc.check_live(live(*objs, store, security=security), NOW)
+    assert sorted((h.check, h.target["name"]) for h in hits) == [
+        ("clusters.secrets.bypass", "claimed"),
+        ("clusters.secrets.cert-expired", "claimed"),
+        ("clusters.secrets.old", "claimed"),
+    ]
 
 
 def ext(name, ready, refreshed, **spec):
