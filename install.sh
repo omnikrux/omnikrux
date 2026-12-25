@@ -51,7 +51,7 @@ main() {
   project=${COMPOSE_PROJECT_NAME:-omnikrux}
   dir=omnikrux
   ! grep -qs OMNIKRUX_JOIN_KEY docker-compose.yml ||
-    fail "This is an OmniKrux folder: run this from the folder above it (cd ..)."
+    fail "This is an OmniKrux folder: run this from the folder above it (cd ..), with this one named omnikrux."
   if [ ! -f "$dir/.env" ] &&
     [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=hub </dev/null)" ]; then
     fail "OmniKrux is already installed from another folder: run this again from where you ran it first."

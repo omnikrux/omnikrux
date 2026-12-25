@@ -28,7 +28,7 @@ function Install-OmniKrux([string[]]$Chosen) {
 
     $here = Join-Path $PWD.ProviderPath 'docker-compose.yml'
     if ((Test-Path $here) -and (Select-String -Path $here -Pattern 'OMNIKRUX_JOIN_KEY' -Quiet)) {
-        return 'This is an OmniKrux folder: run this from the folder above it (cd ..).'
+        return 'This is an OmniKrux folder: run this from the folder above it (cd ..), with this one named omnikrux.'
     }
     $folder = Join-Path $PWD.ProviderPath 'omnikrux'
     $envFile = Join-Path $folder '.env'
@@ -75,17 +75,24 @@ function Install-OmniKrux([string[]]$Chosen) {
 
     New-Item -ItemType Directory -Force $folder -ErrorAction Stop | Out-Null
     # Whoever can write to the folder decides what Docker runs. A planted folder or file belongs to
-    # whoever planted it. Checked after the folder is made, so one planted meanwhile is seen too.
+    # whoever planted it; one whose owner cannot be read is refused too. The folder is checked and
+    # locked first, so nothing can be planted after the files are checked.
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    foreach ($item in @(Get-Item $folder -Force) + @(Get-ChildItem $folder -Force)) {
-        $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value
-        if (($item.PSIsContainer -and $item.LinkType) -or @($me, 'S-1-5-18', 'S-1-5-32-544') -notcontains $owner) {
-            return "$($item.FullName) is a link or someone else's: run this in a folder of your own."
-        }
+    function Test-Mine($item) {
+        if ($item.PSIsContainer -and $item.LinkType) { return $false }
+        try {
+            $owner = (Get-Acl -LiteralPath $item.FullName -ErrorAction Stop).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        } catch { return $false }
+        @($me, 'S-1-5-18', 'S-1-5-32-544') -contains $owner
     }
+    $refusal = "is a link or someone else's: run this in a folder of your own."
+    if (-not (Test-Mine (Get-Item $folder -Force))) { return "$folder $refusal" }
     # Only this user, Windows and administrators may change what is in the folder.
     icacls $folder /inheritance:r /grant:r "*${me}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE) { Write-Host "Could not limit who changes $folder." }
+    foreach ($item in @(Get-ChildItem $folder -Force -ErrorAction Stop)) {
+        if (-not (Test-Mine $item)) { return "$($item.FullName) $refusal" }
+    }
     $saved = if ((Get-EnvValue 'OMNIKRUX_SOURCE') -match '#(.*)$') { $Matches[1] } else { '' }
     $ref = if ($env:OMNIKRUX_REF) { $env:OMNIKRUX_REF } elseif ($saved) { $saved } else { 'main' }
     if ($saved -and $ref -cne $saved) {
@@ -93,6 +100,7 @@ function Install-OmniKrux([string[]]$Chosen) {
     }
     # ".." would lead out of the repository.
     if ($ref -match '\.\.|[^A-Za-z0-9._/-]') { return 'Bad OMNIKRUX_REF.' }
+
     $compose = Join-Path $folder 'docker-compose.yml'
     if (Test-Path $compose) { Write-Host "Using the docker-compose.yml in $folder." } else {
         try {
