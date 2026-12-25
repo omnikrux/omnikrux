@@ -131,7 +131,7 @@ export function Connect() {
   const conns = useQuery({ queryKey: ["assistant", "connections"], queryFn: ({ signal }) => getJson<Conn[]>("/api/assistant/connections", signal), retry: false });
   const byToken = new Map((conns.data ?? []).map(c => [c.token_id, c]));
   const [client, setClient] = useState<Client>("claude-code"), [name, setName] = useState(""), [busy, setBusy] = useState(false);
-  const [made, setMade] = useState<{ client: Client; token: string } | null>(null), [problem, setProblem] = useState<string | null>(null);
+  const [made, setMade] = useState<{ client: Client; token: string; id: string } | null>(null), [problem, setProblem] = useState<string | null>(null);
   const url = `${location.origin}/api/assistant/mcp`, first = firstQuestion(me?.grants ?? []);
   const mine = (list.data ?? []).filter(t => !t.revoked_at && new Date(t.expires_at).getTime() > Date.now() && t.grants.some(g => g.app === "assistant"));
 
@@ -139,8 +139,8 @@ export function Connect() {
     setBusy(true); setProblem(null);
     try {
       // The token lives in this component's state only: it is not cached and cannot be read again.
-      const out = await postJson<{ token: string }>("/api/hub/my-tokens", { name: name.trim(), expires_in_days: 90 });
-      setMade({ client, token: out.token }); setName("");
+      const out = await postJson<{ token: string; id: string }>("/api/hub/my-tokens", { name: name.trim(), expires_in_days: 90 });
+      setMade({ client, token: out.token, id: out.id }); setName("");
       void qc.invalidateQueries({ queryKey: ["assistant", "agents"] });
       void qc.invalidateQueries({ queryKey: ["assistant", "connections"] });
     } catch (e) { setProblem(failure(e)); }
@@ -152,6 +152,8 @@ export function Connect() {
     try {
       // The hub token goes first: a live token would get its default switches back on its next call.
       await deleteEmpty(`/api/hub/my-tokens/${encodeURIComponent(t.id)}`);
+      // The setup on screen holds this token: it can never work now.
+      setMade((m) => (m?.id === t.id ? null : m));
       await deleteEmpty(`/api/assistant/connections/${encodeURIComponent(t.id)}`);
     } catch (e) { setProblem(failure(e)); }
     void qc.invalidateQueries({ queryKey: ["assistant", "agents"] });

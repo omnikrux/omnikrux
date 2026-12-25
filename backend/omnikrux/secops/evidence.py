@@ -6,9 +6,10 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Request
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.secops.detections.rules import RULES
-from omnikrux.secops.exposureapi import _open_findings, fix_first_plain
+from omnikrux.secops.exposureapi import SHOWN, _open_findings, ranked
 from omnikrux.secops.models import (
     ClusterSummary,
     Connection,
@@ -192,22 +193,26 @@ async def evidence(request: Request) -> dict:
 _HUB_SEVERITY = {"critical": "critical", "high": "critical", "medium": "warning"}
 
 
+def _place(names: dict[str, str], text: str | None) -> str | None:
+    """A live finding's place starts with its cluster id; people read the cluster's name, as
+    Security shows it."""
+    head, sep, rest = (text or "").partition("/")
+    return (f"{names.get(head, head)}{sep}{rest}"[:300]) or None
+
+
+async def _cluster_names(session: AsyncSession) -> dict[str, str]:
+    query = select(ClusterSummary.cluster_id, ClusterSummary.name)
+    return dict((await session.execute(query)).all())
+
+
 @internal.get("/hub/attention")
 async def hub_attention(request: Request) -> dict:
-    """The hub's Today view (X71): the person's Fix first list, for a person who may open Security."""
+    """The hub's Today view (X71): the person's Fix first list and every other open critical finding,
+    for a person who may open Security."""
     if not can(identity_of(request), "secops", "viewer"):
         return {"items": [], "partial": []}
     async with request.app.state.sessionmaker() as session:
-        names = dict(
-            (await session.execute(select(ClusterSummary.cluster_id, ClusterSummary.name)))
-            .tuples()
-            .all()
-        )
-
-    def place(text: str | None) -> str | None:
-        # A live finding's place starts with its cluster id; people read the cluster's name, as Security shows it.
-        head, sep, rest = (text or "").partition("/")
-        return (f"{names.get(head, head)}{sep}{rest}"[:300]) or None
+        names = await _cluster_names(session)
 
     items = [
         {
@@ -215,15 +220,19 @@ async def hub_attention(request: Request) -> dict:
             "severity": _HUB_SEVERITY.get(f["severity"], "info"),
             "label": "Finding",
             "title": f["title"][:200],
-            "detail": place(f["place"]),
+            "detail": _place(names, f["place"]),
             # a Cloud entry is no finding of its own: it opens in the exposure page
             "link": "#/secops/exposure"
             if f["target"]["kind"] == "cloud"
             else f"#/secops/finding/{f['id']}",
             "at": f["first_seen"],
         }
-        for f in (await fix_first_plain(request))["items"]
+        for n, f in enumerate((await ranked(request))[0])
+        # Today counts criticals: all of them, not only those Fix first has room for
+        if n < SHOWN or f["severity"] == "critical"
     ]
+    # cut in Fix first order, so the most urgent stays; then put in time order
+    total, items = len(items), items[:50]
     rank = ("critical", "warning", "info")
     items.sort(
         key=lambda i: (
@@ -232,11 +241,11 @@ async def hub_attention(request: Request) -> dict:
         )
     )
     partial = (
-        [{"name": "Security", "why": f"Only the first 50 of {len(items)} are shown."}]
-        if len(items) > 50
+        [{"name": "Security", "why": f"Only the first 50 of {total} are shown."}]
+        if total > 50
         else []
     )
-    return {"items": items[:50], "partial": partial}
+    return {"items": items, "partial": partial}
 
 
 def _about(f: Finding, q) -> bool:
@@ -277,6 +286,7 @@ async def hub_related(request: Request) -> dict:
     if kind == "cloud_resource" and not q.get("resource"):
         return {"items": [], "partial": []}
     async with request.app.state.sessionmaker() as session:
+        names = await _cluster_names(session)
         repos = {r.id: r for r in await session.scalars(select(Repo))}
         if kind == "repository":
             where = [Finding.repo_id.in_([i for i, r in repos.items() if r.url == q.get("url")])]
@@ -297,7 +307,7 @@ async def hub_related(request: Request) -> dict:
             {
                 "id": f"finding:{f.id}",
                 "title": out["title"][:200],
-                "detail": (out["place"] or None) and out["place"][:300],
+                "detail": _place(names, out["place"]),
                 "link": "#/secops/exposure"
                 if f.target_kind == "cloud"
                 else f"#/secops/finding/{f.id}",

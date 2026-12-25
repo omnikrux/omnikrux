@@ -53,8 +53,9 @@ export const isOverdue = (t: TaskOut, today: string) => !t.done && t.due_date !=
 /** Who is on call during a day, or null when the rota is hidden or nobody is. */
 export function onCallLine(d: ViewData, day: string): string | null {
   if (!d.show.oncall || !d.rota) return null;
-  const names = onCallOnDay(d.rota, day, d.zone);
-  return names.length ? names.join(", then ") : null;
+  const q = d.query.trim().toLowerCase();
+  const line = onCallOnDay(d.rota, day, d.zone).join(", then ");
+  return line && `on call: ${line}`.toLowerCase().includes(q) ? line : null;
 }
 
 // The zone work for an event is done once, not for every day of a month on every render.
@@ -88,11 +89,17 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
   out.work = (d.work ?? []).filter(w => w.due === day && d.show.tasks && match(w.title));
   if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
-  if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date);
+  if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date && match(`PTO, ${PTO_NAMES[p.kind]} ${p.note ?? ""}`));
   // By time of day, so the rest of an event that began the day before comes first.
   out.timed.sort((a, b) => a.part.top - b.part.top);
   for (const p of out.pto) if (lead || day === p.start_date || weekdayIndex(day) === 0) out.ptoNamed.add(p.id);
   return out;
+}
+
+/** Whether a day has anything to list. A search also counts days off and the on-call name. */
+export function hasItems(d: ViewData, day: string, it = dayItems(d, day)): boolean {
+  if (it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.freezes.length + it.maint.length > 0) return true;
+  return !!d.query.trim() && (it.pto.length > 0 || !!onCallLine(d, day));
 }
 
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86_400_000);
@@ -177,7 +184,7 @@ export function WindowChip({ d, w, at }: { d: ViewData; w: WindowOut; at?: numbe
 
 /** The on-call name for a day, for the views that have no row of their own for it. */
 export function RotaNote({ d, day }: { d: ViewData; day: string }) {
-  const who = d.query.trim() ? "" : onCallLine(d, day);
+  const who = onCallLine(d, day);
   return who ? <span className={styles.rotaNote}>On call: {who}</span> : null;
 }
 

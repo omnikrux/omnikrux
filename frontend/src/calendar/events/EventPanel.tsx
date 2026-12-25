@@ -31,11 +31,11 @@ const whenText = (value: string, allDay: boolean, zone: string) => (allDay
 const split = (key: string): [string, string] => { const i = key.indexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
 
 interface Props {
-  calendars: CalendarOut[]; event: EventOut | null; day: string; time?: string; zone: string; channels: ChannelsOut | undefined;
+  calendars: CalendarOut[]; /** The server answered and no calendar is connected. */ none?: boolean; event: EventOut | null; day: string; time?: string; zone: string; channels: ChannelsOut | undefined;
   onOpenChannels(): void; onOpenSettings(): void; onClose(): void; onChanged(): void; onDeleted?(event: EventOut, scope: Scope): void;
 }
 
-export default function EventPanel({ calendars, event: opened, day, time, zone, channels, onOpenChannels, onOpenSettings, onClose, onChanged, onDeleted }: Props) {
+export default function EventPanel({ calendars, none, event: opened, day, time, zone, channels, onOpenChannels, onOpenSettings, onClose, onChanged, onDeleted }: Props) {
   // A new event that was saved but whose reminder was refused turns into an edit of the saved one.
   const [made, setMade] = useState<EventOut | null>(null);
   const event = opened ?? made;
@@ -239,14 +239,14 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   );
 
   if (event === null && writable.length === 0) {
-    const reason = needs ?? (down.length > 0 ? `${down.map(c => c.name).join(" and ")} can't be reached right now, so nothing can be added to ${down.length === 1 ? "it" : "them"} yet.` : "Your connected calendars are read only, or their servers cannot be reached. Connect one you can write to, or ask for Operator access on Calendar.");
+    const reason = needs ?? (down.length > 0 ? `${down.map(c => c.name).join(" and ")} can't be reached right now, so nothing can be added to ${down.length === 1 ? "it" : "them"} yet.` : none ? "Connect one in Settings to add events. Tasks work without one." : "Your connected calendars are read only, or their servers cannot be reached. Connect one you can write to, or ask for Operator access on Calendar.");
     return (
       <Panel label="New event" title="New event" busy={false} onClose={onClose} onSubmit={onClose}
         footer={<>
           {!needs && (down.length > 0 ? <button type="button" data-focus className={`${styles.btn} ${styles.btnPrimary}`} onClick={onChanged}>Try again</button> : <button type="button" data-focus className={`${styles.btn} ${styles.btnPrimary}`} onClick={onOpenSettings}>Connect a calendar</button>)}
           <button type="button" className={styles.btn} data-focus={needs ? true : undefined} onClick={onClose}>Close</button>
         </>}>
-        <div className={styles.calm} role="note"><b>No calendar can take new events yet</b><span>{reason}</span></div>
+        <div className={styles.calm} role="note"><b>{none ? "No calendar is connected yet" : "No calendar can take new events yet"}</b><span>{reason}</span></div>
       </Panel>
     );
   }

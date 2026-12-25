@@ -26,7 +26,7 @@ import MiniMonth from "./side/MiniMonth";
 import { addDays, agoText, dayOf, fromZoned, monthGrid, nextWorkHour, shiftedTimes, threeDays, weekStart, type Resize } from "./time";
 import { useNarrow } from "./useNarrow";
 import AgendaView from "./views/AgendaView";
-import { dayItems, type ViewData } from "./views/items";
+import { hasItems, type ViewData } from "./views/items";
 import MonthView from "./views/MonthView";
 import WeekView from "./views/WeekView";
 
@@ -354,7 +354,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     onEvent: e => swap(panel?.event?.key === e.key, () => setPanel({ event: e })), onTask: t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column })), onWindow: w => swap(winPanel?.window?.id === w.id, () => setWinPanel({ window: w, kind: w.kind })), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => swap(false, () => setPanel({ event: null, slot: { day, time } })),
   };
   const search = options.query.trim();
-  const nothing = !!search && !!events.data && !events.isPlaceholderData && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.freezes.length + it.maint.length === 0; });
+  const nothing = !!search && !!events.data && !events.isPlaceholderData && !days.some(day => hasItems(data, day));
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || workPanel !== null || pick !== null;
   const newSlot = () => (days.includes(today) && (view !== "month" || today.startsWith(month)) ? nextWorkHour(now, zone) : { day: view === "month" ? `${month}-01` : anchor, time: "09:00" });
   const loading = events.isPending;
@@ -507,7 +507,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           {noticeBody}
         </div>
       )}
-      {panel && <EventPanel key={panel.event?.key ?? `new-${panel.slot?.day}-${panel.slot?.time}`} calendars={calendars} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onOpenSettings={settings} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
+      {panel && <EventPanel key={panel.event?.key ?? `new-${panel.slot?.day}-${panel.slot?.time}`} calendars={calendars} none={events.data?.calendars.length === 0} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onOpenSettings={settings} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
       {winPanel && (
         <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} live={[...(windows.data ?? []), ...(allWindows.data ?? [])].find(x => x.id === winPanel.window?.id)} kind={winPanel.kind} day={today} zone={zone} rota={data.rota ?? []} tasks={data.tasks} channels={channels.data}
           onOpenChannels={() => onOpenSettings("channels")} onClose={() => { clearLink(); setWinPanel(null); }} onChanged={() => void refresh()} />

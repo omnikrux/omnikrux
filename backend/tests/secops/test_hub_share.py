@@ -4,6 +4,7 @@ import datetime as dt
 import re
 
 from omnikrux.hub.across import AttentionAnswer
+from omnikrux.secops import evidence
 from omnikrux.secops.models import ClusterSummary
 from tests.secops.test_evidence import finding
 
@@ -165,3 +166,38 @@ async def test_work_scrubs_names_in_an_identity_finding_for_a_viewer(sec, app_fo
     assert "@" not in viewer[0]["title"] + viewer[0]["detail"]
     operator = (await (await app_for("operator", "u-bob")).get("/internal/hub/work")).json()
     assert "ann@example.com" in operator["items"][0]["title"]
+
+
+async def test_related_names_the_cluster(sec, app_for):
+    live = finding(1, "clusters", "high")
+    live.repo_id, live.place = "cluster:c1", "c1/shop/Deployment/web"
+    named = ClusterSummary(cluster_id="c1", name="prod-eu", read_at=dt.datetime(2026, 12, 1))
+    await seed(sec, live, named)
+    got = await (await app_for("viewer")).get(
+        "/internal/hub/related", params={"kind": "cluster", "cluster": "c1"}
+    )
+    (item,) = got.json()["items"]
+    assert item["detail"] == "prod-eu/shop/Deployment/web"
+
+
+async def test_today_gets_every_critical_beyond_the_fix_first_list(sec, app_for):
+    await seed(sec, *[finding(i, "code", "critical") for i in range(1, 9)])
+    got = await ask(app_for, "viewer")
+    items = got.json()["items"]
+    assert [i["severity"] for i in items] == ["critical"] * 8
+
+
+async def test_the_cap_keeps_the_top_of_fix_first_however_old(sec, app_for, monkeypatch):
+    real = evidence.ranked
+
+    async def oldest_first(request):
+        rows = list((await real(request))[0])
+        top = min(rows, key=lambda r: r["first_seen"])
+        return ([top, *[r for r in rows if r is not top]], None)
+
+    monkeypatch.setattr(evidence, "ranked", oldest_first)
+    await seed(sec, *[finding(i, "code", "critical", days=i) for i in range(1, 56)])
+    got = (await ask(app_for, "viewer")).json()
+    assert len(got["items"]) == 50
+    assert "#/secops/finding/f55" in [i["link"] for i in got["items"]]
+    assert got["partial"] == [{"name": "Security", "why": "Only the first 50 of 55 are shown."}]

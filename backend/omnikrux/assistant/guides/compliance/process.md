@@ -9,7 +9,7 @@ OmniKrux helps you meet ISO 27001 and SOC 2 controls. It does not certify anythi
 
 ## Before you start
 
-- The Compliance app runs as its own container next to the hub. In Docker Compose, set `OMNIKRUX_JOIN_KEY_COMPLIANCE` in `.env` (`openssl rand -hex 32`, different from the other join keys).
+- The Compliance app runs as its own container next to the hub. In Docker Compose, set `OMNIKRUX_JOIN_KEY_COMPLIANCE` in `.env` (`openssl rand -hex 32`, different from the other join keys), and start it with `docker compose --profile compliance up -d`.
 - Running the scan, attesting and accepting a risk need the **Admin** role on Compliance. Making a task needs **Operator**. Anyone with **Viewer** can read the results, the risk register and the evidence. A scan's record of who holds what, the people and their accounts takes **Auditor** or **Admin**. Where a result would name people or their mail addresses, only an **Auditor** or **Admin** sees the names. Everyone else sees how many.
 - Turning compliance mode on needs **Admin** on OmniKrux too.
 

@@ -54,10 +54,10 @@ Under the box, a line says whether your question goes to a provider on your netw
 
 When the assistant prepares a change, a card appears. It shows the title, the app and the place, and what would change: the value before and the value after. **Prepared after reading** lists what the assistant read first, and when.
 
-- **Review and apply** opens the review sheet. It shows why the assistant prepared the change and what it read. Read it, then apply it or cancel. If the plan has changed since the assistant prepared it, the sheet says so. Read the changes again before you apply.
+- **Review change** opens the review sheet. It shows why the assistant prepared the change and what it read. Read it, then apply it or cancel. If the plan has changed since the assistant prepared it, the sheet says so. Read the changes again before you apply.
 - **Dismiss** removes the card.
 - **Production** marks a change to a production environment. **Deletes or removes** marks a change that removes something.
-- A change that the window can apply has **Review and apply**. A card without that button only shows what would change.
+- A change that the window can apply has **Review change**. A card without that button only shows what would change.
 - If you can only view, the card says **You can view only**. An operator or administrator can apply.
 - A change that is not reviewed within 24 hours expires.
 - Each person can have at most 50 changes waiting for review. At that limit the assistant asks you to review the waiting ones first.
@@ -71,8 +71,8 @@ A next step the assistant planned starts by itself and shows as **Planned next:*
 - The assistant reads with your rights. It sees what you can see and nothing more.
 - Secrets are masked before the model sees them. This covers the data of Kubernetes Secrets, the values of environment variables and ConfigMap entries whose names look secret, password and token fields, and tokens, Bearer values and passwords that appear in logs. A change that tries to send a masked value back is refused. A draft keeps the real values, and the model never sees them.
 - A local provider receives everything the assistant reads for your question. A remote provider receives only the data of the apps it is allowed to see.
-- Mail and calendar contents go to a remote provider only after an administrator records consent for that provider (**Send mail and calendar data to** its name). Consent can be withdrawn. It stops on the next question.
-- Conversations are kept for 30 days by default. An administrator sets the number of days under **Rules for everyone**. 0 keeps them until someone deletes them.
+- Mail and calendar contents go to a remote provider only after consent is recorded with the provider's **May read mail and calendar** switch (an administrator for a team provider, the owner for a personal one). Consent can be withdrawn. It stops on the next question.
+- Conversations are kept for 30 days by default. An administrator sets the number of days under **Rules for everyone**. 0 keeps nothing: chats are not saved, and every stored conversation is deleted.
 - A provider key is never shown again after you add it.
 
 ## Connect your own agent (MCP)
@@ -95,7 +95,7 @@ A person whose role only reads sees **Prepare changes** off and disabled, becaus
 
 The personal token works only for the agent. It does not open the assistant window or any other part of the assistant.
 
-A change from your agent waits for you unless you turn off **Ask me before applying changes** (see [when an agent applies changes](https://omnikrux.com/docs/user/assistant-actions#ask-me-before-applying-changes)). A waiting change appears as a card in the window, and its **Prepared after reading** line names the agent. Review and apply it there, like any other change. With no model connected, the pill still says how many changes wait and opens the window with the cards and their **Review and apply** buttons; only the question box stays off. The window stays open after the last change until you close it.
+A change from your agent waits for you unless you turn off **Ask me before applying changes** (see [when an agent applies changes](https://omnikrux.com/docs/user/assistant-actions#ask-me-before-applying-changes)). A waiting change appears as a card in the window, and its **Prepared after reading** line names the agent. Review and apply it there, like any other change. With no model connected, the pill still says how many changes wait and opens the window with the cards and their **Review change** buttons; only the question box stays off. The window stays open after the last change until you close it.
 
 For a bigger screen, the same assistant is also a full page: see [Chat](https://omnikrux.com/docs/user/chat).
 

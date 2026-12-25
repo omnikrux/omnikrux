@@ -10,15 +10,18 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select
 
+from omnikrux.calendar.columns import done_key
 from omnikrux.calendar.events import MAX_DAYS
-from omnikrux.calendar.models import Shift, Window, utc
+from omnikrux.calendar.models import Shift, Task, Window, utc
 from omnikrux.calendar.providers import ProviderError
+from omnikrux.calendar.tasks import DONE_STAYS
 from omnikrux.calendar.zones import get_zone
 from omnikrux.security.identity import can, identity_of
 
 internal = APIRouter(prefix="/internal")
 
 MOST = 50
+MOST_FOUND = 20  # the hub refuses a longer search answer
 WAIT = 2.5
 KINDS = {"maintenance": "Maintenance", "code_freeze": "Code freeze"}
 
@@ -227,13 +230,29 @@ async def related(request: Request) -> dict:
 
 @internal.get("/hub/search")
 async def search(request: Request, q: str = Query(max_length=100)) -> dict:
-    """Palette: the person's own events, 7 days back to 60 ahead, whose title or place matches."""
+    """Palette: the person's own events, 7 days back to 60 ahead, whose title or place matches,
+    and the tasks on the board (open or lately done) whose title does: an older one would not open."""
     q = q.strip().lower()
     person = identity_of(request)
     if not q or not can(person, "calendar", "viewer"):
         return {"items": [], "partial": []}
     state = request.app.state
     now = state.clock()
+    async with state.sessionmaker() as session:
+        zone = await get_zone(session)
+        last = await done_key(session)
+        # matched here, not in SQL: SQLite lowers ASCII only
+        rows = await session.scalars(select(Task).order_by(Task.updated_at.desc(), Task.id))
+        cutoff = (now - DONE_STAYS).replace(tzinfo=None)
+        tasks = sorted(
+            (
+                t
+                for t in rows
+                if q in t.title.lower() and (t.lane != last or t.updated_at >= cutoff)
+            ),
+            key=lambda t: t.lane == last,
+        )
+    found = [_task_item(t, last) for t in tasks[:MOST_FOUND]]
     try:
         got = await asyncio.wait_for(
             asyncio.shield(
@@ -242,9 +261,7 @@ async def search(request: Request, q: str = Query(max_length=100)) -> dict:
             WAIT,
         )
     except (TimeoutError, ProviderError):
-        return {"items": [], "partial": [{"name": "Calendar accounts", "why": "Could not be read just now."}]}  # fmt: skip
-    async with state.sessionmaker() as session:
-        zone = await get_zone(session)
+        return {"items": found, "partial": [{"name": "Calendar accounts", "why": "Could not be read just now."}]}  # fmt: skip
     names = {c["key"]: c for c in got["calendars"]}
     partial = [
         {"name": (c.get("address") or c["provider"].capitalize())[:80],
@@ -269,4 +286,17 @@ async def search(request: Request, q: str = Query(max_length=100)) -> dict:
                 "group": "Events",
             }
         )
-    return {"items": items[:20], "partial": partial[:20]}
+    # tasks keep at least half the room, and the room events leave
+    found = found[: max(MOST_FOUND - len(items), MOST_FOUND // 2)]
+    return {"items": items[: MOST_FOUND - len(found)] + found, "partial": partial[:20]}
+
+
+def _task_item(task: Task, last: str) -> dict:
+    due = f"due {task.due_date:%d %b %Y}" if task.due_date else "no due date"
+    return {
+        "id": f"task:{task.id}"[:200],
+        "title": task.title[:200] or "Untitled task",
+        "detail": f"{'Done' if task.lane == last else 'Open'}, {due}",
+        "link": f"#/calendar/task/{quote(task.id, safe='')}",
+        "group": "Tasks",
+    }

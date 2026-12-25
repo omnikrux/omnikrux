@@ -193,7 +193,7 @@ function ControlPage({ library, id }: { library: Library; id: string }) {
         </section>
       </div>
       <ControlStatus id={c.id} iso={c.iso} />
-      <section className={`${s.island} ${s.card}`}><h3>Evidence</h3><ControlEvidence id={c.id} /></section>
+      <section id="cmp-control-evidence" tabIndex={-1} className={`${s.island} ${s.card}`}><h3>Evidence</h3><ControlEvidence id={c.id} /></section>
       <ControlDocuments id={c.id} />
     </>
   );

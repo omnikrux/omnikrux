@@ -175,3 +175,27 @@ async def test_search_never_shows_another_persons_calendar(cal_two):  # noqa: F8
     other = await cal_two.client.get(url, headers=as_person("calendar", "viewer", "u-other"))
     assert ada.json()["items"] == []
     assert [i["title"] for i in other.json()["items"]] == ["Standup"]
+
+
+async def test_search_finds_open_and_done_tasks_for_who_may_see_them(cal_two):  # noqa: F811
+    cal_two.app.state.clock = lambda: datetime(2026, 12, 5, tzinfo=UTC)
+    tasks = "/api/calendar/tasks"
+    done = (await cal_two.client.post(tasks, json={"title": "Rotate keys done"})).json()
+    await cal_two.client.post(f"{tasks}/{done['id']}/move", json={"column": "done"})
+    await cal_two.client.post(tasks, json={"title": "Rotate keys later", "due_date": "2026-12-09"})
+
+    async def search(role):
+        got = await cal_two.client.get(
+            "/internal/hub/search", params={"q": "rotate"}, headers=as_person("calendar", role)
+        )
+        return got.json()["items"] if got.status_code == 200 else []
+
+    found = [(i["title"], i["detail"]) for i in await search("viewer") if i["group"] == "Tasks"]
+    assert found == [
+        ("Rotate keys later", "Open, due 09 Dec 2026"),
+        ("Rotate keys done", "Done, no due date"),
+    ]
+    assert await search(None) == []
+    # done long ago: the board no longer loads it, so search does not offer it
+    cal_two.app.state.clock = lambda: datetime(2027, 6, 1, tzinfo=UTC)
+    assert [i["title"] for i in await search("viewer")] == ["Rotate keys later"]

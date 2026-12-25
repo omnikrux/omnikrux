@@ -13,10 +13,22 @@ A new install has no administrator. Until one is created, every screen asks for 
 docker compose logs hub | grep "Setup code"
 ```
 
+In Windows PowerShell:
+
+```powershell
+docker compose logs hub | Select-String "Setup code"
+```
+
 With Helm:
 
 ```bash
-kubectl -n <namespace> logs deploy/<release>-hub | grep "Setup code"
+kubectl -n <namespace> logs deploy/<release>-omnikrux-hub | grep "Setup code"
+```
+
+In Windows PowerShell:
+
+```powershell
+kubectl -n <namespace> logs deploy/<release>-omnikrux-hub | Select-String "Setup code"
 ```
 
 1. Open OmniKrux and type the setup code.
@@ -35,11 +47,11 @@ To change the password or the authenticator while signed in, press your name in 
 docker compose exec hub python -m omnikrux.hub reset-break-glass
 ```
 
-With Helm: `kubectl -n <namespace> exec -it deploy/<release>-hub -- python -m omnikrux.hub reset-break-glass`.
+With Helm: `kubectl -n <namespace> exec -it deploy/<release>-omnikrux-hub -- python -m omnikrux.hub reset-break-glass`.
 
 ## Invite a person
 
-With single sign-on off, an Admin on OmniKrux opens Settings, **People and roles** and chooses **Invite a person**. Enter their email and name and pick what they can do: **Looks at everything** (Viewer on every app, the Assistant included; reading the audit log also needs Auditor on OmniKrux), **Makes changes** (Operator on Kubernetes, Cloud and Monitoring, Viewer elsewhere), **Runs OmniKrux** (Admin everywhere), or one grant of your choice. **Create invite link** shows a link to send them yourself; it is shown only then, works once and expires after 48 hours. Open invites are listed under **Invited** until used, and the row's menu cancels one.
+With single sign-on off, an Admin on OmniKrux opens Settings, **People and roles** and chooses **Invite a person**. Enter their email and name and pick what they can do: **Looks at everything** (Viewer on every app, the Assistant included; reading the audit log also needs Auditor on OmniKrux), **Makes changes** (Operator on Kubernetes, Cloud and Monitoring, Viewer elsewhere), **Runs OmniKrux** (Admin everywhere), **Mail and calendar only** (Operator on Email and Calendar), or one grant of your choice. **Create invite link** shows a link to send them yourself; it is shown only then, works once and expires after 48 hours. Open invites are listed under **Invited** until used, and the row's menu cancels one.
 
 A browser holds one sign-in for all its tabs: opening the link in a browser that is already signed in asks to sign out first. With the link they set a password of at least 14 characters and add an authenticator app; they get in only with both, and every later sign-in asks for both, with their email as the user name. Wrong tries count as for the local administrator sign-in. Lost the password or the phone? An administrator chooses **Reset sign-in** in that person's row: their password and authenticator stop working at once, their sessions and service tokens end, and a new one-time link is shown. Every invite, cancel, use and reset is in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log).
 
@@ -47,10 +59,10 @@ Single sign-on is still the better way for a team: with it on, invites are refus
 
 ## Single sign-on
 
-OmniKrux works with Microsoft Entra ID, Google, Okta, Keycloak, Authentik and any OpenID Connect provider. The sign-in and directory forms in Settings have a **How to get this** box with the steps in your provider.
+For single sign-on (SSO), OmniKrux works with Microsoft Entra ID, Google, Okta, Keycloak, Authentik and any OpenID Connect provider. The sign-in and directory forms in Settings have a **How to get this** box with the steps in your provider.
 
 1. In your provider, register a web app with the redirect address `<public address>/api/hub/signin/callback` (see [Public address](https://omnikrux.com/docs/user/accounts-and-notifications#public-address)).
-2. In OmniKrux, open Settings, **Sign-in** and choose **Set up single sign-on**. Pick the provider and enter the issuer, client ID and client secret. The callback URL is shown there to copy. For Google you can limit sign-in to one email domain; for another OpenID Connect provider you can name the sign-in button.
+2. In OmniKrux, open Settings, **Sign-in and sessions** and choose **Set up single sign-on**. Pick the provider and enter the issuer, client ID and client secret. The callback URL is shown there to copy. For Google you can limit sign-in to one email domain; for another OpenID Connect provider you can name the sign-in button.
 3. After saving, **Test sign-in** opens a new tab that shows the name, email and groups your provider sends. Nothing changes and you stay signed in as before.
 
 The secret is never shown again; leave it empty to keep it. **Turn off** in the same form removes single sign-on.
@@ -59,7 +71,7 @@ The secret is never shown again; leave it empty to keep it. **Turn off** in the 
 
 With a directory read set up, OmniKrux reads the list of people and groups from your sign-in provider, so the Compliance app counts everyone in the company, not only the people who have signed in. It only reads: it never adds, changes, disables or invites anyone, and never changes a group.
 
-An Admin on OmniKrux opens Settings, **Sign-in** and chooses **Set up directory read** under the single sign-on card. OmniKrux reads once a day and when you press **Read now**. For each person it keeps the provider's id, the email, the name, whether the account is active, and the groups; for each group, its id and name. A failed read is shown as failed with its time, and the list from the last good read is kept. Every change to these settings and every read is in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log). The credentials are stored encrypted and never shown again; leave the field empty to keep them.
+An Admin on OmniKrux opens Settings, **Sign-in and sessions** and chooses **Set up directory read** under the single sign-on card. OmniKrux reads once a day and when you press **Read now**. For each person it keeps the provider's id, the email, the name, whether the account is active, and the groups; for each group, its id and name. A failed read is shown as failed with its time, and the list from the last good read is kept. Every change to these settings and every read is in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log). The credentials are stored encrypted and never shown again; leave the field empty to keep them.
 
 Who counts: the active people in the directory, or only the members of one group you pick. Guests are not read. Someone disabled in the provider drops out at the next read.
 
@@ -109,7 +121,7 @@ A token never holds more than the person who made it: if that person loses a rol
 
 ## Sessions
 
-Press your name in the top bar to see your role, change your password and authenticator (people who sign in with a password), list your **Sessions**, or sign out. Sessions shows every browser where you are signed in and signs out all the others at once; your service tokens keep working. People who use single sign-on change their password with their provider. A session ends after 60 minutes without use or 12 hours in all; an administrator changes both in Settings, **Sessions**. Use HTTPS when OmniKrux is reached from other machines, so the session cookie is never sent in clear text.
+Press your name in the top bar to see your role, change your password and authenticator (people who sign in with a password), list your **Sessions**, or sign out. Sessions shows every browser where you are signed in and signs out all the others at once; your service tokens keep working. People who use single sign-on change their password with their provider. A session ends after 60 minutes without use or 12 hours in all; an administrator changes both in Settings, **Sign-in and sessions**, under **Session timeouts**. Use HTTPS when OmniKrux is reached from other machines, so the session cookie is never sent in clear text.
 
 Behind a reverse proxy or an ingress that ends TLS, list the proxy's addresses in `OMNIKRUX_TRUSTED_PROXIES` on the hub (for example `10.0.0.5`, or the narrowest network that holds the proxy; several are separated by commas), or in the Helm value `trustedProxies`. Only requests from those addresses may say, with `X-Forwarded-Proto` and `X-Forwarded-For`, that they came over HTTPS and from which client, so never list a whole cluster or node network. It is empty by default, so those headers are ignored.
 
@@ -142,4 +154,4 @@ docker compose exec hub python -m omnikrux.hub compliance-off
 docker compose restart hub
 ```
 
-With Helm: `kubectl -n <namespace> exec -it deploy/<release>-hub -- python -m omnikrux.hub compliance-off`, then `kubectl -n <namespace> rollout restart deploy/<release>-hub`.
+With Helm: `kubectl -n <namespace> exec -it deploy/<release>-omnikrux-hub -- python -m omnikrux.hub compliance-off`, then `kubectl -n <namespace> rollout restart deploy/<release>-omnikrux-hub`.

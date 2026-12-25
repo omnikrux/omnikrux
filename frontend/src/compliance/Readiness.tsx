@@ -78,8 +78,8 @@ const soon = (due: string) => {
   const d = new Date(`${due}T00:00:00`), n = Math.round((d.getTime() - new Date().setHours(0, 0, 0, 0)) / 864e5);
   return n < 0 ? { chip: "Overdue", tone: "blocks" as const } : { chip: `Due ${d.toLocaleDateString(undefined, n < 7 ? { weekday: "short" } : { day: "numeric", month: "short" })}`, tone: "warn" as const };
 };
-const showAll = () => {
-  const el = document.getElementById("cmp-state");
+const goTo = (id: string) => {
+  const el = document.getElementById(id);
   el?.scrollIntoView({ block: "start" });
   el?.focus({ preventScroll: true });
 };
@@ -97,7 +97,7 @@ export function DoNext({ view }: { view?: Process }) {
   const loading = !view || policies.isPending;
   return (
     <section className={s.next} aria-labelledby="cmp-next">
-      <div className={s.nexthead}><h2 id="cmp-next" className={s.h3}>Do next</h2>{view?.scan && <button type="button" className={s.linkbtn} onClick={showAll}>Show all {view.issues.length} below</button>}</div>
+      <div className={s.nexthead}><h2 id="cmp-next" className={s.h3}>Do next</h2>{view?.scan && <button type="button" className={s.linkbtn} onClick={() => goTo("cmp-state")}>Show all {view.issues.length} below</button>}</div>
       {shown.map(n => (
         <div key={n.key} className={s.nextrow}>
           <span className={s.badge} data-g={n.tone}>{n.chip}</span>
@@ -128,7 +128,7 @@ export function ControlStatus({ id, iso }: { id: string; iso: string[] }) {
         <li className={s.li}>
           <span className={s.badge} data-g={st?.kind === "met" ? "done" : st?.kind === "open" ? "warn" : undefined}>{st ? (st.kind === "met" ? "Met" : st.kind === "open" ? "Open" : "Not covered") : "Checks"}</span>
           <span>{!view ? "Reading the last scan…" : !st ? "No scan has run yet." : st.kind === "met" ? "Every check that covers it passed." : st.kind === "open" ? `${st.open} ${st.open === 1 ? "check needs" : "checks need"} something.` : "No scan check covers it. Its evidence is the company’s own work."}</span>
-          {st?.kind === "open" && <a className={s.r} href="#/compliance">See the issues</a>}
+          {st?.kind === "open" && <button type="button" className={`${s.linkbtn} ${s.r}`} onClick={() => goTo("cmp-control-evidence")}>See the issues</button>}
         </li>
         <li className={s.li}>
           <span className={s.badge}>Applicability</span>

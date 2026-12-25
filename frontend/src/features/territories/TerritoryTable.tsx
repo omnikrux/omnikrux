@@ -897,7 +897,8 @@ export const TerritoryTable = memo(function TerritoryTable({
                   role="row"
                   aria-rowindex={rowIndex}
                   className={`${s.item} ${s.inspRow}${last ? ` ${s.last}` : ""}`}
-                  style={{ transform: `translateY(${v.start - margin}px)` }}
+                  // `top`, not a transform: what sticks inside the details needs its real position.
+                  style={{ top: v.start - margin }}
                 >
                   <div role="gridcell" aria-colspan={columnCount}>
                     <Inspector

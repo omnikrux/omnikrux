@@ -5,7 +5,7 @@ title: "Groups and shortcuts"
 
 Use **+** next to Groups in the sidebar to make a **New group**: give it a name and pick its projects. On a group's page, **Edit projects** changes its members and **Delete group…** removes the group; its projects stay as they are.
 
-In the sidebar a group lists its projects as shortcuts (**Go to project …**), so a project that is in a group is one click away from either place. Home lists **Recently opened** projects and groups, and its search finds projects, groups and sources.
+In the sidebar a group lists its projects as shortcuts (**Go to project …**), so a project that is in a group is one click away from either place. Home lists **Recently opened** projects and groups, and its search finds projects, groups, dashboards and sources.
 
 **Explore** in the sidebar opens [Explore](https://omnikrux.com/docs/user/monitoring/explore). **Alerts** opens the [Alerts](https://omnikrux.com/docs/user/monitoring/alerts) page.
 

@@ -184,12 +184,6 @@ async def ranked(request: Request) -> tuple[list[dict], dict]:
     return items, data
 
 
-async def fix_first_plain(request: Request) -> dict:
-    """The first SHOWN, one per finding: what the assistant reads."""
-    items, data = await ranked(request)
-    return {"items": items[:SHOWN], "exploit_data": data}
-
-
 def _cluster_of(place: str) -> str | None:
     """The cluster of a place, for its two cluster shapes: `<cluster id>/<ns>/<kind>/<name>` and `<cluster>, <ns> / <resource>`. Images and Cloud have none."""
     if place.count("/") == 3 and ", " not in place and " " not in place:

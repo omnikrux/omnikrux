@@ -107,7 +107,7 @@ An account that cannot be read shows its error, how to fix it (for example "Sign
 - **Services by environment:** a grid with one row per service and one column per environment, each cell counting the resources, split by region when you use more than one, and showing their clouds when you use more than one. Environments named `prod` or `production`, or starting with `prod-` or `production-`, have a lock. Select a cell to search for it.
 - **In code:** for AWS, Azure, Google Cloud and Oracle Cloud, how many resources are in code out of all that were found, and where the rest stand: in code with exceptions, needs you, made by the cloud, owned elsewhere or not in code yet. **Split into states** opens the review below.
 - **Not grouped:** resources with no service tag.
-- **Needs a look:** shown above the grid, riskiest first: public buckets, certificates that expire within 30 days, accounts that fail, waste (stopped virtual machines that still hold disks, AWS, Azure, Google Cloud and Oracle Cloud disks attached to nothing, final snapshots waiting for removal) and resources with no owner tag. Each row names the worst item and the next step, and **Show** lists what it found. The box is hidden when nothing needs a look. Certificates show the days left, in red under 7 days.
+- **Needs a look:** shown above the grid, riskiest first: admin ports open to the internet, public buckets, certificates that expire within 30 days, accounts that fail, waste (stopped virtual machines that still hold disks, AWS, Azure, Google Cloud and Oracle Cloud disks attached to nothing, final snapshots waiting for removal) and resources with no owner tag. Each row names the worst item and the next step, and **Show** lists what it found. The box is hidden when nothing needs a look. Certificates show the days left, in red under 7 days.
 - **Recent changes:** resources that appeared, disappeared or changed state between two reads.
 
 The service comes from the tag `service`, `app`, `application` or `project`, and the environment from `env`, `environment` or `stage` (tag names in any case). The owner tag is `owner`, `team` or `contact`. A resource with no service tag is "Not grouped". The tag values `unknown`, `none`, `tbd` and `n/a` count as no tag.
@@ -180,7 +180,7 @@ The search box filters as you type. Words match the name, id, IP addresses, type
 | --- | --- |
 | `env=prod` | resources tagged `env` with a value starting with `prod` |
 | `type:vm` | a kind (`vm`, `disk`, `network`, `firewall`, `database`, `bucket`, `dns`, `lb`, `certificate`, `kubernetes`) |
-| `cloud:azure` | one cloud (`aws`, `azure`, `gcp`, `oci`) |
+| `cloud:azure` | one cloud (`aws`, `azure`, `gcp`, `oci`, `hetzner`, `digitalocean`, `cloudflare`, `proxmox`, `vsphere`) |
 | `region:`, `account:`, `state:` | by region, account name or state |
 | `group:shop` | an Azure resource group |
 | `service:checkout`, `env:prod` | by service or environment; `none` finds resources without that tag |

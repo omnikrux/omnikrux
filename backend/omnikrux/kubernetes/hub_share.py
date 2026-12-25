@@ -103,25 +103,31 @@ async def attention(request: Request) -> dict:
     for cluster, got in zip(clusters, answers, strict=True):
         name = cluster.name[:80]
         if isinstance(got, Exception):
+            gone = False
             if isinstance(got, TimeoutError):
-                partial.append({"name": name, "why": "Took too long to answer."})
+                why = "Took too long to answer, its pods were not checked."
             elif isinstance(got, ApiException):
-                partial.append({"name": name, "why": "Its pods could not be listed."})
+                why = "Its pods could not be listed."
             elif not isinstance(got, ClusterUnavailable | ClientError | OSError):
-                partial.append({"name": name, "why": "Could not be read."})
+                why = "Its pods could not be read."
             else:
-                partial.append({"name": name, "why": "Not reachable, its pods were not read."})
-                items.append(
-                    {
-                        "id": f"cluster:{cluster.id}",
-                        "severity": "critical",
-                        "label": "Cluster",
-                        "title": f"{cluster.name} is not reachable"[:200],
-                        "detail": None,
-                        "link": "#/kubernetes",
-                        "at": None,
-                    }
-                )
+                why, gone = "Not reachable, its pods were not read.", True
+            partial.append({"name": name, "why": why})
+            # an unread cluster is a row of its own: silence here would look like healthy pods
+            title = "is not reachable" if gone else "pods were not checked"
+            items.append(
+                {
+                    "id": f"cluster:{cluster.id}",
+                    "severity": "critical" if gone else "warning",
+                    "label": "Cluster",
+                    "title": f"{cluster.name}{' ' if gone else ': '}{title}"[:200],
+                    "detail": "Its pods were not checked." if gone else why,
+                    "link": "#/kubernetes"
+                    if gone
+                    else f"#kind=pods?cluster={quote(cluster.id, safe='')}",
+                    "at": None,
+                }
+            )
             continue
         if getattr(got, "capped", False):
             partial.append({"name": name, "why": f"Only the first {PAGE * PAGES} pods were read."})

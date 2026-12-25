@@ -21,7 +21,7 @@ Stored credentials (kubeconfigs, cloud keys, mail passwords, tokens of connected
 
 To keep the key elsewhere, set `OMNIKRUX_SECRET_KEY` from your secret store:
 
-- The hub, Monitoring and Cloud each encrypt their own data, so each needs it. Each reads its own `secret.key` today.
+- The hub, Monitoring, Cloud, Compliance, Security and Assistant each encrypt their own data, so each needs it. Each reads its own `secret.key` today.
 - On a new install, make a key for each before the first start. On a running install, set each service's variable to the current content of its own `secret.key`; a different key makes the stored credentials unreadable.
 - With Compose, add the variable under each service's `environment`. The Helm chart has no value for it yet.
 
@@ -74,7 +74,7 @@ A change to someone's groups at the provider applies at their next sign-in. A pe
 
 ## Audit
 
-Set the retention your policy needs, export on a schedule and keep the files where OmniKrux cannot change them. See [Audit log reference](https://omnikrux.com/docs/user/compliance/audit-log). Set `OMNIKRUX_AUDIT_KEEP_DAYS` only to `0` or to 90 or more: the variable is not held to the 90-day minimum that Settings enforces.
+Set the retention your policy needs, export on a schedule and keep the files where OmniKrux cannot change them. See [Audit log reference](https://omnikrux.com/docs/user/compliance/audit-log). A value of `OMNIKRUX_AUDIT_KEEP_DAYS` below the minimum (90 days, 400 in compliance mode) is raised to it; `0` keeps records for ever.
 
 ## Backups
 

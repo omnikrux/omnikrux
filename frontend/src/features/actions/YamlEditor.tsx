@@ -150,29 +150,32 @@ export function YamlEditor({
   return (
     // `data-unsaved-edit` tells the details and the table that Esc must not close over this text.
     <div ref={box} className={s.box} onKeyDown={onKey} data-unsaved-edit={changed ? "" : undefined}>
-      <div className={s.bar} onKeyDown={onBarKey}>
-        <span className={s.what}>{changed ? "Edited, not saved" : "Editing"}</span>
-        <span className={s.hint}>
-          <span className={`${k.k} ${s.k}`}>{keysFor("reviewEdit", mac)[0]}</span> reviews ·{" "}
-          <span className={`${k.k} ${s.k}`}>{keysFor("close", mac)[0]}</span> leaves the editor
-        </span>
-        <span className={s.push} />
-        <button ref={discardButton} type="button" className={s.btn} onClick={onDiscard} disabled={busy}>
-          Discard
-        </button>
-        <button
-          ref={reviewButton}
-          type="button"
-          className={`${s.btn} ${s.go}`}
-          onClick={() => onReview(text.current)}
-          disabled={!canReview}
-          aria-keyshortcuts={mac ? "Meta+Enter" : "Control+Enter"}
-        >
-          {busy ? "Reviewing…" : "Review changes"}
-        </button>
+      {/* Stays in view while the page scrolls the text past. */}
+      <div className={s.top}>
+        <div className={s.bar} onKeyDown={onBarKey}>
+          <span className={s.what}>{changed ? "Edited, not saved" : "Editing"}</span>
+          <span className={s.hint}>
+            <span className={`${k.k} ${s.k}`}>{keysFor("reviewEdit", mac)[0]}</span> reviews ·{" "}
+            <span className={`${k.k} ${s.k}`}>{keysFor("close", mac)[0]}</span> leaves the editor
+          </span>
+          <span className={s.push} />
+          <button ref={discardButton} type="button" className={s.btn} onClick={onDiscard} disabled={busy}>
+            Discard
+          </button>
+          <button
+            ref={reviewButton}
+            type="button"
+            className={`${s.btn} ${s.go}`}
+            onClick={() => onReview(text.current)}
+            disabled={!canReview}
+            aria-keyshortcuts={mac ? "Meta+Enter" : "Control+Enter"}
+          >
+            {busy ? "Reviewing…" : "Review changes"}
+          </button>
+        </div>
+        {busy && <ReviewWait className={s.note} />}
+        {error && <p className={s.error} role="alert">{error}</p>}
       </div>
-      {busy && <ReviewWait className={s.note} />}
-      {error && <p className={s.error} role="alert">{error}</p>}
       {notice && changed && <p className={s.note} role="status">{notice}</p>}
       {state === "loading" && <p className={s.note} role="status">Loading the editor…</p>}
       {state === "failed" && <p className={`${s.note} ${s.error}`} role="alert">{EDITOR_UNAVAILABLE}</p>}

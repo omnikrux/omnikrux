@@ -30,7 +30,7 @@ Grant removal and token revocation records hold only an internal ID, not the per
 | --- | --- |
 | `id` | Record number |
 | `started_at`, `finished_at` | UTC, with microseconds |
-| `app` | `hub`, `kubernetes`, `monitoring`, `email`, `calendar` or `infra` (Cloud) |
+| `app` | `hub`, `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `secops` (Security), `compliance`, `assistant` or `agents` |
 | `actor` | The person's email, or `name (sso id)`, `name (break-glass)` (the local administrator), `token <name>`, `single sign-on` (a failed attempt), `shell in the hub container` (a reset of the local administrator account), `local` or `omnikrux` (the software itself) |
 | `action` | What was done, such as `scale`, `secret_reveal`, `infra_apply`, `grant_add` or `sign_in` |
 | `cluster_id`, `cluster_name`, `provider`, `namespace` | Where, when it is in a cluster or cloud |
@@ -107,7 +107,7 @@ Records written before the chain was first started have no `seq` and are not cov
 
 ## Retention
 
-Finished records are kept 400 days by default, then deleted once a day and at start. An OmniKrux Admin can change it in Settings, **Audit log**, to for ever or to 90 days up to 100 years. `OMNIKRUX_AUDIT_KEEP_DAYS` overrides Settings. Records still open are not deleted.
+Finished records are kept 400 days by default, then deleted once a day and at start. An OmniKrux Admin can change it in Settings, **Audit log**, to for ever or to 90 days up to 100 years. With compliance mode on the minimum is 400 days, and an open audit period can raise it. `OMNIKRUX_AUDIT_KEEP_DAYS` overrides Settings. Records still open are not deleted.
 
 ## Who can do what
 

@@ -96,6 +96,16 @@ describe("event window", () => {
     expect(open).toHaveBeenCalledWith("mail-accounts");
   });
 
+  it("says no calendar is connected when there is none at all", async () => {
+    serve([], []);
+    show();
+    await screen.findByRole("button", { name: "New event" });
+    await userEvent.keyboard("c");
+    const dialog = await screen.findByRole("dialog", { name: "New event" });
+    await within(dialog).findByText("No calendar is connected yet");
+    expect(within(dialog).getByRole("button", { name: "Connect a calendar" })).toBeTruthy();
+  });
+
   const fieldBy = (dialog: HTMLElement, id: string) => dialog.querySelector<HTMLInputElement>(`input#${id}`)!;
   const open = async () => { await userEvent.click(await screen.findByRole("button", { name: "New event" })); return screen.findByRole("dialog", { name: "New event" }); };
 
