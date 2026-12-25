@@ -70,6 +70,27 @@ def test_a_restore_test_failure_has_its_own_words(hub):
     assert "A restore test failed: email" in _titles(hub)
 
 
+def test_a_backup_failure_is_told_even_when_a_restore_test_failed_first(hub):
+    hub.register("email")
+    _run_by_app(hub, "restore_test", "failed", "damaged")
+    _run_by_app(hub, "backup", "failed", "no space")
+    assert "A restore test failed: email" in _titles(hub)
+    assert "A scheduled backup failed: email" in _titles(hub)
+    _run_by_app(hub, "backup", "succeeded")  # the restore test failure stays open
+    row = next(a for a in hub.get("/api/hub/backups").json()["apps"] if a["app"] == "email")
+    assert row["message"] == "damaged"
+
+
+def test_a_backup_the_process_was_killed_in_counts_as_a_failure(hub):
+    hub.register("email")
+    entry = {"by": "email", "scope": "app", "actor": "schedule", "action": "backup", "app": "email"}
+    hub.internal("POST", "/internal/audit", app="email", json=entry | {"kind": "Backup"})
+    hub.run(hub.app.state.audit.mark_interrupted())
+    mine = hub.internal("GET", "/internal/backup-plan", app="email").json()
+    assert mine["failed_at"] and "cut off" in mine["message"]
+    assert _titles(hub).count("A scheduled backup failed: email") == 1
+
+
 def test_a_failed_run_by_hand_gives_no_notice(hub):
     hub.register("email")
     _run_by_app(hub, "backup", "failed", actor="command line")

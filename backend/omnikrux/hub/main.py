@@ -41,11 +41,11 @@ from omnikrux.hub.across import router as across_router
 from omnikrux.hub.agent_apply import router as agent_apply_router
 from omnikrux.hub.alive import Alive
 from omnikrux.hub.alive import router as alive_router
+from omnikrux.hub.api import router as hub_router
+from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.backups import internal as backups_internal
 from omnikrux.hub.backups import router as backups_router
 from omnikrux.hub.backups import run_hub as run_backups
-from omnikrux.hub.api import router as hub_router
-from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.compliance import internal as compliance_internal
 from omnikrux.hub.compliance import router as compliance_router
 from omnikrux.hub.compliance import strict_notices, watch
@@ -253,7 +253,7 @@ def create_app(
             reader.cancel()
             caller.cancel()
             backups.cancel()
-            await asyncio.gather(checker, watcher, reader, caller, return_exceptions=True)
+            await asyncio.gather(checker, watcher, reader, caller, backups, return_exceptions=True)
             await streams.close()
             keeper.cancel()
             await asyncio.gather(keeper, return_exceptions=True)

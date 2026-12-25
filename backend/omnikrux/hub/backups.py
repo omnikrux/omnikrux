@@ -37,13 +37,19 @@ async def read_plan(sessionmaker: async_sessionmaker[AsyncSession]) -> dict[str,
 
 async def _app_state(sessionmaker: async_sessionmaker[AsyncSession], app: str) -> dict[str, Any]:
     """When this app last backed up and last passed a restore test, and its open failure."""
-    keys = [f"last_backup:{app}", f"last_restore_test:{app}", f"backup_failed:{app}"]
+    keys = [
+        f"last_backup:{app}",
+        f"last_restore_test:{app}",
+        *(f"{k}_failed:{app}" for k in TITLES),
+    ]
     async with sessionmaker() as session:
         rows = {
             r.key: r.value
             for r in await session.scalars(select(HubSetting).where(HubSetting.key.in_(keys)))
         }
-    failed = json.loads(rows[keys[2]]) if keys[2] in rows else {}
+    failed = max(
+        (json.loads(rows[k]) for k in keys[2:] if k in rows), key=lambda f: f["at"], default={}
+    )
     return {
         "app": app,
         "last_backup": rows.get(keys[0]),
@@ -56,12 +62,12 @@ async def _app_state(sessionmaker: async_sessionmaker[AsyncSession], app: str) -
 async def record(state: Any, app: str, kind: str, ok: bool, message: str) -> None:
     """The end of a run made by the schedule: a success clears the app's open failure of that
     kind; a failure is saved, and said once (the first one, not each night)."""
-    key = f"backup_failed:{app}"
+    key = f"{kind}_failed:{app}"
     async with state.sessionmaker() as session:
         row = await session.get(HubSetting, key)
         old = json.loads(row.value) if row else None
         if ok:
-            if old and old["kind"] == kind:
+            if old:
                 await session.execute(delete(HubSetting).where(HubSetting.key == key))
         else:
             value = {"kind": kind, "at": datetime.now(UTC).isoformat(), "message": message[:300]}
@@ -71,6 +77,31 @@ async def record(state: Any, app: str, kind: str, ok: bool, message: str) -> Non
         from omnikrux.hub.compliance import security_event
 
         await security_event(state, f"{TITLES[kind]}: {app}", always=True)
+
+
+async def _settled(state: Any, app: str) -> dict[str, Any]:
+    """`_app_state`, after one more check: a scheduled backup the process was killed in (its
+    audit record became `unknown` and nothing reported it) counts as a failure."""
+    now = await _app_state(state.sessionmaker, app)
+    if now["failed_at"]:
+        return now
+    async with state.sessionmaker() as session:
+        cut = await session.scalar(
+            select(AuditRecord)
+            .where(
+                AuditRecord.app == app,
+                AuditRecord.actor == ACTOR,
+                AuditRecord.action == "backup",
+                AuditRecord.outcome == "unknown",
+            )
+            .order_by(AuditRecord.id.desc())
+            .limit(1)
+        )
+    last = now["last_backup"]
+    if cut is None or (last and datetime.fromisoformat(last) >= cut.started_at.replace(tzinfo=UTC)):
+        return now
+    await record(state, app, "backup", False, "The backup was cut off when the process stopped.")
+    return await _app_state(state.sessionmaker, app)
 
 
 async def after_finish(state: Any, record_id: int) -> None:
@@ -83,7 +114,7 @@ async def after_finish(state: Any, record_id: int) -> None:
             or row.actor != ACTOR
             or row.action not in NOTED
             or row.app not in CHAINS
-            or row.opened_by != (None if row.app == "hub" else row.app)
+            or row.opened_by != row.app
             or row.outcome not in ("succeeded", "failed")
         ):
             return
@@ -96,17 +127,13 @@ def run_hub(state: Any) -> asyncio.Task:
     async def plan() -> dict[str, Any]:
         return {
             **await read_plan(state.sessionmaker),
-            **await _app_state(state.sessionmaker, "hub"),
+            **await _settled(state, "hub"),
         }
 
     async def report(kind: str, ok: bool, message: str) -> None:
         await record(state, "hub", kind, ok, message)
 
     return asyncio.create_task(scheduled_backups(state.settings, plan, report))
-
-
-def _version(plan: dict[str, Any]) -> str:
-    return stamp(plan)
 
 
 class PlanIn(BaseModel):
@@ -122,8 +149,8 @@ async def _out(request: Request) -> dict[str, Any]:
     apps = ["hub", *(a.id for a in state.directory.apps() if a.id in CHAINS and a.id != "hub")]
     return {
         "plan": plan,
-        "version": _version(plan),
-        "apps": [await _app_state(state.sessionmaker, app) for app in apps],
+        "version": stamp(plan),
+        "apps": [await _settled(state, app) for app in apps],
     }
 
 
@@ -136,12 +163,14 @@ async def get_backups(request: Request) -> dict[str, Any]:
 async def put_backups(body: PlanIn, request: Request) -> dict[str, Any]:
     state = request.app.state
     async with guard("backup_plan"):
-        check(body.version, _version(await read_plan(state.sessionmaker)))
+        check(body.version, stamp(await read_plan(state.sessionmaker)))
         plan = {"every": body.every, "hour": body.hour, "keep": body.keep}
-        async with audited_change(request, "backup_plan_change", "Setting", "Backups", plan):
-            async with state.sessionmaker() as session:
-                await session.merge(HubSetting(key=PLAN, value=json.dumps(plan)))
-                await session.commit()
+        async with (
+            audited_change(request, "backup_plan_change", "Setting", "Backups", plan),
+            state.sessionmaker() as session,
+        ):
+            await session.merge(HubSetting(key=PLAN, value=json.dumps(plan)))
+            await session.commit()
     return await _out(request)
 
 
@@ -150,5 +179,5 @@ async def backup_plan(request: Request) -> dict[str, Any]:
     state = request.app.state
     return {
         **await read_plan(state.sessionmaker),
-        **await _app_state(state.sessionmaker, caller(request)),
+        **await _settled(state, caller(request)),
     }

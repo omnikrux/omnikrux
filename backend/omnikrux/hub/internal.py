@@ -22,7 +22,6 @@ from omnikrux.audit.store import (
     Outcome,
 )
 from omnikrux.backup import note_backup
-from omnikrux.hub.backups import after_finish
 from omnikrux.cloud.http import CloudError
 from omnikrux.clusters.registry import info_json
 from omnikrux.hub import CLOUD_APPS, HUB_VERSION
@@ -34,6 +33,7 @@ from omnikrux.hub.apps import (
     Heartbeat,
     HeartbeatRefused,
 )
+from omnikrux.hub.backups import after_finish
 from omnikrux.joinkey import caller
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable

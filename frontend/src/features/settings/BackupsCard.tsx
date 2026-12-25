@@ -12,7 +12,8 @@ const name = (app: string) => NAMES[app] ?? app.charAt(0).toUpperCase() + app.sl
 
 /** The hour in UTC and the same moment on the reader's clock, so "03:00" never has to be translated by hand. */
 function hourLabel(h: number) {
-  const at = new Date(Date.UTC(2026, 0, 1, h));
+  const at = new Date();
+  at.setUTCHours(h, 0, 0, 0); // today's offset, so summer time is right
   const mine = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return `${String(h).padStart(2, "0")}:00 UTC (${mine} your time)`;
 }
@@ -55,16 +56,15 @@ export function BackupsCard() {
             {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
           </select>
         </SettingsField>
-        <SettingsField label="Backups to keep" hint="Per app. Older ones made by this feature are deleted after a new one is complete. Nothing else in the backups folder is touched.">
+        <SettingsField label="Backups to keep" hint="Per app. Older scheduled ones are deleted after a new one is complete. Nothing else in the backups folder is touched.">
           <select value={plan.keep} disabled={plan.every === "off"} onChange={e => set({ keep: Number(e.target.value) })}>
             {Array.from({ length: 14 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
           </select>
         </SettingsField>
         <ul className={s.sm} aria-label="Backups by app">
           {d.apps.map(a => <li key={a.app}>
-            <strong>{name(a.app)}</strong>: {a.failed_at
-              ? <span role="alert">the last try failed ({ago(a.failed_at)}). {a.message}</span>
-              : <>{ago(a.last_backup) ? `last backup ${ago(a.last_backup)}` : "no backup yet"}, {ago(a.last_restore_test) ? `last restore test ${ago(a.last_restore_test)}` : "no restore test yet"}.</>}
+            <strong>{name(a.app)}</strong>: {ago(a.last_backup) ? `last backup ${ago(a.last_backup)}` : "no backup yet"}, {ago(a.last_restore_test) ? `last restore test ${ago(a.last_restore_test)}` : "no restore test yet"}.
+            {a.failed_at && d.plan.every !== "off" && <> <span role="alert">The last try failed ({ago(a.failed_at)}). {a.message}</span></>}
           </li>)}
         </ul>
       </SettingsCard>

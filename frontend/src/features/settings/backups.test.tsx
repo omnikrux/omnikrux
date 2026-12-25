@@ -30,7 +30,7 @@ it("off: turning it on saves the plan with the version it started from", async (
 it("an app that never ran says so, and one that failed shows why until a run works", async () => {
   fakeHub({ "GET /backups": body({ every: "day", hour: 3, keep: 3 }, [app("hub"), app("email", { failed_at: "2026-12-25T03:00:00Z", message: "Not enough free space for a backup: it needs about 120 MB." })]) });
   wrap();
-  expect(await screen.findByText(/no backup yet, no restore test yet/)).toBeTruthy();
+  expect((await screen.findAllByText(/no backup yet, no restore test yet/)).length).toBe(2);
   expect(screen.getByRole("alert").textContent).toContain("Not enough free space");
 });
 

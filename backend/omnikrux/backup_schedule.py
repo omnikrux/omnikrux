@@ -1,5 +1,6 @@
 """Backups and restore tests on a schedule. Every process (the hub and each app that keeps data)
-runs this on its own data; the hub only keeps the plan. Copies go to <data_dir>/backups."""
+runs this on its own data; the hub only keeps the plan. Copies go to <data_dir>/backups/scheduled,
+so a copy made by hand in <data_dir>/backups is never touched."""
 
 import asyncio
 import json
@@ -16,7 +17,7 @@ from omnikrux.config import Settings
 
 log = logging.getLogger(__name__)
 
-FOLDER = "backups"
+FOLDER = "backups/scheduled"
 ACTOR = "schedule"
 LOOK_SECONDS = 600
 FIRST_LOOK_SECONDS = 120
@@ -67,11 +68,30 @@ def backups(folder: Path, app: str) -> list[Path]:
     return sorted((p for p in folder.iterdir() if _own_backup(p, app)), key=lambda p: p.name)
 
 
-def tidy(folder: Path, app: str, keep: int, now: datetime | None = None) -> list[str]:
-    """Remove this app's old backups beyond `keep` and its old half-made folders. Everything
-    else in the folder stays. Call it only after a new backup is complete."""
-    now = now or datetime.now(UTC)
-    gone: list[Path] = []
+def _remove(path: Path) -> str | None:
+    """Rename first (a delete cut short must not leave a folder that no longer looks ours),
+    then delete. One that cannot be removed is logged and the rest go on."""
+    try:
+        gone = path
+        if not path.name.endswith(_PARTIAL):
+            gone = path.with_name(f".{path.name}{_PARTIAL}")
+            path.rename(gone)
+        shutil.rmtree(gone)
+    except OSError as exc:
+        log.warning("Could not remove %s (%s)", path.name, type(exc).__name__)
+        return None
+    return path.name
+
+
+def leftovers(folder: Path, scratch: Path, app: str, now: datetime) -> list[str]:
+    """Remove what a run that was cut off left: this app's old half-made folders and old
+    restore-test copies. A younger one may be a run still writing."""
+
+    def old(path: Path) -> bool:
+        stale = now - datetime.fromtimestamp(path.stat().st_mtime, UTC) > PARTIAL_AFTER
+        return stale and path.is_dir() and not path.is_symlink()
+
+    found: list[Path] = []
     if folder.is_dir():
         for path in folder.iterdir():
             name = path.name
@@ -80,14 +100,17 @@ def tidy(folder: Path, app: str, keep: int, now: datetime | None = None) -> list
                 if name.startswith(".") and name.endswith(_PARTIAL)
                 else None
             )
-            if not match or match["app"] != app or path.is_symlink() or not path.is_dir():
-                continue
-            if now - datetime.fromtimestamp(path.stat().st_mtime, UTC) > PARTIAL_AFTER:
-                gone.append(path)
-    gone += backups(folder, app)[:-keep] if keep > 0 else []
-    for path in gone:
-        shutil.rmtree(path)
-    return [p.name for p in gone]
+            if match and match["app"] == app and old(path):
+                found.append(path)
+    if scratch.is_dir():
+        found += [p for p in scratch.glob(".restore-test-*") if old(p)]
+    return [n for p in found if (n := _remove(p))]
+
+
+def tidy(folder: Path, app: str, keep: int) -> list[str]:
+    """Remove this app's old backups beyond `keep`. Everything else stays. Call it only after a
+    new backup is complete."""
+    return [n for p in backups(folder, app)[:-keep] if (n := _remove(p))]
 
 
 def _when(value: str | None) -> datetime | None:
@@ -124,6 +147,7 @@ async def run_once(
         return True
 
     if due(plan, _when(plan.get("last_backup")), failed, now):
+        leftovers(folder, _database(settings).parent, app, now)
         if not await step("backup", backup_command(settings, folder, ACTOR)):
             return
         tidy(folder, app, plan["keep"])
@@ -144,8 +168,6 @@ async def scheduled_backups(
         try:
             if (plan := await read_plan()) is not None:
                 await run_once(settings, plan, report)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:  # noqa: BLE001 (the hub away, or any slip: look again later)
             log.warning("The scheduled backup could not look (%s)", type(exc).__name__)
         await asyncio.sleep(LOOK_SECONDS)

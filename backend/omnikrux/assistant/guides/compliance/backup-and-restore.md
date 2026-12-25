@@ -36,7 +36,17 @@ kubectl exec deploy/omnikrux-omnikrux-hub -- tar cf - -C /data/backups . | tar x
 kubectl exec deploy/omnikrux-omnikrux-hub -- rm -rf /data/backups
 ```
 
-OmniKrux has no schedule of its own. Use cron or your scheduler, for example every night at 02:00:
+## On a schedule
+
+OmniKrux can back itself up. In Settings, Address and secret key, an administrator opens Backups and chooses "Every day" or "Every week" (Sunday), the hour in UTC and how many backups to keep per app (1 to 14). It is off until then.
+
+- The hub and each app that keeps data back up their own database while they run, into `/data/backups/scheduled` on their own volume. Mount another disk there to keep them off the data disk.
+- An old backup is deleted only after a new one is complete, and only folders OmniKrux made for that app. Anything else in the folder stays.
+- Once a month the newest backup gets a restore test. Both show in the audit log as made by "schedule" and in the Compliance facts.
+- A failed run gives one notice, and Settings shows the reason until a run works.
+- The copies are on the same disk as the data and do not hold the secret key: export it once and keep it elsewhere. Restoring stays the command in this guide.
+
+To use your own scheduler instead, for example every night at 02:00:
 
 ```text
 0 2 * * * cd /srv/omnikrux && docker compose exec -T hub python -m omnikrux.backup backup /data/backups --by cron && docker compose cp hub:/data/backups/. /srv/backups && docker compose exec -T hub rm -rf /data/backups

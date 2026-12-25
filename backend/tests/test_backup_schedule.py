@@ -103,18 +103,20 @@ def test_tidy_leaves_a_link_alone(tmp_path):
     assert link.is_symlink() and (target / "keep.txt").exists()
 
 
-def test_tidy_removes_only_its_own_old_half_made_folders(tmp_path):
+def test_leftovers_removes_only_its_own_old_half_made_folders(tmp_path):
     old = tmp_path / f".email-{S[0]}Z.partial"
     young = tmp_path / f".email-{S[1]}Z.partial"
     other = tmp_path / f".calendar-{S[0]}Z.partial"
-    for path in (old, young, other):
-        path.mkdir()
+    scratch = tmp_path / "data"
+    cut = scratch / ".restore-test-abc"
+    for path in (old, young, other, cut):
+        path.mkdir(parents=True)
         (path / "omnikrux.db").write_text("half")
     long_ago = time.time() - 7200
-    os.utime(old, (long_ago, long_ago))
-    os.utime(other, (long_ago, long_ago))
-    sched.tidy(tmp_path, "email", 3)
-    assert not old.exists()
+    for path in (old, other, cut):
+        os.utime(path, (long_ago, long_ago))
+    sched.leftovers(tmp_path, scratch, "email", datetime.now(UTC))
+    assert not old.exists() and not cut.exists()
     assert young.exists()  # may be a run still writing
     assert other.exists()  # another app's
 
@@ -138,7 +140,7 @@ async def test_a_real_hub_backup_and_restore_test_end_in_the_facts(tmp_path):
 
     await sched.run_once(settings, DAY | FRESH, report)
     assert told == [("backup", True), ("restore_test", True)]
-    [made] = (settings.data_dir / "backups").glob("hub-*")
+    [made] = (settings.data_dir / "backups" / "scheduled").glob("hub-*")
     assert made.is_dir()
     with closing(sqlite3.connect(settings.data_dir / "omnikrux.db")) as con:
         actions = list(con.execute("SELECT action, actor, outcome FROM audit"))
@@ -160,12 +162,12 @@ async def test_not_enough_space_writes_nothing_and_says_how_much(tmp_path, monke
     [(kind, ok, message)] = told  # no restore test on a backup that failed
     assert (kind, ok) == ("backup", False)
     assert "5 MB are free" in message and "needs about" in message
-    assert list((settings.data_dir / "backups").glob("*")) == []
+    assert list((settings.data_dir / "backups" / "scheduled").glob("*")) == []
 
 
 async def test_an_old_backup_stays_when_the_new_one_fails(tmp_path, monkeypatch):
     settings = _database(tmp_path / "hub")
-    folder = settings.data_dir / "backups"
+    folder = settings.data_dir / "backups" / "scheduled"
     old = [_backup(folder, "hub", s) for s in S[:2]]
     monkeypatch.setattr(backup.shutil, "disk_usage", lambda p: type("U", (), {"free": 0})())
     await sched.run_once(settings, DAY | FRESH | {"keep": 1}, None)
