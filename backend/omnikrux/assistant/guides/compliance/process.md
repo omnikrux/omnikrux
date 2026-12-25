@@ -59,7 +59,8 @@ Open an issue to see what was found, the steps, and what you can do:
 - **Task**: work only a person can do, such as connecting single sign-on or moving the secret key. A task has an owner and a due date. The scan makes a task by itself for a new blocker while compliance mode is on, and closes a task when its check passes, or when the cluster it is about was removed from OmniKrux.
 - **Task page**: a task opens on its own page, at `#/compliance/task/<id>`, from **Work** or from the Calendar. It shows the check and the framework controls, what was found and where, why it matters, how to fix it, the owner, the due date, who made it and when, and the reminders sent. Its owner can read it even without access to the other checks. An Operator can change the owner or the due date, send a reminder or open the check. **Work** has two lists: **Mine**, and for an Operator **Everyone's**, with the owner shown.
 - **Owner**: always a person picked from a list, never typed text. With more than ten people you can search the list by typing. Owners typed in an earlier version are matched once to the one person whose name or email is exactly the same; the others stay as they were, with a note to pick a person. If the people cannot be read, the form says so and keeps the current owner.
-- **Attest**: for what OmniKrux cannot see, such as the second factor at your identity provider. Make a task, then attest it with what you checked and where the proof is. An attestation counts for a year.
+- **Give to…**: an Operator gives an issue, or a whole control (from the control's page), to a person with a due date. That is its Compliance task: made if there is none, changed if there is one. The issue and control rows show the owner. A task for a whole control is not closed by a scan: an Admin attests it.
+- **Attest**: for what OmniKrux cannot see, such as the second factor at your identity provider. Give it to someone, then attest the task with what you checked and where the proof is. An attestation counts for a year.
 - **Set by compliance mode**: turning compliance mode on applies these settings for every person.
 - **Accept as a risk**: when the company decides to live with an issue for a time. Give the reason, an owner and an end date within a year. When a risk ends or lapses while compliance mode is on, the next scan raises its issue as a new blocker.
 
@@ -103,7 +104,7 @@ Each scan keeps the counts and ids behind these checks. The auditor export holds
 
 ## Evidence
 
-Every scan is kept as it ran: what the hub said about itself and every result. The Overview lists the scans, and each control page shows the latest results for that control. Running the scan, making a task, attesting, accepting a risk, ending one and turning compliance mode on are each written to the [audit log](https://omnikrux.com/docs/user/compliance/audit-log).
+Every scan is kept as it ran: what the hub said about itself and every result. The Overview lists the scans, and each control page shows the latest results for that control. Running the scan, giving something to a person, attesting, accepting a risk, ending one and turning compliance mode on are each written to the [audit log](https://omnikrux.com/docs/user/compliance/audit-log).
 
 ## Change records
 

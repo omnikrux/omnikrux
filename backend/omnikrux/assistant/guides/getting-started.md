@@ -7,7 +7,6 @@ This guide takes you from nothing to a running console that shows your clusters.
 
 ## What you need
 
-- Git, to clone the repository.
 - Docker with Compose (or a Kubernetes cluster and Helm, see [Install with Helm](#install-with-helm)).
 - A kubeconfig with at least one working context (usually `~/.kube/config`).
 
@@ -25,9 +24,56 @@ OmniKrux is a hub plus apps, each in its own container. The hub holds the shell,
 - [Compliance](https://omnikrux.com/docs/user/compliance/process): checks of your installation against ISO 27001 and SOC 2 controls.
 - [Security](https://omnikrux.com/docs/user/security): risks in pipelines, images, code and clusters, and security events.
 
+## Install with one command
+
+Linux and macOS (not tried on macOS yet):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.sh | sh
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.ps1 | iex
+```
+
+The script makes a folder `omnikrux` where you run it, gets `docker-compose.yml`, writes the missing join keys into `.env` (readable only by you), starts the hub and Kubernetes, waits for the hub and prints the address and the command that reads the setup code. You need no clone and no Git program. To read the script before you run it, download it first:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.sh
+less install.sh
+sh install.sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.ps1 -OutFile install.ps1
+notepad install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+- Name apps to start them, or `all`: `sh install.sh monitoring calendar`, `powershell -ExecutionPolicy Bypass -File .\install.ps1 all`, or `curl ... | sh -s -- all`.
+- Run it again from the same place to add an app or to rebuild the apps you have from the newest code. It keeps every key and volume and never overwrites your `docker-compose.yml`; delete that file to get a newer one.
+- Set these before the first run to change them: `OMNIKRUX_PORT` (default 8080), `OMNIKRUX_REF` (the branch or tag, default `main`). They are kept in `.env`, except `OMNIKRUX_REF`, which is kept as `OMNIKRUX_SOURCE`, the address Compose builds from.
+- On macOS the script publishes port-forwards on `127.0.0.1`, so while one is open, other containers on the Mac can reach it. To stop that, run `sudo ifconfig lo0 alias 127.0.0.2` yourself (again after a restart), remove `OMNIKRUX_PORT_FORWARD_HOST` from `.env` and run the script again.
+
+The later commands on this page run inside the `omnikrux` folder.
+
+### What it takes
+
+Measured on 25 December 2026 on one machine (12 cores, 16 GB of memory, Windows with Docker Desktop), with a small demo cluster. Your numbers will differ.
+
+| | Kubernetes only | All apps |
+| --- | --- | --- |
+| Images on disk | about 320 MB | about 1.1 GB |
+| Memory, idle for ten minutes | about 260 MB | about 1.1 GB |
+| From `up` to the first screen, images already built | 17 to 20 s | 40 to 46 s, with other work running |
+
+The first build without a cache was not measured, and neither was anything on macOS, where the installer has not been tried.
+
 ## Install with Compose
 
-Each app has its own join key, a secret it shares only with the hub, so the hub knows which app is calling and an app can act only as itself. The keys stay in a `.env` file next to `docker-compose.yml`. Get the code and make the keys.
+To do the steps yourself instead, each app has its own join key, a secret it shares only with the hub, so the hub knows which app is calling and an app can act only as itself. The keys stay in a `.env` file next to `docker-compose.yml`. Get the code and make the keys.
 
 Linux and macOS:
 
@@ -106,7 +152,7 @@ Clusters, cloud accounts and the audit log go to the hub's volume and the Monito
 
 ### Things to know about Compose
 
-- Host port 8080 busy? Change the hub's `ports` line in `docker-compose.yml`, for example to `127.0.0.1:8090:8080`.
+- Host port 8080 busy? Put `OMNIKRUX_PORT=8090` in `.env`.
 - OmniKrux only answers to `localhost`, `127.0.0.1`, `[::1]` and `*.localhost`. To use another name, add `OMNIKRUX_ALLOWED_HOSTS: omnikrux.example,localhost` under the hub's `environment`.
 - A kubeconfig server on `127.0.0.1` or `localhost` (kind, minikube, k3d) points at the container itself, so OmniKrux rewrites it to `host.docker.internal` and says so on the cluster's band.
 - Port-forwards use the range `docker-compose.yml` publishes for the Kubernetes app (30000 to 30019). See [port-forwards](https://omnikrux.com/docs/user/kubernetes#port-forwards).
@@ -155,8 +201,8 @@ If Home says "No clusters yet", add one in Settings: paste a kubeconfig, or conn
 
 After you sign in you land on **Today**, and the OmniKrux logo at the top of the rail (`Alt 0`) brings you back to it:
 
-1. **Needs attention.** What needs someone in every app you may use: failing Pods and unreachable clusters, firing alerts, findings to fix first, Cloud and Compliance issues. A line above the list says how many apps answered. An app that did not answer in time is named there, so an empty list never hides one that is down.
-2. **On call and My work.** Who is on call now, and your next seven days: your own meetings, maintenance windows and your Compliance tasks. Your meetings are shown only to you.
+1. **Needs attention.** What needs someone in every app you may use: failing Pods and unreachable clusters, firing alerts, findings to fix first, Cloud and Compliance issues. A line above the list says how many apps answered. An app that did not answer in time is named there, so an empty list never hides one that is down. A Security finding or a Compliance issue says who has it (**Owner**) or **Nobody yet**.
+2. **On call and My work.** Who is on call now, and your work: what is given to you in Security, Compliance and Calendar and is overdue, then your next seven days (your meetings, maintenance windows and what falls due), then up to five things given to you that are due later, then up to five with no date. Each line opens its item. Your meetings are shown only to you.
 3. **Recently changed.** The latest entries of the audit log, for auditors and administrators.
 4. **Team.** The people with the most recent sign-ins, for those who may see People.
 5. **Get started.** For administrators, the first steps (connect a cluster, a cloud account, mail and calendar, invite someone, set up Monitoring), each marked done from what is really set up. Hide it when you no longer need it.

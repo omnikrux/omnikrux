@@ -29,6 +29,8 @@ Use this for Outlook, Microsoft 365 and Hotmail mailboxes and calendars. You nee
 2. Enable the Gmail API and the Google Calendar API. The scopes OmniKrux uses are `openid`, `email`, `gmail.modify`, `gmail.send` and `calendar`.
 3. Paste the client ID and secret into Settings and sign in with Google.
 
+This is done once, by whoever runs OmniKrux. Until then, **Sign in with Google** says so first and offers **Use an app password**, which connects your own Gmail mailbox (mail only). Microsoft mail has no app password way: ask the person who runs OmniKrux.
+
 Which setup fits you:
 
 - **Google Workspace:** set the consent screen audience to "Internal".

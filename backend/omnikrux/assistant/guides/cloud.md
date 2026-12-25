@@ -1,7 +1,7 @@
 ---
-title: "Cloud accounts and clusters"
+title: "Connect cloud accounts"
 ---
-# Cloud accounts and clusters
+# Connect cloud accounts
 
 OmniKrux can find the managed Kubernetes clusters of a cloud account and add them next to the clusters from your kubeconfig. It supports nine providers. Hetzner, DigitalOcean, Cloudflare, Proxmox and VMware accounts are used by the [Cloud app](https://omnikrux.com/docs/user/cloud-resources) only: OmniKrux does not look for clusters in them.
 
