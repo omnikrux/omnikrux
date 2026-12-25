@@ -1,11 +1,14 @@
 """GET /api/audit: the newest records first, filtered and paged."""
 
+import logging
+
 import httpx
 import pytest
 
 from omnikrux.audit.store import AppAuditEntry, AuditEntry
 from omnikrux.config import Settings
 from omnikrux.main import create_app
+from omnikrux.serve import HIDE_CALLBACK
 
 
 @pytest.fixture
@@ -161,3 +164,30 @@ async def test_size_is_cached(http, monkeypatch):
     assert (await client.get("/api/audit/size")).json()["records"] == 2  # still the kept answer
     monkeypatch.setattr("omnikrux.audit.store.SIZE_CACHE_SECONDS", 0)
     assert (await client.get("/api/audit/size")).json()["records"] == 3
+
+
+async def test_audit_route_takes_who_and_a_time_window(http):
+    client, audit = http
+    mine = await audit.begin(entry(actor="ann (password)"))
+    await audit.begin(entry(actor="bo"))
+    assert "ann (password)" in (await client.get("/api/audit/actors")).json()
+
+    async def ids(**params) -> list[int]:
+        r = await client.get("/api/audit", params=params)
+        assert r.status_code == 200, r.text
+        return [rec["id"] for rec in r.json()["records"]]
+
+    assert await ids(who="ann (password)") == [mine]
+    # An offset is read as the same moment, not as a wall clock time.
+    assert await ids(who="ann (password)", since="2000-01-01T00:00:00+02:00") == [mine]
+    assert await ids(until="2000-01-01T00:00:00Z") == []
+    naive = await client.get("/api/audit", params={"since": "2000-01-01T00:00:00"})
+    assert naive.status_code == 422
+
+
+def test_the_access_log_does_not_keep_who_was_looked_up():
+    path = "/api/audit?who=ann%40example.com"
+    args = ("1.2.3.4:5", "GET", path, "1.1", 200)
+    record = logging.LogRecord("uvicorn.access", 20, "x", 1, "%s %s %s %s %s", args, None)
+    HIDE_CALLBACK.filter(record)
+    assert record.args[2] == "/api/audit"

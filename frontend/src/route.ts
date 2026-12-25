@@ -96,8 +96,15 @@ export function exploreHash(view: { expr?: string; project?: string; source?: st
   const text = q.toString();
   return `#/monitoring/explore${text ? `?${text}` : ""}`;
 }
+/** The audit log's address: its filters, so a reload keeps them. */
+export function auditHash(filters: import("./features/audit/useAudit").AuditFilters): string {
+  const q = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== "")).toString();
+  return `#/audit${q ? `?${q}` : ""}`;
+}
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
+  const audit = /^#\/audit\?(.*)$/.exec(hash);
+  if (audit) return { app: "audit", query: Object.fromEntries(new URLSearchParams(audit[1])) };
   if (hash === "#/today") return { app: "today" };
   if (hash === "#/incidents") return { app: "incidents" };
   if (hash === "#/settings") return { app: "settings" };

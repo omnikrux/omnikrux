@@ -20,13 +20,14 @@ export interface Result {
   check: string; target: string | null; title: string; severity: "blocker" | "warning" | "task";
   status: "pass" | "fail" | "unread"; found: string; fix: Fix; controls: string[]; attest: boolean;
 }
-export interface Task { id: string; check: string; target: string | null; title: string; owner: string | null; owner_id: string | null; due: string | null; created_at: string; created_by: string; done_at: string | null; done_by: string | null; note: string | null; reminded_at: string | null }
+export interface Task { id: string; check: string; target: string | null; title: string; owner: string | null; owner_id: string | null; due: string | null; created_at: string; created_by: string; done_at: string | null; done_by: string | null; note: string | null; reminded_at: string | null; version: string }
 export interface Risk { id: string; check: string; target: string | null; title: string; reason: string; owner: string; owner_id: string | null; expires: string; created_at: string; created_by: string; ended_at: string | null; ended_by: string | null; active: boolean }
 export interface ScanRow { id: string; started_at: string; finished_at: string; started_by: string; unread: string | null; issues: number }
 export interface Issue extends Result { task: Task | null; risk: Risk | null }
 export interface Process {
   on: boolean | null; scan: ScanRow | null; open_blockers: number; issues: Issue[];
   passed: { check: string; title: string; found: string; controls: string[] }[]; tasks: Task[]; risks: Risk[]; scans: ScanRow[];
+  control_tasks?: Task[]; // the open task of each control that was given to someone
 }
 export interface Evidence extends ScanRow { facts: { unread?: string; settings?: { id: string; title: string; value: unknown }[]; checks?: { id: string; title: string; value: unknown }[]; security?: SecurityRead; secops?: SecopsFact | null }; results: Result[] }
 
@@ -95,7 +96,7 @@ export const applyFix = async (fix: Extract<Fix, { kind: "apply" }>) => { await 
 /** Scans again, then asks the hub to turn compliance mode on for the signed-in Admin. */
 export const turnOn = () => postJson<Process>("/api/compliance/on");
 export const addTask = (body: { check: string; target: string | null; owner_id: string; due: string | null }) => postJson<Task>("/api/compliance/tasks", body);
-export interface TaskView { task: Task & { version: string }; issue: { status: "pass" | "fail" | "unread"; found: string; fix: Fix; attest: boolean } | null; controls: { id: string; title: string }[] }
+export interface TaskView { task: Task; control?: boolean; issue: { status: "pass" | "fail" | "unread"; found: string; fix: Fix; attest: boolean } | null; controls: { id: string; title: string }[] }
 export const useTask = (id: string) => useQuery({ queryKey: [...PROCESS, "task", id], queryFn: () => getJson<TaskView>(`/api/compliance/tasks/${encodeURIComponent(id)}`), retry: false });
 export const editTask = ({ id, ...body }: { id: string; owner_id?: string | null; due?: string | null; version: string }) => patchJson<Task>(`/api/compliance/tasks/${encodeURIComponent(id)}`, body);
 export const attest = ({ id, note }: { id: string; note: string }) => postJson<Task>(`/api/compliance/tasks/${id}/attest`, { note });

@@ -540,18 +540,18 @@ function Work({ training, tasks, busy, done }: { training: MyTasks["training"]; 
   const viewer = useCan("compliance", "viewer");
   const rows = [
     ...training.filter(t => !t.done).map(t => ({ key: `t${t.id}`, kind: "Training" as const, title: t.title, due: t.due ?? null, note: t.link, id: t.id, check: null as string | null, target: null as string | null })),
-    ...tasks.map(t => ({ key: `k${t.id}`, kind: "Scan task" as const, title: t.title, due: t.due, note: undefined, id: t.id, check: t.check, target: t.target })),
+    ...tasks.map(t => ({ key: `k${t.id}`, kind: "Task" as const, title: t.title, due: t.due, note: undefined, id: t.id, check: t.check, target: t.target })),
   ];
   const finished = training.filter(t => t.done);
   return <>
     {DUE_GROUPS.map(([g, name]) => { const list = rows.filter(x => dueGroup(x.due) === g).sort((a, b) => (a.due ?? "").localeCompare(b.due ?? "")); return list.length > 0 && (
       <div key={g} className={s.group}><h3>{name}<span>{list.length}</span></h3><ul className={s.list}>{list.map(x => (
         <li key={x.key} className={s.risk}>
-          <div><span className={s.kind}>{x.kind}</span> {x.kind === "Scan task" ? <a href={taskHash(x.id)}><b>{x.title}</b></a> : <b>{x.title}</b>}
+          <div><span className={s.kind}>{x.kind}</span> {x.kind === "Task" ? <a href={taskHash(x.id)}><b>{x.title}</b></a> : <b>{x.title}</b>}
             {x.note && <p>{/^https?:\/\//.test(x.note) ? <a href={x.note} target="_blank" rel="noreferrer">{x.note}</a> : x.note}</p>}
             <div className={s.hint} data-late={g === "overdue" || undefined}>{!x.due ? "No date." : g === "overdue" ? `${since(x.due)}.` : `Due ${day(x.due)}.`}</div></div>
           {x.kind === "Training" ? <button type="button" className={s.btn} disabled={busy} onClick={() => done(x.id)}>I did this training</button>
-            : x.check && viewer ? <a className={s.btn} href={issueLink(x.check, x.target)}>Open the check</a> : <span />}
+            : x.check && viewer && !x.check.includes("-") ? <a className={s.btn} href={issueLink(x.check, x.target)}>Open the check</a> : <span />}
         </li>
       ))}</ul></div>
     ); })}

@@ -51,19 +51,19 @@ function Task({ view, crumb, operator, viewer }: { view: TaskView; crumb: React.
         {done && <div><dt>Finished</dt><dd>By {madeBy(task.done_by)} on {when(task.done_at!)}.</dd></div>}
       </dl>
       {!done && <div className={s.act}>
-        {viewer && <a className={s.btn} href={issueLink(task.check, task.target)}>Open the check</a>}
+        {viewer && !view.control && <a className={s.btn} href={issueLink(task.check, task.target)}>Open the check</a>}
         {operator && <button type="button" className={s.btn} onClick={() => { save.reset(); setOpened(task); setEditing(e => !e); }}>Change owner or due date</button>}
         {operator && <AskOwner task={task} />}
       </div>}
       {!done && editing && operator && (
         <form className={s.form} aria-label="Change the task" onSubmit={submit}>
-          <OwnerPicker name="owner" id={opened.owner_id} current={opened.owner} />
+          <OwnerPicker name="owner" optional id={opened.owner_id} current={opened.owner} />
           <label>Due<input name="due" type="date" defaultValue={opened.due ?? ""} /></label>
           <button className={s.btn} disabled={save.isPending}>Save</button>
           <Failed error={save.error} />
         </form>
       )}
-      {!done && admin && issue?.attest && <AttestForm id={task.id} />}
+      {!done && admin && (issue?.attest || view.control) && <AttestForm id={task.id} once={view.control} />}
     </section>
   );
 }

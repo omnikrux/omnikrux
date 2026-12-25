@@ -28,7 +28,7 @@ export const ROLES: { id: Role; name: string; words: string }[] = [
 /** The plain choices of the invite, each a set of grants. */
 /** Each choice says itself in one short line; `reach` is the full reach, shown only for the chosen one, naming installed apps only. */
 export const PRESETS: { id: string; name: string; words: string; reach(has: (app: string) => boolean): string; grants: Spec[] }[] = [
-  { id: "look", name: "Looks at everything", words: "Sees everything, changes nothing.", reach: () => "Viewer on every app: for leads and PMs. Reading the audit log also needs Auditor on OmniKrux.", grants: Object.keys(APPS).map(app => ({ role: "viewer", app })) },
+  { id: "look", name: "Looks at everything", words: "Sees everything, changes nothing.", reach: () => "Viewer on every app and Auditor on OmniKrux, so they also read and export the audit log: for leads, PMs and auditors.", grants: [...Object.keys(APPS).map(app => ({ role: "viewer" as const, app })), { role: "auditor", app: "omnikrux" }] },
   { id: "change", name: "Makes changes", words: "Applies reviewed changes and approves another person's.",
     reach: has => { const acts = ["kubernetes", "infra", "monitoring"].filter(has).map(a => APPS[a]); return `${acts.length ? `Operator in ${acts.join(", ").replace(/, ([^,]*)$/, " and $1")}, Viewer in the other apps` : "Operator where changes are made, Viewer in the other apps"}: applies reviewed changes and approves another person's change. Every change is in the audit log.`; },
     grants: Object.keys(APPS).map(app => ({ role: ["kubernetes", "infra", "monitoring"].includes(app) ? "operator" : "viewer", app })) },

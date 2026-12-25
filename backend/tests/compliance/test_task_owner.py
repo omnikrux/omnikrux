@@ -103,3 +103,28 @@ async def test_risks_and_policies_are_matched_each_on_their_own(comp, app_for):
     async with comp.app.state.sessionmaker() as s:
         assert (await s.get(Risk, "r")).owner_id == "u-bob"
         assert (await s.get(Policy, "p1")).owner_id == "u-bob"
+
+
+async def test_a_control_is_given_to_someone_with_a_task_of_its_own(comp, app_for):
+    op = await app_for("operator")
+    body = {"check": "GOV-1", "owner_id": "u-ada"}
+    viewer = await app_for("viewer")
+    assert (await viewer.post(f"{API}/tasks", json=body)).status_code == 403
+    made = await op.post(f"{API}/tasks", json=body)  # no scan is needed for a control
+    assert made.status_code == 200, made.text
+    assert made.json()["check"] == "GOV-1" and made.json()["title"] == "Security policy"
+    assert (await op.post(f"{API}/tasks", json=body)).status_code == 409  # one open task each
+    assert (await op.post(f"{API}/tasks", json={"check": "NO-1"})).status_code == 404
+
+    [shown] = (await viewer.get(f"{API}/process")).json()["control_tasks"]
+    assert shown["owner"] == "Ada Admin" and shown["version"]
+    read = (await op.get(f"{API}/tasks/{shown['id']}")).json()
+    assert read["control"] and read["issue"] is None
+    assert [c["id"] for c in read["controls"]] == ["GOV-1"]
+
+    # no scan closes it: an Admin does, saying what was done
+    await (await app_for()).post(f"{API}/scans")
+    admin = await app_for()
+    done = await admin.post(f"{API}/tasks/{shown['id']}/attest", json={"note": "approved"})
+    assert done.status_code == 200, done.text
+    assert (await viewer.get(f"{API}/process")).json()["control_tasks"] == []

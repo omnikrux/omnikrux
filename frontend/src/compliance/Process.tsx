@@ -2,11 +2,11 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
-import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, useScanRunning, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
+import { acceptRisk, addTask, applyFix, attest, editTask, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, useScanRunning, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
 import { Across } from "../design/Across";
 import { Cards, DoNext, issueId, issueLink, nextBlockers, openIssue } from "./Readiness";
 import s from "./Compliance.module.css";
-import { madeBy, OwnerPicker } from "../features/people/OwnerPicker";
+import { madeBy, OwnerPicker, ownerChange } from "../features/people/OwnerPicker";
 
 export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
 const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
@@ -158,9 +158,9 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
   const [asked, setAsked] = useState<"task" | "risk">();
   const [shown, setShown] = useState(false); // ask the other apps only for a check someone opened
   const taskable = fix.kind !== "switch" && i.check !== "HUB" && !i.risk;
-  const canTask = operator && taskable && !i.task;
+  const canGive = operator && taskable;
   const canRisk = admin && taskable;
-  const deniedTask = !operator && taskable && !i.task;
+  const deniedGive = !operator && taskable;
   const deniedRisk = !admin && taskable;
   return (
     <li>
@@ -168,7 +168,7 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
         <summary>
           <span className={s.badge} data-g={group}>{i.status === "unread" && !i.risk ? "Not checked" : BADGE[group]}</span>
           <b>{i.title}</b>
-          <span className={s.r}>{i.risk ? `Until ${day(i.risk.expires)}` : i.task ? (i.task.due ? `Task due ${day(i.task.due)}` : "Task open") : ""}</span>
+          <span className={s.r}>{i.risk ? `Until ${day(i.risk.expires)}` : i.task ? ownerDue(i.task) : ""}</span>
         </summary>
         <div className={s.fix}>
           <p>{i.found}</p>
@@ -183,13 +183,13 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           {operator && i.task?.owner && <AskOwner task={i.task} />}
           {!operator && i.task?.owner && <div className={s.act}><Denied label="Request from owner" need="operator" /></div>}
           {admin && i.attest && i.task && <AttestForm id={i.task.id} />}
-          {(canTask || canRisk || deniedTask || deniedRisk) && <div className={s.act}>
-            {canTask && <button type="button" className={s.btn} aria-expanded={asked === "task"} onClick={() => setAsked(asked === "task" ? undefined : "task")}>Make a task</button>}
+          {(canGive || canRisk || deniedGive || deniedRisk) && <div className={s.act}>
+            {canGive && <button type="button" className={s.btn} aria-expanded={asked === "task"} onClick={() => setAsked(asked === "task" ? undefined : "task")}>Give to…</button>}
             {canRisk && <button type="button" className={s.btn} aria-expanded={asked === "risk"} onClick={() => setAsked(asked === "risk" ? undefined : "risk")}>Accept as a risk</button>}
-            {deniedTask && <Denied label="Make a task" need="operator" />}
+            {deniedGive && <Denied label="Give to…" need="operator" />}
             {deniedRisk && <Denied label="Accept as a risk" need="admin" />}
           </div>}
-          {canTask && asked === "task" && <TaskForm issue={i} />}
+          {canGive && asked === "task" && <GiveForm check={i.check} target={i.target} task={i.task} onDone={() => setAsked(undefined)} />}
           {canRisk && asked === "risk" && <RiskForm issue={i} />}
         </div>
       </details>
@@ -217,25 +217,36 @@ export function AskOwner({ task }: { task: Task }) {
     {today && <span className={s.hint}>Asked {when(task.reminded_at!)}. Once a day at most.</span>}<Failed error={m.error} /></div>;
 }
 
-function TaskForm({ issue }: { issue: Issue }) {
-  const m = useChange(addTask);
+/** Who has a task and when it is due, in a few words. */
+export const ownerDue = (t: Task) => `${t.owner ? `Owner ${t.owner}` : "Nobody yet"}${t.due ? `, due ${day(t.due)}` : ""}`;
+
+/** "Give to…": an issue or a control goes to a person with a due date. That is its task: made if there is none, else changed. */
+export function GiveForm({ check, target, task, onDone }: { check: string; target: string | null; task?: Task | null; onDone: () => void }) {
+  const add = useChange(addTask), edit = useChange(editTask);
+  const [opened] = useState(task); // what the form was opened from: a later save is refused, not overwritten
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const due = field(e, "due") || null;
+    if (opened) edit.mutate({ id: opened.id, ...ownerChange(e.currentTarget, "owner", opened.owner_id), due, version: opened.version }, { onSuccess: onDone });
+    else add.mutate({ check, target, owner_id: field(e, "owner"), due }, { onSuccess: onDone });
+  };
   return (
-    <form className={s.form} aria-label="Make a task" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, owner_id: field(e, "owner"), due: field(e, "due") || null }); }}>
-      <OwnerPicker name="owner" />
-      <label>Due<input name="due" type="date" defaultValue={inDays(14)} /></label>
-      <button className={s.btn} disabled={m.isPending}>Make a task</button>
-      <Failed error={m.error} />
+    <form className={s.form} aria-label="Give to" onSubmit={submit}>
+      <OwnerPicker name="owner" optional={!!opened} id={opened?.owner_id} current={opened?.owner} />
+      <label>Due<input name="due" type="date" defaultValue={opened ? opened.due ?? "" : inDays(14)} /></label>
+      <button className={s.btn} disabled={add.isPending || edit.isPending}>Give</button>
+      <Failed error={add.error ?? edit.error} />
     </form>
   );
 }
 
-export function AttestForm({ id }: { id: string }) {
+export function AttestForm({ id, once }: { id: string; once?: boolean }) {
   const m = useChange(attest);
   return (
     <form className={s.form} aria-label="Attest" onSubmit={e => { e.preventDefault(); m.mutate({ id, note: field(e, "note") }); }}>
       <label className={s.wide}>What you checked, and where the proof is<textarea name="note" required maxLength={2000} rows={2} /></label>
       <button className={s.btn} disabled={m.isPending}>Attest</button>
-      <span className={s.hint}>Counts for a year, then the check asks again.</span>
+      <span className={s.hint}>{once ? "Closes the task." : "Counts for a year, then the check asks again."}</span>
       <Failed error={m.error} />
     </form>
   );

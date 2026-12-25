@@ -57,7 +57,8 @@ describe("People and roles", () => {
     const [method, url, body] = sent[0] as [string, string, { email: string; grants: { role: string }[] }];
     expect([method, url, body.email]).toEqual(["POST", "/api/hub/invites", "ana@example.test"]);
     expect(body.grants.length).toBeGreaterThan(1);
-    expect(body.grants.every(g => g.role === "viewer")).toBe(true);
+    // Looking at everything also reads the audit log.
+    expect(body.grants.filter(g => g.role !== "viewer")).toEqual([{ role: "auditor", app: "omnikrux" }]);
   });
 
   it("sends people to single sign-on when it is on", async () => {

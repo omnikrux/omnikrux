@@ -154,6 +154,21 @@ export const PROVIDERS: MailProvider[] = [
   },
 ];
 
+/** The way in while Sign in with Google is not set up. Not in PROVIDERS: Google addresses go to the sign-in. */
+export const GMAIL: MailProvider = {
+  id: "gmail", name: "Gmail", letter: "G", example: "you@gmail.com",
+  domains: [], mx: [],
+  imap: ep("imap.gmail.com", 993), smtp: ep("smtp.gmail.com", 465),
+  guide: {
+    title: "Gmail with an app password",
+    why: "This connects your own mailbox without setting up Sign in with Google.",
+    steps: ["Turn on 2-Step Verification in your Google Account.", "Open App passwords and create one named OmniKrux.", "Paste the code Google shows into App password below."],
+    link: "https://myaccount.google.com/apppasswords",
+    revoke: { text: "Remove it later under App passwords in your Google Account.", link: "https://myaccount.google.com/apppasswords" },
+    limits: ["Mail only. Google Calendar needs Sign in with Google.", "A work or school account may have app passwords turned off. Then ask the person who runs OmniKrux."],
+  },
+};
+
 /** The sign-in domains that have their own sign-in button instead of a form. */
 export const SIGN_IN_DOMAINS: Record<"microsoft" | "google", string[]> = {
   microsoft: ["outlook.com", "hotmail.com", "live.com", "msn.com", "office365.com"],

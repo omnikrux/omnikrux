@@ -2,7 +2,9 @@
 text, stamped), the separate settings (only what was sent), a connection's switches (a list)."""
 
 import asyncio
+from datetime import datetime
 
+from omnikrux.assistant.models import Conversation
 from tests.assistant.test_turns import serve
 
 SETTINGS = "/api/assistant/settings"
@@ -99,3 +101,14 @@ async def test_a_first_switch_save_is_refused_when_one_was_saved_meanwhile(asst,
     assert code(late) == (409, "changed")
     [kept] = (await ada.get("/api/assistant/connections")).json()
     assert kept["groups"] == READ
+
+
+async def test_the_settings_say_how_old_the_oldest_chat_is(asst, as_role):
+    admin = await as_role()
+    assert (await admin.get(SETTINGS)).json()["oldest_chat"] is None
+    async with asst.app.state.sessionmaker() as session:
+        session.add(
+            Conversation(id="t-old", person="u-ada", title="t", updated_at=datetime(2026, 1, 2, 3))
+        )
+        await session.commit()
+    assert (await admin.get(SETTINGS)).json()["oldest_chat"] == "2026-01-02T03:00:00Z"

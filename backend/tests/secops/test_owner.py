@@ -36,5 +36,12 @@ async def test_an_owner_is_a_person_by_id_with_a_due_date(sec, app_for):
     assert kept.json()["owner_id"] == "u-bob" and kept.json()["due"] is None
     cleared = await operator.patch(url, json={"owner_id": None})
     assert cleared.json()["owner"] is None and cleared.json()["owner_id"] is None
+    # The record of the removal keeps who had it.
+    record = sec.hub.audit[-1]
+    assert (record["action"], record["details"]["was"], record["details"]["owner"]) == (
+        "secops_owner_set",
+        "Bob Builder",
+        None,
+    )
     viewer = await app_for("viewer", "u-vic")
     assert (await viewer.patch(url, json={"owner_id": "u-bob"})).status_code == 403

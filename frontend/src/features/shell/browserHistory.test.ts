@@ -292,3 +292,12 @@ it("#/monitoring/incidents pushes from a dashboard, so Back returns to it, and r
  go("#/monitoring/incidents");
  expect(tab().back.length).toBe(steps);
 });
+
+it("opens the audit log with the filters of its address and keeps the address in step", () => {
+  history.replaceState(null, "", "#/audit?who=local&from=2026-11-07");
+  const {result} = renderHook(() => { const {ws,dispatch} = useWorkspace(null); return {ws, dispatch, nav: useTabNav(ws,dispatch)}; });
+  expect(result.current.ws.audit.filters).toMatchObject({ who: "local", from: "2026-11-07", to: "" });
+  expect(location.hash).toBe("#/audit?who=local&from=2026-11-07");
+  act(() => result.current.dispatch({ type: "auditFilters", filters: { ...result.current.ws.audit.filters, who: "" } }));
+  expect(location.hash).toBe("#/audit?from=2026-11-07");
+});

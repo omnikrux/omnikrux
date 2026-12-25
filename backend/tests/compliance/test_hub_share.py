@@ -121,3 +121,28 @@ async def test_work_has_given_tasks_by_role_and_each_person_their_own(comp, app_
     assert [i["id"] for i in me.json()["items"]] == ["task:m"]
     nobody = await (await app_for(None, person="u-ada", email=ME)).get("/internal/hub/work")
     assert nobody.json() == {"items": [], "partial": []}
+
+
+async def test_attention_says_who_has_an_issue_only_when_asked(comp, app_for):
+    facts_are(comp, FRESH)
+    await (await app_for()).post("/api/compliance/scans")
+    viewer = await app_for("viewer")
+
+    async def rows(**params):
+        got = (await viewer.get("/internal/hub/attention", params=params)).json()
+        AttentionAnswer.model_validate(got)
+        return {i["id"]: i for i in got["items"]}
+
+    assert not any({"owner", "can_own"} & set(i) for i in (await rows()).values())  # an older hub
+    before = (await rows(owners="1"))["H12:all"]
+    assert before["can_own"] and "owner" not in before
+    op = await app_for("operator")
+    made = await op.post("/api/compliance/tasks", json={"check": "H12", "owner_id": "u-bob"})
+    assert made.status_code == 200, made.text
+    after = (await rows(owners="1"))["H12:all"]
+    assert after["owner"] == {"id": "u-bob", "name": "Bob Builder"} and after["can_own"]
+    edit = {"owner_id": None, "version": made.json()["version"]}  # taken back
+    back = await op.patch(f"/api/compliance/tasks/{made.json()['id']}", json=edit)
+    assert back.status_code == 200, back.text
+    free = (await rows(owners="1"))["H12:all"]
+    assert free["can_own"] and "owner" not in free
