@@ -507,7 +507,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           {noticeBody}
         </div>
       )}
-      {panel && <EventPanel key={panel.event?.key ?? `new-${panel.slot?.day}-${panel.slot?.time}`} calendars={calendars} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onOpenSettings={settings} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
+      {panel && <EventPanel key={panel.event?.key ?? `new-${panel.slot?.day}-${panel.slot?.time}`} calendars={calendars} none={events.data?.calendars.length === 0} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onOpenSettings={settings} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
       {winPanel && (
         <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} live={[...(windows.data ?? []), ...(allWindows.data ?? [])].find(x => x.id === winPanel.window?.id)} kind={winPanel.kind} day={today} zone={zone} rota={data.rota ?? []} tasks={data.tasks} channels={channels.data}
           onOpenChannels={() => onOpenSettings("channels")} onClose={() => { clearLink(); setWinPanel(null); }} onChanged={() => void refresh()} />

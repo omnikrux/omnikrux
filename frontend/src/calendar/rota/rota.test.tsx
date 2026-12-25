@@ -489,7 +489,7 @@ describe("On call, load problems and busy saves", () => {
   });
 
   it("month and week views say nothing about who is on call when the rota is unknown (CA-4)", () => {
-    const base = { show: { oncall: true }, zone: "UTC" } as unknown as ViewData;
+    const base = { show: { oncall: true }, zone: "UTC", query: "" } as unknown as ViewData;
     expect(onCallLine({ ...base, rota: undefined }, "2026-12-02")).toBeNull();
     const shift = { person_id: "p", name: "Elena", starts_at: "2026-12-01T00:00:00Z", ends_at: "2026-12-05T00:00:00Z" };
     expect(onCallLine({ ...base, rota: [shift] } as unknown as ViewData, "2026-12-02")).toBe("Elena");

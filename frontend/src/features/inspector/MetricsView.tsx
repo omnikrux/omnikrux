@@ -93,11 +93,12 @@ export function MetricsView({ clusterId, ns, name, podStatus }: { clusterId: str
   if (hidden) return <div className={s.state} role="alert"><span className={s.err}>{hidden}</span></div>;
   const m = q.data;
   if (m === undefined || snap.awaiting) return <div className={s.state} role="status">Loading metrics…</div>;
+  const link = explore && <> <a href={podExploreHash(ns, name)}>Open in Monitoring</a></>;
   if (m.state !== "ok") {
     if (podStatus && podStatus !== "Running") {
-      return <div className={s.state} role="status"><span>This pod is not running ({podStatus}), so it has no metrics.</span></div>;
+      return <div className={s.state} role="status"><span>This pod is not running ({podStatus}), so it has no metrics.{link}</span></div>;
     }
-    return <div className={s.state} role="status"><span>{m.message ?? "Metrics aren't available for this pod."}</span></div>;
+    return <div className={s.state} role="status"><span>{m.message ?? "Metrics aren't available for this pod."}{link}</span></div>;
   }
   const staleTitle = `Measured ${formatAge(m.at, new Date(now))} ago; metrics-server has nothing newer.`;
   return (
@@ -106,7 +107,7 @@ export function MetricsView({ clusterId, ns, name, podStatus }: { clusterId: str
         <b className={k.hd}>Usage</b>
         Measured {formatAge(m.at, new Date(now))} ago over {formatWindow(m.window_s)}
         {m.stale && ". metrics-server has nothing newer."}
-        {explore && <> <a href={podExploreHash(ns, name)}>Open in Monitoring</a></>}
+        {link}
       </div>
       <ResizableInspectorTable tableKey="inspector:pod-metrics" columns={POD_COLUMNS} className={k.t} view={`${clusterId}/${ns}/${name}`}>
         <tbody>

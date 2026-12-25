@@ -310,6 +310,18 @@ describe("metrics tab", () => {
     expect(await screen.findByText("This pod is not running (CrashLoopBackOff), so it has no metrics.")).toBeTruthy();
   });
 
+  it.each([["CrashLoopBackOff"], ["Running"]])("links to Monitoring when there are no metrics (%s pod)", async (status) => {
+    const metrics = answer(() => json(metricsBody({ state: "unavailable", message: "No metrics yet", containers: [] })));
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/hub/me") return json({ grants: [{ app: "monitoring", role: "viewer", scope: null }] });
+      if (url === "/api/hub/apps") return json({ hub: { version: "1" }, apps: [{ id: "monitoring" }], available: [] });
+      return metrics(url);
+    }));
+    wrap(<Inspector row={{ ...row(), columns: { status } }} provider="aks" />);
+    fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
+    expect((await screen.findByRole("link", { name: "Open in Monitoring" })).getAttribute("href")).toContain("payments-api-1");
+  });
+
   it("a failed request hides the numbers with the out-of-date copy", async () => {
     vi.stubGlobal("fetch", answer(() => json({ detail: "Bad gateway" }, 502)));
     wrap(<Inspector row={row()} provider="aks" />);

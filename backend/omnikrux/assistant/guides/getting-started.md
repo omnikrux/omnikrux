@@ -29,18 +29,18 @@ OmniKrux is a hub plus apps, each in its own container. The hub holds the shell,
 From a checkout of the repository, make the join keys and start the hub and every app. Each app has its own join key, a secret it shares only with the hub, so the hub knows which app is calling and an app can act only as itself:
 
 ```bash
-for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE SECOPS ASSISTANT; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
+for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE SECOPS ASSISTANT AGENTS; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
 docker compose --profile all up -d --build
 ```
 
 Windows PowerShell:
 
 ```powershell
-"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS","ASSISTANT" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
+"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS","ASSISTANT","AGENTS" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
 docker compose --profile all up -d --build
 ```
 
-You only need a key for each app you start; the loop above makes all eight, which is the easy way. A key you leave out is fine: the hub starts without that app and logs which apps have no key. An app with no key stops at start, and `docker compose logs <app>` says which variable to set. Each key you do set must be at least 32 characters and different from the others; the hub refuses to start otherwise and says which key is wrong.
+You only need a key for each app you start; the loop above makes all nine, which is the easy way (`AGENTS` is for the agent terminal, which `all` does not start). A key you leave out is fine: the hub starts without that app and logs which apps have no key. An app with no key stops at start, and `docker compose logs <app>` says which variable to set. Each key you do set must be at least 32 characters and different from the others; the hub refuses to start otherwise and says which key is wrong.
 
 Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace that line in `.env` with one line per app you run. Until you do, the hub stops and says so. An `.env` made before the Compliance app, the Security app or the Assistant needs `OMNIKRUX_JOIN_KEY_COMPLIANCE`, `OMNIKRUX_JOIN_KEY_SECOPS` or `OMNIKRUX_JOIN_KEY_ASSISTANT`, each made the same way; that app waits until you add it. Cloud's key is `INFRA` and Security's is `SECOPS`.
 

@@ -18,7 +18,7 @@ OmniKrux is a web console for your infrastructure that runs on your own machine 
 | App | What you get |
 | --- | --- |
 | **Kubernetes** | Every cluster and every kind, custom resources included. Live logs, shells, port-forwards, CPU and memory. Changes (edit, scale, restart, roll back, drain, delete) are shown as a diff first and run only after you confirm. |
-| **Monitoring** | Connects to the Prometheus and Loki you already run. Ready-made views, your own dashboards, Explore for metrics and logs, and alerts. Imports dashboards from a file or straight from Grafana. |
+| **Monitoring** | Connects to the Prometheus and Loki you already run. Ready-made views, your own dashboards, Explore for metrics and logs, alerts and incidents. Imports dashboards from a file or straight from Grafana. |
 | **Email** | Your own mail accounts: read, search, write and send, with invites that reach Calendar. |
 | **Calendar** | Meetings, tasks and on call, with freezes that Kubernetes and Monitoring respect. |
 | **Cloud** | Connects Azure, AWS, Google Cloud, Oracle Cloud, Hetzner and DigitalOcean, grades their security, and finds the Kubernetes clusters of the first four for you. |
@@ -26,6 +26,7 @@ OmniKrux is a web console for your infrastructure that runs on your own machine 
 | **Security** | Findings from your clusters and accounts in one list. |
 | **Assistant** | Answers questions about what the other apps show, using a model you choose. |
 | **Today** | One page across the apps you installed: what needs attention, what changed, your work. |
+| **Agent terminal** | Terminals and agent programs on your server, in your browser. Off by default: start it with `--profile agents`. |
 | **Audit** | A record of every change, shell and secret reveal, with how it ended. |
 
 Everything works from the keyboard: `Ctrl K` opens commands, `:` jumps to a kind, `?` lists every shortcut.
@@ -42,23 +43,33 @@ Linux and macOS:
 
 ```bash
 git clone https://github.com/omnikrux/omnikrux.git && cd omnikrux
-for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE SECOPS ASSISTANT; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
+for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE SECOPS ASSISTANT AGENTS; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
 ```
 
 Windows PowerShell:
 
 ```powershell
 git clone https://github.com/omnikrux/omnikrux.git; cd omnikrux
-"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS","ASSISTANT" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
+"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS","ASSISTANT","AGENTS" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
 ```
 
-You only need a key for each app you start; the one-line loop above makes all eight, which is the easy way. The hub runs with any of them, or none. An app with no key stops at start and its log says which one to set (`docker compose logs <app>`); a missing key never stops the hub. The hub logs the apps that have no key. Cloud's key is `INFRA` and Security's is `SECOPS`.
+You only need a key for each app you start; the one-line loop above makes all nine, which is the easy way (`AGENTS` is for the agent terminal, which `all` does not start). The hub runs with any of them, or none. An app with no key stops at start and its log says which one to set (`docker compose logs <app>`); a missing key never stops the hub. The hub logs the apps that have no key. Cloud's key is `INFRA` and Security's is `SECOPS`.
 
 Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with one line per app you run. The hub then refuses that single key and says so.
 
-Upgrading an install that already has its own join keys: for an app you add later (`COMPLIANCE`, `SECOPS`, `ASSISTANT`), add its line with a new key of its own. That app waits until you do.
+Upgrading an install that already has its own join keys: for an app you add later (`COMPLIANCE`, `SECOPS`, `ASSISTANT`, or `AGENTS` for the agent terminal), add its line with a new key of its own. That app waits until you do.
 
 **2. Build and start it**
+
+There are no ready-made images yet, so Compose builds from source.
+
+To start small, with only Kubernetes, you need just `OMNIKRUX_JOIN_KEY_KUBERNETES` in `.env`:
+
+```bash
+docker compose --profile kubernetes up -d --build
+```
+
+For every app:
 
 ```bash
 docker compose --profile all up -d --build

@@ -165,3 +165,15 @@ async def test_work_scrubs_names_in_an_identity_finding_for_a_viewer(sec, app_fo
     assert "@" not in viewer[0]["title"] + viewer[0]["detail"]
     operator = (await (await app_for("operator", "u-bob")).get("/internal/hub/work")).json()
     assert "ann@example.com" in operator["items"][0]["title"]
+
+
+async def test_related_names_the_cluster(sec, app_for):
+    live = finding(1, "clusters", "high")
+    live.repo_id, live.place = "cluster:c1", "c1/shop/Deployment/web"
+    named = ClusterSummary(cluster_id="c1", name="prod-eu", read_at=dt.datetime(2026, 12, 1))
+    await seed(sec, live, named)
+    got = await (await app_for("viewer")).get(
+        "/internal/hub/related", params={"kind": "cluster", "cluster": "c1"}
+    )
+    (item,) = got.json()["items"]
+    assert item["detail"] == "prod-eu/shop/Deployment/web"

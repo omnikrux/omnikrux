@@ -2,6 +2,14 @@
   position: relative;
 }
 
+/* Below the table's 30px column header; opaque, as the text runs under it. */
+.top {
+  position: sticky;
+  top: 30px;
+  z-index: 1;
+  background: color-mix(in srgb, var(--surf) 60%, var(--bg));
+}
+
 /* The editing bar sits where Copy sits when reading, so the switch reads as the same YAML,
    now open for changes. A focus-coloured rule along its left says so. */
 .bar {
