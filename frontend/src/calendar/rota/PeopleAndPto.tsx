@@ -218,7 +218,7 @@ export default function PeopleAndPto({ people, pto, item, settings, rota, today,
                 </div>
               ) : (
                 <div className={styles.dialog} role="alertdialog" aria-label="Remove person" style={{ margin: "0 16px 16px" }}>
-                  <span>Remove {removing.name} from the people list?{off > 0 && ` This also deletes ${off === 1 ? "one entry" : `${off} entries`} of their days off for good, past ones too.`}</span>
+                  <span>Remove {removing.name} from the people list?{off > 0 && ` ${removing.account_id ? "This works only once their account is gone from OmniKrux. It" : "This"} also deletes ${off === 1 ? "one entry" : `${off} entries`} of their days off for good, past ones too.`}</span>
                   {rError && <p className={styles.err} role="alert">{rError}</p>}
                   <div className={styles.row}>
                     <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void dropP(removing)}>Yes, remove person</button>

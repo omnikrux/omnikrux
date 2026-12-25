@@ -61,12 +61,13 @@ def writer(request: Request) -> Identity:
     return require(request, "calendar", "operator") if who.kind != "user" else who
 
 
-async def roles(hub, ids: list[str]) -> dict[str, set[str]]:
-    """What each account may do in Calendar, signed in lately or not; 503 when the hub can't say."""
+async def roles(hub, ids: list[str], standing: bool = True) -> dict[str, set[str]]:
+    """What each account may do in Calendar, signed in lately or not (`standing`); 503 when the
+    hub can't say."""
     held: dict[str, set[str]] = {}
     try:
         for n in range(0, len(ids), 1000):  # the hub's limit for one call
-            sent = {"refs": [], "ids": ids[n : n + 1000], "standing": True}
+            sent = {"refs": [], "ids": ids[n : n + 1000], "standing": standing}
             by_id = (await hub.call("POST", "/internal/people/check", sent))["by_id"]
             for i, grants in by_id.items():
                 held[i] = set().union(*(SATISFIES[g["role"]] for g in grants or ()))
@@ -81,10 +82,12 @@ async def state_of_new(hub, p: Person) -> str:
     everyone = await team.people(hub)
     held = await roles(hub, [a["id"] for a in everyone])
     own = held.pop(p.account_id, set())
-    others = {a.get("kind") for a in everyone if a["id"] != p.account_id}
-    # one person's install: beside their own account only the emergency one, theirs too
-    if "admin" in own and not approver_of(p) and others <= {"break_glass"}:
-        return "approved"
+    if "admin" in own and not approver_of(p):
+        # every install has an emergency account, so for the only admin it is no second person
+        # unless it is set as their approver
+        for a in everyone:
+            if a.get("kind") == "break_glass":
+                held.pop(a["id"], None)
     answers = any("admin" in r for r in held.values()) or "viewer" in held.get(
         approver_of(p) or "", ()
     )
@@ -143,6 +146,8 @@ async def new_record(request: Request, session: AsyncSession) -> Person:
     account = next((a for a in everyone if a["id"] == who.person), None)
     if account is None:
         raise fail(403, "no_account", "Your account is no longer in OmniKrux.")
+    if await old_me(session):  # theirs or not is settled when a person opens the page
+        raise fail(409, "open_first", "Open People and PTO in Calendar once, then ask again.")
     base = name = team.shown(account["name"], account["email"])[:76]
     taken = {p.name.casefold(): p.account_id for p in await session.scalars(select(Person))}
     if name.casefold() in taken and not taken[name.casefold()]:
@@ -245,10 +250,8 @@ async def set_time_off(person_id: str, body: TimeOffIn, request: Request, sessio
         changed = [k for k in TimeOffIn.model_fields if k != "version" and getattr(p, k) != getattr(body, k)]  # fmt: skip
         if body.account_id and body.account_id == body.approver_id:
             raise fail(422, "own_approver", "Nobody approves their own days off.")
-        if is_own(who, p) and approver_of(p) and {"account_id", "approver_id"} & set(changed):
-            # else an admin nobody else could answer for would approve themselves
-            message = "Another Calendar admin has to change who approves your days off."
-            raise fail(403, "own_approver", message)
+        if {"account_id", "approver_id"} & set(changed):
+            check_own_approver(who, p)
         if "account_id" in changed:
             # They are private to that account, whoever gets the record next. This also keeps an
             # admin from moving their own request away from themselves to approve it.
@@ -286,6 +289,14 @@ async def set_time_off(person_id: str, body: TimeOffIn, request: Request, sessio
         return await run_audited(
             request, session, "calendar_person_change", "person", p.name, details, work
         )
+
+
+def check_own_approver(who: Identity, p: Person) -> None:
+    """Nobody drops their own approver: an admin nobody else could answer for would then
+    approve themselves."""
+    if is_own(who, p) and approver_of(p):
+        message = "Another Calendar admin has to change who approves your days off."
+        raise fail(403, "own_approver", message)
 
 
 async def find_person(session: AsyncSession, person_id: str) -> Person:
@@ -636,7 +647,8 @@ async def attention(request: Request) -> list[dict]:
         set_for = {t.id: approver_of(people[t.person_id]) for t in asked if t.person_id in people}
         others = {a for a in set_for.values() if a and a != who.person}
         try:
-            held = await roles(request.app.state.hub, sorted(others)) if others else {}
+            # not `standing`: whoever left through their company would hide it from every admin
+            held = await roles(request.app.state.hub, sorted(others), False) if others else {}
         except HTTPException:
             held = {}  # not known: better one admin too many than nobody
         asked = [t for t in asked if "viewer" not in held.get(set_for.get(t.id) or "", ())]

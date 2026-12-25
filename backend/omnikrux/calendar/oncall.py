@@ -188,6 +188,7 @@ async def remove_person(person_id: str, request: Request, session: Session) -> N
         days = await session.scalar(select(Pto.id).where(Pto.person_id == p.id).limit(1))
         if p.account_id or days:
             require(request, "calendar", "admin")
+        time_off.check_own_approver(identity_of(request), p)
         if p.account_id and days:
             accounts = await team.people(request.app.state.hub)
             if p.account_id in {a["id"] for a in accounts}:

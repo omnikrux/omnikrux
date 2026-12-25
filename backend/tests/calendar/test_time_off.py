@@ -154,10 +154,21 @@ async def test_one_person_with_the_emergency_account_too_does_not_wait_for_thems
     cal.hub.team[-1]["kind"] = "break_glass"
     row = (await cal.client.post(f"{API}/pto", json=DAYS)).json()
     assert row["state"] == "approved"
-    # set as approver, or with anyone else who could be asked, it is an ask again
+    # the same with people who can't answer; set as approver, the emergency account does
     assert (await cal.client.delete(f"{API}/pto/{row['id']}")).status_code == 204
     cal.hub.join("Vic")
-    assert (await cal.client.post(f"{API}/pto", json=DAYS)).json()["state"] == "requested"
+    row = (await cal.client.post(f"{API}/pto", json=DAYS)).json()
+    assert row["state"] == "approved"
+    assert (await cal.client.delete(f"{API}/pto/{row['id']}")).status_code == 204
+    ada = f"{API}/people/{row['person_id']}"
+    [p] = (await cal.client.get(f"{API}/people")).json()
+    body = {"account_id": "u-ada", "approver_id": "u-glass", "version": p["time_off_version"]}
+    assert (await cal.client.put(f"{ada}/time-off", json=body)).status_code == 200
+    row = (await cal.client.post(f"{API}/pto", json=DAYS)).json()
+    assert row["state"] == "requested"
+    # and starting again with a new record doesn't drop the approver
+    assert (await cal.client.delete(f"{API}/pto/{row['id']}")).status_code == 204
+    assert (await cal.client.delete(ada)).json()["detail"]["code"] == "own_approver"
 
 
 async def test_two_answers_the_second_is_told_and_a_rejection_says_why(team):
@@ -225,7 +236,10 @@ async def test_the_approver_sees_on_call_and_who_is_away_on_today(team):
     assert (await attention(team, who("lee")))[0]["severity"] == "info"
     for other in (who("ada", "admin"), who("vic"), who("ana"), who("lee", None)):
         assert await attention(team, other) == []  # Lee is set, so it is not an admin's to do
-    team.hub.roles["u-lee"] = None  # Lee can't open Calendar any more
+    team.hub.away = {"u-lee"}  # gone a while, perhaps for good: the admins hear of it too
+    assert len(await attention(team, who("ada", "admin"))) == 1
+    assert len(await attention(team, who("lee"))) == 1
+    team.hub.away, team.hub.roles["u-lee"] = set(), None  # Lee can't open Calendar any more
     assert len(await attention(team, who("ada", "admin"))) == 1
 
 
@@ -376,6 +390,9 @@ async def test_the_assistant_waits_until_the_old_me_is_settled(cal):
     await old_me(cal)
     ada = machine("assistant", "u-ada", "admin")
     early = await cal.client.post(f"{API}/pto/plan", json=DAYS, headers=ada)
+    assert early.json()["detail"]["code"] == "open_first"
+    token = machine("token", "u-ada", "admin")
+    early = await cal.client.post(f"{API}/pto", json=DAYS, headers=token)
     assert early.json()["detail"]["code"] == "open_first"
     await cal.client.get(f"{API}/people")
     plan = await cal.client.post(f"{API}/pto/plan", json=DAYS, headers=ada)

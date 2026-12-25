@@ -330,9 +330,6 @@ async def plan_pto_create(body: Body, request: Request, session: Session) -> dic
     data = _merged(time_off.PtoIn, {}, body)
     p = await time_off.record_of(session, identity_of(request).person)
     if p is None:
-        if await time_off.old_me(session):  # theirs or not is settled when a person opens the page
-            message = "Open People and PTO in Calendar once, then ask again."
-            raise fail(409, "open_first", message)
         p = await time_off.new_record(request, session)
     await time_off.refuse_overlap(session, p.id, data, None)
     waits = await time_off.state_of_new(request.app.state.hub, p) == "requested"

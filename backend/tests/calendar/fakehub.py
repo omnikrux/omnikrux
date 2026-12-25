@@ -35,6 +35,7 @@ class FakeHub:
         default_factory=lambda: [{"id": "u-ada", "name": "Ada", "email": "ada@example.test"}]
     )
     roles: dict[str, str | None] = field(default_factory=lambda: {"u-ada": "admin"})
+    away: set[str] = field(default_factory=set)  # no sign-in lately: only `standing` counts them
     team_down: bool = False
 
     def join(self, name: str, role: str | None = "viewer") -> None:
@@ -98,7 +99,9 @@ class FakeHub:
 
         @api.post("/internal/people/check")
         async def check(request: Request) -> dict:
-            held = {i: hub.roles.get(i) for i in (await request.json())["ids"]}
+            body = await request.json()
+            hidden = set() if body.get("standing") else hub.away
+            held = {i: None if i in hidden else hub.roles.get(i) for i in body["ids"]}
             return {
                 "grants": {},
                 "by_id": {
