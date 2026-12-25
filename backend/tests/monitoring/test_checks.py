@@ -192,7 +192,7 @@ async def test_an_expired_certificate_and_a_timeout_say_so():
     def slow(request):
         raise httpx.ReadTimeout("slow")
 
-    assert (await run(fake(slow))).error == "The site did not answer in 10 seconds"
+    assert (await run(fake(slow))).error == "The site did not answer in time"
 
 
 async def test_a_closed_local_port_is_refused_for_real():
@@ -246,6 +246,7 @@ async def test_a_failing_check_opens_one_incident_and_it_settles_when_back(monit
     await services.checks.record(c.id, GOOD, T0 + timedelta(minutes=5))
     await watch.tick(T0 + timedelta(minutes=5))
     assert "Back to OK" in [e.text for e in await services.incidents.events(inc.id)]
+    await services.checks.record(c.id, GOOD, T0 + timedelta(minutes=5) + SETTLE)  # still looked at
     await watch.tick(T0 + timedelta(minutes=5) + SETTLE)
     assert (await services.incidents.get(inc.id)).closed_at is not None
 
@@ -357,3 +358,57 @@ async def test_below_admin_the_address_shows_only_scheme_and_host(monitoring_app
 
 def test_the_input_trims_and_needs_a_web_address():
     assert CheckIn(name=" a ", url=" https://x.test ").url == "https://x.test"
+
+
+async def test_two_failures_ten_seconds_apart_count_once(monitoring_app):
+    _, app = monitoring_app
+    store = app.state.monitoring.checks
+    c = await made(app.state.monitoring)
+    await store.record(c.id, BAD, T0)
+    await store.record(c.id, BAD, T0 + timedelta(seconds=10))
+    assert (await store.get(c.id)).state != "failing"
+    await store.record(c.id, BAD, T0 + timedelta(seconds=40))
+    assert (await store.get(c.id)).state == "failing"
+
+
+async def test_a_rename_keeps_what_the_check_knows(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    c = await made(services)
+    await fail(services, c, T0)
+    await services.checks.change(c.id, {"name": "Shop"}, T0 + timedelta(minutes=1))
+    assert (await services.checks.get(c.id)).state == "failing"
+
+
+async def test_nobody_looking_is_not_fine_and_does_not_settle(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    c = await made(services)
+    await fail(services, c, T0)
+    await watch.tick(T0 + timedelta(minutes=1))
+    [inc] = await services.incidents.watched()
+    await services.checks.record(c.id, GOOD, T0 + timedelta(minutes=5))
+    await watch.tick(T0 + timedelta(minutes=5))
+    await watch.tick(T0 + timedelta(hours=3))  # OmniKrux was off: no answer since
+    assert (await services.incidents.get(inc.id)).closed_at is None
+
+
+async def test_a_site_down_and_its_certificate_are_two_incidents(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services, open_for="warning")
+    c = await made(services)
+    soon = Result(True, 200, 5, None, T0 + timedelta(days=5))
+    await services.checks.record(c.id, soon, T0)
+    await watch.tick(T0)
+    await fail(services, c, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    assert len(await services.incidents.watched()) == 2
+
+
+async def test_the_expected_redirect_is_the_answer():
+    def go(request):
+        return httpx.Response(301, headers={"location": "http://169.254.169.254/"})
+
+    assert (await run(fake(go), expect_status=301)).ok

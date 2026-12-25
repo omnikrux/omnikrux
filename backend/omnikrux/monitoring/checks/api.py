@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnikrux.monitoring.addresses import BLOCKED, resolves_blocked
 from omnikrux.monitoring.audit import begin_change, finish_change
-from omnikrux.monitoring.checks.store import CheckStore
+from omnikrux.monitoring.checks.store import CheckStore, overdue
 from omnikrux.monitoring.made import who_of
 from omnikrux.monitoring.models import CheckChangeRow, CheckRow, now, utc
 from omnikrux.security.identity import can, identity_of
@@ -43,8 +43,15 @@ class CheckIn(BaseModel):
     @field_validator("url")
     @classmethod
     def _web(cls, value: str) -> str:
-        parts = urlsplit(value)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
+        try:
+            parts = urlsplit(value)
+            ok = parts.scheme in ("http", "https") and parts.hostname
+            if ok:
+                parts.port  # noqa: B018  (a port above 65535 raises ValueError)
+                parts.hostname.encode("idna")  # a host label over 63 characters raises
+        except ValueError:  # UnicodeError is one
+            ok = False
+        if not ok:
             raise ValueError("Give a web address that starts with http:// or https://.")
         return value
 
@@ -105,7 +112,6 @@ def _admin(request: Request) -> bool:
 
 def _out(row: CheckRow, admin: bool, at: datetime) -> CheckOut:
     parts = urlsplit(row.url)
-    last = utc(row.last_at)
     return CheckOut(
         id=row.id,
         name=row.name,
@@ -119,10 +125,8 @@ def _out(row: CheckRow, admin: bool, at: datetime) -> CheckOut:
         paused=row.paused,
         state=row.state,  # type: ignore[arg-type]
         state_since=utc(row.state_since),
-        overdue=not row.paused
-        and last is not None
-        and at - last > 2 * timedelta(minutes=row.every_minutes) + timedelta(seconds=30),
-        last_at=last,
+        overdue=overdue(row, at),
+        last_at=utc(row.last_at),
         last_ok_at=utc(row.last_ok_at),
         last_status=row.last_status,
         last_ms=row.last_ms,
@@ -160,6 +164,9 @@ async def _audited(request, action, name, details, change):
     except BaseException:
         await finish_change(request, record, False, "failed")
         raise
+    if done is None or done is False:  # gone while the change was made: it did not happen
+        await finish_change(request, record, False, "not found")
+        return done
     await finish_change(request, record, True)
     return done
 
@@ -188,7 +195,7 @@ async def add_check(body: CheckIn, request: Request) -> CheckOut:
 async def get_check(id: str, request: Request) -> CheckDetail:
     row = await _found(request, id)
     store = request.app.state.monitoring.incidents
-    held = await store.holding(f"check:{id}")
+    held = await store.holding(f"check:{id}") or await store.holding(f"check:{id}:cert")
     changes = [_change(c) for c in await _store(request).changes(id)]
     return CheckDetail(
         **_out(row, _admin(request), now()).model_dump(),

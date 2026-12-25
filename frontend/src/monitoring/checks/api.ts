@@ -60,6 +60,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new Error(NETWORK_MESSAGE);
   }
   if (!res.ok) throw new Error(await wordsOf(res, UNREADABLE_ANSWER));
+  if (res.status === 204) return undefined as T;
   try { return (await res.json()) as T; } catch { throw new Error(UNREADABLE_ANSWER); }
 }
 
@@ -81,7 +82,7 @@ const keys = { all: ["monitoring", "checks"] as const, one: (id: string) => ["mo
 const REFETCH_MS = 15_000;
 
 export const useChecks = () =>
-  useQuery<{ items: Check[] }, Error>({ queryKey: keys.all, queryFn: ({ signal }) => request("GET", "", undefined, signal), refetchInterval: REFETCH_MS, retry: false });
+  useQuery<Check[], Error>({ queryKey: keys.all, queryFn: ({ signal }) => request("GET", "", undefined, signal), refetchInterval: REFETCH_MS, retry: false });
 export const useCheck = (id: string | null) =>
   useQuery<CheckDetail, Error>({ queryKey: keys.one(id ?? ""), queryFn: ({ signal }) => request("GET", `/${enc(id ?? "")}`, undefined, signal), enabled: id !== null, refetchInterval: REFETCH_MS, retry: false });
 

@@ -29,7 +29,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 EVERY_SECONDS = 5.0
-TIMEOUT = 10.0
+TIMEOUT = 10.0  # one call, connecting or reading
+TOTAL = 20.0  # a check with all its redirects
 AT_ONCE = 10
 REDIRECTS = 5
 BODY_MAX = 1_000_000
@@ -37,6 +38,7 @@ BLOCKED = (
     "The address leads to a cloud metadata or link-local address, which OmniKrux does not call"
 )
 EXPIRED = "The certificate has expired"
+COMPRESSED = "The page came compressed, so its text could not be read"
 
 
 def _cert_ends(response: httpx.Response) -> datetime | None:
@@ -49,10 +51,8 @@ def _cert_ends(response: httpx.Response) -> datetime | None:
 
 
 def _words(exc: Exception) -> str:
-    if isinstance(exc, httpx.TimeoutException):
-        return "The site did not answer in 10 seconds"
-    if isinstance(exc, httpx.TooManyRedirects):
-        return "The site redirects too many times"
+    if isinstance(exc, httpx.TimeoutException | TimeoutError):
+        return "The site did not answer in time"
     cause = exc.__cause__ or exc.__context__
     while cause is not None and not isinstance(
         cause, ssl.SSLCertVerificationError | ConnectionRefusedError | socket.gaierror
@@ -70,33 +70,42 @@ def _words(exc: Exception) -> str:
 async def run_check(http: httpx.AsyncClient, row: CheckRow) -> Result:
     http.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))  # no cookies, ever
     url, began, cert = row.url, time.monotonic(), None
+    status = ms = None
+    body = ""
     try:
-        for hop in range(REDIRECTS + 1):
-            if await resolves_blocked(url):
-                return Result(False, error=BLOCKED)
-            request = http.build_request("GET", url)
-            async with asyncio.timeout(TIMEOUT):
+        async with asyncio.timeout(TOTAL):  # all hops together, not each one
+            for _ in range(REDIRECTS + 1):
+                if await resolves_blocked(url):
+                    return Result(False, error=BLOCKED, cert_ends_at=cert)
+                request = http.build_request("GET", url, headers={"accept-encoding": "identity"})
                 response = await http.send(request, stream=True)
                 try:
-                    cert = _cert_ends(response) or cert
-                    if response.is_redirect and response.headers.get("location"):
+                    ends = _cert_ends(response)
+                    cert = min((c for c in (cert, ends) if c), default=None)  # the soonest end
+                    # a redirect is followed unless it is the answer the check expects
+                    if (
+                        response.is_redirect
+                        and response.headers.get("location")
+                        and response.status_code != row.expect_status
+                    ):
                         url = urljoin(url, response.headers["location"])
                         continue
                     status = response.status_code
                     ms = int((time.monotonic() - began) * 1000)
-                    body = ""
                     if row.expect_text:
+                        if response.headers.get("content-encoding", "identity") != "identity":
+                            return Result(False, status, ms, COMPRESSED, cert)
                         data = b""
                         async for part in response.aiter_bytes():
                             data += part
                             if len(data) >= BODY_MAX:
                                 break
                         body = data[:BODY_MAX].decode("utf-8", "replace")
+                    break
                 finally:
                     await response.aclose()
-            break
-        else:
-            return Result(False, error="The site redirects too many times")
+            else:
+                return Result(False, error="The site redirects too many times", cert_ends_at=cert)
     except (httpx.HTTPError, TimeoutError, ValueError) as exc:
         return Result(False, error=_words(exc), cert_ends_at=cert)
     good = status == row.expect_status if row.expect_status else 200 <= status < 400
@@ -125,6 +134,8 @@ class CheckRunner:
         self._task: asyncio.Task | None = None
         self._limit = asyncio.Semaphore(AT_ONCE)
         self._busy: set[str] = set()  # a slow call is never started twice
+        self._running: set[asyncio.Task] = set()
+        self._tls = ssl.create_default_context()  # built once: building it takes real time
 
     def start(self) -> None:
         if self.enabled and (self._task is None or self._task.done()):
@@ -132,29 +143,38 @@ class CheckRunner:
 
     async def stop(self) -> None:
         task, self._task = self._task, None
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        calls = [task, *self._running] if task is not None else list(self._running)
+        for call in calls:
+            call.cancel()
+        await asyncio.gather(*calls, return_exceptions=True)
 
     async def _loop(self) -> None:
         while True:
             try:
-                await self.tick(self._clock())
+                await self.tick(self._clock(), wait=False)
             except Exception:
                 log.exception("The check runner failed this round; it tries again")
             await asyncio.sleep(EVERY_SECONDS)
 
-    async def tick(self, at: datetime) -> None:
+    async def tick(self, at: datetime, *, wait: bool = True) -> None:
+        """Starts what is due. The loop does not wait for the calls (a slow site must not delay
+        the others, or make a check late); tests do."""
         due = [r for r in await self._store.due(at) if r.id not in self._busy]
-        await asyncio.gather(*(self._one(row) for row in due))
+        self._busy.update(r.id for r in due)
+        tasks = [asyncio.create_task(self._one(row)) for row in due]
+        self._running.update(tasks)
+        for task in tasks:
+            task.add_done_callback(self._running.discard)
+        if wait:
+            await asyncio.gather(*tasks)
 
     async def run_now(self, id: str) -> None:
         row = await self._store.get(id)
-        if row is not None:
+        if row is not None and row.id not in self._busy:
+            self._busy.add(row.id)
             await self._one(row)
 
     async def _one(self, row: CheckRow) -> None:
-        self._busy.add(row.id)
         try:
             await self._call(row)
         finally:
@@ -165,7 +185,11 @@ class CheckRunner:
             try:
                 # a new client each time: nothing (cookies included) is kept between calls
                 async with httpx.AsyncClient(
-                    transport=self._transport, follow_redirects=False, timeout=TIMEOUT
+                    transport=self._transport,
+                    follow_redirects=False,
+                    timeout=TIMEOUT,
+                    verify=self._tls,
+                    trust_env=False,  # no proxy from the environment: the address check is the guard
                 ) as http:
                     result = await run_check(http, row)
             except Exception:

@@ -23,7 +23,7 @@ function Row({ c, now, open }: { c: Check; now: number; open(): void }) {
   return (
     <li className={s.row} data-state={pillState(c)}>
       <button type="button" className={s.open} data-check={c.id} onClick={open}>{c.name}</button>
-      <p className={s.meta}>
+      <p className={s.meta} style={{ overflowWrap: "anywhere" }}>
         {c.url}
         {c.last_ms !== null && !c.paused && c.state !== "failing" && <>, answered in {c.last_ms} ms</>}
         {days !== null && c.state !== "cert_soon" && <>, certificate ends in {Math.max(0, days)} days</>}
@@ -47,7 +47,7 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
   if (!c) {
     return (
       <section className={v.view} aria-label="Website">
-        <div className={v.head}><button type="button" className={v.small} onClick={back}>Back</button></div>
+        <div className={v.head} style={{ flexWrap: "wrap" }}><button type="button" className={v.small} onClick={back}>Back</button></div>
         {q.isError ? <p className={v.formError} role="alert">The website couldn't be read. {failure(q.error, "try again")}</p> : <p className={v.empty} role="status">Loading…</p>}
       </section>
     );
@@ -55,7 +55,7 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
   const problem = run.error?.message ?? remove.error?.message;
   return (
     <section className={v.view} aria-label="Website">
-      <div className={v.head}>
+      <div className={v.head} style={{ flexWrap: "wrap" }}>
         <button type="button" className={v.small} onClick={back}>Back</button>
         <h2 className={v.headTitle}>{c.name}</h2>
         <span className={v.spacer} />
@@ -96,7 +96,7 @@ export function ChecksTab({ view, write }: ChecksTabProps) {
   if (view.check) return <Details id={view.check} back={() => write({ check: null })} write={write} />;
 
   const now = Date.now();
-  const items = list.data?.items ?? [];
+  const items = list.data ?? [];
   let body;
   if (list.isError && !list.data) {
     body = (
@@ -114,7 +114,7 @@ export function ChecksTab({ view, write }: ChecksTabProps) {
   }
   return (
     <section className={v.view} aria-label="Websites">
-      <div className={v.head}>
+      <div className={v.head} style={{ flexWrap: "wrap" }}>
         <h2 className={v.headTitle}>Websites</h2>
         <span className={v.spacer} />
         <button type="button" className={v.secondary} aria-disabled={admin && !adding ? undefined : true} title={admin ? undefined : NEEDS_ADMIN} onClick={() => { if (admin) setAdding(true); }}>Add website</button>

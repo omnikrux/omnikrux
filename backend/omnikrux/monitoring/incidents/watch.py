@@ -19,7 +19,7 @@ from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.alerts.api import read_overview, shown_state
 from omnikrux.monitoring.alerts.silences import matches
 from omnikrux.monitoring.checks.store import KEY as CHECK
-from omnikrux.monitoring.checks.store import clock
+from omnikrux.monitoring.checks.store import clock, overdue
 from omnikrux.monitoring.incidents.store import IncidentSettings, IncidentStore, line
 from omnikrux.monitoring.models import IncidentRow, now, utc
 
@@ -38,6 +38,7 @@ NOT_TOLD = "Nobody was told: it was opened without telling the person on call"
 NO_CHANNEL = "Nobody is told yet: choose a channel in the incident settings"
 AUTO_OK = "Closed by itself: back to OK and nobody had taken it"
 AUTO_GONE = "Closed by itself: the alert rule was deleted and nobody had taken it"
+DOWN, ENDS = "", ":cert"  # a check's incident keys: the site down, its certificate ending
 AUTO_GONE_CHECK = "Closed by itself: the check was deleted or paused and nobody had taken it"
 ROLE = {1: "Primary", 2: "Secondary"}
 
@@ -91,7 +92,7 @@ class IncidentWatch:
     async def tick(self, at: datetime) -> None:
         self._on_call = self._channels = None  # read at most once a round, when needed
         settings = await self._store.settings()
-        states, overview, rules = await self._look()
+        states, overview, rules = await self._look(at)
         watched = await self._store.watched()
         held = {r.holds for r in watched}
         await self._open_new(at, settings, states, overview, rules, held)
@@ -106,7 +107,7 @@ class IncidentWatch:
 
     # What the targets do
 
-    async def _look(self):
+    async def _look(self, at):
         """Each target's state for incidents: firing, silenced (every firing series muted), ok,
         cant_check, gone (its rule deleted or leaving), or None (pending: no change)."""
         alerts = self._services.alerts
@@ -116,16 +117,19 @@ class IncidentWatch:
         states: dict[str, str | None] = {}
         self._paused = set()
         for key, check in (await self._services.checks.states()).items():
+            # two keys: a site that is down and a certificate that ends soon are two incidents
+            main, cert = f"{key}{DOWN}", f"{key}{ENDS}"
             if check.paused:
-                self._paused.add(key)
-            states[key] = (
-                "gone"
-                if check.paused
-                else "firing"
-                if check.state in ("failing", "cert_soon")
-                else "ok"
-                if check.state == "ok"
-                else None  # new: no change
+                self._paused.update((main, cert))
+            if check.paused or overdue(check, at):  # nobody looked lately: not fine, not known
+                gone = "gone" if check.paused else "cant_check"
+                states[main] = states[cert] = gone
+                continue
+            states[main] = (
+                "firing" if check.state == "failing" else "ok" if check.state != "new" else None
+            )
+            states[cert] = (
+                "firing" if check.state == "cert_soon" else "ok" if check.state == "ok" else None
             )
         for target in await alerts.targets():
             rule = rules.get(target.rule_id)
@@ -167,7 +171,9 @@ class IncidentWatch:
         if settings.open_for == "none":
             return
         for key, check in (await self._services.checks.states()).items():
-            if check.paused or check.state not in ("failing", "cert_soon") or key in held:
+            if check.paused or check.state not in ("failing", "cert_soon"):
+                continue
+            if key + (DOWN if check.state == "failing" else ENDS) in held:
                 continue
             if check.state == "failing":
                 fine = (
@@ -175,10 +181,11 @@ class IncidentWatch:
                     if check.last_ok_at
                     else "Never fine yet"
                 )  # type: ignore[arg-type]
-                title, severity = check.name, check.severity
+                title, severity, key = check.name, check.severity, key + DOWN
                 first = f"The check failed: {check.last_error}. {fine}."
             else:
-                ends = utc(check.cert_ends_at)
+                ends = utc(check.cert_ends_at) or now()
+                key += ENDS
                 title = f"{check.name}: the certificate ends on {ends:%Y-%m-%d}"  # type: ignore[str-format]
                 severity, first = "warning", f"The certificate ends on {clock(ends)}."  # type: ignore[arg-type]
             if severity == "warning" and settings.open_for == "critical":
@@ -245,6 +252,11 @@ class IncidentWatch:
         if seen == "ok":
             return "ok", "Back to OK"
         if seen == "cant_check":
+            if (row.target_id or "").startswith(CHECK):
+                return (
+                    "cant_check",
+                    "Nobody has looked at the website lately, so it may still be failing",
+                )
             return "cant_check", "Can't check the alert now, so it may still be firing"
         if seen == "gone":
             if (row.target_id or "").startswith(CHECK):

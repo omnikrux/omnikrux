@@ -30,6 +30,16 @@ def clock(moment: datetime) -> str:
     return f"{moment:%Y-%m-%d %H:%M} UTC"
 
 
+def overdue(row: CheckRow, at: datetime) -> bool:
+    """OmniKrux has not looked for longer than two intervals (and a grace of 30 seconds)."""
+    last = utc(row.last_at)
+    return (
+        not row.paused
+        and last is not None
+        and at - last > 2 * timedelta(minutes=row.every_minutes) + timedelta(seconds=30)
+    )
+
+
 class CheckStore:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]):
         self._sessionmaker = sessionmaker
@@ -55,11 +65,13 @@ class CheckStore:
             row = await session.get(CheckRow, id)
             if row is None:
                 return None
+            moved = values.get("url", row.url) != row.url
+            resumed = row.paused and values.get("paused") is False
             for name, value in values.items():
                 setattr(row, name, value)
-            if values.get("paused") is False or "url" in values:  # starts over, right away
+            if moved or resumed:  # starts over, right away
                 row.next_at, row.last_at, row.fails = at, None, 0
-                if "url" in values:
+                if moved:
                     row.state, row.state_since, row.cert_ends_at = "new", None, None
             return row
 
@@ -102,6 +114,8 @@ class CheckStore:
 
             every = timedelta(minutes=row.every_minutes)
             last = utc(row.last_at)
+            if not result.ok and row.fails and last is not None and at - last < RETRY:
+                return  # a second look too soon (Check now) is not a second failure
             if last is not None and at - last > 2 * every:  # a stop must never read as fine
                 note(
                     row.state,
@@ -123,7 +137,8 @@ class CheckStore:
             row.next_at = at + (RETRY if not result.ok and row.fails < 2 else every)
             row.last_at, row.last_status, row.last_ms = at, result.status, result.ms
             row.last_error = None if result.ok else result.error
-            row.cert_ends_at = ends
+            if result.ok or ends is not None:  # a failure before the certificate was read keeps it
+                row.cert_ends_at = ends
             if state != row.state:
                 if state == "failing":
                     note(state, f"Not answering: {result.error}")

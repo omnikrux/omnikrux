@@ -3,7 +3,7 @@
 import { clockTime } from "../alerts/page/words";
 import type { Check } from "./api";
 
-export const NO_CHECKS = "Watch a website with only its address. OmniKrux tells who is on call when it stops answering or its certificate is about to end.";
+export const NO_CHECKS = "Watch a website with only its address. OmniKrux tells who is on call when it stops answering, and shows when its certificate is about to end.";
 export const NEEDS_ADMIN = "Adding, changing or removing a website needs the Admin role in Monitoring.";
 
 const DAY = 86_400_000;

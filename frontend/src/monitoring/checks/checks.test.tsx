@@ -27,7 +27,7 @@ function setup(role: "viewer" | "operator" | "admin", items: Check[], view: { ch
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const hit = routes[`${method} ${url}`];
     if (hit) return Promise.resolve(hit());
-    if (url === "/api/monitoring/checks") return Promise.resolve(json({ items }));
+    if (url === "/api/monitoring/checks") return Promise.resolve(json(items));
     if (url === "/api/monitoring/checks/c1") return Promise.resolve(json({ ...items[0], changes: [{ id: 1, at: iso(-1000), state: "failing", text: "Not answering: The connection was refused" }], incident_id: "i9" } satisfies CheckDetail));
     return Promise.resolve(json({ detail: { code: "not_found", message: "no" } }, 404));
   });
@@ -119,7 +119,7 @@ describe("Websites tab", () => {
   });
 
   it("asks before removing", async () => {
-    const { calls } = setup("admin", [check()], { check: "c1" }, { "DELETE /api/monitoring/checks/c1": () => json({}) });
+    const { calls } = setup("admin", [check()], { check: "c1" }, { "DELETE /api/monitoring/checks/c1": () => new Response(null, { status: 204 }) });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Remove" }));
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);

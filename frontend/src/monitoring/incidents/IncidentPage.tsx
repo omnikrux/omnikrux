@@ -82,7 +82,7 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
         <span>How bad: {SEVERITY_WORDS[i.severity]}</span>
         {i.project_name && <span>{i.project_name}</span>}
         {i.rule_id && <a className={s.link} href={ruleHref(i.rule_id)}>Alert rule</a>}
-        {!i.rule_id && i.target_id?.startsWith("check:") && <a className={s.link} href="#website" onClick={(e) => { e.preventDefault(); openCheck(i.target_id!.slice(6)); }}>Website</a>}
+        {!i.rule_id && i.target_id?.startsWith("check:") && <a className={s.link} href="#website" onClick={(e) => { e.preventDefault(); openCheck(i.target_id!.slice(6).replace(/:cert$/, "")); }}>Website</a>}
       </p>
       {stale !== null && <p className={v.problem} role="status">Couldn't refresh the incident. Showing what was read {ago(new Date(stale).toISOString())}.</p>}
       {error && <p className={v.formError} role="alert">{error}</p>}
