@@ -1,13 +1,17 @@
-// Add or change a website check: a name and an address, the rest under More with its defaults.
+// Add or change a website or a job: a name and an address (a website), or how often it runs (a job).
 
 import { useState } from "react";
-import { useAddCheck, useChangeCheck, type Check, type CheckInput } from "./api";
+import { useAddCheck, useChangeCheck, type Check, type CheckInput, type CheckKind } from "./api";
 import v from "../alerts/silences/Silences.module.css";
 import s from "../incidents/Incidents.module.css";
 
 const EVERY = [1, 5, 15, 60] as const;
+const JOB_EVERY = [{ label: "hour", m: 60 }, { label: "day", m: 1440 }, { label: "week", m: 10080 }] as const;
+const OWN = "own";
 
-export function CheckForm({ check, done }: { check?: Check; done(): void }) {
+/** `done` gets the address when a job was just made: it is told only once. */
+export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?: Check; kind?: CheckKind; done(address?: string, name?: string): void }) {
+  const job = kind === "job";
   const add = useAddCheck();
   const change = useChangeCheck();
   const [name, setName] = useState(check?.name ?? "");
@@ -18,10 +22,15 @@ export function CheckForm({ check, done }: { check?: Check; done(): void }) {
   const [cert, setCert] = useState((check?.cert_days ?? 14).toString());
   const [severity, setSeverity] = useState<"critical" | "warning">(check?.severity ?? "critical");
   const [paused, setPaused] = useState(check?.paused ?? false);
+  const first = check?.every_minutes ?? 1440;
+  const [often, setOften] = useState(JOB_EVERY.some((o) => o.m === first) ? String(first) : OWN);
+  const [own, setOwn] = useState(String(first));
+  const [grace, setGrace] = useState(String(check?.grace_minutes ?? 30));
   const [problem, setProblem] = useState<string | null>(null);
   const busy = add.isPending || change.isPending;
 
   const submit = () => {
+    if (job) return submitJob();
     const certDays = Number(cert);
     const code = status.trim() === "" ? null : Number(status);
     if (!name.trim() || !url.trim()) return setProblem("Give it a name and an address.");
@@ -29,18 +38,65 @@ export function CheckForm({ check, done }: { check?: Check; done(): void }) {
     if (!Number.isInteger(certDays) || certDays < 0 || certDays > 90) return setProblem("Warn about the certificate 0 to 90 days before it ends.");
     if (code !== null && (!Number.isInteger(code) || code < 100 || code > 599)) return setProblem("The answer code is a number from 100 to 599.");
     setProblem(null);
-    const body: CheckInput = { name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused };
-    const opts = { onSuccess: done, onError: (e: Error) => setProblem(e.message) };
+    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused };
+    const opts = { onSuccess: () => done(), onError: (e: Error) => setProblem(e.message) };
     if (check) change.mutate({ id: check.id, body }, opts); else add.mutate(body, opts);
   };
 
+  const submitJob = () => {
+    const minutes = often === OWN ? Number(own) : Number(often);
+    const wait = Number(grace);
+    if (!name.trim()) return setProblem("Give it a name.");
+    if (!Number.isInteger(minutes) || minutes < 5 || minutes > 50400) return setProblem("A job runs every 5 minutes to 5 weeks.");
+    if (!Number.isInteger(wait) || wait < 1 || wait > 1440) return setProblem("Wait 1 minute to 24 hours before telling.");
+    setProblem(null);
+    const body: CheckInput = { kind: "job", name: name.trim(), every_minutes: minutes, grace_minutes: wait, severity, paused };
+    const onError = (e: Error) => setProblem(e.message);
+    if (check) change.mutate({ id: check.id, body }, { onSuccess: () => done(), onError });
+    else add.mutate(body, { onSuccess: (made) => done(made.ping_url ?? undefined, made.name), onError });
+  };
+
+  const title = `${check ? "Change" : "Add"} ${job ? "job" : "website"}`;
+
   return (
-    <form className={v.form} aria-label={check ? "Change website" : "Add website"} onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
-      <h3 className={v.formTitle}>{check ? "Change website" : "Add website"}</h3>
+    <form className={v.form} aria-label={title} onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
+      <h3 className={v.formTitle}>{title}</h3>
       <label className={v.field}>
         <span className={v.label}>Name</span>
         <input className={v.input} maxLength={100} value={name} autoFocus onChange={(e) => setName(e.target.value)} />
       </label>
+      {job ? (
+        <>
+          <label className={v.field}>
+            <span className={v.label}>It runs every</span>
+            <select className={v.input} value={often} onChange={(e) => setOften(e.target.value)}>
+              {JOB_EVERY.map((o) => <option key={o.m} value={o.m}>{o.label}</option>)}
+              <option value={OWN}>Another number of minutes</option>
+            </select>
+          </label>
+          {often === OWN && (
+            <label className={v.field}>
+              <span className={v.label}>Minutes between two runs</span>
+              <input className={v.input} inputMode="numeric" value={own} onChange={(e) => setOwn(e.target.value)} />
+            </label>
+          )}
+          <label className={v.field}>
+            <span className={v.label}>Wait this long before telling (minutes)</span>
+            <input className={v.input} inputMode="numeric" value={grace} onChange={(e) => setGrace(e.target.value)} />
+          </label>
+          <label className={v.field}>
+            <span className={v.label}>How bad when the call does not come</span>
+            <select className={v.input} value={severity} onChange={(e) => setSeverity(e.target.value as "critical" | "warning")}>
+              <option value="critical">Critical</option>
+              <option value="warning">Warning</option>
+            </select>
+          </label>
+          <label className={s.check}>
+            <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
+            <span>Paused</span>
+          </label>
+        </>
+      ) : (<>
       <label className={v.field}>
         <span className={v.label}>Address</span>
         <input className={v.input} maxLength={2000} placeholder="https://omnikrux.com" value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -77,10 +133,11 @@ export function CheckForm({ check, done }: { check?: Check; done(): void }) {
           <span>Paused</span>
         </label>
       </details>
+      </>)}
       {problem && <p className={v.formError} role="alert">{problem}</p>}
       <div className={v.actions}>
-        <button type="button" className={v.secondary} onClick={done}>Cancel</button>
-        <button type="submit" className={v.primary} aria-disabled={busy || undefined}>{busy ? "Saving…" : check ? "Save" : "Add website"}</button>
+        <button type="button" className={v.secondary} onClick={() => done()}>Cancel</button>
+        <button type="submit" className={v.primary} aria-disabled={busy || undefined}>{busy ? "Saving…" : check ? "Save" : title}</button>
       </div>
     </form>
   );

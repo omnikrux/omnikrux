@@ -1,4 +1,5 @@
-// The Websites tab: each watched address with how it answers and when its certificate ends. Click
+// The Websites and jobs tab: each watched address with how it answers and when its certificate ends,
+// and each job with when it last called. Click
 // one for its changes and the incident it holds. Read again every 15 seconds; a read that fails
 // keeps the last list and says how old it is.
 
@@ -7,9 +8,10 @@ import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
 import type { AlertsView } from "../shell/tabState";
 import { staleWords, clockTime } from "../alerts/page/words";
-import { useCheck, useChecks, useRemoveCheck, useRunCheck, type Check } from "./api";
+import { useCheck, useChecks, useNewAddress, useRemoveCheck, useRunCheck, type Check, type CheckKind } from "./api";
 import { CheckForm } from "./CheckForm";
-import { NEEDS_ADMIN, NO_CHECKS, daysLeft, pillState, stateWords } from "./words";
+import { JobAddress } from "./JobAddress";
+import { NEEDS_ADMIN, NO_CHECKS, daysLeft, everyWords, pillState, stateWords } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "../incidents/Incidents.module.css";
 
@@ -20,6 +22,15 @@ export interface ChecksTabProps {
 
 function Row({ c, now, open }: { c: Check; now: number; open(): void }) {
   const days = daysLeft(c.cert_ends_at, now);
+  if (c.kind === "job") {
+    return (
+      <li className={s.row} data-state={pillState(c)}>
+        <button type="button" className={s.open} data-check={c.id} onClick={open}>{c.name}</button>
+        <p className={s.meta}>Job, runs {everyWords(c.every_minutes)}, {c.grace_minutes} min to spare{c.last_at && <>, last call {clockTime(c.last_at)}</>}</p>
+        <div className={s.side}><span className={s.pill} data-state={pillState(c)}>{stateWords(c, now)}</span></div>
+      </li>
+    );
+  }
   return (
     <li className={s.row} data-state={pillState(c)}>
       <button type="button" className={s.open} data-check={c.id} onClick={open}>{c.name}</button>
@@ -40,6 +51,9 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
   const q = useCheck(id);
   const run = useRunCheck();
   const remove = useRemoveCheck();
+  const fresh = useNewAddress();
+  const [address, setAddress] = useState<string | null>(null);
+  const [renew, setRenew] = useState(false);
   const [editing, setEditing] = useState(false);
   const [sure, setSure] = useState(false);
   const c = q.data;
@@ -52,35 +66,46 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
       </section>
     );
   }
-  const problem = run.error?.message ?? remove.error?.message;
+  const problem = run.error?.message ?? remove.error?.message ?? fresh.error?.message;
+  const job = c.kind === "job";
   return (
-    <section className={v.view} aria-label="Website">
+    <section className={v.view} aria-label={job ? "Job" : "Website"}>
       <div className={v.head} style={{ flexWrap: "wrap" }}>
         <button type="button" className={v.small} onClick={back}>Back</button>
         <h2 className={v.headTitle}>{c.name}</h2>
         <span className={v.spacer} />
-        {operator && !c.paused && <button type="button" className={v.secondary} aria-disabled={run.isPending || undefined} onClick={() => { if (!run.isPending) run.mutate(c.id); }}>{run.isPending ? "Checking…" : "Check now"}</button>}
+        {operator && !job && !c.paused && <button type="button" className={v.secondary} aria-disabled={run.isPending || undefined} onClick={() => { if (!run.isPending) run.mutate(c.id); }}>{run.isPending ? "Checking…" : "Check now"}</button>}
         {admin && <button type="button" className={v.secondary} onClick={() => setEditing(true)}>Change</button>}
+        {admin && job && !renew && <button type="button" className={v.secondary} onClick={() => setRenew(true)}>New address</button>}
+        {admin && job && renew && (
+          <>
+            <span>The old address stops working at once. Make a new one?</span>
+            <button type="button" className={v.primary} onClick={() => fresh.mutate(c.id, { onSuccess: (made) => { setRenew(false); setAddress(made.ping_url); } })}>New address</button>
+            <button type="button" className={v.secondary} onClick={() => setRenew(false)}>Keep the old one</button>
+          </>
+        )}
         {admin && !sure && <button type="button" className={v.secondary} onClick={() => setSure(true)}>Remove</button>}
         {admin && sure && (
           <>
-            <span>Remove {c.name} and its history?</span>
+            <span>Remove {c.name} and its history?{job && " Its address stops working."}</span>
             <button type="button" className={v.primary} onClick={() => remove.mutate(c.id, { onSuccess: back })}>Remove</button>
             <button type="button" className={v.secondary} onClick={() => setSure(false)}>Keep</button>
           </>
         )}
       </div>
       {problem && <p className={v.formError} role="alert">{problem}</p>}
+      {address && <JobAddress name={c.name} address={address} close={() => setAddress(null)} />}
       {editing && admin && <CheckForm check={c} done={() => setEditing(false)} />}
       <p className={s.facts}>
         <span className={s.pill} data-state={pillState(c)}>{stateWords(c, now)}</span>
-        <span>{c.url}</span>
-        <span>Every {c.every_minutes} min</span>
+        {job ? <span>Runs {everyWords(c.every_minutes)}, {c.grace_minutes} min to spare</span> : <span>{c.url}</span>}
+        {!job && <span>Every {c.every_minutes} min</span>}
         {c.last_status !== null && <span>Answer code {c.last_status}</span>}
         {c.cert_ends_at && <span>Certificate ends {new Date(c.cert_ends_at).toLocaleDateString()}</span>}
         {c.incident_id && <a className={s.link} href="#incident" onClick={(e) => { e.preventDefault(); write({ tab: "incidents", incident: c.incident_id }); }}>Open incident</a>}
       </p>
       {c.last_error && c.state === "failing" && <p className={s.reason}>{c.last_error}</p>}
+      {job && c.state === "new" && <p className={v.empty}>Waiting for the first call. It is not judged before.</p>}
       <h3 className={s.group}>Changes</h3>
       {c.changes.length === 0
         ? <p className={v.empty}>Nothing has changed yet.</p>
@@ -92,7 +117,8 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
 export function ChecksTab({ view, write }: ChecksTabProps) {
   const admin = useCan("monitoring", "admin");
   const list = useChecks();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"choose" | CheckKind | null>(null);
+  const [told, setTold] = useState<{ name: string; address: string } | null>(null);
   if (view.check) return <Details id={view.check} back={() => write({ check: null })} write={write} />;
 
   const now = Date.now();
@@ -110,17 +136,28 @@ export function ChecksTab({ view, write }: ChecksTabProps) {
   } else if (items.length === 0) {
     body = <p className={v.empty}>{NO_CHECKS}</p>;
   } else {
-    body = <ul className={s.rows} aria-label="Websites">{items.map((c) => <Row key={c.id} c={c} now={now} open={() => write({ check: c.id })} />)}</ul>;
+    body = <ul className={s.rows} aria-label="Websites and jobs">{items.map((c) => <Row key={c.id} c={c} now={now} open={() => write({ check: c.id })} />)}</ul>;
   }
   return (
-    <section className={v.view} aria-label="Websites">
+    <section className={v.view} aria-label="Websites and jobs">
       <div className={v.head} style={{ flexWrap: "wrap" }}>
-        <h2 className={v.headTitle}>Websites</h2>
+        <h2 className={v.headTitle}>Websites and jobs</h2>
         <span className={v.spacer} />
-        <button type="button" className={v.secondary} aria-disabled={admin && !adding ? undefined : true} title={admin ? undefined : NEEDS_ADMIN} onClick={() => { if (admin) setAdding(true); }}>Add website</button>
+        <button type="button" className={v.secondary} aria-disabled={admin && !adding ? undefined : true} title={admin ? undefined : NEEDS_ADMIN} onClick={() => { if (admin) setAdding("choose"); }}>Add</button>
       </div>
       {list.isError && list.data && <p className={v.problem} role="status">{staleWords(list.dataUpdatedAt)}</p>}
-      {admin && adding && <CheckForm done={() => setAdding(false)} />}
+      {told && <JobAddress name={told.name} address={told.address} close={() => setTold(null)} />}
+      {admin && adding === "choose" && (
+        <div className={v.note} role="group" aria-label="What to watch">
+          <p>What do you want to watch?</p>
+          <div className={v.actions}>
+            <button type="button" className={v.secondary} onClick={() => setAdding("web")}>Watch a website</button>
+            <button type="button" className={v.secondary} onClick={() => setAdding("job")}>Watch a job</button>
+            <button type="button" className={v.secondary} onClick={() => setAdding(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {admin && (adding === "web" || adding === "job") && <CheckForm kind={adding} done={(address, name) => { setAdding(null); if (address) setTold({ name: name ?? "the job", address }); }} />}
       {body}
     </section>
   );
