@@ -27,7 +27,8 @@ function tab(x: unknown): Tab<KubeView> | null {
 }
 function audit(x: unknown): AuditFilters {
   if (!record(x) || !text(x.cluster) || !text(x.action) || !text(x.text)) return { ...NO_AUDIT_FILTER };
-  return { cluster: x.cluster, action: x.action, text: x.text, outcome: x.outcome === "failed" ? "failed" : "" };
+  // Saved before Who and the dates: everyone, any day.
+  return { cluster: x.cluster, action: x.action, text: x.text, outcome: x.outcome === "failed" ? "failed" : "", who: text(x.who) ? x.who : "", from: text(x.from) ? x.from : "", to: text(x.to) ? x.to : "" };
 }
 export function parseWorkspace(raw: string | null): {workspace:Workspace;problem:Problem|null} {
   if (raw===null) return {workspace:defaultWorkspace(),problem:null};

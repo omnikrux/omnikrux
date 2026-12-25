@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.asyncutil import finish_even_if_cancelled
@@ -261,6 +261,16 @@ async def audit_clusters(request: Request) -> list[dict[str, str]]:
         raise _unreadable("clusters", exc) from exc
 
 
+@router.get("/api/audit/actors")
+async def audit_actors(request: Request) -> list[str]:
+    """The audit page's Who filter."""
+    audit: AuditLog = request.app.state.audit
+    try:
+        return list(await audit.actors())
+    except Exception as exc:
+        raise _unreadable("people", exc) from exc
+
+
 @router.get("/api/audit")
 async def audit_records(
     request: Request,
@@ -268,6 +278,9 @@ async def audit_records(
     action: str | None = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
     outcome: Literal["failed"] | None = None,
+    who: str | None = None,
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
     before: int | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 100,
 ) -> AuditPage:
@@ -278,6 +291,9 @@ async def audit_records(
             action=action or None,
             text=q,
             outcome=outcome,
+            actor=who or None,
+            since=since.astimezone(UTC) if since else None,
+            until=until.astimezone(UTC) if until else None,
             before=before,
             limit=limit,
         )

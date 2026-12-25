@@ -25,7 +25,7 @@ const KINDS: [string, string][] = [...OWN, ...WEB, ...SELF].map(([k, l]) => [k, 
 const USAGE = "https://chatgpt.com/settings/usage";
 /** Sign-in with ChatGPT only works when this page was opened on the same computer. */
 const onThisComputer = () => ["localhost", "127.0.0.1"].includes(location.hostname);
-interface Rules { personal_keys: boolean; team_instructions: string; retention_days: number; version?: string | null }
+interface Rules { personal_keys: boolean; team_instructions: string; retention_days: number; version?: string | null; oldest_chat?: string | null }
 interface Used { month: string; usage: { provider_id: string; person?: string; tokens: number; estimated: boolean }[] }
 /** Where it runs: the server's `reach` (machine, network or remote) when it sends one, else from the address: a loopback address is this machine whatever the boxes say. */
 export const whereIs = (p: { base_url: string; local: boolean; on_network: boolean; reach?: string }) => {
@@ -245,7 +245,18 @@ function Rules() {
   useEffect(() => { if (rules.data && !opened) start(rules.data); }, [rules.data, opened]);
   const d = opened, dirty = !!d && (t !== d.team_instructions || days !== String(d.retention_days) || keys !== d.personal_keys);
   const edit = (f: () => void) => { f(); setSaved(false); };
+  const [ask, sheet] = useConfirm();
   async function put(base: Rules, from: Rules) {
+    const n = Number(days), old = base.oldest_chat;
+    // A shorter time deletes stored conversations: 0 all of them, a lower number those already older.
+    // A server that does not say how old the oldest is gets the question too.
+    const deletes = days !== String(from.retention_days) && (n === 0 || (n < base.retention_days && old !== null && (old === undefined || Date.now() - Date.parse(old) >= n * 86_400_000)));
+    if (deletes && !await ask({
+      title: "Delete stored conversations?",
+      text: n === 0 ? "Every stored conversation of everyone is deleted and cannot come back. New chats are not saved."
+        : `Every conversation of everyone with nothing new for ${n} ${n === 1 ? "day" : "days"} is deleted and cannot come back.`,
+      confirmLabel: "Delete and save", danger: true,
+    })) return;
     // Only what changed goes out; the text carries the stamp it was opened with.
     const body: Record<string, unknown> = {};
     if (t !== from.team_instructions) { body.team_instructions = t; body.version = base.version; }
@@ -275,6 +286,7 @@ function Rules() {
         <ChangedNotice error={problem} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
       </SettingsCard>
     </form>}
+    {sheet}
   </SettingsSection>;
 }
 

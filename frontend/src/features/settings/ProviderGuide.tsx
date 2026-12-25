@@ -37,7 +37,7 @@ const googleSteps = (who: Audience): Step[] => [
 export const isSet = (c: OauthClient) => !!c.client_id && c.secret_set;
 
 /** The numbered setup steps, the redirect URL with a copy button, and the sticky "Your values" panel. */
-export function ProviderGuide({ client, notice, onSaved, onSignIn }: { client: OauthClient; notice?: string; onSaved: (c: OauthClient) => void; onSignIn: () => void }) {
+export function ProviderGuide({ client, notice, onSaved, onSignIn, onAppPassword }: { client: OauthClient; notice?: string; onSaved: (c: OauthClient) => void; onSignIn: () => void; onAppPassword: () => void }) {
   const name = NAME[client.provider];
   const [id, setId] = useState(client.client_id ?? "");
   const [secret, setSecret] = useState("");
@@ -64,6 +64,13 @@ export function ProviderGuide({ client, notice, onSaved, onSignIn }: { client: O
   }
 
   return <div>
+    {/* The first thing read by someone who only wants their mail: whose job the steps below are, and the other way in. */}
+    {!isSet(client) && <div className={s.status}>
+      {client.provider === "google" ? <>
+        <p>Sign in with Google is set up once by whoever runs OmniKrux. To connect just your own mailbox, use an app password.</p>
+        <button type="button" className={s.primary} onClick={onAppPassword}>Use an app password</button>
+      </> : <p>Sign in with Microsoft is set up once by whoever runs OmniKrux. To connect your mailbox, ask them: Microsoft does not take app passwords for mail.</p>}
+    </div>}
     {notice && <p className={s.note} role="alert">{notice}</p>}
     <p className={s.sm}>Register OmniKrux once in your own {name} account. It is free and takes about 5 minutes. After that, Sign in with {name} works for every account.</p>
     {client.provider === "google" && <fieldset className={s.radios}>

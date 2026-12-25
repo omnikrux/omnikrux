@@ -704,7 +704,7 @@ async def set_owner(finding_id: str, body: OwnerIn, request: Request) -> dict:
             await session.commit()
 
         await audited(request, "secops_owner_set", "finding", f.title,
-                      {"finding": f.id, "owner": owner, "due": iso(body.due if "due" in sent else f.due)}, work)  # fmt: skip
+                      {"finding": f.id, "was": f.owner, "owner": owner, "due": iso(body.due if "due" in sent else f.due)}, work)  # fmt: skip
         return await full_finding(session, f)
 
 

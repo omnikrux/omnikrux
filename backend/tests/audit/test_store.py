@@ -178,6 +178,17 @@ async def test_audit_list_filters_and_paging(setup):
     accented = await audit.begin(entry(info.id, action="node_shell", details={"node": "wörker"}))
     assert await listed(text="wörker") == [accented]  # non-ASCII details are searchable
 
+    last = await audit.begin(entry(info.id, actor="Zed"))
+    at = (await audit.list(limit=1)).records[0].started_at
+    assert await listed(actor="Zed", action="scale") == [last]
+    assert await listed(since=at) == [last]  # the lower end is inside, the upper is not
+    assert last not in await listed(until=at)
+    assert await listed(since=at, until=at) == []
+    assert await audit.actors() == sorted(
+        {r.actor for r in (await audit.list()).records if r.actor}, key=str.lower
+    )
+    assert "Zed" in await audit.actors()
+
 
 async def test_started_records_marked_unknown_on_startup(tmp_path):
     settings = Settings(data_dir=tmp_path, kubeconfig="", in_container=False, **HUB_KEYS)

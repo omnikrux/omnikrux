@@ -46,7 +46,7 @@ it("saves the address and shows a refusal in words", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("without a Google client, Sign in with Google opens the guide and says so", async () => {
+it("without a Google client, the guide first says who sets it up and offers an app password for Gmail", async () => {
   fakeHub(list([]));
   wrap(<MailAccountsSection />);
   const user = userEvent.setup();
@@ -54,7 +54,10 @@ it("without a Google client, Sign in with Google opens the guide and says so", a
   await user.click(screen.getByRole("button", { name: "Add an account" }));
   await user.click(await screen.findByRole("button", { name: /Sign in with Google/ }));
   const guide = await screen.findByRole("dialog", { name: /Google/ });
-  expect(within(guide).getByText(/Add the Google client ID and secret first/)).toBeTruthy();
+  expect(guide.textContent).toContain("set up once by whoever runs OmniKrux");
+  await user.click(within(guide).getByRole("button", { name: "Use an app password" }));
+  const form = within(await screen.findByRole("dialog", { name: "Gmail" }));
+  expect(form.getByRole("link", { name: "Create app password" }).getAttribute("href")).toBe("https://myaccount.google.com/apppasswords");
 });
 
 it("the guide shows the redirect URL with a copy button and the secret only as Set once saved", async () => {
@@ -71,6 +74,9 @@ it("the guide shows the redirect URL with a copy button and the secret only as S
   await user.click(screen.getByRole("button", { name: "Add an account" }));
   await user.click(await screen.findByRole("button", { name: /Sign in with Microsoft/ }));
   const guide = await screen.findByRole("dialog", { name: /Microsoft/ });
+  // No app password way for Microsoft: it would be a dead end.
+  expect(guide.textContent).toContain("ask them");
+  expect(within(guide).queryByRole("button", { name: "Use an app password" })).toBeNull();
   const url = within(guide).getByLabelText("Redirect URL") as HTMLInputElement;
   expect(url.value).toBe("https://omnikrux.example.org/api/hub/accounts/oauth/microsoft/callback");
   await user.click(within(guide).getByRole("button", { name: "Copy" }));

@@ -778,6 +778,9 @@ class AuditLog:
         action: str | None = None,
         text: str | None = None,
         outcome: Outcome | None = None,
+        actor: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
         before: int | None = None,
         limit: int = 100,
     ) -> AuditPage:
@@ -790,6 +793,12 @@ class AuditLog:
             query = query.where(AuditRecord.action == action)
         if outcome is not None:
             query = query.where(AuditRecord.outcome == outcome)
+        if actor is not None:
+            query = query.where(AuditRecord.actor == actor)
+        if since is not None:
+            query = query.where(AuditRecord.started_at >= since)
+        if until is not None:
+            query = query.where(AuditRecord.started_at < until)
         if before is not None:
             query = query.where(AuditRecord.id < before)
         if text:
@@ -1027,6 +1036,13 @@ class AuditLog:
             if len(rows) < 500:
                 return
             last = (rows[-1].started_at, rows[-1].id)  # keyset on the started_at index
+
+    async def actors(self) -> Sequence[str]:
+        """Everyone any record names, people and apps, for the Who filter."""
+        query = select(AuditRecord.actor).where(AuditRecord.actor != "").distinct()
+        async with self._sessionmaker() as session:
+            names = (await session.execute(query)).scalars().all()
+        return sorted(names, key=str.lower)
 
     async def clusters(self) -> Sequence[dict[str, str]]:
         """Every cluster any record names (removed ones too), by its newest recorded name."""

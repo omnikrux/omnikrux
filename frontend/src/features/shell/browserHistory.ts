@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { dashboardHash, exploreHash, hashFor, parseHash, podRef } from "../../route";
+import { auditHash, dashboardHash, exploreHash, hashFor, parseHash, podRef } from "../../route";
+import { NO_AUDIT_FILTER } from "../audit/useAudit";
 import { equalMonitoringView, isZoomStep, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
 import { NO_FILTER } from "../territories/model";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
@@ -49,6 +50,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     // Settings keeps its tab or section address, Email, Calendar, Cloud and Compliance the part after their own #/<app> (#/calendar/task/5): their own views or a link wrote them.
     const own = (state.app === "settings" && (() => { const t = parseHash(location.hash); return !!t && "app" in t && t.app === "settings" && (t.settingsTab !== undefined || t.section !== undefined || t.missing !== undefined); })()) || (["email", "calendar", "infra", "compliance", "secops", "agents", "assistant"].includes(state.app) && location.hash.startsWith(`#/${state.app}`));
     if (own) return location.hash;
+    if (state.app === "audit") return auditHash(state.audit.filters);
     if (state.app === "monitoring") {
       const view = state.monitoring.tabs.find((t) => t.id === state.monitoring.active)?.view;
       if (view?.page === "dashboard") return dashboardHash(view);
@@ -85,6 +87,10 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       return;
     }
     send({ type: "switchApp", app: target.app });
+    if (target.app === "audit" && target.query) {
+      const q = target.query;
+      send({ type: "auditFilters", filters: { cluster: q.cluster ?? "", action: q.action ?? "", text: q.text ?? "", outcome: q.outcome === "failed" ? "failed" : NO_AUDIT_FILTER.outcome, who: q.who ?? "", from: q.from ?? "", to: q.to ?? "" } });
+    }
     if (target.app === "kubernetes" && target.tab && state.kubernetes.tabs.some((t) => t.id === target.tab)) {
       send({ type: "activateTab", id: target.tab });
     }
@@ -179,6 +185,8 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     if (changed && typeof was === "string" && was !== ws.app) write("pushState", ++seq.current, addressNow(), ws.app);
     else replace();
   }, [ws.app, ws.kubernetes.active, ws.monitoring.active, replace, addressNow]);
+  // The audit filters are in its address, so a reload keeps them.
+  useEffect(() => { replace(); }, [ws.audit.filters, replace]);
   // A stand-in app taking the screen rewrites the address in place: nobody switched apps.
   useEffect(() => { replace(); }, [shown, replace]);
 

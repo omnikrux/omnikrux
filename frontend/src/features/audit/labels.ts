@@ -428,10 +428,13 @@ function told(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" | "details
   if (r.action === "sign_in") return name && name !== who ? `${name} signed in` : "Signed in";
   if (r.action === "invite_accept") return name && name !== who ? `${name} joined from an invite` : "Joined from an invite";
   if (r.action === "audit_keep_change" && typeof r.details?.days === "number") return `Changed how long the audit log keeps records to ${keepWords(r.details.days)}`;
-  // The record holds who owns it after the change, and the due date: not who owned it before.
+  // The record holds who owns it after the change (`owner`) and before it (`was`, not in old records).
   if (r.action === "secops_owner_set" && name && r.details && "owner" in r.details) {
-    const { owner, due } = r.details;
-    return `Set the owner of the finding ${name} to ${typeof owner === "string" ? owner : "nobody"}${typeof due === "string" ? `, due ${due}` : ""}`;
+    const { was, owner, due } = r.details;
+    const until = typeof due === "string" ? `, due ${due}` : "";
+    if (typeof was === "string" && typeof owner !== "string") return `Removed ${was} from the finding ${name}${until}`;
+    if (typeof was === "string" && was !== owner) return `Changed the owner of the finding ${name} from ${was} to ${owner}${until}`;
+    return `Set the owner of the finding ${name} to ${typeof owner === "string" ? owner : "nobody"}${until}`;
   }
   if (r.action === "assistant_setting_change" && name) return `Changed the OmniKrux assistant settings: ${settingWords(name)}`;
   const label = recordActionLabel(r);

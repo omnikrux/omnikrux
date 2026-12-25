@@ -120,7 +120,7 @@ it("round trips tabs, histories, closed tabs and audit filters", () => {
   ws.kubernetes.tabs.push({id:"b",view:{page:"home"},back:[v],forward:[],scrollTop:2});
   ws.kubernetes.active="b";
   ws.kubernetes.closed=[{tab:{id:"c",view:v,back:[{page:"home"}],forward:[],scrollTop:3},closedAt:123}];
-  ws.audit.filters={cluster:"c",action:"scale",text:"needle",outcome:"failed"}; ws.app="audit";
+  ws.audit.filters={cluster:"c",action:"scale",text:"needle",outcome:"failed",who:"local",from:"2026-11-07",to:"2026-11-08"}; ws.app="audit";
   expect(parseWorkspace(serializeWorkspace(ws)).workspace).toEqual(ws);
 });
 it("legacy and invalid Audit outcome values preserve other filters", () => {
@@ -132,7 +132,7 @@ it("legacy and invalid Audit outcome values preserve other filters", () => {
     const { workspace, problem } = parseWorkspace(JSON.stringify(input));
     expect(problem).toBeNull();
     expect(workspace.app).toBe("audit");
-    expect(workspace.audit.filters).toEqual({ ...otherFilters, outcome: "" });
+    expect(workspace.audit.filters).toEqual({ ...otherFilters, outcome: "", who: "", from: "", to: "" });
     expect(parseWorkspace(serializeWorkspace(workspace)).workspace).toEqual(workspace);
   }
 });

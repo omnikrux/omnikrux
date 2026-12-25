@@ -45,6 +45,28 @@ it("says that keeping conversations for 0 days keeps nothing and deletes the sto
   expect(await screen.findByText("0 keeps nothing: new chats are not saved, and every stored conversation of everyone is deleted.")).toBeTruthy();
 });
 
+it("asks before saving 0 deletes every stored chat, with Cancel focused", async () => {
+  page();
+  const days = await screen.findByRole("spinbutton", { name: /Keep conversations/ });
+  // The stored value is 0, so go up first: only a lower number deletes.
+  put.mockResolvedValue({ personal_keys: false, team_instructions: "", retention_days: 30 });
+  const save = screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement;
+  // Typed again until the saved rules have arrived, which replace what was typed.
+  await waitFor(() => { fireEvent.change(days, { target: { value: "30" } }); expect(save.disabled).toBe(false); });
+  fireEvent.click(save);
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  fireEvent.change(days, { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  const dlg = await screen.findByRole("alertdialog");
+  expect(dlg.textContent).toContain("Every stored conversation of everyone is deleted");
+  const cancel = within(dlg).getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(put).toHaveBeenCalledTimes(1);
+});
+
 it("shows the connection token once, with the setup filled in", async () => {
   post.mockResolvedValue({ token: "okx_secret_value" });
   page();

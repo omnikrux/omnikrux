@@ -15,7 +15,7 @@ import { Status } from "../territories/Status";
 import { formatAgo } from "../territories/model";
 import { refusal } from "../settings/access/model";
 import { ACTION_GROUPS, beforeNow, changeOf, diffKind, messageOf, outcomeOf, sentenceOf, whereOf } from "./labels";
-import { auditExportUrl, auditQueryKey, useAudit, useAuditChain, type AuditFilters, type ExportFormat } from "./useAudit";
+import { auditExportUrl, auditQueryKey, NO_AUDIT_FILTER, useAudit, useAuditChain, type AuditFilters, type ExportFormat } from "./useAudit";
 import pc from "../territories/provider.module.css";
 import s from "./AuditView.module.css";
 
@@ -263,7 +263,18 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
     return [...live.map(c => ({ id: c.id, name: c.name })), ...gone];
   }, [clusters.data, recorded.data]);
   const setFilters = onFilters;
+  const actors = useQuery({ queryKey: ["audit", "actors"], queryFn: () => getJson<string[]>("/api/audit/actors") });
+  // Two sign-ins of one name are told apart by the whole actor.
+  const people = useMemo(() => {
+    const known = Array.isArray(actors.data) ? actors.data : [];
+    // The chosen person stays in the list even before it loads.
+    const all = filters.who && !known.includes(filters.who) ? [...known, filters.who] : known;
+    return all.map(a => ({ value: a, label: all.some(b => b !== a && whoOf(b) === whoOf(a)) ? a : whoOf(a) }));
+  }, [actors.data, filters.who]);
   const [typed, setTyped] = useState(filters.text);
+  // The text can change from outside (a followed address, Clear filters): the box follows it.
+  const [seen, setSeen] = useState(filters.text);
+  if (seen !== filters.text) { setSeen(filters.text); setTyped(filters.text); }
   const client = useQueryClient();
   useEffect(() => { void client.resetQueries({queryKey:["audit"]}); }, [client]);
   const query = useAudit(filters);
@@ -379,7 +390,7 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
 
   const tabId = focusId !== null && indexById.has(focusId) ? focusId : (records[0]?.id ?? null);
   const total = useQuery({ queryKey: ["audit-size"], queryFn: () => getJson<{ records: number }>("/api/audit/size") }).data?.records;
-  const filtered = filters.cluster !== "" || filters.action !== "" || filters.text.trim() !== "" || filters.outcome !== "";
+  const filtered = filters.cluster !== "" || filters.action !== "" || filters.text.trim() !== "" || filters.outcome !== "" || filters.who !== "" || filters.from !== "" || filters.to !== "";
   const loading = query.isPending;
   const failed = query.isError ? failure(query.error, "try again") : null;
 
@@ -399,7 +410,8 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
   } else if (records.length === 0) {
     body = (
       <div className={s.state}>
-        {filtered ? "No records match these filters." : "Nothing has been changed from OmniKrux yet."}
+        <span>{filtered ? "No records match these filters." : "Nothing has been changed from OmniKrux yet."}</span>
+        {filtered && <button type="button" className={s.btn} onClick={() => { setTyped(""); setFilters(NO_AUDIT_FILTER); }}>Clear filters</button>}
       </div>
     );
   } else {
@@ -477,6 +489,21 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
         </div>
         {exporting && <ExportPanel id="audit-export" />}
         <div className={s.filters}>
+          <label className={s.field}>
+            <span className={s.lbl}>Who</span>
+            <select value={filters.who} onChange={(e) => setFilters({ ...filters, who: e.target.value })}>
+              <option value="">Everyone</option>
+              {people.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </label>
+          <label className={s.field}>
+            <span className={s.lbl}>From</span>
+            <input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => setFilters({ ...filters, from: e.target.value })} />
+          </label>
+          <label className={s.field}>
+            <span className={s.lbl}>To</span>
+            <input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => setFilters({ ...filters, to: e.target.value })} />
+          </label>
           <label className={s.field}>
             <span className={s.lbl}>Cluster</span>
             <select value={filters.cluster} onChange={(e) => setFilters({ ...filters, cluster: e.target.value })}>

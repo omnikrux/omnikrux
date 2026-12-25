@@ -42,10 +42,11 @@ class Base(DeclarativeBase):
 
 def make_engine(url: str) -> AsyncEngine:
     if not url.startswith("sqlite"):
-        return create_async_engine(url)
+        # hide_parameters: a database error must not write saved values to the log.
+        return create_async_engine(url, hide_parameters=True)
     # A 30 s busy wait (sqlite3's own `timeout`) and WAL let readers and one writer overlap
     # instead of answering "database is locked".
-    engine = create_async_engine(url, connect_args={"timeout": 30})
+    engine = create_async_engine(url, connect_args={"timeout": 30}, hide_parameters=True)
 
     @event.listens_for(engine.sync_engine, "connect")
     def _wal(dbapi_connection, _record) -> None:
