@@ -5,7 +5,7 @@ title: "Security"
 
 The Security app helps you find and fix risky settings in your CI/CD pipeline files, Dockerfiles, platform settings, organization identity and run history. It connects to GitHub, GitLab or Azure DevOps with a token, reads the files and settings that matter in each repository, and lists what it found, why it matters and how to fix it. When a fix can be written as a change to a file, Security can open it as a pull request on a new branch, so you review and merge it like any other change.
 
-The first release brought the connections, the scans of files, the findings and the fix pull requests. The second adds platform settings, identity and run history to the same scans. The app's own screens for them come in a later release; until then the findings appear in the same findings list and the rail shows Security with a short note.
+The first release brought the connections, the scans of files, the findings and the fix pull requests. The second adds platform settings, identity and run history to the same scans.
 
 ## What it scans
 
@@ -194,6 +194,6 @@ A source that cannot be read is shown as not read, never as clean.
 |---|---|
 | Viewer | See connections, repositories, findings and fix pull requests, without the names of owners and of people who accepted or started something |
 | Operator | Also start scans, set owners, accept findings, open fix pull requests and mark an entry point public on purpose |
-| Admin | Also add, change and remove connections and registries, set the signing trust, turn checks off and manage SIEM destinations |
+| Admin | Also add, change and remove connections and registries, set the signing trust, turn checks off, change detection rules, install Falco, link or install Wazuh, install agents and manage SIEM destinations |
 
 Roles are granted per app in Settings, like the other apps; see [Sign-in and access](https://omnikrux.com/docs/user/sign-in). New and changed connections and registries, signing settings, owners, acceptances, checks turned off and opened pull requests are all in the audit log.

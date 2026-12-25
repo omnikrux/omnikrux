@@ -23,7 +23,7 @@ Home is where a new tab starts.
 Every kind a cluster serves is listed, custom resources included, under its fully qualified name such as `pods`, `deployments.apps` or `widgets.example.omnikrux.dev`. A kind a cluster does not serve says "This cluster doesn't serve {kind}." instead of showing an empty table.
 
 - The row of kind tabs shows your pinned kinds. Change them in [Settings](https://omnikrux.com/docs/user/audit-and-settings#pinned-kinds) or from a kind tab's menu (right-click it, or press the menu key or `Shift F10`). Each other tab shows how many objects of its kind the scoped clusters hold; a tab shows no number while it is loading, when a cluster cannot be reached, or for Helm releases.
-- `:` jumps to any kind. `Ctrl K` opens the command palette: kinds, views, apps, clusters and the actions of the selected row. `:` does not work while you type in a field; `Ctrl K` does, except in the YAML editor or a terminal. In the other apps `Ctrl K` goes to apps and clusters.
+- `:` jumps to any kind. `Ctrl K` opens the command palette: kinds, views, apps, clusters and the actions of the selected row. `:` does not work while you type in a field; `Ctrl K` does, except in the YAML editor or a terminal. In the other apps `Ctrl K` goes to apps, clusters and settings, and searches the other apps (see [Getting started](https://omnikrux.com/docs/user/getting-started)).
 - `←` `→` move between kind tabs.
 
 ### Filters
@@ -82,8 +82,8 @@ Logs and shells open in the dock at the bottom of the page. The dock is one row 
 
 ### Shells
 
-- `s` on a Pod opens a shell in one of its containers. If a container cannot run a shell, start a debug container next to it. Debug containers and node shells use `busybox:1.36.1`, pinned by its digest, unless you set `-e OMNIKRUX_DEBUG_IMAGE=your/image:tag` (the image needs a shell). An ephemeral debug container stays in the Pod until the Pod is deleted.
-- `s` on a node opens a node shell. It creates a privileged Pod in the `default` namespace on that node, with full access to the node. OmniKrux deletes the Pod when you close the session. If the session is never closed, the Pod stops by itself after one hour but is not deleted; remove it with `kubectl -n default delete pod <name>`.
+- `s` on a Pod opens a shell in one of its containers. If a container cannot run a shell, start a debug container next to it. Debug containers and node shells use `busybox:1.36.1`, pinned by its digest, unless you add `OMNIKRUX_DEBUG_IMAGE: your/image:tag` under the `kubernetes` service's `environment` in `docker-compose.yml` (Helm: `kubernetes.extraEnv`); the image needs a shell. An ephemeral debug container stays in the Pod until the Pod is deleted.
+- `s` on a node opens a node shell. It creates a privileged Pod in the `default` namespace on that node, with full access to the node. OmniKrux deletes the Pod when you close the session. A node shell lasts at most 15 minutes. A Pod left behind stops by itself then and OmniKrux deletes it within a few minutes.
 - A shell that gets no input for 30 minutes is closed, and says so. A node shell's Pod is deleted when that happens.
 - Every open of a shell, debug container or node shell is written to the [audit log](https://omnikrux.com/docs/user/audit-and-settings#audit).
 

@@ -13,13 +13,13 @@ Claude Code does not run in this terminal. Anthropic asks products that install 
 
 ## Turn it on
 
-It is off unless you start it with its own profile, next to your OmniKrux install:
+It is off unless you start it with its own profile, next to your OmniKrux install. First add `OMNIKRUX_JOIN_KEY_AGENTS=` with a random key of its own to `.env`, made like the other join keys, then run:
 
 ```bash
 docker compose --profile agents up -d
 ```
 
-The `all` profile leaves it out. Until it runs, the **Agent terminal** page and **Settings, OmniKrux assistant, Connect your own agent** show this command with a copy button. Once it runs, the card there has an **Open** button. In a cluster, see [Install with Helm](https://omnikrux.com/docs/user/getting-started#install-with-helm).
+Connecting a program to OmniKrux also needs the OmniKrux assistant app (profile `assistant` or `all`). The `all` profile leaves the agent terminal out. Until it runs, the **Agent terminal** page and **Settings, OmniKrux assistant, Connect your own agent** show this command with a copy button. Once it runs, the card there has an **Open** button. In a cluster, see [Install with Helm](https://omnikrux.com/docs/user/getting-started#install-with-helm).
 
 ## First visit
 

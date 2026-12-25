@@ -27,6 +27,7 @@ Each column also has what the one to its left has.
 | Cloud | Environments, resources, plans, drift and grade | Plan, apply, edit, adopt, reveal stored secrets | Cloud settings and state storage |
 | Email | Read mail | Send, move, delete and drafts | Shared templates |
 | Calendar | See events and tasks | Create, edit and delete | Time zone and invite calendar |
+| Security | Findings, repositories, pipelines, exposure and SIEM pages, without names of owners | Scans, owners, accepting risk, fix pull requests, detection states | Connections, registries, signing, turning checks off, detection rules, Wazuh and agent installs, SIEM destinations |
 
 The OmniKrux app's Auditor reads and exports the audit log of every app.
 
@@ -50,4 +51,4 @@ One local account (also called break-glass), with a password of at least 14 char
 
 ## Service tokens
 
-Only an Admin of OmniKrux creates them, and a token cannot create another. A token holds only the grants chosen for it, never more than its maker holds now, and expires after at most 366 days. It can be revoked at any time.
+Only an Admin of OmniKrux creates them, and a token cannot create another. A token holds only the grants chosen for it, never more than its maker holds now, and expires after at most 366 days (90 days in compliance mode). It can be revoked at any time.

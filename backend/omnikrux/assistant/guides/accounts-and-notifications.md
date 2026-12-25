@@ -48,6 +48,7 @@ Each account is a card in Settings.
 
 - **Connected:** it works.
 - **Sign-in expired:** use "Sign in again".
+- **Could not reach server:** check the server address and your network.
 - The card lists which apps use the account.
 - A mailbox and its calendar connected with one app password (Yahoo, iCloud and others) are one card that says Email and Calendar. Rename, Edit connection and Remove act on both.
 - You can rename it.
@@ -78,7 +79,7 @@ In Settings, "Channels" decides where notices go. Each channel form has a **How 
 
 The Webhook channel posts JSON with the fields `app`, `title`, `when`, `link`, `level`, `late` and `sent_at`.
 
-Use "Send test" on a channel to check it, and "Set as default" to choose where notices go when an app does not name a channel.
+Use "Send test" on a channel to check it, and "Make default" to choose where notices go when an app does not name a channel.
 
 Only the title, the time and a link leave OmniKrux. Times in outside messages are in UTC for now. A channel that fails shows a warning in the bell.
 

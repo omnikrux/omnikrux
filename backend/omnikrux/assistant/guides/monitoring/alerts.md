@@ -45,7 +45,7 @@ If the page can't read the states for a moment, it keeps what it showed, says ho
 
 ## The Alerts page
 
-**Alerts** opens the page. Its header has the views **Rules**, **Silences** and **Contact points**, and **New alert rule**. Press `1`, `2` or `3` to change view. The list groups the rules under their project or group: a heading with the word **Project** or **Group**, the name, the number of rules and, when some fire, a red **firing** count. Click a heading (or press Enter on it) to close or open its rules; closed groups are remembered in this browser, and a closed group opens when you move to a rule in it. A note under the title says whether OmniKrux's own checks are on time ("Last check 14:02:11"), running late or turned off.
+**Alerts** opens the page. Its header has the views **Rules**, **Incidents**, **Silences** and **Contact points**, and **New alert rule**. Press `1` to `4` to change view. The list groups the rules under their project or group: a heading with the word **Project** or **Group**, the name, the number of rules and, when some fire, a red **firing** count. Click a heading (or press Enter on it) to close or open its rules; closed groups are remembered in this browser, and a closed group opens when you move to a rule in it. A note under the title says whether OmniKrux's own checks are on time ("Last check 14:02:11"), running late or turned off.
 
 In **Rules**:
 
@@ -85,7 +85,7 @@ A time series, stat, gauge or bar panel has an **Alert** tab in the dashboard ed
 
 ## Contact points
 
-A **contact point** is where a message goes. Open **Contact points** (or `3`) and press **Add a contact point**. The type is chosen once and can't change after saving.
+A **contact point** is where a message goes. Open **Contact points** (or `4`) and press **Add a contact point**. The type is chosen once and can't change after saving.
 
 | Type | Fields |
 | --- | --- |
@@ -126,7 +126,7 @@ An incident is one problem that somebody should own. Open the **Incidents** tab 
 
 ## Silences
 
-A **silence** mutes the notifications of what it matches; it never changes what the checks find (a silenced alert is still Firing, and its row says silenced). A silence carries the name of the person who made it, in OmniKrux and in Alertmanager (older ones say OmniKrux). Open **Silences** (or `2`) and press **New silence**.
+A **silence** mutes the notifications of what it matches; it never changes what the checks find (a silenced alert is still Firing, and its row says silenced). A silence carries the name of the person who made it, in OmniKrux and in Alertmanager (older ones say OmniKrux). Open **Silences** (or `3`) and press **New silence**.
 
 - **Where.** **OmniKrux** silences the rules OmniKrux checks. Each linked Alertmanager is a choice of its own (listed under its name) and silences what it sends, which is how you silence a rule that runs in the tool. A rule's **Silence** button picks the right one and fills in the matchers. The list shows them as **In OmniKrux** and **In Alertmanager**.
 - **Matchers.** Written like `alertname="API latency high"` or `project="shop", team=~"web|api"`. Use `=`, `!=`, `=~` and `!~`; regular expressions must match the whole value, and one that could take too long to match (many nested or optional parts) is refused with "Simplify it". At least one matcher must name something. While you type, a line says how many alerts it silences now and names the first rules.
@@ -162,4 +162,4 @@ If a Kubernetes project's source link has no label filter, because OmniKrux coul
 
 ## Audit
 
-The Audit log records **Added an alert rule**, **Changed an alert rule**, **Removed an alert rule**, **Added a contact point**, **Changed a contact point**, **Removed a contact point**, **Sent a test message**, **Added a silence**, **Expired a silence**, **Removed an expired silence** (its entry says "Removed the expired silence {matchers}."), and for rules in a Loki ruler **Wrote a Loki rule** and **Removed a Loki rule**. A `PrometheusRule` goes through the normal cluster change record. An entry names the rule, contact point or silence and what changed, never a webhook address, token, password or routing key.
+The Audit log records **Added an alert rule**, **Changed an alert rule**, **Removed an alert rule**, **Added a contact point**, **Changed a contact point**, **Removed a contact point**, **Sent a test message**, **Added a silence**, **Expired a silence**, **Removed an expired silence** (its entry says "Removed the expired silence {matchers}."), and for rules in a Loki ruler **Wrote a Loki rule** and **Removed a Loki rule**. For incidents it records **Opened an incident**, **Took an incident**, **Added a note to an incident**, **Changed how bad an incident is**, **Closed an incident** and **Changed the incident settings**. A `PrometheusRule` goes through the normal cluster change record. An entry names the rule, contact point or silence and what changed, never a webhook address, token, password or routing key.

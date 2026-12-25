@@ -5,6 +5,8 @@ title: "Backup and restore"
 
 Each app keeps its own database on its own volume: the hub, Monitoring, Email, Calendar, Cloud, Compliance, Security and Assistant. Back up each one. The Kubernetes app keeps no data.
 
+The agent terminal keeps its files on the `agents-data` and `agents-home` volumes. The backup command does not cover them; copy them yourself if you need them.
+
 A backup is made while the app runs. It is a folder such as `hub-20261213T020000000000Z` with the database and a short description of it. It does not contain the secret key.
 
 Backups are not encrypted. Mail headers, calendar data, inventory and the audit log can be read by whoever holds one, so store them encrypted and limit who can reach them.

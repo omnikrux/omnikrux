@@ -7,7 +7,7 @@ Two pages sit at the bottom of the left rail: Audit (`Alt 8`) and Settings (`Alt
 
 ## Audit
 
-The audit log records what was done, on which cluster, when and how it ended. The Who column names the signed-in person or the service token; the fields are listed in the [Audit log reference](https://omnikrux.com/docs/user/compliance/audit-log). The log is kept in the data volume next to your clusters. Finished records older than 400 days are deleted once a day and at start; Settings, **Audit log** shows how many records there are, about how much text they hold, and lets you keep them for ever or for any number of days from 90; lowering it asks you to confirm first, because older records are then deleted. Set `OMNIKRUX_AUDIT_KEEP_DAYS` (for example `-e OMNIKRUX_AUDIT_KEEP_DAYS=365`, or `0` for ever) to fix it from the environment instead: it then wins over Settings, which says so. A value under 90 is raised to 90, with a notice in the bell. Records still open are never deleted.
+The audit log records what was done, on which cluster, when and how it ended. The Who column names the signed-in person or the service token; the fields are listed in the [Audit log reference](https://omnikrux.com/docs/user/compliance/audit-log). The log is kept in the data volume next to your clusters. Finished records older than 400 days are deleted once a day and at start; Settings, **Audit log** shows how many records there are, about how much text they hold, and lets you keep them for ever or for any number of days from 90; lowering it asks you to confirm first, because older records are then deleted. To fix it from the environment instead, add `OMNIKRUX_AUDIT_KEEP_DAYS: "365"` (or `"0"` for ever) under the `hub` service's `environment` in `docker-compose.yml` (Helm: `hub.extraEnv`): it then wins over Settings, which says so. A value under 90 is raised to 90, with a notice in the bell. Records still open are never deleted.
 
 ### What is recorded
 
@@ -16,6 +16,7 @@ The audit log records what was done, on which cluster, when and how it ended. Th
 - Secret key reveals (by key name only, never the value).
 - Clusters added or removed, and cloud accounts connected or removed.
 - Audit exports and retention changes.
+- Sign-ins, people, grants, service tokens and settings changes, and the changes made in every other app. See the [Audit log reference](https://omnikrux.com/docs/user/compliance/audit-log).
 
 The diff stored with an edit hides the value of any env var whose name contains PASS, TOKEN, SECRET, KEY, CRED, PWD or AUTH, so the log never keeps it. Other values, including ConfigMap data, are kept as they were.
 
@@ -71,11 +72,11 @@ Lists every cluster in OmniKrux with where it came from (a kubeconfig file, an u
 
 **Add from a kubeconfig** imports contexts from a file you choose or from pasted text. The text is kept only while that section is open, and a kubeconfig can contain tokens and keys, so import only ones you trust. Only the known cloud login tools run from it, and only for their own cloud's clusters (see [Cloud accounts](https://omnikrux.com/docs/user/cloud)); file paths in it are refused, so paste the `-data` fields instead. A kubeconfig over 4 MB is refused. Clusters imported this way are marked as uploaded.
 
-### Look (General)
+### Look
 
 Under **Look**, pick a theme from the tiles: **Dark**, **Light**, **Dim** (a softer dark), **High contrast** or **System**, which follows your device between Dark and Light. Below the tiles, pick an accent color (green, blue, violet or amber) for buttons and selected rows; it works with every theme. The choices are kept in this browser only and apply to every app at once. On a narrow screen the left rail moves to the bottom of the window.
 
-### Security (General)
+### Secret key (Address and secret key)
 
 Says where the key that encrypts stored credentials comes from: the `OMNIKRUX_SECRET_KEY` environment variable, or a key file created in the data directory on first start. Keep the key with the data volume: without it, stored credentials cannot be read. An empty or damaged `secret.key` stops the start with a plain message instead of making a new key.
 
@@ -88,6 +89,6 @@ The kind tabs above every Kubernetes table, in this order. The defaults are Pods
 - **Reset to default** restores the list above.
 - At 40 pinned kinds the add field is turned off and a note says why; remove one to add another.
 
-### This browser (General)
+### This browser
 
 Tabs and pinned kinds are saved in this browser only, not shared with anyone. Other tabs of this browser pick up a change to the pinned kinds at once. If the saved pinned kinds cannot be read, OmniKrux restores the defaults and tells you; if saving fails (storage blocked or full) it says so and keeps working in memory. Clear this site's data in your browser to start fresh; that resets tabs and preferences, not clusters in the data volume.

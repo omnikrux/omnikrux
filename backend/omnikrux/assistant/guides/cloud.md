@@ -99,7 +99,7 @@ Provider notes:
 
 ## Discovered clusters
 
-After an account is connected, OmniKrux checks it for clusters right away, then every 600 seconds by default. Change the interval with `-e OMNIKRUX_CLOUD_DISCOVERY_SECONDS=900` (a whole number of at least 60; OmniKrux refuses to start otherwise). **Check now** on an account in Settings checks it immediately. A check that does not finish within 60 seconds is reported as such.
+After an account is connected, OmniKrux checks it for clusters right away, then every 600 seconds by default. Change the interval by adding `OMNIKRUX_CLOUD_DISCOVERY_SECONDS: "900"` under the `hub` service's `environment` in `docker-compose.yml` (Helm: `hub.extraEnv`) (a whole number of at least 60; OmniKrux refuses to start otherwise). **Check now** on an account in Settings checks it immediately. A check that does not finish within 60 seconds is reported as such.
 
 Review what was found under **Discovered clusters** on Kubernetes Home. In Pods, a **New clusters found** notice links to the same list. Each account has its own group showing, for every cluster, the region, Kubernetes version, node pools, an environment label (Production or Development, when OmniKrux can tell from tags or the name) and its state:
 

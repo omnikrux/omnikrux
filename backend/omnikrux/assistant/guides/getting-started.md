@@ -7,6 +7,7 @@ This guide takes you from nothing to a running console that shows your clusters.
 
 ## What you need
 
+- Git, to clone the repository.
 - Docker with Compose (or a Kubernetes cluster and Helm, see [Install with Helm](#install-with-helm)).
 - A kubeconfig with at least one working context (usually `~/.kube/config`).
 
@@ -26,25 +27,51 @@ OmniKrux is a hub plus apps, each in its own container. The hub holds the shell,
 
 ## Install with Compose
 
-From a checkout of the repository, make the join keys and start the hub and every app. Each app has its own join key, a secret it shares only with the hub, so the hub knows which app is calling and an app can act only as itself:
+Each app has its own join key, a secret it shares only with the hub, so the hub knows which app is calling and an app can act only as itself. The keys stay in a `.env` file next to `docker-compose.yml`. Get the code and make the keys.
+
+Linux and macOS:
 
 ```bash
+git clone https://github.com/omnikrux/omnikrux.git && cd omnikrux
 for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE SECOPS ASSISTANT AGENTS; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
-docker compose --profile all up -d --build
 ```
 
 Windows PowerShell:
 
 ```powershell
+git clone https://github.com/omnikrux/omnikrux.git; cd omnikrux
 "KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS","ASSISTANT","AGENTS" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
+```
+
+You only need a key for each app you start; the loop above makes all nine, which is the easy way (`AGENTS` is for the agent terminal, which `all` does not start). The hub runs with any of them, or none. An app with no key stops at start, and `docker compose logs <app>` says which variable to set; a missing key never stops the hub, which logs the apps that have no key. Cloud's key is `INFRA` and Security's is `SECOPS`. Each key you do set must be at least 32 characters and different from the others; the hub refuses to start otherwise and says which key is wrong.
+
+Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace that line in `.env` with one line per app you run. Until you do, the hub stops and says so. Upgrading an install that already has its own join keys: for an app you add later (`COMPLIANCE`, `SECOPS`, `ASSISTANT`, or `AGENTS` for the agent terminal), add its line with a new key of its own. That app waits until you do.
+
+There are no ready-made images yet, so Compose builds from source. To start small, with only Kubernetes, you need just `OMNIKRUX_JOIN_KEY_KUBERNETES` in `.env`:
+
+```bash
+docker compose --profile kubernetes up -d --build
+```
+
+For every app:
+
+```bash
 docker compose --profile all up -d --build
 ```
 
-You only need a key for each app you start; the loop above makes all nine, which is the easy way (`AGENTS` is for the agent terminal, which `all` does not start). A key you leave out is fine: the hub starts without that app and logs which apps have no key. An app with no key stops at start, and `docker compose logs <app>` says which variable to set. Each key you do set must be at least 32 characters and different from the others; the hub refuses to start otherwise and says which key is wrong.
+Then open http://localhost:8080. The first build takes a few minutes. The first screen asks for the setup code from the hub's log:
 
-Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace that line in `.env` with one line per app you run. Until you do, the hub stops and says so. An `.env` made before the Compliance app, the Security app or the Assistant needs `OMNIKRUX_JOIN_KEY_COMPLIANCE`, `OMNIKRUX_JOIN_KEY_SECOPS` or `OMNIKRUX_JOIN_KEY_ASSISTANT`, each made the same way; that app waits until you add it. Cloud's key is `INFRA` and Security's is `SECOPS`.
+```bash
+docker compose logs hub | grep "Setup code"
+```
 
-Then open http://localhost:8080. The first build takes a few minutes. The hub reads your kubeconfig from `~/.kube` and keeps its state in the `hub-data` volume. Every app except Kubernetes keeps its own in a volume named after it (`monitoring-data`, `email-data`, `calendar-data`, `infra-data`, `compliance-data`, `secops-data`, `assistant-data`). Keep them all between runs.
+In Windows PowerShell:
+
+```powershell
+docker compose logs hub | Select-String "Setup code"
+```
+
+The hub reads your kubeconfig from `~/.kube` and keeps its state in the `hub-data` volume. Every app except Kubernetes keeps its own in a volume named after it (`monitoring-data`, `email-data`, `calendar-data`, `infra-data`, `compliance-data`, `secops-data`, `assistant-data`). Keep them all between runs.
 
 ### Choose your apps
 
@@ -106,9 +133,9 @@ helm install omnikrux deploy/helm/omnikrux -n omnikrux --create-namespace --set 
 kubectl -n omnikrux port-forward svc/omnikrux-omnikrux-hub 8080:8080
 ```
 
-Open http://localhost:8080 and add your clusters in Settings with Add from a kubeconfig; nothing is mounted from your machine.
+The first screen asks for the setup code from the hub's log (`kubectl -n omnikrux logs deploy/omnikrux-omnikrux-hub | grep "Setup code"`; in Windows PowerShell use `Select-String` in place of `grep`). Open http://localhost:8080 and add your clusters in Settings with Add from a kubeconfig; nothing is mounted from your machine.
 
-- **Apps:** `kubernetes.enabled` and `monitoring.enabled` (both `true` by default); `email.enabled`, `calendar.enabled`, `infra.enabled` (Cloud), `compliance.enabled` and `secops.enabled` (Security) are `false` by default. Change one with `helm upgrade --set monitoring.enabled=true`; the other pods are not restarted.
+- **Apps:** `kubernetes.enabled` and `monitoring.enabled` (both `true` by default); `email.enabled`, `calendar.enabled`, `infra.enabled` (Cloud), `compliance.enabled`, `secops.enabled` (Security) and `assistant.enabled` (the Assistant) are `false` by default. Change one with `helm upgrade --set monitoring.enabled=true`; the other pods are not restarted.
 - **Join keys:** the chart makes one key on first install, keeps it on upgrades and derives each app's own key from it. To keep it, Helm reads the Secret back, so the account that runs Helm needs read access to Secrets in that namespace. Argo CD and `helm template` cannot read the Secret back, so there the chart refuses to render until you set `joinKey` (at least 32 characters, from your own secret store) or `existingJoinKeySecret`. That is your own Secret with the entries `join-key-kubernetes`, `join-key-monitoring`, `join-key-email`, `join-key-calendar`, `join-key-infra`, `join-key-compliance`, `join-key-secops` and `join-key-assistant` (and `join-key-agents` when `agents.enabled`), each at least 32 characters and all different. Upgrading from a version with one shared key: a Secret with only the old shared key stops the upgrade with a message; add the eight entries, and `join-key-agents` too when the agent terminal is on (`openssl rand -hex 32` each) and upgrade again. The chart checks every one of them: if your Secret lacks one, for example because it was made before the Compliance or Security app, the upgrade stops and names each missing entry. Pods restart when `joinKey` changes.
 - **Storage:** the hub and every app you turn on, except Kubernetes, get a PersistentVolumeClaim (`hub.persistence`, `monitoring.persistence`, and so on). Helm keeps them when you uninstall, so a reinstall finds your data; delete them yourself to start clean.
 - **Reach:** only the hub has a Service for people, `ClusterIP` by default (`hub.service.type`). NetworkPolicies (`networkPolicy.enabled`, on by default) let only the hub reach the apps and only the apps reach the hub's internal port. The hub's web port takes no traffic from other pods unless you list the sources in `networkPolicy.hubIngressFrom` (NetworkPolicy `from` entries, for example your ingress controller's namespace); `kubectl port-forward` still works. The chart has no Ingress; if you add one, list it there, set `allowedHosts` to its host name and serve it over HTTPS. App pods may reach the hub, other pods in the cluster, DNS and the internet, but never the cloud metadata addresses; `networkPolicy.appEgressExcept` lists those blocked ranges (default `169.254.0.0/16` and `100.100.100.200/32`), so add to it if your cloud uses another address.
@@ -130,9 +157,10 @@ After you sign in you land on **Today**, and the OmniKrux logo at the top of the
 
 1. **Needs attention.** What needs someone in every app you may use: failing Pods and unreachable clusters, firing alerts, findings to fix first, Cloud and Compliance issues. A line above the list says how many apps answered. An app that did not answer in time is named there, so an empty list never hides one that is down.
 2. **On call and My work.** Who is on call now, and your next seven days: your own meetings, maintenance windows and your Compliance tasks. Your meetings are shown only to you.
-3. **Recent changes.** The latest entries of the audit log, for auditors and administrators.
+3. **Recently changed.** The latest entries of the audit log, for auditors and administrators.
 4. **Team.** The people with the most recent sign-ins, for those who may see People.
 5. **Get started.** For administrators, the first steps (connect a cluster, a cloud account, mail and calendar, invite someone, set up Monitoring), each marked done from what is really set up. Hide it when you no longer need it.
+6. **Incidents.** Open incidents, one sentence each, and **See all** for the full page.
 
 The left rail shows each app you started, then Audit and Settings. A red dot on an app means critical findings, an amber dot means warnings, and a hollow grey dot means the app could not be read, so it is never shown as clean. Point at the icon to read the exact words. The numbers are the ones Today already shows. Settings, Apps and versions lists them and their state. For example:
 
@@ -146,6 +174,8 @@ The left rail shows each app you started, then Audit and Settings. A red dot on 
 | Cloud | `Alt 5` |
 | Compliance | `Alt 6` |
 | Security | `Alt 7` |
+| Chat | (no number) |
+| Agent terminal | (no number) |
 | Audit | `Alt 8` |
 | Settings | `Alt 9` |
 
@@ -164,6 +194,6 @@ Next: [Kubernetes](https://omnikrux.com/docs/user/kubernetes).
 
 ## Stopping and resetting
 
-Run `docker compose --profile all down` (add `-v` only to also delete the data volumes). Port-forwards stop with it, and a node shell that was never closed stops by itself after one hour (see [Kubernetes](https://omnikrux.com/docs/user/kubernetes#logs-and-shells)).
+Run `docker compose --profile all down` (add `-v` only to also delete the data volumes). Port-forwards stop with it, and a node shell that was never closed stops by itself after 15 minutes (see [Kubernetes](https://omnikrux.com/docs/user/kubernetes#logs-and-shells)).
 
 Tabs and pinned kinds are saved in the browser, not on the server. Clearing this site's data in your browser resets them; it does not touch the clusters in the data volume.
