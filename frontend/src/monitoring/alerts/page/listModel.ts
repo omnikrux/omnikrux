@@ -25,6 +25,8 @@ export interface ListRow {
   dot?: boolean;
   /** Firing, with every firing alert silenced: the row carries a muted "Silenced" tag. */
   silenced?: boolean;
+  /** Why it is silenced when a maintenance window in Calendar did it: "Quiet: <window> until <time>". */
+  quiet?: string;
   /** A project or group heading: which word names it, how many rules it holds and how many of them fire. */
   owner?: { word: "Project" | "Group"; name: string; count: number; firing: number };
 }
@@ -72,6 +74,8 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
     const all = f.instances > 0 && f.silenced >= f.instances;
     silenced.set(f.rule_id, (silenced.get(f.rule_id) ?? true) && all);
   }
+  const quietWhy = new Map<string, string>();
+  for (const f of overview?.firing ?? []) if (f.quiet) quietWhy.set(f.rule_id, f.quiet);
   if (pinned.size > 0) {
     rows.push({ key: "heading:firing", kind: "heading", label: "Firing" });
     for (const [id, p] of pinned) {
@@ -79,7 +83,7 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
       rows.push({
         key: `firing:${id}`, kind: "rule", label: p.name, ruleId: id, state: "firing",
         right: age ?? "firing", say: age ? `firing for ${age}` : "firing", group: whose(known.get(id)!), tone: SEVERITY_TONE[p.severity], dot: true,
-        silenced: silenced.get(id) || undefined,
+        silenced: silenced.get(id) || undefined, quiet: quietWhy.get(id),
       });
     }
   }
@@ -102,7 +106,7 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
     for (const r of [...owner.rules].sort((a, b) => byName(a.name, b.name) || byName(a.id, b.id))) {
       const state: TargetState = r.paused ? "paused" : r.state;
       const quiet = state === "firing" && silenced.get(r.id) ? true : undefined;
-      rows.push({ key: `rule:${key}:${r.id}`, kind: "rule", label: r.name, ruleId: r.id, state, right: LIST_STATE[state], say: LIST_STATE[state], group: whose(r), tone: stateTone(state), silenced: quiet });
+      rows.push({ key: `rule:${key}:${r.id}`, kind: "rule", label: r.name, ruleId: r.id, state, right: LIST_STATE[state], say: LIST_STATE[state], group: whose(r), tone: stateTone(state), silenced: quiet, quiet: quiet ? quietWhy.get(r.id) : undefined });
     }
   }
   return rows;

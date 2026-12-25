@@ -32,6 +32,7 @@ from omnikrux.calendar.providers import Endpoints, ProviderError
 from omnikrux.calendar.providers.team import TEAM_ID
 from omnikrux.calendar.reminders import Scheduler
 from omnikrux.calendar.router import router as calendar_router
+from omnikrux.calendar.windows import internal as windows_internal
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import CALENDAR_CHAIN, init_db, make_engine, make_sessionmaker
 
@@ -154,6 +155,7 @@ def create_app(
     app.include_router(evidence_internal)
     app.include_router(hub_share_internal)
     app.include_router(key_dates_internal)
+    app.include_router(windows_internal)
     app.include_router(invites.internal)
     app.include_router(calendar_router)
     mount_ui(app, me.id, settings.static_dir)

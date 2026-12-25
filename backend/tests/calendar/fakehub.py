@@ -39,6 +39,11 @@ class FakeHub:
     busy: dict[str, set[str]] = field(default_factory=dict)
     away: set[str] = field(default_factory=set)  # no sign-in lately: only `standing` counts them
     team_down: bool = False
+    # Monitoring's answer to a quiet window form: may this person, and which names it knows
+    quiet_allowed: bool = True
+    quiet_known: list[str] | None = None  # None: it knows every name asked
+    quiet_down: bool = False
+    quiet_asked: list[list[str]] = field(default_factory=list)
 
     def join(self, name: str, role: str | None = "viewer") -> None:
         """One more account, `u-<name>`."""
@@ -104,6 +109,15 @@ class FakeHub:
             if isinstance(answer, tuple):
                 return JSONResponse({"detail": answer[1]}, status_code=answer[0])
             return answer
+
+        @api.post("/internal/relay/monitoring/quiet")
+        async def quiet(request: Request):
+            if hub.quiet_down:
+                return JSONResponse({"detail": "down"}, status_code=503)
+            names = (await request.json())["names"]
+            hub.quiet_asked.append(names)
+            known = names if hub.quiet_known is None else hub.quiet_known
+            return {"allowed": hub.quiet_allowed, "known": known}
 
         @api.get("/internal/team")
         async def team():

@@ -419,8 +419,14 @@ RELAY_MAX_BODY = 1_500_000
 RELAY_ALLOWED = {
     # Read only, for Compliance: the on-call rota and alerting summaries (G6a)
     # X196: who is on call now, for Monitoring's incidents (names only, never an address)
-    "calendar": {"invites": ("email",), "evidence": ("compliance",), "oncall": ("monitoring",)},
-    "monitoring": {"evidence": ("compliance",)},
+    "calendar": {
+        "invites": ("email",),
+        "evidence": ("compliance",),
+        "oncall": ("monitoring",),
+        "windows": ("monitoring",),  # M24: quiet maintenance windows, names and times only
+    },
+    # M24: may this person keep things quiet, and which names does Monitoring know
+    "monitoring": {"evidence": ("compliance",), "quiet": ("calendar",)},
     "secops": {"evidence": ("compliance",)},  # S8: Security's counts as evidence
     # Read only, for Compliance: cluster security summaries, RBAC bindings (G3, G4) and each
     # cluster's second-approver policy (G6b)

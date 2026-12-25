@@ -129,6 +129,7 @@ class Window(Base):
     applies_to: Mapped[str | None] = mapped_column(String, nullable=True)
     exceptions: Mapped[str | None] = mapped_column(String, nullable=True)
     linked_task_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    quiet: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     notes: Mapped[str] = mapped_column(Text, default="")
 
 

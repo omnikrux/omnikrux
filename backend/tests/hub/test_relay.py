@@ -427,3 +427,10 @@ async def test_relay_person_needs_their_ref(tmp_path):
         assert (status, body["detail"]["code"]) == (401, "signed_out")
         mine = await people.start_session(ana.id, "sso")
         assert (await ask(people.ref_of(("session", digest(mine)))))[0] == 201
+
+
+def test_quiet_windows_travel_only_between_monitoring_and_calendar():
+    from omnikrux.hub.internal import RELAY_ALLOWED
+
+    assert RELAY_ALLOWED["calendar"]["windows"] == ("monitoring",)
+    assert RELAY_ALLOWED["monitoring"]["quiet"] == ("calendar",)

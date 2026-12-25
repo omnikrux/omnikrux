@@ -68,7 +68,7 @@ export interface TasksOut { tasks: TaskOut[]; labels: string[]; more?: boolean }
 export interface FreezeOut { version: string; id: string; kind: "code_freeze" | "maintenance_freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }
 export interface MaintenanceOut {
   version: string; id: string; kind: "maintenance"; title: string; notes: string; starts_at: string; ends_at: string; change_ref: string | null;
-  systems: { name: string; impact: string }[]; linked_task_id: string | null;
+  systems: { name: string; impact: string }[]; linked_task_id: string | null; quiet?: boolean;
 }
 export type WindowOut = FreezeOut | MaintenanceOut;
 export type Role = "primary" | "secondary";
@@ -116,7 +116,7 @@ export interface ChecklistOut extends ChecklistIn {
 export interface WindowIn {
   kind: WindowKind; title: string; starts_at?: string; ends_at?: string; start_date?: string; end_date?: string;
   change_ref?: string | null; systems?: { name: string; impact: string }[]; applies_to?: string | null; exceptions?: string | null;
-  linked_task_id?: string | null; notes: string; version?: string;
+  linked_task_id?: string | null; quiet?: boolean; notes: string; version?: string;
 }
 
 export interface InviteChoice { account_id: string; calendar_id: string; name: string; account: string }

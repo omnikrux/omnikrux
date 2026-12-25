@@ -43,6 +43,8 @@ class FakeHub:
             if self.relay_error is not None:
                 raise self.relay_error
             return self.on_call
+        if path == "/internal/relay/calendar/windows":
+            return {"windows": []}
         if path == "/internal/channels":
             return {
                 "channels": [{"id": "c1", "kind": "email", "name": "Ops mail", "is_default": True}],
