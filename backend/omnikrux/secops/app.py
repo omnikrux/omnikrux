@@ -101,7 +101,7 @@ def create_app(
         runner = asyncio.create_task(scanner.jobs(state)) if daily else None
         sender = asyncio.create_task(sending.loop(state)) if daily else None
         try:
-            async with heartbeat(hub_client, me, own_url(settings, port)):
+            async with heartbeat(hub_client, me, own_url(settings, port), settings):
                 yield
         finally:
             for task in [runner, sender, *state.scans.values()]:

@@ -138,7 +138,7 @@ def create_app(
         async with app.state.sessionmaker() as session:
             held = await cache.account_ids(session)
         try:
-            async with heartbeat(hub_client, me, own_url(settings, port)):
+            async with heartbeat(hub_client, me, own_url(settings, port), settings):
                 await app.state.sync.start()
                 await app.state.jobs.start()
                 catch_up = asyncio.create_task(forget_removed(app.state, held))

@@ -33,6 +33,7 @@ from omnikrux.hub.apps import (
     Heartbeat,
     HeartbeatRefused,
 )
+from omnikrux.hub.backups import after_finish
 from omnikrux.joinkey import caller
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
@@ -392,6 +393,7 @@ async def audit_finish(record_id: int, body: FinishIn, request: Request) -> dict
     finished = await audit.finish(record_id, body.outcome, body.message)
     if finished:
         await note_backup(request.app.state.sessionmaker, record_id)
+        await after_finish(request.app.state, record_id)
     return {"finished": finished}
 
 

@@ -43,6 +43,9 @@ from omnikrux.hub.alive import Alive
 from omnikrux.hub.alive import router as alive_router
 from omnikrux.hub.api import router as hub_router
 from omnikrux.hub.apps import AppDirectory, RemoteApps
+from omnikrux.hub.backups import internal as backups_internal
+from omnikrux.hub.backups import router as backups_router
+from omnikrux.hub.backups import run_hub as run_backups
 from omnikrux.hub.compliance import internal as compliance_internal
 from omnikrux.hub.compliance import router as compliance_router
 from omnikrux.hub.compliance import strict_notices, watch
@@ -237,6 +240,7 @@ def create_app(
         await strict_notices(app.state)
         watcher = asyncio.create_task(watch(app.state))
         caller = asyncio.create_task(alive.run())
+        backups = run_backups(app.state)
         reader = asyncio.create_task(sso_directory.run())
         try:
             for cluster_id in await import_kubeconfig_files(settings, registry):
@@ -248,7 +252,8 @@ def create_app(
             watcher.cancel()
             reader.cancel()
             caller.cancel()
-            await asyncio.gather(checker, watcher, reader, caller, return_exceptions=True)
+            backups.cancel()
+            await asyncio.gather(checker, watcher, reader, caller, backups, return_exceptions=True)
             await streams.close()
             keeper.cancel()
             await asyncio.gather(keeper, return_exceptions=True)
@@ -310,6 +315,8 @@ def create_app(
     app.include_router(accounts_router)
     app.include_router(notify_router)
     app.include_router(alive_router)
+    app.include_router(backups_router)
+    app.include_router(backups_internal)
     app.include_router(clusters_router)
     app.include_router(cloud_router)
     app.include_router(audit_router)

@@ -133,7 +133,7 @@ def create_app(
         held = await held_accounts(state)
         catch_up = None
         try:
-            async with heartbeat(hub_client, me, own_url(settings, port)):
+            async with heartbeat(hub_client, me, own_url(settings, port), settings):
                 catch_up = asyncio.create_task(forget_removed(state, held))
                 yield
         finally:

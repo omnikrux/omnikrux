@@ -23,6 +23,8 @@ from sqlalchemy import text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from omnikrux.audit.store import AppAuditEntry, AuditEntry, AuditUnavailable, Outcome
+from omnikrux.backup import CHAINS
+from omnikrux.backup_schedule import scheduled_backups
 from omnikrux.clusters.registry import SOURCE_CLOUD, ClusterInfo, info_from_json
 from omnikrux.config import Settings
 from omnikrux.joinkey import HEADER, JoinKeyGuard
@@ -330,8 +332,17 @@ class AppIdentity:
         return f"/apps/{self.id}/entry.js"
 
 
+def _plan_reader(hub: HubClient) -> Callable[[], Any]:
+    async def read() -> dict[str, Any]:
+        return await hub.call("GET", "/internal/backup-plan")
+
+    return read
+
+
 @asynccontextmanager
-async def heartbeat(hub: HubClient, me: AppIdentity, base_url: str) -> AsyncIterator[None]:
+async def heartbeat(
+    hub: HubClient, me: AppIdentity, base_url: str, settings: Settings | None = None
+) -> AsyncIterator[None]:
     """Tell the hub this app is here, now and every 10 s, for as long as it runs."""
     body = {
         "id": me.id,
@@ -360,13 +371,17 @@ async def heartbeat(hub: HubClient, me: AppIdentity, base_url: str) -> AsyncIter
                 reached = True
             await asyncio.sleep(HEARTBEAT_SECONDS)
 
-    task = asyncio.create_task(beat())
+    tasks = [asyncio.create_task(beat())]
+    if settings is not None and me.id in CHAINS:  # the app's own backups, as the hub's plan says
+        tasks.append(asyncio.create_task(scheduled_backups(settings, _plan_reader(hub))))
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 MB = 1024 * 1024

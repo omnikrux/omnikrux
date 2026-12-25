@@ -18,28 +18,38 @@ Every backup, restore, restore test and key export is written to the [audit log]
 With Compose, for each app you run (`hub`, `monitoring`, `email`, `calendar`, `infra` for Cloud, `compliance`, `secops` for Security, `assistant`):
 
 ```bash
-docker compose exec -T hub python -m omnikrux.backup backup /data/backups
+docker compose exec -T hub python -m omnikrux.backup backup /data/backups/manual
 ```
 
 Then move the backups off the volume, to storage on another machine:
 
 ```bash
-docker compose cp hub:/data/backups/. ./backups
-docker compose exec -T hub rm -rf /data/backups
+docker compose cp hub:/data/backups/manual/. ./backups
+docker compose exec -T hub rm -rf /data/backups/manual
 ```
 
 With Helm, where the release is `omnikrux` (the deployments are `<release>-omnikrux-<app>`):
 
 ```bash
-kubectl exec deploy/omnikrux-omnikrux-hub -- python -m omnikrux.backup backup /data/backups
-kubectl exec deploy/omnikrux-omnikrux-hub -- tar cf - -C /data/backups . | tar xf - -C ./backups
-kubectl exec deploy/omnikrux-omnikrux-hub -- rm -rf /data/backups
+kubectl exec deploy/omnikrux-omnikrux-hub -- python -m omnikrux.backup backup /data/backups/manual
+kubectl exec deploy/omnikrux-omnikrux-hub -- tar cf - -C /data/backups/manual . | tar xf - -C ./backups
+kubectl exec deploy/omnikrux-omnikrux-hub -- rm -rf /data/backups/manual
 ```
 
-OmniKrux has no schedule of its own. Use cron or your scheduler, for example every night at 02:00:
+## On a schedule
+
+OmniKrux can back itself up. In Settings, Address and secret key, an administrator opens Backups and chooses "Every day" or "Every week" (Sunday), the hour in UTC and how many backups to keep per app (1 to 14). It is off until then.
+
+- The hub and each app that keeps data back up their own database while they run, into `/data/backups/scheduled` on their own volume. Mount another disk there to keep them off the data disk.
+- An old backup is deleted only after a new one is complete, and only folders OmniKrux made for that app. Anything else in the folder stays.
+- Once a month the newest backup gets a restore test. Both show in the audit log as made by "schedule" and in the Compliance facts.
+- A failed run gives one notice, and Settings shows the reason until a run works. A failed backup is tried again an hour later; a failed restore test, with the next backup.
+- The copies are on the same disk as the data and do not hold the secret key: export it once and keep it elsewhere. Restoring stays the command in this guide.
+
+To use your own scheduler instead, for example every night at 02:00:
 
 ```text
-0 2 * * * cd /srv/omnikrux && docker compose exec -T hub python -m omnikrux.backup backup /data/backups --by cron && docker compose cp hub:/data/backups/. /srv/backups && docker compose exec -T hub rm -rf /data/backups
+0 2 * * * cd /srv/omnikrux && docker compose exec -T hub python -m omnikrux.backup backup /data/backups/manual --by cron && docker compose cp hub:/data/backups/manual/. /srv/backups && docker compose exec -T hub rm -rf /data/backups/manual
 ```
 
 ## The secret key
@@ -56,10 +66,10 @@ Keep the key in your secret manager, never next to the backups. If you set `OMNI
 
 ## Restore test
 
-A restore test restores a backup into a scratch folder, opens it, checks that the key matches and, for the hub, checks the audit chain. It changes no data. It needs free space on the volume of about twice the backup's size. Run it at least once a year, and after an upgrade:
+A restore test restores a backup into a scratch folder, opens it, checks that the key matches and, for the hub, checks the audit chain. It changes no data. It needs free space on the volume of about twice the backup's size. Run it at least once a year, and after an upgrade. To test or copy a scheduled backup, use its folder in `/data/backups/scheduled` instead of `/data/backups/manual`:
 
 ```bash
-docker compose exec -T hub python -m omnikrux.backup test /data/backups/<folder>
+docker compose exec -T hub python -m omnikrux.backup test /data/backups/manual/<folder>
 ```
 
 The result is in the audit log as "Ran a restore test". The hub keeps the time of each app's last backup and last passed restore test.
@@ -103,7 +113,7 @@ After restoring Cloud, its OpenTofu state is as old as the backup: resources cre
 A restore test and a key export run in the running app:
 
 ```bash
-kubectl exec deploy/omnikrux-omnikrux-hub -- python -m omnikrux.backup test /data/backups/<folder>
+kubectl exec deploy/omnikrux-omnikrux-hub -- python -m omnikrux.backup test /data/backups/manual/<folder>
 kubectl exec deploy/omnikrux-omnikrux-hub -- python -m omnikrux.backup export-key > hub.key.new && mv hub.key.new hub.key
 ```
 

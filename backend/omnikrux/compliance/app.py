@@ -71,7 +71,7 @@ def create_app(
         jobs = (scan.daily, reminders.hourly) if daily else ()
         runners = [asyncio.create_task(job(state)) for job in jobs]
         try:
-            async with heartbeat(hub_client, me, own_url(settings, port)):
+            async with heartbeat(hub_client, me, own_url(settings, port), settings):
                 yield
         finally:
             for runner in runners:
