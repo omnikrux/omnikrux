@@ -19,7 +19,7 @@ function Down() {
     <Panel title="The agent terminal is not running">
       <p>It runs in its own container, which is off by default. To turn it on, add a join key named <code>OMNIKRUX_JOIN_KEY_AGENTS</code> (at least 32 characters, not used by another app) to the <code>.env</code> file of your OmniKrux install, if it is not there yet. Then run this next to it:</p>
       <code className={css.cmd}>{TURN_ON}</code>
-      <div className={css.row}><CopyButton text={TURN_ON} /></div>
+      <div className={css.row}><CopyButton className="okx-btn okx-btn--sm" text={TURN_ON} /></div>
     </Panel>
   );
 }

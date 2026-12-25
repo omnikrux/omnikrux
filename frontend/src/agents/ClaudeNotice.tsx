@@ -31,12 +31,12 @@ function Notice({ onClose }: { onClose: () => void }) {
         <li>
           <p>Run this in a terminal on your computer:</p>
           <code className={css.cmd} tabIndex={0} aria-label="Command to add OmniKrux to Claude Code">{run}</code>
-          <div className={css.row}><CopyButton text={run} label="Copy command" /></div>
+          <div className={css.row}><CopyButton className="okx-btn okx-btn--sm" text={run} label="Copy command" /></div>
         </li>
         <li>
           <p>Check it:</p>
           <code className={css.cmd}>{check}</code>
-          <div className={css.row}><CopyButton text={check} label="Copy check" /></div>
+          <div className={css.row}><CopyButton className="okx-btn okx-btn--sm" text={check} label="Copy check" /></div>
         </li>
       </ol>
       <div className={css.row}>

@@ -40,6 +40,11 @@ it("turns it on only after the person confirms", async () => {
   await waitFor(() => expect(put).toHaveBeenCalledWith("/api/assistant/providers/p1/consent", { given: true }));
 });
 
+it("says that keeping conversations for 0 days keeps nothing and deletes the stored ones", async () => {
+  page();
+  expect(await screen.findByText("0 keeps nothing: new chats are not saved, and every stored conversation of everyone is deleted.")).toBeTruthy();
+});
+
 it("shows the connection token once, with the setup filled in", async () => {
   post.mockResolvedValue({ token: "okx_secret_value" });
   page();
@@ -65,6 +70,19 @@ it("shows the switches and revokes the hub token before it forgets the connectio
   await waitFor(() => expect(del).toHaveBeenCalledTimes(2));
   expect(del.mock.calls.map(c => c[0])).toEqual(["/api/hub/my-tokens/t1", "/api/assistant/connections/t1"]);
   tokenRows.length = 0;
+});
+
+it("takes away the setup text when its connection is removed", async () => {
+  post.mockResolvedValue({ token: "okx_gone", id: "t1" });
+  del.mockResolvedValue(undefined);
+  tokenRows.push({ id: "t1", name: "Laptop", expires_at: "2999-01-01T00:00:00Z", revoked_at: null, last_used_at: null, grants: [{ app: "assistant" }] });
+  page();
+  fireEvent.change(await screen.findByRole("textbox", { name: /^Name/ }), { target: { value: "Laptop" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await screen.findByLabelText("Setup");
+  fireEvent.click(screen.getByRole("button", { name: "Remove Laptop" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.queryByLabelText("Setup")).toBeNull());
 });
 
 it("lets a person who is not an administrator connect an agent, and shows the cap message", async () => {
@@ -201,7 +219,7 @@ it("a service on the internet sends both false", async () => {
   post.mockResolvedValue({});
   page();
   const dlg = await open(/Anthropic/);
-  fireEvent.change(dlg.getByRole("textbox", { name: /^Address/ }), { target: { value: "https://api.anthropic.com" } });
+  expect((dlg.getByRole("textbox", { name: /^Address/ }) as HTMLInputElement).value).toBe("https://api.anthropic.com");
   fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
   await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ local: false, on_network: false })));
 });

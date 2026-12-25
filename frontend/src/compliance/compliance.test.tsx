@@ -936,6 +936,17 @@ describe("Safety steps", () => {
   });
 });
 
+describe("control page", () => {
+  it("See the issues goes to this control's own checks", async () => {
+    Element.prototype.scrollIntoView = () => {};
+    view = scanned;
+    location.hash = "#/compliance/controls/OPS-3";
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "See the issues" }));
+    expect(document.activeElement?.id).toBe("cmp-control-evidence");
+  });
+});
+
 describe("X113 logic", () => {
   it("gives each control a state word that agrees with the Overview percentage", () => {
     const v = scanned as never;

@@ -177,3 +177,10 @@ async def test_related_names_the_cluster(sec, app_for):
     )
     (item,) = got.json()["items"]
     assert item["detail"] == "prod-eu/shop/Deployment/web"
+
+
+async def test_today_gets_every_critical_beyond_the_fix_first_list(sec, app_for):
+    await seed(sec, *[finding(i, "code", "critical") for i in range(1, 9)])
+    got = await ask(app_for, "viewer")
+    items = got.json()["items"]
+    assert [i["severity"] for i in items] == ["critical"] * 8

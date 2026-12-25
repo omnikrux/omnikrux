@@ -97,12 +97,14 @@ function useDo() {
 }
 
 const LOCAL: Record<string, string> = { ollama: "http://host.docker.internal:11434", lmstudio: "http://host.docker.internal:1234/v1", llamacpp: "http://host.docker.internal:8080/v1" };
+// The adapter adds /v1/messages itself.
+const HOSTED: Record<string, string> = { anthropic: "https://api.anthropic.com" };
 const NAME_OF = Object.fromEntries(KINDS) as Record<string, string>;
 type Reach = "machine" | "network" | "internet";
 
 function AddProvider({ admin, personalKeys, first, onBack, onDone }: { admin: boolean; personalKeys: boolean; first: string; onBack: () => void; onDone: () => void }) {
   const { run, note } = useDo();
-  const [f, setF] = useState({ kind: first, name: NAME_OF[first] ?? "", base_url: LOCAL[first] ?? "", key: "", scope: admin ? "team" : "personal", reach: (first in LOCAL ? "machine" : "internet") as Reach });
+  const [f, setF] = useState({ kind: first, name: NAME_OF[first] ?? "", base_url: LOCAL[first] ?? HOSTED[first] ?? "", key: "", scope: admin ? "team" : "personal", reach: (first in LOCAL ? "machine" : "internet") as Reach });
   const set = (k: string, val: unknown) => setF(o => ({ ...o, [k]: val }));
   const [busy, setBusy] = useState(false), [tried, setTried] = useState(false);
   const miss = { name: !f.name.trim(), base_url: !f.base_url.trim() };
@@ -119,7 +121,7 @@ function AddProvider({ admin, personalKeys, first, onBack, onDone }: { admin: bo
     <button type="button" className={x.back} onClick={onBack}>Choose another kind</button>
     <Steps kind={f.kind} />
     <label className={h.field}>Name<input required aria-describedby="as-name-help" aria-invalid={tried && miss.name} maxLength={80} value={f.name} onChange={e => set("name", e.target.value)} /><small id="as-name-help" className={tried && miss.name ? x.bad : undefined}>{tried && miss.name ? "Give it a name, so you can tell providers apart." : "What people see when they choose a model."}</small></label>
-    <label className={h.field}>Address<input required type="url" aria-describedby="as-url-help" aria-invalid={tried && miss.base_url} value={f.base_url} onChange={e => set("base_url", e.target.value)} placeholder={LOCAL[f.kind] ?? "https://api.example.com/v1"} /><small id="as-url-help" className={tried && miss.base_url ? x.bad : undefined}>{tried && miss.base_url ? `Type the address of the server, for example ${LOCAL[f.kind] ?? "https://api.example.com/v1"}.` : web ? "Where the service answers." : "host.docker.internal is the computer OmniKrux runs on, seen from Docker."}</small></label>
+    <label className={h.field}>Address<input required type="url" aria-describedby="as-url-help" aria-invalid={tried && miss.base_url} value={f.base_url} onChange={e => set("base_url", e.target.value)} placeholder={LOCAL[f.kind] ?? HOSTED[f.kind] ?? "https://api.example.com/v1"} /><small id="as-url-help" className={tried && miss.base_url ? x.bad : undefined}>{tried && miss.base_url ? `Type the address of the server, for example ${LOCAL[f.kind] ?? HOSTED[f.kind] ?? "https://api.example.com/v1"}.` : web ? "Where the service answers." : "host.docker.internal is the computer OmniKrux runs on, seen from Docker."}</small></label>
     <label className={h.field}>Key<input type="password" autoComplete="off" value={f.key} onChange={e => set("key", e.target.value)} /><small>Leave it empty if the model needs none. Stored encrypted.</small></label>
     {admin && personalKeys && <label className={h.field}>For<select value={f.scope} onChange={e => set("scope", e.target.value)}><option value="team">Everyone on the team</option><option value="personal">Only me</option></select></label>}
     {!admin && !web && <p role="note" className={h.sm}>A model on this machine or your network has to be added by an administrator. Ask one to add it, or choose a service on the internet.</p>}
@@ -266,7 +268,7 @@ function Rules() {
     <form onSubmit={e => { e.preventDefault(); if (d) void put(d, d); }}>
       <SettingsCard footer={<SaveFooter label="Save rules" dirty={dirty} busy={busy} done={saved} />}>
         <SettingsField label="Team instructions" hint="Added to every conversation. Up to 4,000 characters."><textarea ref={first} rows={4} maxLength={4000} value={t} onChange={e => edit(() => setT(e.target.value))} /></SettingsField>
-        <SettingsField label="Keep conversations" unit="days" hint="0 keeps them until someone deletes them."><input type="number" min={0} max={365} value={days} onChange={e => edit(() => setDays(e.target.value))} /></SettingsField>
+        <SettingsField label="Keep conversations" unit="days" hint="0 keeps nothing: new chats are not saved, and every stored conversation of everyone is deleted."><input type="number" min={0} max={365} value={days} onChange={e => edit(() => setDays(e.target.value))} /></SettingsField>
         <div className={x.switchRow}><div><b>People may add their own provider</b><small>They use their own key, only for themselves.</small></div>
           <input type="checkbox" role="switch" className="okx-switch" aria-label="People may add their own provider" checked={keys} onChange={e => edit(() => setKeys(e.target.checked))} /></div>
         {!!problem && !isChanged(problem) && <p role="alert" className={h.err}>{failure(problem)}</p>}

@@ -108,6 +108,8 @@ async def test_everything_for_an_admin_and_unreachable_cluster_is_a_gap(fake_api
     assert "hidden-1 is CrashLoopBackOff" in titles and "Lab is not reachable" in titles
     assert body["items"][0]["severity"] == "critical"
     assert [g["name"] for g in body["partial"]] == ["Lab"]
+    (lab,) = [i for i in body["items"] if i["title"] == "Lab is not reachable"]
+    assert (lab["detail"], lab["link"]) == ("Its pods were not checked.", "#/kubernetes")
 
 
 async def test_nothing_without_access(fake_api):
@@ -125,7 +127,11 @@ async def test_a_cluster_too_slow_is_a_gap_only(fake_api, monkeypatch):
     monkeypatch.setattr(hub_share, "READ_SECONDS", 0.2)
     body = await ask(fake_api, person(Grant("admin", "kubernetes")))
     fake_api.release.set()
-    assert body["items"] == [] and {g["name"] for g in body["partial"]} == {"Prod EU", "Lab"}
+    assert {(i["title"], i["severity"], i["link"]) for i in body["items"]} == {
+        ("Prod EU: pods were not checked", "warning", "#kind=pods?cluster=c1"),
+        ("Lab: pods were not checked", "warning", "#kind=pods?cluster=c2"),
+    }
+    assert {g["name"] for g in body["partial"]} == {"Prod EU", "Lab"}
 
 
 async def test_two_asks_share_one_read_and_scopes_still_apply(fake_api):
@@ -141,10 +147,13 @@ async def test_two_asks_share_one_read_and_scopes_still_apply(fake_api):
 async def test_an_unexpected_error_is_a_gap_not_an_unreachable_cluster(fake_api):
     seed(fake_api)
     body = await ask(fake_api, person(Grant("admin", "kubernetes")), fail=ValueError("odd"))
-    assert body["items"] == []
+    assert {i["title"] for i in body["items"]} == {
+        "Prod EU: pods were not checked",
+        "Lab: pods were not checked",
+    }
     assert {(g["name"], g["why"]) for g in body["partial"]} == {
-        ("Prod EU", "Could not be read."),
-        ("Lab", "Could not be read."),
+        ("Prod EU", "Its pods could not be read."),
+        ("Lab", "Its pods could not be read."),
     }
 
 

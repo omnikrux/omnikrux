@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.secops.detections.rules import RULES
-from omnikrux.secops.exposureapi import _open_findings, fix_first_plain
+from omnikrux.secops.exposureapi import SHOWN, _open_findings, ranked
 from omnikrux.secops.models import (
     ClusterSummary,
     Connection,
@@ -207,7 +207,8 @@ async def _cluster_names(session: AsyncSession) -> dict[str, str]:
 
 @internal.get("/hub/attention")
 async def hub_attention(request: Request) -> dict:
-    """The hub's Today view (X71): the person's Fix first list, for a person who may open Security."""
+    """The hub's Today view (X71): the person's Fix first list and every other open critical finding,
+    for a person who may open Security."""
     if not can(identity_of(request), "secops", "viewer"):
         return {"items": [], "partial": []}
     async with request.app.state.sessionmaker() as session:
@@ -226,7 +227,9 @@ async def hub_attention(request: Request) -> dict:
             else f"#/secops/finding/{f['id']}",
             "at": f["first_seen"],
         }
-        for f in (await fix_first_plain(request))["items"]
+        for n, f in enumerate((await ranked(request))[0])
+        # Today counts criticals: all of them, not only those Fix first has room for
+        if n < SHOWN or f["severity"] == "critical"
     ]
     rank = ("critical", "warning", "info")
     items.sort(

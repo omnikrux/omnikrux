@@ -800,6 +800,12 @@ describe("audit sentences and layout", () => {
     expect(sentenceOf({ ...base, action: "secops_connection_remove" })).toBe("Removed a code platform connection");
   });
 
+  it("says who became the owner of a finding, and the due date", () => {
+    const b = { app: "secops" as const, kind: "finding", action: "secops_owner_set", name: "Public bucket" };
+    expect(sentenceOf({ ...b, details: { owner: "Ann", due: "2027-01-05" } })).toBe("Set the owner of the finding Public bucket to Ann, due 2027-01-05");
+    expect(sentenceOf({ ...b, details: { owner: null, due: null } })).toBe("Set the owner of the finding Public bucket to nobody");
+  });
+
   it("tells the odd labels as a person would, and never tells a failure as done", () => {
     const b = { app: "hub" as const, kind: "x", details: null };
     const s = (action: string, name = "N", extra = {}) => sentenceOf({ ...b, action, name, ...extra });
