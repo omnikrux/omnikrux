@@ -19,7 +19,8 @@ from sqlalchemy import delete, select
 from omnikrux.cloud.endpoints import same_origin
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import rules
-from omnikrux.infra.models import Spend, SpendSource, utc
+from omnikrux.infra.models import Spend, SpendLimit, SpendSource, utc
+from omnikrux.stamp import guard
 
 DAYS = 30
 SYNC_EVERY = timedelta(hours=24)
@@ -291,6 +292,57 @@ async def sync(state, account: dict) -> None:
         await session.commit()
 
 
+SPEND_LINK = "/#/infra/spend"
+NOTICES = {
+    80: ("A cloud account reached 80% of its spending limit for this month", "warning"),
+    100: ("A cloud account is over its spending limit for this month", "warning"),
+}
+
+
+def use(limit: SpendLimit, source: SpendSource | None, month: float) -> tuple[float | None, str]:
+    """How much of the limit this month used (percent) and what that means: ok, near, over,
+    unknown (spend not read, so nothing can be said) or currency_changed (the bill changed
+    currency, so the limit must be set again)."""
+    if source is None or source.error or source.fetched_at is None:
+        return None, "unknown"
+    if (source.currency or "USD") != limit.currency:
+        return None, "currency_changed"
+    percent = month / limit.amount * 100
+    return round(percent, 1), "over" if percent >= 100 else "near" if percent >= 80 else "ok"
+
+
+def month_total(rows: list[Spend], month_start: str) -> float:
+    return sum(r.amount for r in rows if r.kind == "total" and r.day >= month_start)
+
+
+async def tell_limits(state, now: datetime) -> None:
+    """One notice at 80% and one at 100% of an account's limit each month. The step is kept only
+    when the hub took the notice, so a hub that was away is asked again on the next turn. A notice
+    holds no account name and no amount: it goes to everybody with a role in Cloud."""
+    month_start, month = now.date().replace(day=1).isoformat(), now.strftime("%Y-%m")
+    async with state.sessionmaker() as session:
+        ids = list(await session.scalars(select(SpendLimit.account_id)))
+    for account_id in ids:
+        async with guard(f"infra-spend-limit:{account_id}"), state.sessionmaker() as session:
+            limit = await session.get(SpendLimit, account_id)
+            if limit is None:
+                continue
+            source = await session.get(SpendSource, account_id)
+            rows = list(await session.scalars(select(Spend).where(Spend.account_id == account_id)))
+            percent, status = use(limit, source, month_total(rows, month_start))
+            if percent is None:
+                continue
+            step = 100 if status == "over" else 80 if status == "near" else 0
+            told = limit.told_step if limit.told_month == month else 0
+            if step > told:
+                title, level = NOTICES[step]
+                if not await state.hub_cloud.notify(title, SPEND_LINK, level=level):
+                    continue
+            if (limit.told_month, limit.told_step) != (month, step):  # a raised limit starts again
+                limit.told_month, limit.told_step = month, step
+                await session.commit()
+
+
 def refresh(state, accounts: list[dict]) -> list[str]:
     """Starts a read of each account not being read already."""
     started = []
@@ -324,6 +376,7 @@ async def loop(state) -> None:
                 if s is None or s.tried_at is None or now - utc(s.tried_at) >= gap:
                     due.append(a)
             refresh(state, due)
+            await tell_limits(state, now)
         except CloudError:
             pass  # the hub is away; the page says so
         except Exception:

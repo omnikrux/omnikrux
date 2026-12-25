@@ -755,6 +755,8 @@ async def run(state, account_id: str, now: datetime) -> None:
             (f.resource_id, f.rule): (f.id, f.status)
             for f in await session.scalars(select(Finding).where(Finding.account_id == account_id))
         }
+        first = await session.get(Grade, account_id) is None  # the first scan tells only the page
+        arrived = [RULES[k[1]].severity for k in fired if k not in existing or existing[k][1] == "resolved"]  # fmt: skip
         new, seen_again, back, resolved = [], [], [], []
         for key in fired:
             if key not in existing:
@@ -795,6 +797,97 @@ async def run(state, account_id: str, now: datetime) -> None:
         await session.merge(Grade(account_id=account_id, graded_at=now, checks=checks,
                                   skipped=skipped, gaps=_gaps(account.provider, coverage)))  # fmt: skip
         await session.commit()
+    if arrived and not first:
+        await _tell_new(state, arrived)
+    await _price(state, account_id)
+
+
+async def _tell_new(state, severities: list[str]) -> None:
+    """One notice for the problems this scan found or found again. It holds no names: it goes to
+    everybody with a role in Cloud. shortcut: a notice the hub did not take is not sent again (the
+    Grade page lists the findings), upgrade if people ask to be sure they were told."""
+    n = len(severities)
+    try:
+        await state.hub_cloud.notify(
+            f"Cloud found {n} new problem{'s' if n > 1 else ''}",
+            "/#/infra/grade",
+            level="warning" if "high" in severities else "info",
+        )
+    except Exception:
+        log.exception("Telling about new findings failed; the scan is kept")
+
+
+# The findings that get an amount: what each would save a month, from the public list prices.
+PRICED = ("unattached-disk", "stopped-vm-disks", "aws-ebs-gp2")
+
+
+def _disk(r: Resource) -> tuple[float, str | None] | None:
+    size = (r.cells or {}).get("size")
+    return (float(size), (r.cells or {}).get("volume_type")) if isinstance(size, int | float) else None
+
+
+async def _price(state, account_id: str) -> None:
+    """Writes `saves_usd` on the account's open cost findings after a scan; a price that cannot be
+    had leaves it empty ("Price not known"), and nothing here fails the scan."""
+    from omnikrux.cloud.http import CloudError
+    from omnikrux.infra.cost import estimate
+
+    try:
+        async with state.sessionmaker() as session:
+            rows = (await session.execute(
+                select(Finding, Resource).join(Resource, Resource.id == Finding.resource_id)
+                .where(Finding.account_id == account_id, Finding.status == "open",
+                       Finding.rule.in_(PRICED))
+            )).all()  # fmt: skip
+            vms = [r.id for f, r in rows if f.rule == "stopped-vm-disks"]
+            held: dict[str, list[Resource]] = defaultdict(list)
+            if vms:
+                for c in await session.scalars(
+                    select(Resource).where(Resource.parent_id.in_(vms), Resource.kind == "disk")
+                ):
+                    held[c.parent_id].append(c)
+        wanted: dict[str, list[str]] = {}  # finding id -> the keys of its definitions
+        defs = []
+
+        def add(f: Finding, r: Resource, disk, kind, tag) -> str:
+            key = f"{f.id}:{len(defs)}:{tag}"
+            defs.append({"key": key, "provider": r.provider, "account_id": account_id,
+                         "region": r.region, "type": "disk",
+                         "core": {"disk_type": kind, "size_gb": disk[0]}})  # fmt: skip
+            return key
+
+        for f, r in rows:
+            if f.rule == "stopped-vm-disks":  # only when every disk of the VM is known
+                disks = [_disk(c) for c in held[r.id]]
+                if not disks or len(disks) != r.facts.get("disks") or None in disks:
+                    wanted[f.id] = []
+                    continue
+                wanted[f.id] = [add(f, r, d, d[1], "+") for d in disks]
+            elif (disk := _disk(r)) is None:
+                wanted[f.id] = []
+            elif f.rule == "aws-ebs-gp2":
+                wanted[f.id] = [add(f, r, disk, "gp2", "+"), add(f, r, disk, "gp3", "-")]
+            else:
+                wanted[f.id] = [add(f, r, disk, disk[1], "+")]
+        lines = {}
+        if defs:
+            try:
+                accounts = {a["id"]: a for a in await state.hub_cloud.accounts()}
+            except CloudError:
+                accounts = {}
+            lines = {x["address"]: x["monthly_usd"] for x in (await estimate(state, accounts, defs))[0]}
+        saves: dict[str, float | None] = {}
+        for fid, keys in wanted.items():
+            got = [lines.get(k) for k in keys]
+            saves[fid] = None if not keys or None in got else round(
+                sum(v if k.endswith("+") else -v for k, v in zip(keys, got, strict=True)), 2
+            )
+        async with state.sessionmaker() as session:  # a second, short transaction
+            for fid, amount in saves.items():
+                await session.execute(update(Finding).where(Finding.id == fid).values(saves_usd=amount))
+            await session.commit()
+    except Exception:
+        log.exception("Pricing the findings of %s failed; they show no amount", account_id)
 
 
 # The API.
@@ -1108,6 +1201,7 @@ def finding_out(
         "found_at": iso(f.found_at), "dismissed_by": f.dismissed_by,
         "dismissed_at": iso(f.dismissed_at), "reason": f.reason,
         "fixable": _fixer(f.rule, address) is not None,
+        "saves_usd": f.saves_usd if f.rule in PRICED else None,
     }  # fmt: skip
 
 
@@ -1221,7 +1315,10 @@ async def findings(
     )
     shown = rows[:FINDINGS_CAP]
     written = await _written(session, {f.resource_id for f, _ in shown if f.rule in FIXES})
+    cost = [f for f, _ in rows if f.category == "cost"]
     return {
+        "saving": {"usd": round(sum(f.saves_usd or 0 for f in cost), 2),
+                   "unknown": sum(f.saves_usd is None for f in cost)},  # fmt: skip
         "items": [
             finding_out(
                 f, r, env_of.get(f.resource_id), envs, written.get(f.resource_id, (None,))[0]

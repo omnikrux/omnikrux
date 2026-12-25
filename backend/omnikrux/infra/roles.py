@@ -62,6 +62,7 @@ OPERATOR_WRITES = frozenset(
         "/refresh",
         "/spend/refresh",
         "/spend/accounts/{account_id}/aws",
+        "/spend/{account_id}/limit",
         "/environments",
         "/environments/adopt",
         "/environments/{environment_id}",
