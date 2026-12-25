@@ -479,6 +479,12 @@ class EventsService:
             self._sync(account, around(months))
         return calendars, events
 
+    async def read(self, account: dict, start: datetime, end: datetime) -> tuple[bool, list[dict]]:
+        """(unknown, events) of one account for busy times: any calendar that did not answer
+        makes the whole account unknown, never free."""
+        calendars, events = await self._account(account, start, end)
+        return any(c["state"] != "ok" for c in calendars), events
+
     async def range(self, start: datetime, end: datetime, person: Identity | None = None) -> dict:
         accounts = await self.accounts_for(person)
         parts = await asyncio.gather(*(self._account(a, start, end) for a in accounts))

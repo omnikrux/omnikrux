@@ -35,7 +35,7 @@ def _setup(hub):
 
 
 def test_busy_only_shows_the_account_to_calendar_and_to_nothing_else(hub):
-    ana, bo, account = _setup(hub)
+    _ana, bo, account = _setup(hub)
     answer = _put(hub, account, [{"kind": "user", "id": bo.id, "level": "busy"}])
     assert answer.status_code == 200
     assert answer.json()["busy_with"] == [{"kind": "user", "id": bo.id}]

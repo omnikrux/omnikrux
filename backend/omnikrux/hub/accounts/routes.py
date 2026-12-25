@@ -708,9 +708,7 @@ async def share_account(account_id: str, body: SharesIn, request: Request) -> di
             account.address,
             {"shared_with": shares, "full": len(shares), "busy": len(busy)},
         ):
-            shared = await service.store.set_people(
-                account.id, shared_with=shares, busy_with=busy
-            )
+            shared = await service.store.set_people(account.id, shared_with=shares, busy_with=busy)
     return service.out(shared) | {
         "mine": True,
         "shared_with": shared.shared_with,
@@ -879,7 +877,10 @@ async def internal_busy(request: Request) -> dict[str, Any]:
         raise fail(exc.status, exc.code, exc.message) from None
     if person is None:
         return {"accounts": []}
-    names = {None if u["kind"] == "break_glass" else u["id"]: u["name"] for u in await service.people.users()}
+    names = {
+        None if u["kind"] == "break_glass" else u["id"]: u["name"]
+        for u in await service.people.users()
+    }
     return {
         "accounts": [
             {"id": a.id, "name": a.name, "owner_name": names.get(a.owner_id, "")}

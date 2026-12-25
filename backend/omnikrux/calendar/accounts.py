@@ -26,6 +26,21 @@ class HubAccounts:
         self._cache: dict[str, tuple[dict, datetime]] = {}  # lent, valid until
         self._flights: dict[str, asyncio.Future] = {}
 
+    async def busy(self, person: Identity | None) -> list[dict]:
+        """The accounts `person` sees as busy times only: {"id", "name", "owner_name"}. An older
+        hub has no such answer: nothing is shared that way there."""
+        if person is None:
+            return []
+        try:
+            body = await self._hub.call("GET", "/internal/accounts/busy", person=person)
+        except HubUnreachable:
+            raise ProviderError("unreachable", HUB_DOWN) from None
+        except HubAnswered as exc:
+            if exc.status in (404, 405):
+                return []
+            raise ProviderError("unreachable", HUB_DOWN) from None
+        return list(body.get("accounts", []))
+
     async def list(self, person: Identity | None = None) -> list[dict]:
         """With a person: only the accounts they may use. None: every account, for the app's
         own background work (syncs, reminders, invites), which never shows it to anyone."""

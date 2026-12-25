@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from omnikrux.calendar import (
     assistant_pack,
     assistant_plan,
+    busy,
     checklists,
     columns,
     events,
@@ -28,6 +29,7 @@ ROLES = role_check(
     reads=frozenset(
         {
             "/api/calendar/guests/suggest",
+            "/api/calendar/find-time",
             "/api/calendar/reminders/check",
             "/api/calendar/reminders/{reminder_id}/seen",
             # a person's own days off, and the answer to a request: `time_off` checks whose
@@ -56,6 +58,7 @@ for plan_route in assistant_plan.router.routes:
     router.add_api_route(plan_route.path, plan_route.endpoint, methods=sorted(plan_route.methods))
 router.include_router(zones.router)
 router.include_router(events.router)
+router.include_router(busy.router)
 router.include_router(columns.router)
 router.include_router(tasks.router)
 router.include_router(notes.router)
