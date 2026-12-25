@@ -8,10 +8,20 @@
 import type { AppTabs } from "../../../features/shell/workspace";
 import { holdUnload } from "../../dashboards/drafts/useDraft";
 import type { MonitoringTabAction, MonitoringView } from "../../shell/tabState";
-import type { RuleOut, ScopeKind } from "../api";
+import type { RuleOut, ScopeKind, SourceType } from "../api";
+import type { SentenceValue } from "./RuleSentence";
 
 /** Which form is open: a new rule (for a scope at first) or the edit of a rule. */
-export type RuleFormOpen = { mode: "new"; scope?: { kind: ScopeKind; id: string } } | { mode: "edit"; rule: RuleOut };
+export type RuleFormOpen = { mode: "new"; scope?: { kind: ScopeKind; id: string }; prefill?: RulePrefill } | { mode: "edit"; rule: RuleOut };
+
+/** What an offered new rule starts with; the person changes what they like and saves it. */
+export interface RulePrefill {
+  source: { type: SourceType; id: string };
+  expr: string;
+  cond: SentenceValue;
+  name: string;
+  message: string;
+}
 
 /** What the form had when its page went away: given back when the page shows again. */
 export interface RuleFormKept {

@@ -26,6 +26,7 @@ RESOURCES = 8  # resources named in Ctrl K
 PAGE, PAGES = 500, 10  # up to 5,000 pods a cluster
 RANK = {"critical": 0, "warning": 1}
 SHARE_SECONDS = 30
+FAILED_SECONDS = 3  # long enough to stop a refresh storm, short enough for Try again
 # shortcut: 30 s per-process cache, move to the watch cache if one exists
 _read_at: dict[str, tuple[float, list[dict] | Exception]] = {}
 _reading: dict[str, asyncio.Task] = {}
@@ -79,9 +80,11 @@ async def _read(request: Request, cluster_id: str) -> list[dict] | Exception:
 
 
 async def _shared(request: Request, cluster_id: str) -> list[dict] | Exception:
-    """One read per cluster for everyone: a fresh answer is reused, askers in flight share it."""
+    """One read per cluster for everyone: a fresh answer is reused (a failure only briefly),
+    askers in flight share it."""
     hit = _read_at.get(cluster_id)
-    if hit and time.monotonic() - hit[0] < SHARE_SECONDS:
+    ttl = FAILED_SECONDS if hit and isinstance(hit[1], Exception) else SHARE_SECONDS
+    if hit and time.monotonic() - hit[0] < ttl:
         return hit[1]
     task = _reading.get(cluster_id)
     if task is None:

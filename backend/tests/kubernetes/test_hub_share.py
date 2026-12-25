@@ -258,3 +258,14 @@ async def test_a_long_list_says_it_was_cut(fake_api):
     body = await ask(fake_api, person(Grant("admin", "kubernetes")), down={"c2"})
     assert len(body["items"]) == 50
     assert any("first 50 of" in g["why"] for g in body["partial"])
+
+
+async def test_a_failure_is_kept_only_briefly(fake_api, monkeypatch):
+    seed(fake_api)
+    admin, calls = person(Grant("admin", "kubernetes")), []
+    await ask(fake_api, admin, calls=calls, fail=ConnectionError("no route"))
+    await ask(fake_api, admin, calls=calls)  # a refresh right after: no new read
+    assert sorted(calls) == ["c1", "c2"]
+    monkeypatch.setattr(hub_share, "FAILED_SECONDS", 0)  # the moment has passed
+    body = await ask(fake_api, admin, calls=calls)
+    assert sorted(calls) == ["c1", "c1", "c2", "c2"] and body["partial"] == []

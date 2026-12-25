@@ -63,6 +63,8 @@ export interface LogsChartProps {
   onLabel?: (key: string, value: string, mode: "only" | "not") => void;
   /** Explore: why a label button can do nothing (null when it can), so it shows off with the reason. */
   labelWhy?: (key: string, value: string, mode: "only" | "not") => string | null;
+  /** Explore: the address of the pod an opened line names (null when it names none). */
+  podHref?: (labels: Record<string, string>) => string | null;
 }
 
 /** A line that is one JSON object or array, indented; any other line as it is. */
@@ -72,7 +74,7 @@ function indented(line: string): string {
   try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return line; }
 }
 
-export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel, labelWhy }: LogsChartProps) {
+export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel, labelWhy, podHref }: LogsChartProps) {
   const order = panel.options.order;
   const lines = useMemo(() => {
     const sorted = [...logs].sort(byTime);
@@ -80,7 +82,7 @@ export default function LogsChart({ panel, logs, lineTone = levelTone, listKeysh
   }, [logs, order]);
   if (lines.length === 0) return null;
   // Its own component, so the virtualizer binds to a fresh scroll box after an empty answer.
-  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} labelWhy={labelWhy} />;
+  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} labelWhy={labelWhy} podHref={podHref} />;
 }
 
 /** Whether the list is narrower than `NARROW`, read on mount and whenever its width changes. */
@@ -99,7 +101,7 @@ function useNarrow(ref: RefObject<HTMLDivElement | null>): boolean {
   return narrow;
 }
 
-function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel, labelWhy }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight" | "onOpenHeight" | "onLabel" | "labelWhy">) {
+function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel, labelWhy, podHref }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight" | "onOpenHeight" | "onLabel" | "labelWhy" | "podHref">) {
   const { wrap } = panel.options;
   const scrollRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(scrollRef);
@@ -303,6 +305,7 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
         </div>
         {openLine ? (
           <>
+            {podHref?.(openLine.labels) && <a className={`${styles.logAct} ${styles.logPod}`} href={podHref(openLine.labels) as string}>Open pod</a>}
             <div className={styles.logLabels}>
               {labels.length === 0
                 ? <span className={styles.logValue}>No labels on this line.</span>

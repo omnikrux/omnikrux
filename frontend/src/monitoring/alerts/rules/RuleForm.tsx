@@ -20,7 +20,7 @@ import { ThresholdChart, type ChartInput } from "../page/RuleChart";
 import { mixedClusterWarnings } from "./clusterWarning";
 import { DryRunLine } from "./DryRunLine";
 import { installedOf, RuleDetailsFields, type DetailsValue, type Installed } from "./RuleDetailsFields";
-import { NEW_TITLE, keepRuleForm, ruleFormSessions, type RuleFormKept } from "./formSessions";
+import { NEW_TITLE, keepRuleForm, ruleFormSessions, type RuleFormKept, type RulePrefill } from "./formSessions";
 import { RuleSentence, parseThreshold, seriesWordOf, type SentenceValue } from "./RuleSentence";
 import { useSettled } from "./useRuleDryRun";
 import { WhereItRuns } from "./WhereItRuns";
@@ -81,7 +81,7 @@ function initialSource(rule: RuleOut): SourcePick {
   return { type: rule.source_type, id: rule.source_id };
 }
 
-function draftOf(rule: RuleOut | undefined, owner: Owner | null, projects: readonly ProjectOut[]): Draft {
+function draftOf(rule: RuleOut | undefined, owner: Owner | null, projects: readonly ProjectOut[], prefill?: RulePrefill): Draft {
   if (rule) {
     return {
       owner: { kind: rule.scope.kind, id: rule.scope.id },
@@ -96,10 +96,10 @@ function draftOf(rule: RuleOut | undefined, owner: Owner | null, projects: reado
   }
   return {
     owner,
-    source: defaultSource(owner, projects),
-    expr: "",
-    cond: { of: "each", op: "above", threshold: 0, for: "5m", every: "1m" },
-    details: { name: "", severity: "warning", message: "", notify: [], engine: "omnikrux", channel: null },
+    source: prefill?.source ?? defaultSource(owner, projects),
+    expr: prefill?.expr ?? "",
+    cond: prefill?.cond ?? { of: "each", op: "above", threshold: 0, for: "5m", every: "1m" },
+    details: { name: prefill?.name ?? "", severity: "warning", message: prefill?.message ?? "", notify: [], engine: "omnikrux", channel: null },
   };
 }
 
@@ -139,6 +139,8 @@ export interface RuleFormProps {
   initial?: RuleOut;
   /** Who a new rule is for at first; else the first project. */
   scope?: Owner;
+  /** What an offered new rule starts with. */
+  prefill?: RulePrefill;
   onSaved(change: RuleChangeOut): void;
   onCancel(): void;
   /** The heading, so the page can hand it the keyboard (Enter in the list). */
@@ -190,7 +192,7 @@ export const RuleForm = forwardRef<RuleFormHandle, RuleFormProps>(function RuleF
 type BodyProps = RuleFormProps & { onReopen(typed: RuleFormKept): void; reloadError: string | null; kept: RuleFormKept | null };
 
 const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody(
-  { initial, scope, onSaved, onCancel, headingRef, onOpenContactPoints, onReopen, reloadError, kept, tabId }, ref,
+  { initial, scope, prefill, onSaved, onCancel, headingRef, onOpenContactPoints, onReopen, reloadError, kept, tabId }, ref,
 ) {
   const id = useId();
   const projects = useProjects();
@@ -205,7 +207,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
   ], [projectList, groupList]);
 
   // The draft, and the draft as it started: a form whose draft is still the start is unchanged.
-  const [draft, setDraft] = useState<Draft>(() => (kept?.draft as Draft | undefined) ?? draftOf(initial, scope ?? null, projectList));
+  const [draft, setDraft] = useState<Draft>(() => (kept?.draft as Draft | undefined) ?? draftOf(initial, scope ?? null, projectList, prefill));
   const [start, setStart] = useState<Draft>(() => (kept?.start as Draft | undefined) ?? draft);
   // What the page fills in once projects and groups are read is part of the start, not a change.
   const filled = useRef(kept !== null || initial !== undefined);
@@ -218,10 +220,10 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
       : scope && owners.some((o) => ownerKey(o.owner) === ownerKey(scope)) ? scope
       : firstByName ? { kind: "project" as const, id: firstByName.id } : owners[0]?.owner ?? null;
     // Only who it is for and the source are filled in: anything typed meanwhile stays a change.
-    const fill = { owner, source: initial ? initialSource(initial) : defaultSource(owner, projectList) };
+    const fill = { owner, source: initial ? initialSource(initial) : prefill?.source ?? defaultSource(owner, projectList) };
     setDraft((d) => ({ ...d, ...fill }));
     setStart((d) => ({ ...d, ...fill }));
-  }, [projects.data, groups.data, groups.isError, owners, initial, scope, projectList]);
+  }, [projects.data, groups.data, groups.isError, owners, initial, scope, prefill, projectList]);
   const [thresholdText, setThresholdText] = useState(() => kept?.thresholdText ?? numberText(draft.cond.threshold));
   const [thresholdOk, setThresholdOk] = useState(() => parseThreshold(thresholdText) !== null);
   // Something would be lost: the draft moved, or the threshold as typed isn't a number yet.
