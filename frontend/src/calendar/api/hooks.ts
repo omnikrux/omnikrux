@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getChannels, getOncallSettings, getReminder, getStatus, listChecklists, listColumns, listEvents, listKeyDates, listOncall, listPeople, listPto, listTasks, listWindows } from "./client";
+import { getChannels, getOncallSettings, getReminder, getStatus, listBusy, listChecklists, listColumns, listEvents, listKeyDates, listOncall, listPeople, listPto, listTasks, listWindows } from "./client";
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -12,6 +12,9 @@ export const eventsQuery = (start: string, end: string) => ({
 });
 export const useEvents = (start: string, end: string) =>
   useQuery({ ...eventsQuery(start, end), placeholderData: keepPreviousData, refetchInterval: q => (q.state.data?.syncing ? 1500 : 60_000) });
+/** Colleagues' busy blocks for a range; a failure just means none are shown. */
+export const useBusy = (start: string, end: string, enabled: boolean) =>
+  useQuery({ queryKey: ["calendar", "busy", start, end], queryFn: () => listBusy(start, end), enabled, staleTime: 20_000, retry: false, placeholderData: keepPreviousData });
 export const useColumns = () => useQuery({ queryKey: ["calendar", "columns"], queryFn: () => listColumns() });
 export const useTasks = () => useQuery({ queryKey: ["calendar", "tasks"], queryFn: () => listTasks() });
 export const useWindows = (from: string, to: string) =>

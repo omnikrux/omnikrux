@@ -22,6 +22,10 @@ export interface EventOut {
 }
 export type Answer = "accepted" | "maybe" | "declined";
 export interface Guest { address: string; name: string | null; answer: Answer | null; organizer: boolean; me: boolean }
+/** A colleague's account shared "only when I am busy": blocks of time, nothing else. `unknown`: its calendar could not be read. */
+export interface BusyAccount { id: string; name: string; owner_name: string; unknown: boolean; blocks: { start: string; end: string; all_day: boolean }[] }
+export interface FindTimeIn { accounts: string[]; start: string; end: string; minutes: number; from_hour: number; to_hour: number; weekends: boolean; zone: string }
+export interface FindTimeOut { slots: { start: string; end: string }[]; unknown: string[] }
 export interface EventsOut { calendars: CalendarOut[]; events: EventOut[]; syncing?: boolean }
 export type Repeat = "daily" | "weekly" | "monthly" | "yearly";
 export type Scope = "this" | "following" | "all";
