@@ -317,7 +317,7 @@ describe("Layout without the Kubernetes app", () => {
     const { unmount } = render(<Layout {...base} counts={{ findings: null, repos: null, clusters: null }}>x</Layout>);
     expect(screen.queryByRole("link", { name: /Clusters/ })).toBeNull();
     unmount();
-    render(<Layout {...base} counts={{ findings: null, repos: null, clusters: 2 }}>x</Layout>);
+    render(<Layout {...base} counts={{ findings: null, repos: null, clusters: "2" }}>x</Layout>);
     expect(screen.getByRole("link", { name: /Clusters/ })).toBeTruthy();
   });
 });
