@@ -75,6 +75,11 @@ export const getAddress = () => call<Address>("GET", "/address");
 export interface Alive { set: boolean; host: string | null; last_ok_at: string | null; last_message: string | null }
 export const getAlive = () => call<Alive>("GET", "/alive");
 export const putAlive = (url: string | null) => call<Alive>("PUT", "/alive", { url });
+export interface BackupPlan { every: "off" | "day" | "week"; hour: number; keep: number }
+export interface BackupApp { app: string; last_backup: string | null; last_restore_test: string | null; failed_at: string | null; message: string | null }
+export interface Backups { plan: BackupPlan; version: string; apps: BackupApp[] }
+export const getBackups = () => call<Backups>("GET", "/backups");
+export const putBackups = (plan: BackupPlan, version: string) => call<Backups>("PUT", "/backups", { ...plan, version });
 export const putAddress = (address: string | null) => call<Address>("PUT", "/address", { address });
 export const getOauthClients = () => call<OauthClient[]>("GET", "/oauth-clients").then(r => { if (!Array.isArray(r)) throw new Error("The hub's sign-in setup came back in a form this page does not know."); return r; });
 export const putOauthClient = (provider: Provider, body: { client_id: string; client_secret?: string }) => call<OauthClient>("PUT", `/oauth-clients/${provider}`, body);

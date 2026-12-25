@@ -75,7 +75,11 @@ def tidy(folder: Path, app: str, keep: int, now: datetime | None = None) -> list
     if folder.is_dir():
         for path in folder.iterdir():
             name = path.name
-            match = _NAME.match(name[1:-8]) if name.startswith(".") and name.endswith(_PARTIAL) else None
+            match = (
+                _NAME.match(name[1:-8])
+                if name.startswith(".") and name.endswith(_PARTIAL)
+                else None
+            )
             if not match or match["app"] != app or path.is_symlink() or not path.is_dir():
                 continue
             if now - datetime.fromtimestamp(path.stat().st_mtime, UTC) > PARTIAL_AFTER:

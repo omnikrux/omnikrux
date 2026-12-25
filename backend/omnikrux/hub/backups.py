@@ -39,7 +39,10 @@ async def _app_state(sessionmaker: async_sessionmaker[AsyncSession], app: str) -
     """When this app last backed up and last passed a restore test, and its open failure."""
     keys = [f"last_backup:{app}", f"last_restore_test:{app}", f"backup_failed:{app}"]
     async with sessionmaker() as session:
-        rows = {r.key: r.value for r in await session.scalars(select(HubSetting).where(HubSetting.key.in_(keys)))}
+        rows = {
+            r.key: r.value
+            for r in await session.scalars(select(HubSetting).where(HubSetting.key.in_(keys)))
+        }
     failed = json.loads(rows[keys[2]]) if keys[2] in rows else {}
     return {
         "app": app,
@@ -91,7 +94,10 @@ async def after_finish(state: Any, record_id: int) -> None:
 
 def run_hub(state: Any) -> asyncio.Task:
     async def plan() -> dict[str, Any]:
-        return {**await read_plan(state.sessionmaker), **await _app_state(state.sessionmaker, "hub")}
+        return {
+            **await read_plan(state.sessionmaker),
+            **await _app_state(state.sessionmaker, "hub"),
+        }
 
     async def report(kind: str, ok: bool, message: str) -> None:
         await record(state, "hub", kind, ok, message)
@@ -142,4 +148,7 @@ async def put_backups(body: PlanIn, request: Request) -> dict[str, Any]:
 @internal.get("/backup-plan")
 async def backup_plan(request: Request) -> dict[str, Any]:
     state = request.app.state
-    return {**await read_plan(state.sessionmaker), **await _app_state(state.sessionmaker, caller(request))}
+    return {
+        **await read_plan(state.sessionmaker),
+        **await _app_state(state.sessionmaker, caller(request)),
+    }
