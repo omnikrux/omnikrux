@@ -269,7 +269,9 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
     const known = Array.isArray(actors.data) ? actors.data : [];
     // The chosen person stays in the list even before it loads.
     const all = filters.who && !known.includes(filters.who) ? [...known, filters.who] : known;
-    return all.map(a => ({ value: a, label: all.some(b => b !== a && whoOf(b) === whoOf(a)) ? a : whoOf(a) }));
+    const named = new Map<string, number>();
+    for (const a of all) named.set(whoOf(a), (named.get(whoOf(a)) ?? 0) + 1);
+    return all.map(a => ({ value: a, label: named.get(whoOf(a))! > 1 ? a : whoOf(a) }));
   }, [actors.data, filters.who]);
   const [typed, setTyped] = useState(filters.text);
   // The text can change from outside (a followed address, Clear filters): the box follows it.

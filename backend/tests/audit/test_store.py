@@ -188,6 +188,9 @@ async def test_audit_list_filters_and_paging(setup):
         {r.actor for r in (await audit.list()).records if r.actor}, key=str.lower
     )
     assert "Zed" in await audit.actors()
+    stranger = await audit.begin(entry(info.id, actor="typed-name", action="sign_in"))
+    await audit.finish(stranger, "failed", "Wrong password.")
+    assert "typed-name" not in await audit.actors()
 
 
 async def test_started_records_marked_unknown_on_startup(tmp_path):

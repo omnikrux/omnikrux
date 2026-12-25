@@ -41,13 +41,15 @@ def is_loopback(host: str) -> bool:
 
 
 class HideCallback(logging.Filter):
-    """The ChatGPT sign-in's callback carries a one-use code in its query: the access log never
-    keeps it."""
+    """The ChatGPT sign-in's callback carries a one-use code in its query, and the audit log's
+    filters name people: the access log keeps neither."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) > 2 and str(args[2]).startswith("/auth/callback"):
-            record.args = (*args[:2], "/auth/callback", *args[3:])
+        if isinstance(args, tuple) and len(args) > 2:
+            path = str(args[2]).split("?")[0]
+            if path.startswith("/auth/callback") or path == "/api/audit":
+                record.args = (*args[:2], path, *args[3:])
         return True
 
 

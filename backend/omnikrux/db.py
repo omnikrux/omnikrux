@@ -73,7 +73,7 @@ def upgrade_chain(connection: Connection, chain: Path, revision: str = "head") -
 
 def upgrade_file(path: Path, chain: Path) -> None:
     """Bring the SQLite database file at `path` to the head of `chain`."""
-    engine = create_engine(f"sqlite:///{path}")
+    engine = create_engine(f"sqlite:///{path}", hide_parameters=True)
     try:
         with engine.begin() as connection:
             # sqlite3 only opens one before INSERT/UPDATE/DELETE: a CREATE TABLE would be kept

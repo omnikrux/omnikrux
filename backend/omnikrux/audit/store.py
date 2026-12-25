@@ -1039,7 +1039,9 @@ class AuditLog:
 
     async def actors(self) -> Sequence[str]:
         """Everyone any record names, people and apps, for the Who filter."""
-        query = select(AuditRecord.actor).where(AuditRecord.actor != "").distinct()
+        # A failed sign-in names whatever a stranger typed: not a person (text search finds it).
+        typed = and_(AuditRecord.action == "sign_in", AuditRecord.outcome == "failed")
+        query = select(AuditRecord.actor).where(AuditRecord.actor != "", not_(typed)).distinct()
         async with self._sessionmaker() as session:
             names = (await session.execute(query)).scalars().all()
         return sorted(names, key=str.lower)
