@@ -116,7 +116,9 @@ async def test_only_apps_the_person_uses_are_asked_with_only_their_grants(tmp_pa
             status, body = await call("GET", f"{s.public}/api/hub/across/attention", headers=cookie)
             assert status == 200, body
             assert set(by_id(body)) == {"monitoring", "calendar"}  # infra: no grant
-            assert made["monitoring"].state.seen == [{"grants": ["monitoring"], "query": {}}]
+            assert made["monitoring"].state.seen == [
+                {"grants": ["monitoring"], "query": {"owners": "1"}}
+            ]
             assert made["infra"].state.seen == []
 
             status, body = await call(

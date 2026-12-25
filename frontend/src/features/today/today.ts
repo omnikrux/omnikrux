@@ -5,7 +5,7 @@ import { getJson } from "../../api/http";
 import type { Gap } from "../../design/Coverage";
 
 export type Severity = "critical" | "warning" | "info";
-export interface AttentionItem { id: string; severity: Severity; label: string; title: string; detail: string | null; link: string; at: string | null }
+export interface AttentionItem { id: string; severity: Severity; label: string; title: string; detail: string | null; link: string; at: string | null; owner?: { id: string; name: string } | null; can_own?: boolean }
 export interface AgendaItem { id: string; kind: "meeting" | "task" | "on_call" | "window"; title: string; detail: string | null; start: string; end: string | null; link: string | null; shared: boolean }
 export interface AppAnswer<T> {
   id: string; title: string; state: "answered" | "not_answered" | "failed"; why: string | null;
@@ -25,6 +25,13 @@ export function useAgenda(start: Date, end: Date) {
     refetchInterval: REFRESH_MS, retry: false,
   });
 }
+
+/** A task given to a person (the `work` topic, as Calendar's board reads it). */
+export interface WorkItem { id: string; app: string; title: string; detail: string | null; due: string | null; state: "open" | "done"; mine: boolean; link: string }
+export const useWork = () => useQuery({
+  queryKey: ["hub", "across", "work"], queryFn: ({ signal }) => getJson<Across<WorkItem>>("/api/hub/across/work", signal),
+  refetchInterval: REFRESH_MS, retry: false,
+});
 
 /** The coverage line's gaps: who did not answer, who answered only in part. */
 export function gapsOf(apps: AppAnswer<unknown>[]): Gap[] {
@@ -75,6 +82,34 @@ export function agendaParts(apps: AppAnswer<AgendaItem>[], now: Date) {
     onCallNow: shifts.filter((i) => Date.parse(i.start) <= t && (!i.end || Date.parse(i.end) > t)),
     onCallNext: shifts.find((i) => Date.parse(i.start) > t) ?? null,
   };
+}
+
+const KIND_WORD = { meeting: "Meeting", task: "Task", window: "Maintenance", on_call: "On call" } as const;
+export interface MyRow { key: string; at: string | null; late?: boolean; timed: boolean; title: string; sub: string; link: string | null }
+/**
+ * My work: what is given to me and past its date, then the next 7 days (what is planned and what
+ * falls due, together), then at most 5 due later, then at most 5 given to me with no date.
+ */
+export function myWork(planned: ReturnType<typeof agendaParts>["mine"], work: AppAnswer<WorkItem>[], now: Date): MyRow[] {
+  const given = work.flatMap((a) => a.state === "answered" ? a.items.filter((i) => i.mine && i.state === "open").map((i) => ({ ...i, appTitle: a.title })) : []);
+  const today = startOfDay(now).getTime(), end = addDays(now, 7).getTime();
+  const day = (due: string) => new Date(`${due}T00:00:00`).getTime(); // a due date is a day where the person is
+  const row = (i: (typeof given)[number], late = false): MyRow => ({
+    key: `${i.app}:${i.id}`, at: i.due && `${i.due}T00:00:00`, late, timed: false, title: i.title, link: i.link,
+    sub: [late && "Overdue", i.app === "secops" ? "Finding" : "Task", i.appTitle, i.detail].filter(Boolean).join(", "),
+  });
+  const dated = given.filter((i) => i.due).sort((a, b) => a.due!.localeCompare(b.due!));
+  const listed = new Set(given.map((i) => `${i.app}:${i.id}`)); // a Compliance task is in both answers
+  const soon = [
+    // <= end: a critical finding is due in 7 days by default, and that counts
+    ...dated.filter((i) => day(i.due!) >= today && day(i.due!) <= end).map((i) => row(i)),
+    ...planned.filter((i) => !listed.has(`${i.app}:${i.id}`)).map((i): MyRow => ({
+      key: `${i.app}:${i.id}`, at: i.start, timed: i.kind !== "task", title: i.title, link: i.link,
+      sub: [KIND_WORD[i.kind], i.appTitle, i.detail].filter(Boolean).join(", "),
+    })),
+  ].sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!));
+  return [...dated.filter((i) => day(i.due!) < today).map((i) => row(i, true)), ...soon,
+    ...dated.filter((i) => day(i.due!) > end).slice(0, 5).map((i) => row(i)), ...given.filter((i) => !i.due).slice(0, 5).map((i) => row(i))];
 }
 
 const byStart = (x: { start: string }, y: { start: string }) => Date.parse(x.start) - Date.parse(y.start);

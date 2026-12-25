@@ -18,7 +18,7 @@ from omnikrux import team
 from omnikrux.appkit_plan import answer
 from omnikrux.compliance import isms, library, scan, tasks
 from omnikrux.compliance.models import Policy, Record, Risk, Task
-from omnikrux.compliance.router import RISK_DAYS, TaskIn, _issue, fail
+from omnikrux.compliance.router import RISK_DAYS, TaskIn, _issue, _task, fail
 from omnikrux.compliance.router import router as base
 from omnikrux.security.identity import require
 from omnikrux.stamp import check, stamp
@@ -125,7 +125,7 @@ async def plan_task_change(task_id: str, body: TaskChange, request: Request) -> 
         task = await tasks._find(request, task_id, session)
     if task.done_at is not None:
         return _blocked("A finished task can't be changed.")
-    check(body.version, tasks._version(task))
+    check(body.version, _task(task)["version"])
     if "due" in sent and body.due and body.due != task.due and body.due < state.clock().date():
         problems.append("The due date is in the past.")
     if "owner_id" in sent:
@@ -146,7 +146,7 @@ async def plan_task_change(task_id: str, body: TaskChange, request: Request) -> 
         {"kind": "task", "id": task.id, "name": task.title},
         before,
         after,
-        apply=given | {"version": tasks._version(task)},
+        apply=given | {"version": _task(task)["version"]},
     )
 
 

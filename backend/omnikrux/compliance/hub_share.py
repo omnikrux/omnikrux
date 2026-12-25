@@ -17,6 +17,18 @@ NONE: dict = {"items": [], "partial": []}
 RANK = ("critical", "warning", "info")
 
 
+def _who_has(i: dict) -> dict:
+    """Who has an issue, for Today: its open task's owner. A switch and the hub's own gap take no
+    task, so they have no owner."""
+    task = i["task"]
+    if task and task["owner_id"]:
+        name = (task["owner"] or "Unnamed person")[:200]
+        return {"can_own": True, "owner": {"id": task["owner_id"], "name": name}}
+    if task:
+        return {} if task["owner"] else {"can_own": True}
+    return {"can_own": True} if i["fix"]["kind"] != "switch" and i["check"] != "HUB" else {}
+
+
 @internal.get("/hub/attention")
 async def hub_attention(request: Request) -> dict:
     """Open issues of the latest scan, for a person who may read the process (Viewer and up)."""
@@ -38,6 +50,7 @@ async def hub_attention(request: Request) -> dict:
         blocker = i["severity"] == "blocker"
         items.append(
             {
+                **(_who_has(i) if request.query_params.get("owners") else {}),
                 "id": f"{i['check']}:{i['target'] or 'all'}"[:200],
                 "severity": "critical" if blocker else "warning" if late else "info",
                 "label": "Blocker" if blocker else "Issue",
@@ -126,12 +139,14 @@ async def hub_work(request: Request) -> dict:
             "mine": mine, "link": f"#/compliance/task/{t.id}",
         })  # fmt: skip
     items.sort(key=lambda i: (i["state"] == "done", i["due"] or "9999"))
+    # the cut drops other people's before the reader's own; the order stays (Calendar draws it)
+    kept = sorted(items, key=lambda i: (i["state"] == "done", not i["mine"]))[:50]
     partial = (
         [{"name": "Compliance", "why": f"Only the first 50 of {len(items)} are shown."}]
         if len(items) > 50
         else []
     )
-    return {"items": items[:50], "partial": partial}
+    return {"items": [i for i in items if i in kept], "partial": partial}
 
 
 @internal.get("/hub/related")

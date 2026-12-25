@@ -13,17 +13,13 @@ from omnikrux.compliance.isms import a_member, mine_task
 from omnikrux.compliance.models import Task
 from omnikrux.compliance.router import _guarded, _task, fail, one_writer, refuse_cross_origin
 from omnikrux.security.identity import can, identity_of, require
-from omnikrux.stamp import check, guard, stamp
+from omnikrux.stamp import check, guard
 from omnikrux.team import backfill, resolve
 
 router = APIRouter(
     prefix="/api/compliance/tasks", dependencies=[Depends(refuse_cross_origin), Depends(a_member)]
 )
 TITLES = {c.id: c.title for c in library.CONTROLS}
-
-
-def _version(t: Task) -> str:
-    return stamp(t.owner_id, t.owner, t.due)
 
 
 async def _find(request: Request, task_id: str, session) -> Task:
@@ -50,8 +46,11 @@ async def read_task(task_id: str, request: Request) -> dict:
     )  # fmt: skip
     known = checks.BY_ID.get(task.check_id)
     controls = issue["controls"] if issue else list(known.controls if known else ())
+    if task.check_id in TITLES:
+        controls = [task.check_id]
     return {
-        "task": _task(task) | {"version": _version(task)},
+        "task": _task(task),
+        "control": task.check_id in TITLES,
         "issue": issue and {k: issue[k] for k in ("status", "found", "fix", "attest")},
         "controls": [{"id": c, "title": TITLES.get(c, c)} for c in controls],
     }
@@ -71,7 +70,7 @@ async def edit_task(task_id: str, body: TaskEdit, request: Request) -> dict:
         task = await _find(request, task_id, session)
         if task.done_at is not None:
             raise fail(409, "task_done", "A finished task can't be changed.")
-        check(body.version, _version(task))
+        check(body.version, _task(task)["version"])
         sent = body.model_fields_set
         if "due" in sent and body.due and body.due != task.due and body.due < state.clock().date():
             raise fail(422, "due_past", "The due date is in the past.")
@@ -86,7 +85,7 @@ async def edit_task(task_id: str, body: TaskEdit, request: Request) -> dict:
             if "due" in sent:
                 task.due = body.due
             await session.commit()
-            return _task(task) | {"version": _version(task)}
+            return _task(task)
 
         due = body.due if "due" in sent else task.due
         details = {"check": task.check_id, "owner": owner, "due": due and due.isoformat()}

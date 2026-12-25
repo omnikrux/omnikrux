@@ -35,6 +35,11 @@ class Gap(_Strict):
     why: str | None = Field(default=None, max_length=120)
 
 
+class WorkOwner(_Strict):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+
+
 class AttentionItem(_Strict):
     id: str = Field(min_length=1, max_length=200)
     severity: Literal["critical", "warning", "info"]
@@ -43,6 +48,9 @@ class AttentionItem(_Strict):
     detail: str | None = Field(default=None, max_length=300)
     link: str = Field(pattern=LINK)
     at: AwareDatetime | None = None
+    # who has it (X215); sent only when asked with `owners`, so an older hub keeps the rows
+    owner: WorkOwner | None = None
+    can_own: bool = False
 
 
 class AgendaItem(_Strict):
@@ -54,11 +62,6 @@ class AgendaItem(_Strict):
     end: AwareDatetime | None = None
     link: str | None = Field(default=None, pattern=LINK)
     shared: bool = False
-
-
-class WorkOwner(_Strict):
-    id: str = Field(min_length=1, max_length=64)
-    name: str = Field(min_length=1, max_length=200)
 
 
 class WorkItem(_Strict):
@@ -215,7 +218,7 @@ async def ask(
 
 @router.get("/api/hub/across/attention")
 async def attention(request: Request) -> dict[str, Any]:
-    return await ask(request, "attention")
+    return await ask(request, "attention", {"owners": "1"})
 
 
 @router.get("/api/hub/across/agenda")

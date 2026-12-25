@@ -12,6 +12,7 @@ from omnikrux.audit.store import AuditUnavailable, actor_of, no_audit_message
 from omnikrux.compliance import checks, library, scan
 from omnikrux.compliance.models import Risk, Scan, Task, utc
 from omnikrux.security.identity import can, identity_of, role_check
+from omnikrux.stamp import stamp
 from omnikrux.team import resolve
 from omnikrux.web_security import is_cross_origin
 
@@ -72,6 +73,7 @@ def _task(t: Task) -> dict:
         "done_by": t.done_by,
         "note": t.note,
         "reminded_at": utc(t.reminded_at).isoformat() if t.reminded_at else None,
+        "version": stamp(t.owner_id, t.owner, t.due),  # what an edit form was opened from
     }
 
 
@@ -147,6 +149,7 @@ async def process(request: Request) -> dict:
             (t.check_id, t.target): t
             for t in await session.scalars(select(Task).where(Task.done_at.is_(None)))
         }
+        await team.backfill(state, session, list(open_tasks.values()), "tasks")
         active = {
             (r.check_id, r.target): r
             for r in await session.scalars(
@@ -176,6 +179,8 @@ async def process(request: Request) -> dict:
         "issues": issues,
         "passed": [{"check": r["check"], "title": r["title"], "found": r["found"], "controls": r["controls"]} for r in results if r["status"] == "pass"],
         "tasks": [_task(t) for t in tasks],
+        # read whole, unlike `tasks`: each control shows its owner
+        "control_tasks": [_task(t) for (c, _), t in open_tasks.items() if c in CONTROLS],
         "risks": [_risk(r, today) for r in risks],
         "scans": [_scan(s) for s in scans] + [_scan(r, r.unread) for r in older],
     }  # fmt: skip
@@ -274,6 +279,17 @@ async def _issue(request: Request, check: str, target: str | None) -> dict:
     raise fail(404, "no_issue", "The latest scan has no such issue. Run the scan again.")
 
 
+CONTROLS = {c.id: c for c in library.CONTROLS}
+
+
+async def _subject(request: Request, check: str, target: str | None) -> dict:
+    """What a task is for: an issue of the latest scan, or a control given to someone by itself
+    (its id stands where the check's id does)."""
+    if target is None and (control := CONTROLS.get(check)):
+        return {"check": control.id, "target": None, "title": control.title}
+    return await _issue(request, check, target)
+
+
 def _text(value: str, what: str) -> str:
     if not value.strip():
         raise fail(422, f"no_{what}", f"Say the {what}.")
@@ -290,7 +306,7 @@ class TaskIn(BaseModel):
 @router.post("/tasks", dependencies=WRITE)
 async def add_task(body: TaskIn, request: Request) -> dict:
     state = request.app.state
-    result = await _issue(request, body.check, body.target)
+    result = await _subject(request, body.check, body.target)
     if body.due and body.due < state.clock().date():
         raise fail(422, "due_past", "The due date is in the past.")
     owner_id, owner = await resolve(state.hub, body.owner_id)
@@ -300,7 +316,7 @@ async def add_task(body: TaskIn, request: Request) -> dict:
                 Task.check_id == body.check, Task.target == body.target, Task.done_at.is_(None)
             )
         ):
-            raise fail(409, "task_open", "This issue already has an open task.")
+            raise fail(409, "task_open", "There is already an open task for this.")
         task = scan.make_task(result, actor_of(request), body.due, owner)
         task.owner_id = owner_id
 
@@ -356,7 +372,8 @@ async def attest(task_id: str, body: AttestIn, request: Request) -> dict:
         task = await session.get(Task, task_id)
         if task is None or task.done_at is not None:
             raise fail(404, "no_task", "There is no such open task.")
-        if not checks.BY_ID.get(task.check_id, checks.HUB).attest:
+        # no scan ever closes a control's own task, so a person does
+        if task.check_id not in CONTROLS and not checks.BY_ID.get(task.check_id, checks.HUB).attest:
             raise fail(
                 409, "not_attestable", "OmniKrux checks this itself: the next scan closes it."
             )

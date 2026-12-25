@@ -171,7 +171,7 @@ describe("The process", () => {
     expect(sent("POST", "/api/compliance/scans")).toHaveLength(1);
     expect(screen.getByRole("heading", { name: /Blocks compliance mode/ })).toBeTruthy();
     expect(screen.getByRole("heading", { name: /Set when compliance mode is turned on/ })).toBeTruthy();
-    expect(screen.getByText("Task due " + new Date("2026-12-27T00:00:00").toLocaleDateString(undefined, { dateStyle: "medium" }))).toBeTruthy();
+    expect(screen.getByText("Owner Bo, due " + new Date("2026-12-27T00:00:00").toLocaleDateString(undefined, { dateStyle: "medium" }))).toBeTruthy();
     expect(screen.getByRole("heading", { name: /Passed/ })).toBeTruthy();
     expect(screen.getByRole("link", { name: /No issues|2 issues/ }).getAttribute("href")).toBe("#/compliance/scans/s-1");
   });
@@ -746,6 +746,34 @@ describe("Follow-ups", () => {
     location.hash = "#/compliance/policies";
     show();
     expect(await screen.findByText(/nobody gets mail/)).toBeTruthy();
+  });
+
+  it("gives a control to a person as a task of its own", async () => {
+    view = scanned;
+    extra = { "POST /api/compliance/tasks": {} };
+    go("#/compliance/controls/OPS-3");
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Give to…" }));
+    const form = screen.getByRole("form", { name: "Give to" });
+    await within(form).findByRole("option", { name: "Cy Coder" });
+    fireEvent.change(within(form).getByRole("combobox"), { target: { value: "u-cy" } });
+    fireEvent.submit(form);
+    await vi.waitFor(() => expect(sent("POST", "/api/compliance/tasks")[0]?.body).toMatchObject({ check: "OPS-3", target: null, owner_id: "u-cy" }));
+  });
+
+  it("takes an issue back from its owner through the task it has", async () => {
+    const task = { id: "t-1", check: "H19", target: null, title: "MFA", owner: "Bo Builder", owner_id: "u-bo", due: "2026-12-27", version: "v1", created_at: SCAN.started_at, created_by: "u-ada", done_at: null, done_by: null, note: null };
+    view = { ...scanned, issues: [issue({ check: "H19", title: "MFA at the identity provider", found: "OmniKrux cannot see this.", task })] };
+    extra = { "PATCH /api/compliance/tasks/t-1": task };
+    go("#/compliance");
+    show();
+    fireEvent.click(await last("MFA at the identity provider"));
+    fireEvent.click(screen.getByRole("button", { name: "Give to…" }));
+    const form = screen.getByRole("form", { name: "Give to" });
+    await within(form).findByRole("option", { name: "Cy Coder" });
+    fireEvent.change(within(form).getByRole("combobox"), { target: { value: "" } });
+    fireEvent.submit(form);
+    await vi.waitFor(() => expect(sent("PATCH", "/api/compliance/tasks/t-1")[0]?.body).toEqual({ owner_id: null, due: "2026-12-27", version: "v1" }));
   });
 
   it("asks a task's owner from the issue", async () => {
