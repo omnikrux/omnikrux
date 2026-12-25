@@ -55,6 +55,8 @@ def kc(contexts):  # contexts: list of (name, server, exec_cmd|None)
         ("x", "https://1.2.3.4", "/usr/local/bin/aws", Provider.EKS),
         ("gke_proj_europe-west4_dev", "https://34.1.2.3", None, Provider.GKE),
         ("x", "https://1.2.3.4", "oci", Provider.OKE),
+        ("x", "https://abc.eu-frankfurt-1.clusters.oci.oraclecloud.com:6443", None, Provider.OKE),
+        ("x", "https://a.oraclecloud.com.example.net", None, Provider.ONPREM),
         ("kind-omnikrux-dev", "https://127.0.0.1:6443", None, Provider.KIND),
         ("lab", "https://k8s.lab.internal:6443", None, Provider.ONPREM),
     ],

@@ -570,7 +570,7 @@ describe("Panel settings width", () => {
   // written (the browser confirms the box ends inside the column at 1280 and 700 px).
   const css = readFileSync(join(process.cwd(), "src", "monitoring", "dashboards", "editor", "SidePanel.module.css"), "utf8");
   const rule = (selector: string) => {
-    const at = css.search(new RegExp(`(^|\n)${selector.replace(".", "\.")} \{`));
+    const at = css.indexOf(`\n${selector} {`);
     expect(at, selector).toBeGreaterThanOrEqual(0);
     return css.slice(at, css.indexOf("}", at));
   };
