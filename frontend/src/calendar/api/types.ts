@@ -6,6 +6,8 @@ export interface CalendarOut {
   writable: boolean; state: CalendarState; message: string | null; updated_at: string | null;
   /** The calendar sends invites and answers itself. */
   invites?: boolean;
+  /** Whose account it is: false when somebody shared it with you in full. */
+  mine?: boolean;
 }
 export interface EventOut {
   key: string; calendar: string; id: string; series_id: string | null; title: string;

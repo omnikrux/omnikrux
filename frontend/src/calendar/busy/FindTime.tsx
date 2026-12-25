@@ -9,7 +9,7 @@ const two = (n: number) => String(n).padStart(2, "0");
 const at = (iso: string, zone: string) => { const p = zonedParts(new Date(iso), zone); return { day: dayOf(new Date(iso), zone), time: `${two(p.h)}:${two(p.min)}` }; };
 
 /** Times that suit you and the colleagues who share their busy times. Picking one opens the new event form with it filled in. */
-export default function FindTime({ colleagues, calendars, zone, today, onPick, onClose }: { colleagues: BusyAccount[]; calendars: CalendarOut[]; zone: string; today: string; onPick(day: string, time: string): void; onClose(): void }) {
+export default function FindTime({ colleagues, calendars, zone, today, onPick, onClose }: { colleagues: BusyAccount[]; calendars: CalendarOut[]; zone: string; today: string; onPick(day: string, time: string, minutes: number): void; onClose(): void }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [minutes, setMinutes] = useState(30);
   const [from, setFrom] = useState(today);
@@ -19,8 +19,12 @@ export default function FindTime({ colleagues, calendars, zone, today, onPick, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [found, setFound] = useState<FindTimeOut | null>(null);
-  const mine = [...new Set(calendars.filter(c => c.provider !== "team").map(c => c.account_id))];
-  const name = (id: string) => colleagues.find(c => c.id === id)?.owner_name ?? "A colleague";
+  const real = calendars.filter(c => c.provider !== "team");
+  const mine = [...new Set(real.filter(c => c.mine !== false).map(c => c.account_id))];
+  // Calendars a colleague shared with you in full are choices too: named by their address, else their name.
+  const shared = [...new Map(real.filter(c => c.mine === false).map(c => [c.account_id, { id: c.account_id, name: c.address ?? c.name, owner_name: c.address ?? c.name, unknown: false, blocks: [] } as BusyAccount])).values()];
+  const choices = [...colleagues, ...shared.filter(s => !colleagues.some(c => c.id === s.id))];
+  const name = (id: string) => choices.find(c => c.id === id)?.owner_name ?? "A colleague";
   const valid = !!from && !!to && from <= to;
   async function run() {
     setBusy(true); setError(null);
@@ -37,8 +41,8 @@ export default function FindTime({ colleagues, calendars, zone, today, onPick, o
       <fieldset className={styles.findWho}>
         <legend>Who</legend>
         <span>You</span>
-        {colleagues.length === 0 && <span className={styles.hint}>No colleague shares their busy times with you yet.</span>}
-        {colleagues.map(c => <label key={c.id} className={styles.showRow}><input type="checkbox" checked={chosen.includes(c.id)} onChange={() => setChosen(x => x.includes(c.id) ? x.filter(y => y !== c.id) : [...x, c.id])} />{c.owner_name}</label>)}
+        {choices.length === 0 && <span className={styles.hint}>No colleague shares their calendar with you yet.</span>}
+        {choices.map(c => <label key={c.id} className={styles.showRow}><input type="checkbox" checked={chosen.includes(c.id)} onChange={() => setChosen(x => x.includes(c.id) ? x.filter(y => y !== c.id) : [...x, c.id])} />{c.owner_name}</label>)}
       </fieldset>
       <div className={styles.findRow}>
         <label>Length<select value={minutes} onChange={e => setMinutes(Number(e.target.value))}>{[15, 30, 45, 60, 90, 120].map(m => <option key={m} value={m}>{m} minutes</option>)}</select></label>
@@ -55,7 +59,7 @@ export default function FindTime({ colleagues, calendars, zone, today, onPick, o
         <div role="status">
           {found.unknown.length > 0 && <p>{found.unknown.map(i => mine.includes(i) ? "One of your accounts" : name(i)).join(", ")}: Unknown, its calendar could not be read, so it is not counted.</p>}
           {found.slots.length === 0 ? <p>No time suits everybody in these days. Try more days or longer hours.</p>
-            : <ul className={styles.slots} aria-label="Times that suit everybody">{found.slots.map(s => { const a = at(s.start, zone), b = at(s.end, zone); return <li key={s.start}><button type="button" className={styles.btn} onClick={() => onPick(a.day, a.time)}>{longDay(a.day)}, {a.time} to {b.time}</button></li>; })}</ul>}
+            : <ul className={styles.slots} aria-label="Times that suit everybody">{found.slots.map(s => { const a = at(s.start, zone), b = at(s.end, zone); return <li key={s.start}><button type="button" className={styles.btn} onClick={() => onPick(a.day, a.time, minutes)}>{longDay(a.day)}, {a.time} to {b.time}</button></li>; })}</ul>}
         </div>
       )}
     </section>

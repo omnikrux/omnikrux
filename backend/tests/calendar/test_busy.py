@@ -134,3 +134,50 @@ def test_free_slots_edges():
         blocks([ev("2026-12-03T10:00:00Z", "2026-12-03T10:00:00Z")], at(0), at(0, 4), UTC_ZONE)
         == []
     )
+
+
+def lend_google(cal) -> None:
+    cal.hub.reach["acc_g"] = {"u-bo"}
+    cal.hub.busy["acc_g"] = {"u-ada"}
+
+
+async def test_a_followed_calendar_adds_no_block_and_its_failure_is_not_unknown(
+    cal_two,  # noqa: F811
+    monkeypatch,
+):
+    from omnikrux.calendar.providers.google import GoogleCalendar
+
+    lend_google(cal_two)
+    cal_two.google.calendars = [
+        {"id": "ops", "summary": "Ops team", "accessRole": "owner"},
+        {"id": "odd", "summary": "Followed", "accessRole": "reader"},
+    ]
+    original = GoogleCalendar.events
+
+    async def events(self, calendar_id, start, end):
+        if calendar_id == "odd":
+            raise KeyError("start")
+        return await original(self, calendar_id, start, end)
+
+    monkeypatch.setattr(GoogleCalendar, "events", events)
+    (one,) = (await cal_two.client.get(BUSY)).json()["accounts"]
+    assert one["unknown"] is False
+    assert one["blocks"] == [
+        {"start": "2026-12-02T09:30:00Z", "end": "2026-12-02T10:00:00Z", "all_day": False}
+    ]
+
+
+async def test_an_account_with_no_own_calendar_is_unknown_not_free(cal_two):  # noqa: F811
+    lend_google(cal_two)
+    cal_two.google.calendars = [{"id": "ops", "summary": "Followed", "accessRole": "reader"}]
+    (one,) = (await cal_two.client.get(BUSY)).json()["accounts"]
+    assert one["unknown"] is True and one["blocks"] == []
+
+
+async def test_calendars_say_whose_account_they_are(cal_two):  # noqa: F811
+    cal_two.hub.accounts[1]["mine"] = False  # acc_m is shared with Ada in full
+    body = (await cal_two.client.get(RANGE)).json()
+    assert {c["account_id"]: c["mine"] for c in body["calendars"] if c["provider"] != "team"} == {
+        "acc_g": True,
+        "acc_m": False,
+    }

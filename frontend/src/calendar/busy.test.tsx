@@ -14,11 +14,11 @@ const zone = browserZone();
 const today = dayOf(new Date(), zone);
 const cal = { key: "acc/ops", account_id: "acc", name: "Ops", provider: "caldav", address: "a@example.com", colour: null, writable: true, state: "ok", message: null, updated_at: new Date().toISOString() };
 
-function serve(accounts: object[], slots: object[] = [], unknown: string[] = []) {
+function serve(accounts: object[], slots: object[] = [], unknown: string[] = [], calendars: object[] = [cal]) {
   const f = vi.fn(async (url: string, init?: RequestInit) => {
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value, text: async () => JSON.stringify(value) }) as Response;
     if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
-    if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [cal], events: [] });
+    if (url.startsWith("/api/calendar/events?")) return answer({ calendars, events: [] });
     if (url.startsWith("/api/calendar/busy?")) return answer({ accounts });
     if (url === "/api/calendar/find-time") return answer({ slots, unknown });
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
@@ -81,6 +81,30 @@ describe("find a time", () => {
     const slot = await within(panel).findByRole("button", { name: /15:00 to 16:00/ });
     await userEvent.click(slot);
     expect(((await screen.findByLabelText("Starts")) as HTMLInputElement).value).toMatch(/15:00/);
+  });
+
+  it("counts only your own accounts as You and lists a fully shared colleague as a choice", async () => {
+    const shared = { ...cal, key: "acc_f/cal", account_id: "acc_f", name: "Cal", address: "f@example.com", mine: false };
+    const f = serve([], [{ start: at(15), end: at(16) }], [], [cal, shared]);
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Find a time" }));
+    const panel = await screen.findByRole("region", { name: "Find a time" });
+    await userEvent.click(await within(panel).findByRole("checkbox", { name: "f@example.com" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Find a time" }));
+    const sent = await waitFor(() => { const c = f.mock.calls.find(x => x[0] === "/api/calendar/find-time"); expect(c).toBeTruthy(); return JSON.parse(String(c![1]!.body)); });
+    expect(sent.accounts).toEqual(["acc", "acc_f"]);
+  });
+
+  it("opens the form with the chosen length", async () => {
+    serve([bo], [{ start: at(15), end: at(16) }]);
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Find a time" }));
+    const panel = await screen.findByRole("region", { name: "Find a time" });
+    await userEvent.click(await within(panel).findByRole("checkbox", { name: "Bo" }));
+    await userEvent.selectOptions(within(panel).getByLabelText("Length"), "90");
+    await userEvent.click(within(panel).getByRole("button", { name: "Find a time" }));
+    await userEvent.click(await within(panel).findByRole("button", { name: /15:00 to 16:00/ }));
+    expect(((await screen.findByLabelText("Ends")) as HTMLInputElement).value).toMatch(/16:30/);
   });
 
   it("says when nothing suits, and names whoever could not be read", async () => {

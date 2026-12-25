@@ -32,11 +32,11 @@ const whenText = (value: string, allDay: boolean, zone: string) => (allDay
 const split = (key: string): [string, string] => { const i = key.indexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
 
 interface Props {
-  calendars: CalendarOut[]; /** The server answered and no calendar is connected. */ none?: boolean; event: EventOut | null; day: string; time?: string; zone: string; channels: ChannelsOut | undefined;
+  calendars: CalendarOut[]; /** The server answered and no calendar is connected. */ none?: boolean; event: EventOut | null; day: string; time?: string; /** How long a new event lasts; 60 when not given. */ minutes?: number; zone: string; channels: ChannelsOut | undefined;
   onOpenChannels(): void; onOpenSettings(): void; onClose(): void; onChanged(): void; onDeleted?(event: EventOut, scope: Scope): void;
 }
 
-export default function EventPanel({ calendars, none, event: opened, day, time, zone, channels, onOpenChannels, onOpenSettings, onClose, onChanged, onDeleted }: Props) {
+export default function EventPanel({ calendars, none, event: opened, day, time, minutes, zone, channels, onOpenChannels, onOpenSettings, onClose, onChanged, onDeleted }: Props) {
   // A new event that was saved but whose reminder was refused turns into an edit of the saved one.
   const [made, setMade] = useState<EventOut | null>(null);
   const event = opened ?? made;
@@ -57,7 +57,7 @@ export default function EventPanel({ calendars, none, event: opened, day, time, 
   const calendar = chosen || writable[0]?.key || "";
   const [allDay, setAllDay] = useState(event?.all_day ?? false);
   const [start, setStart] = useState(event ? (event.all_day ? event.start : local(event.start, zone)) : `${day}T${time ?? "09:00"}`);
-  const [end, setEnd] = useState(event ? (event.all_day ? addDays(event.end, -1) : local(event.end, zone)) : (() => { const e = plusMinutes(day, time ?? "09:00", 60); return `${e.day}T${e.time}`; })());
+  const [end, setEnd] = useState(event ? (event.all_day ? addDays(event.end, -1) : local(event.end, zone)) : (() => { const e = plusMinutes(day, time ?? "09:00", minutes ?? 60); return `${e.day}T${e.time}`; })());
   const [location, setLocation] = useState(event?.location ?? "");
   // A series made elsewhere has its rule read from the calendar; what the person did not touch is never sent, so a rule this app cannot draw is kept as it is.
   const series = !!event?.series_id;

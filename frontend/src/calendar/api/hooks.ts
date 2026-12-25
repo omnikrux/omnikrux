@@ -14,7 +14,7 @@ export const useEvents = (start: string, end: string) =>
   useQuery({ ...eventsQuery(start, end), placeholderData: keepPreviousData, refetchInterval: q => (q.state.data?.syncing ? 1500 : 60_000) });
 /** Colleagues' busy blocks for a range; a failure just means none are shown. */
 export const useBusy = (start: string, end: string, enabled: boolean) =>
-  useQuery({ queryKey: ["calendar", "busy", start, end], queryFn: () => listBusy(start, end), enabled, staleTime: 20_000, retry: false, placeholderData: keepPreviousData });
+  useQuery({ queryKey: ["calendar", "busy", start, end], queryFn: () => listBusy(start, end), enabled, staleTime: 20_000, refetchInterval: 60_000, retry: false, placeholderData: keepPreviousData });
 export const useColumns = () => useQuery({ queryKey: ["calendar", "columns"], queryFn: () => listColumns() });
 export const useTasks = () => useQuery({ queryKey: ["calendar", "tasks"], queryFn: () => listTasks() });
 export const useWindows = (from: string, to: string) =>

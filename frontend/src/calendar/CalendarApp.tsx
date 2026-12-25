@@ -166,7 +166,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   }, [notice, hold]);
   useEffect(() => { if (!notice) setHold(false); }, [notice]);
   // The notice stays across tabs: its Undo is still what the person may want.
-  const [panel, setPanel] = useState<{ event: EventOut | null; slot?: { day: string; time: string } } | null>(null);
+  const [panel, setPanel] = useState<{ event: EventOut | null; slot?: { day: string; time: string; minutes?: number } } | null>(null);
   const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: WindowKind } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
   // Opening another form replaces the open one: ask first when it holds typed text, and do nothing for the one already open.
@@ -469,7 +469,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
             </div>
             {(view === "week" || view === "day") && <BusyNotice busy={shownBusy} />}
             {busyAll.isError && (colleagues.size > 0 || finding) && <div className={styles.alert} data-tone="warn" role="status"><div>Busy times could not be loaded, so colleagues are not shown as busy.</div></div>}
-            {finding && <FindTime colleagues={colleagueList} calendars={calendars} zone={zone} today={today} onClose={() => setFinding(false)} onPick={(day, time) => { setFinding(false); swap(false, () => setPanel({ event: null, slot: { day, time } })); }} />}
+            {finding && <FindTime colleagues={colleagueList} calendars={calendars} zone={zone} today={today} onClose={() => setFinding(false)} onPick={(day, time, minutes) => { setFinding(false); swap(false, () => setPanel({ event: null, slot: { day, time, minutes } })); }} />}
             {search && !events.isPending && (
               <div className={styles.filtered} role="status">
                 <span>{nothing ? `Nothing matches "${search}" in the ${days.length === 1 ? "day" : `${days.length} days`} shown.` : `Showing only what matches "${search}".`} Search covers the dates shown.</span>
@@ -525,7 +525,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           {noticeBody}
         </div>
       )}
-      {panel && <EventPanel key={panel.event?.key ?? `new-${panel.slot?.day}-${panel.slot?.time}`} calendars={calendars} none={events.data?.calendars.length === 0} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onOpenSettings={settings} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
+      {panel && <EventPanel key={panel.event?.key ?? `new-${panel.slot?.day}-${panel.slot?.time}-${panel.slot?.minutes}`} calendars={calendars} none={events.data?.calendars.length === 0} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} minutes={panel.slot?.minutes} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onOpenSettings={settings} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
       {winPanel && (
         <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} live={[...(windows.data ?? []), ...(allWindows.data ?? [])].find(x => x.id === winPanel.window?.id)} kind={winPanel.kind} day={today} zone={zone} rota={data.rota ?? []} tasks={data.tasks} channels={channels.data}
           onOpenChannels={() => onOpenSettings("channels")} onClose={() => { clearLink(); setWinPanel(null); }} onChanged={() => void refresh()} />

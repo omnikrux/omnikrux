@@ -56,6 +56,9 @@ class CalendarInfo:
     # Changes whenever an event in the calendar changes (CalDAV ctag); None when the provider has none.
     version: str | None = None
     invites: bool = False  # the calendar's own server sends invites and answers
+    # The person's own calendar, not one they follow: only these make them busy.
+    # shortcut: CalDAV has no owner in its list, so it stays True; read it when a server shows one.
+    own: bool = True
 
 
 @dataclass

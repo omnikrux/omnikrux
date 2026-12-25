@@ -284,6 +284,8 @@ class EventsService:
             "colour": info.colour,
             "writable": info.writable and state == "ok",
             "invites": info.invites and info.writable and state == "ok",
+            "own": info.own,
+            "mine": account.get("mine", True),
             "state": state,
             "message": message,
             "updated_at": stamp(at) if at else None,
@@ -483,8 +485,12 @@ class EventsService:
         """(unknown, events) of one account for busy times: any calendar that did not answer
         makes the whole account unknown, never free."""
         calendars, events = await self._account(account, start, end)
+        own = {c["key"] for c in calendars if c["own"]}
+        answered = any(c["state"] == "ok" for c in calendars if c["own"])
         missing = not self._complete(account["id"], months_of(start, end))
-        return missing or any(c["state"] != "ok" for c in calendars), events
+        failed = any(c["state"] != "ok" for c in calendars if c["own"])
+        # A calendar the person only follows never makes them busy, nor unknown.
+        return missing or failed or not answered, [e for e in events if e["calendar"] in own]
 
     async def range(self, start: datetime, end: datetime, person: Identity | None = None) -> dict:
         accounts = await self.accounts_for(person)

@@ -201,6 +201,7 @@ class GoogleCalendar:
                 colour=item.get("backgroundColor") or DEFAULT_COLOUR,
                 writable=item.get("accessRole") in ("owner", "writer"),
                 invites=item.get("accessRole") in ("owner", "writer"),
+                own=item.get("accessRole", "owner") == "owner",
             )
             for item in items
         ]

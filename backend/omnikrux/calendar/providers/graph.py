@@ -314,6 +314,7 @@ class GraphCalendar:
                 colour=item.get("hexColor") or DEFAULT_COLOUR,
                 writable=bool(item.get("canEdit")),
                 invites=bool(item.get("canEdit")),
+                own=bool(item.get("canShare", True)),  # only the creator can share a calendar
             )
             for item in await self._pages(f"{self._base}/me/calendars")
         ]
