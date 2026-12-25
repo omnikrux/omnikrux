@@ -24,6 +24,8 @@ A change is written before it is applied. If the log cannot be written, nothing 
 
 ### Reading the log
 
+Filter by **Who** (a person or app that appears in the log), **From** and **To** (your own days), cluster, action, outcome and text. The filters are in the page address, so a reload keeps them, and **Clear filters** removes them all.
+
 Records are listed newest first, with a heading for each day, in these columns: When, Who (the person's name), What happened (one sentence that holds the name of the object), Where (the cluster and namespace, or the app) and Outcome. "Done" is quiet; "Failed" is red with its message under it, and its sentence says so ("Could not remove the group ..."), as does one whose end is not known ("Tried to ..."). A sign-in by the person named in Who reads just "Signed in". Other outcomes are Ended (a shell or port-forward that was closed), Started (still in progress) and Unknown (it is not known how it ended). Below about 640 pixels each record takes two lines. When there are more records than loaded, the count reads "100 of 2,375 records".
 
 Open a record (click it, or select it with `↑` `↓` and press `Enter` or `Space`) to see its start and finish time, the full message, what it was before and what it is now when something changed, and its details. The raw record sits behind "Show the raw record". Drag the dividers between column headings to resize a column.
@@ -64,7 +66,7 @@ Each channel shows when it was last tested, with the date, and the reason when i
 
 ### Cloud accounts
 
-Connected accounts come first, then the command line logins OmniKrux found (one line while it found none). You can connect accounts, check an account now and remove accounts. Each account shows its principal, how it signs in, when it was last checked and how many clusters were found and added. See [Cloud accounts and clusters](https://omnikrux.com/docs/user/cloud).
+Connected accounts come first, then the command line logins OmniKrux found (one line while it found none). You can connect accounts, check an account now and remove accounts. Each account shows its principal, how it signs in, when it was last checked and how many clusters were found and added. See [Connect cloud accounts](https://omnikrux.com/docs/user/cloud).
 
 ### Clusters
 

@@ -49,6 +49,10 @@ Under the chart, **Log lines** shows the lines of the same time range, newest fi
 - **Drag a window** across the chart, or press `Shift ←` or `Shift →` on the focused chart, and the lines narrow to exactly that window. With the keys the chart keeps the keyboard, so more `Shift ←` or `Shift →` presses widen or narrow the window. **Show all** (or Esc on the chart) goes back to the whole range.
 - With a Loki source the query bar takes LogQL, and Explore shows only the lines (no chart), under a line such as `✓ 14 lines · Last 1 hour · updated 10:21:07`. A LogQL query that counts something, such as `rate({app="api"}[5m])`, is a metric query: it draws a chart and lists no lines. Lines open, wrap and copy as described under [Log lines](https://omnikrux.com/docs/user/monitoring/dashboards#log-lines). An open line lists its labels, each with **Only** and **Not** buttons that add that label and value to the query (or leave it unchanged and say why, for example when the query already has it). The header above the lines names the whole query that runs (`Logs from {query} · {source}`, on one line with an ellipsis and the full text as its tooltip). After you switch to a Prometheus source, the **Log lines** box keeps running the LogQL text it shows. The box is as tall as its lines need, up to 320 px.
 
+## Opened from a pod
+
+**Open in Monitoring** on a Pod in Kubernetes opens Explore with the Pod's processor use in the query bar, a **Memory of this pod** chart under the result and, when the project has a Loki source, the **Logs query** filled with its namespace and Pod. **Back to the pod** returns to it. An open log line that names a namespace and a Pod has **Open pod**, which shows that Pod in Kubernetes.
+
 ## Add to dashboard
 
 **Add to dashboard** (or `a`) turns the query into a panel. Pick a dashboard of the project, or of a group that holds it, or **New dashboard in …** with a **Title**. Then set the **Panel title** and the **Chart** (**Time series**, **Stat**, **Bar** or **Table**; a log query becomes a **Logs** panel) and press **Add panel**. The query text is added exactly as written. The page then says `Added to "…".` with **Open dashboard**.

@@ -54,6 +54,8 @@ In **Rules**:
 - A chart draws the rule's query with the threshold, and **Recent** lists what happened lately: **Started firing**, **Resolved**, **Can't check**, **Checking again**, **Query error**, **Applied**, **Couldn't apply** and **Removed**. OmniKrux keeps seven days of it.
 - **Silence** (or `s`) opens a silence for the selected rule. A dry run that finds the condition true right now, with the wait not yet over, says "Its condition holds now; it fires after {for}." **More actions** has **Pause** and **Resume**, **Attach to a panel…** (for a rule made on this page) and **Delete rule…**.
 
+When a project's metrics report how often containers restart, or why they are waiting, and none of its rules watches that, the page says **No rule watches for crash looping pods** and offers **Review the rule**. It opens the rule form already filled in, and nothing is made until you save it. Only rules made in OmniKrux are counted: a rule that lives only in Prometheus is not seen. The offer is shown to people who may add rules.
+
 Rules are read again every 15 seconds.
 
 The rule's details end with **Across OmniKrux** when the rule targets a cluster: the cluster as Kubernetes shows it, with a link to it, and anything Calendar, Compliance or Security holds about it. In the other direction, a Pod's details list the Monitoring dashboards and firing alerts that name it, and an alert there opens back at its rule.

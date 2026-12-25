@@ -1,9 +1,9 @@
 ---
-title: "Cloud"
+title: "Cloud resources"
 ---
-# Cloud
+# Cloud resources
 
-The Cloud app shows what runs in your cloud accounts, across AWS, Azure, Google Cloud, Oracle Cloud, Hetzner, DigitalOcean, Cloudflare, Proxmox VE and VMware vSphere, in one place. Open it with `Alt 5`. It uses the cloud logins you keep in Settings, Cloud accounts, the same ones that find Kubernetes clusters (see [Cloud accounts and clusters](https://omnikrux.com/docs/user/cloud)). With no login yet, the app says so and links there.
+The Cloud app shows what runs in your cloud accounts, across AWS, Azure, Google Cloud, Oracle Cloud, Hetzner, DigitalOcean, Cloudflare, Proxmox VE and VMware vSphere, in one place. Open it with `Alt 5`. It uses the cloud logins you keep in Settings, Cloud accounts, the same ones that find Kubernetes clusters (see [Connect cloud accounts](https://omnikrux.com/docs/user/cloud)). With no login yet, the app says so and links there.
 
 Reading, searching and debugging only read. Something in a cloud account is created, changed or deleted only when you apply a plan in [Build](#build).
 

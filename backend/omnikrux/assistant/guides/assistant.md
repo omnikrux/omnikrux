@@ -72,7 +72,7 @@ A next step the assistant planned starts by itself and shows as **Planned next:*
 - Secrets are masked before the model sees them. This covers the data of Kubernetes Secrets, the values of environment variables and ConfigMap entries whose names look secret, password and token fields, and tokens, Bearer values and passwords that appear in logs. A change that tries to send a masked value back is refused. A draft keeps the real values, and the model never sees them.
 - A local provider receives everything the assistant reads for your question. A remote provider receives only the data of the apps it is allowed to see.
 - Mail and calendar contents go to a remote provider only after consent is recorded with the provider's **May read mail and calendar** switch (an administrator for a team provider, the owner for a personal one). Consent can be withdrawn. It stops on the next question.
-- Conversations are kept for 30 days by default. An administrator sets the number of days under **Rules for everyone**. 0 keeps nothing: chats are not saved, and every stored conversation is deleted.
+- Conversations are kept for 30 days by default. An administrator sets the number of days under **Rules for everyone**. 0 keeps nothing: chats are not saved, and every stored conversation is deleted. Saving 0, or a lower number that deletes stored conversations, asks you to confirm first.
 - A provider key is never shown again after you add it.
 
 ## Connect your own agent (MCP)
