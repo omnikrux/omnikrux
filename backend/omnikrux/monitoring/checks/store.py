@@ -67,12 +67,15 @@ class CheckStore:
                 return None
             moved = values.get("url", row.url) != row.url
             resumed = row.paused and values.get("paused") is False
+            sooner = values.get("every_minutes", row.every_minutes) != row.every_minutes
             for name, value in values.items():
                 setattr(row, name, value)
-            if moved or resumed:  # starts over, right away
-                row.next_at, row.last_at, row.fails = at, None, 0
+            if moved or resumed or sooner:  # look again right away
+                row.next_at, row.last_at = at, None  # no look yet: not "overdue", no false gap
+            if moved or resumed:  # an old answer is not the new one
+                row.fails, row.state, row.state_since = 0, "new", None
                 if moved:
-                    row.state, row.state_since, row.cert_ends_at = "new", None, None
+                    row.cert_ends_at = None
             return row
 
     async def remove(self, id: str) -> bool:

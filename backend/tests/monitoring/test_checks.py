@@ -11,10 +11,10 @@ import pytest
 
 from omnikrux.monitoring.checks.api import CheckIn, _out
 from omnikrux.monitoring.checks.runner import CheckRunner, run_check
-from omnikrux.monitoring.checks.store import Result
+from omnikrux.monitoring.checks.store import Result, overdue
 from omnikrux.monitoring.incidents.store import IncidentSettings
 from omnikrux.monitoring.incidents.watch import SETTLE, IncidentWatch
-from omnikrux.monitoring.models import CheckRow, now
+from omnikrux.monitoring.models import CheckRow, now, utc
 from tests.monitoring.test_rules_api import monitoring_records
 
 API = "/api/monitoring/checks"
@@ -412,3 +412,45 @@ async def test_the_expected_redirect_is_the_answer():
         return httpx.Response(301, headers={"location": "http://169.254.169.254/"})
 
     assert (await run(fake(go), expect_status=301)).ok
+
+
+async def test_resuming_a_paused_check_starts_from_nothing(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    c = await made(services)
+    await fail(services, c, T0)
+    await services.checks.change(c.id, {"paused": True}, T0 + timedelta(minutes=1))
+    at = T0 + timedelta(minutes=10)
+    await services.checks.change(c.id, {"paused": False}, at)
+    await watch.tick(at)
+    assert await services.incidents.watched() == []
+    await services.checks.record(c.id, BAD, at)
+    await watch.tick(at)
+    assert await services.incidents.watched() == []
+    await services.checks.record(c.id, BAD, at + timedelta(seconds=30))
+    await watch.tick(at + timedelta(seconds=30))
+    assert len(await services.incidents.watched()) == 1
+
+
+async def test_a_shorter_interval_looks_again_and_writes_no_false_gap(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    c = await made(services, every_minutes=60)
+    await services.checks.record(c.id, GOOD, T0)
+    at = T0 + timedelta(minutes=30)
+    await services.checks.change(c.id, {"every_minutes": 1}, at)
+    row = await services.checks.get(c.id)
+    assert not overdue(row, at) and utc(row.next_at) <= at
+    await services.checks.record(c.id, GOOD, at)
+    assert not [x for x in await services.checks.changes(c.id) if "Not checked" in x.text]
+
+
+async def test_a_stored_failure_nobody_looked_at_lately_opens_nothing(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    c = await made(services)
+    await fail(services, c, T0)
+    await watch.tick(T0 + timedelta(hours=5))
+    assert await services.incidents.watched() == []

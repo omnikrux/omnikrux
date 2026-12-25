@@ -171,8 +171,8 @@ class IncidentWatch:
         if settings.open_for == "none":
             return
         for key, check in (await self._services.checks.states()).items():
-            if check.paused or check.state not in ("failing", "cert_soon"):
-                continue
+            if check.paused or check.state not in ("failing", "cert_soon") or overdue(check, at):
+                continue  # overdue: nobody has looked lately, a stored answer is old
             if key + (DOWN if check.state == "failing" else ENDS) in held:
                 continue
             if check.state == "failing":
