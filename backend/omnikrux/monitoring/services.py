@@ -20,6 +20,7 @@ from omnikrux.monitoring.alerts.contact_points.senders import SenderSet
 from omnikrux.monitoring.alerts.contact_points.store import ContactPointStore
 from omnikrux.monitoring.alerts.silences import SilenceStore
 from omnikrux.monitoring.alerts.store import AlertStore
+from omnikrux.monitoring.checks.store import CheckStore
 from omnikrux.monitoring.dashboards.store import DashboardStore
 from omnikrux.monitoring.explore.catalog import CatalogCache
 from omnikrux.monitoring.incidents.store import IncidentStore
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from omnikrux.monitoring.alerts.tool.loki_ruler import LokiRuler
     from omnikrux.monitoring.alerts.tool.prometheus_rule import PrometheusRuleAction
     from omnikrux.monitoring.alerts.tool.state_reader import ToolStateReader
+    from omnikrux.monitoring.checks.runner import CheckRunner
     from omnikrux.monitoring.incidents.watch import IncidentWatch
 
 log = logging.getLogger(__name__)
@@ -129,6 +131,8 @@ class MonitoringServices:
     grafana_client: GrafanaClient
     # Incidents (X196), opened and told by `incident_watch`.
     incidents: IncidentStore
+    # Website checks (M22), run by `check_runner`.
+    checks: CheckStore
     # The hub's client (`call`), for the bell notice of a firing alert; None where there is no hub.
     hub: Any = None
     # Set by `build_services` (they need the services themselves).
@@ -142,6 +146,7 @@ class MonitoringServices:
     # Reads the state of the rules that run in a tool (in the engine's loop).
     tool_state: ToolStateReader = field(init=False)
     incident_watch: IncidentWatch = field(init=False)
+    check_runner: CheckRunner = field(init=False)
     # The startup pass of `alert_sync.reconcile_all` (`start_alerts`), while it runs.
     startup_reconcile: asyncio.Task | None = field(default=None, init=False)
 
@@ -163,6 +168,7 @@ class MonitoringServices:
             )
         self.engine.start()
         self.incident_watch.start()
+        self.check_runner.start()
 
     async def _clean_up_after_a_stop(self) -> None:
         """Nothing runs at startup: an install or uninstall still marked as running was cut short
@@ -188,6 +194,7 @@ class MonitoringServices:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         await close_all(
+            self.check_runner.stop,
             self.incident_watch.stop,
             self.engine.stop,
             self.notifier.drain,
@@ -218,6 +225,7 @@ def build_services(
     from omnikrux.monitoring.alerts.tool.loki_ruler import LokiRuler
     from omnikrux.monitoring.alerts.tool.prometheus_rule import PrometheusRuleAction
     from omnikrux.monitoring.alerts.tool.state_reader import ToolStateReader
+    from omnikrux.monitoring.checks.runner import CheckRunner
     from omnikrux.monitoring.incidents.watch import IncidentWatch
 
     sources = SourceStore(sessionmaker, box)
@@ -249,6 +257,7 @@ def build_services(
         grafana=GrafanaStore(sessionmaker, box),
         grafana_client=GrafanaClient(transports),
         incidents=IncidentStore(sessionmaker),
+        checks=CheckStore(sessionmaker),
         hub=hub,
     )
     services.notifier = Notifier(services)
@@ -260,4 +269,5 @@ def build_services(
     services.prometheus_rules = PrometheusRuleAction(services)
     services.tool_state = ToolStateReader(services)
     services.incident_watch = IncidentWatch(services, services.incidents, enabled=alert_engine)
+    services.check_runner = CheckRunner(services, services.checks, enabled=alert_engine)
     return services

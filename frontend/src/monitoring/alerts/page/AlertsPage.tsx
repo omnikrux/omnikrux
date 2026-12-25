@@ -27,6 +27,7 @@ import {
 } from "../api";
 import { ContactPointsTab } from "../contacts/ContactPointsTab";
 import { IncidentsTab } from "../../incidents/IncidentsTab";
+import { ChecksTab } from "../../checks/ChecksTab";
 import { SilencesTab, type SilenceAsk } from "../silences/SilencesTab";
 import { silencePrefill, type SilencePrefill } from "../silences/SilenceForm";
 import { endRuleForm, ruleFormSessions, startRuleForm, type RuleFormOpen } from "../rules/formSessions";
@@ -46,6 +47,8 @@ const TABS: readonly { id: Tab; label: string }[] = [
   { id: "incidents", label: "Incidents" },
   { id: "silences", label: "Silences" },
   { id: "contacts", label: "Contact points" },
+  // Last, so the keys 1 to 4 keep their views.
+  { id: "websites", label: "Websites" },
 ];
 
 const REFETCH_MS = 15_000;
@@ -98,7 +101,7 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
   navRef.current = nav;
   const written = useRef(alerts);
   written.current = alerts;
-  const write = useCallback((patch: { tab?: Tab; rule?: string | null; incident?: string | null }) => {
+  const write = useCallback((patch: { tab?: Tab; rule?: string | null; incident?: string | null; check?: string | null }) => {
     const base = written.current;
     const nextTab = "tab" in patch ? patch.tab : base.tab;
     const nextRule = "rule" in patch ? patch.rule : base.rule;
@@ -107,6 +110,8 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
     if (nextTab && nextTab !== "rules") next.tab = nextTab;
     if (nextRule) next.rule = nextRule;
     if (nextIncident && nextTab === "incidents") next.incident = nextIncident;
+    const nextCheck = "check" in patch ? patch.check : "tab" in patch ? null : base.check;
+    if (nextCheck && nextTab === "websites") next.check = nextCheck;
     written.current = next;
     navRef.current.navigate(next, "replace");
   }, []);
@@ -202,7 +207,7 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
             const on = t.id === tab;
             return (
               <button key={t.id} ref={(el) => { tabRefs.current[t.id] = el; }} id={`${ids}-tab-${t.id}`} type="button" role="tab"
-                aria-selected={on} aria-controls={on ? `${ids}-panel` : undefined} tabIndex={on ? 0 : -1} aria-keyshortcuts={String(i + 1)}
+                aria-selected={on} aria-controls={on ? `${ids}-panel` : undefined} tabIndex={on ? 0 : -1} aria-keyshortcuts={i < 4 ? String(i + 1) : undefined}
                 className={s.tab} onClick={() => showTab(t.id, false)}>
                 {t.label}
                 {t.id === "rules" && firing > 0 && (
@@ -239,6 +244,8 @@ export default function AlertsPage({ view, nav, tabId }: MonitoringPageProps) {
             }} />
         ) : tab === "incidents" ? (
           <IncidentsTab view={alerts} write={write} />
+        ) : tab === "websites" ? (
+          <ChecksTab view={alerts} write={write} />
         ) : tab === "silences" ? (
           <SilencesTab ask={silenceAsk} onAskTaken={takeSilenceAsk} leaveRef={leaveForm} tabId={tabId} note={silenceNote} />
         ) : (

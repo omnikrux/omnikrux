@@ -529,3 +529,44 @@ class IncidentSettingsRow(Base):
     channel_id: Mapped[str | None] = mapped_column(String)
     wait_minutes: Mapped[int] = mapped_column(Integer)
     everybody: Mapped[bool] = mapped_column(Boolean)
+
+
+class CheckRow(Base):
+    """A website check (M22): an address watched on a schedule, with its certificate."""
+
+    __tablename__ = "monitoring_checks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    url: Mapped[str] = mapped_column(String)
+    every_minutes: Mapped[int] = mapped_column(Integer)
+    expect_status: Mapped[int | None] = mapped_column(Integer)
+    expect_text: Mapped[str | None] = mapped_column(String)
+    cert_days: Mapped[int] = mapped_column(Integer, default=14, server_default="14")
+    severity: Mapped[str] = mapped_column(String, default="critical", server_default="critical")
+    paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # new, ok, failing or cert_soon
+    state: Mapped[str] = mapped_column(String, default="new", server_default="new")
+    state_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fails: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[int | None] = mapped_column(Integer)
+    last_ms: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(String)
+    cert_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str | None] = mapped_column(String)
+
+
+class CheckChangeRow(Base):
+    """A change of a check's state (only changes are kept, the newest 200 per check)."""
+
+    __tablename__ = "monitoring_check_changes"
+    __table_args__ = (Index("ix_monitoring_check_changes_check_id", "check_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    check_id: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String)
+    text: Mapped[str] = mapped_column(Text)

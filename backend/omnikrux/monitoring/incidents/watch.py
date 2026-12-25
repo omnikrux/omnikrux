@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.alerts.api import read_overview, shown_state
 from omnikrux.monitoring.alerts.silences import matches
+from omnikrux.monitoring.checks.store import KEY as CHECK
+from omnikrux.monitoring.checks.store import clock, overdue
 from omnikrux.monitoring.incidents.store import IncidentSettings, IncidentStore, line
 from omnikrux.monitoring.models import IncidentRow, now, utc
 
@@ -36,6 +38,8 @@ NOT_TOLD = "Nobody was told: it was opened without telling the person on call"
 NO_CHANNEL = "Nobody is told yet: choose a channel in the incident settings"
 AUTO_OK = "Closed by itself: back to OK and nobody had taken it"
 AUTO_GONE = "Closed by itself: the alert rule was deleted and nobody had taken it"
+DOWN, ENDS = "", ":cert"  # a check's incident keys: the site down, its certificate ending
+AUTO_GONE_CHECK = "Closed by itself: the check was deleted or paused and nobody had taken it"
 ROLE = {1: "Primary", 2: "Secondary"}
 
 
@@ -65,6 +69,7 @@ class IncidentWatch:
         self._pruned_at: datetime | None = None
         self._on_call: tuple[dict | None, str | None] | None = None
         self._channels: dict[str, dict] | None = None
+        self._paused: set[str] = set()  # checks paused now (the others that are gone are deleted)
 
     def start(self) -> None:
         if self.enabled and (self._task is None or self._task.done()):
@@ -87,9 +92,11 @@ class IncidentWatch:
     async def tick(self, at: datetime) -> None:
         self._on_call = self._channels = None  # read at most once a round, when needed
         settings = await self._store.settings()
-        states, overview, rules = await self._look()
+        states, overview, rules = await self._look(at)
         watched = await self._store.watched()
-        await self._open_new(at, settings, states, overview, rules, {r.holds for r in watched})
+        held = {r.holds for r in watched}
+        await self._open_new(at, settings, states, overview, rules, held)
+        await self._open_checks(at, settings, held)
         for row in watched:
             await self._follow(row, at, states)
         for row in await self._store.watched():
@@ -100,7 +107,7 @@ class IncidentWatch:
 
     # What the targets do
 
-    async def _look(self):
+    async def _look(self, at):
         """Each target's state for incidents: firing, silenced (every firing series muted), ok,
         cant_check, gone (its rule deleted or leaving), or None (pending: no change)."""
         alerts = self._services.alerts
@@ -108,6 +115,22 @@ class IncidentWatch:
         firing = {f.target_id: f for f in overview.firing}
         rules = {r.id: r for r in await alerts.list_rules()}
         states: dict[str, str | None] = {}
+        self._paused = set()
+        for key, check in (await self._services.checks.states()).items():
+            # two keys: a site that is down and a certificate that ends soon are two incidents
+            main, cert = f"{key}{DOWN}", f"{key}{ENDS}"
+            if check.paused:
+                self._paused.update((main, cert))
+            if check.paused or overdue(check, at):  # nobody looked lately: not fine, not known
+                gone = "gone" if check.paused else "cant_check"
+                states[main] = states[cert] = gone
+                continue
+            states[main] = (
+                "firing" if check.state == "failing" else "ok" if check.state != "new" else None
+            )
+            states[cert] = (
+                "firing" if check.state == "cert_soon" else "ok" if check.state == "ok" else None
+            )
         for target in await alerts.targets():
             rule = rules.get(target.rule_id)
             if rule is None or target.leaving:
@@ -138,26 +161,57 @@ class IncidentWatch:
                 or f.target_id in held
             ):
                 continue
-            telling, lines = first_step(settings, at)
-            row = IncidentRow(
-                id="",
-                title=f.rule_name[:200],
-                severity=f.severity,
-                opened_at=at,
-                rule_id=f.rule_id,
-                target_id=f.target_id,
-                project_name=f.project_name,
-                by_hand=False,
-                holds=f.target_id,
-                seen="firing",
-                seen_since=at,
-                tries=0,
-                **telling,
+            fired = f"The alert fired: {f.summary}" if f.summary else "The alert fired"
+            await self._start(
+                at, settings, f.rule_name, f.severity, f.target_id, fired, f.rule_id, f.project_name
             )
-            fired = line(
-                "", at, "fired", f"The alert fired: {f.summary}" if f.summary else "The alert fired"
-            )
-            await self._store.open(row, [fired, *lines])
+
+    async def _open_checks(self, at, settings, held) -> None:
+        """An incident for each check that fails or whose certificate ends soon."""
+        if settings.open_for == "none":
+            return
+        for key, check in (await self._services.checks.states()).items():
+            if check.paused or check.state not in ("failing", "cert_soon") or overdue(check, at):
+                continue  # overdue: nobody has looked lately, a stored answer is old
+            if key + (DOWN if check.state == "failing" else ENDS) in held:
+                continue
+            if check.state == "failing":
+                fine = (
+                    f"Last fine: {clock(utc(check.last_ok_at))}"
+                    if check.last_ok_at
+                    else "Never fine yet"
+                )  # type: ignore[arg-type]
+                title, severity, key = check.name, check.severity, key + DOWN
+                first = f"The check failed: {check.last_error}. {fine}."
+            else:
+                ends = utc(check.cert_ends_at) or now()
+                key += ENDS
+                title = f"{check.name}: the certificate ends on {ends:%Y-%m-%d}"  # type: ignore[str-format]
+                severity, first = "warning", f"The certificate ends on {clock(ends)}."  # type: ignore[arg-type]
+            if severity == "warning" and settings.open_for == "critical":
+                continue
+            await self._start(at, settings, title, severity, key, first)
+
+    async def _start(
+        self, at, settings, title, severity, target_id, first, rule_id=None, project_name=None
+    ) -> None:
+        telling, lines = first_step(settings, at)
+        row = IncidentRow(
+            id="",
+            title=title[:200],
+            severity=severity,
+            opened_at=at,
+            rule_id=rule_id,
+            target_id=target_id,
+            project_name=project_name,
+            by_hand=False,
+            holds=target_id,
+            seen="firing",
+            seen_since=at,
+            tries=0,
+            **telling,
+        )
+        await self._store.open(row, [line("", at, "fired", first), *lines])
 
     async def _follow(self, row: IncidentRow, at: datetime, states: dict) -> None:
         if row.target_id is None:
@@ -183,6 +237,8 @@ class IncidentWatch:
             row.seen in ("ok", "gone") and not row.taken_by and at - utc(row.seen_since) >= SETTLE  # type: ignore[operator]
         ):
             text = AUTO_OK if row.seen == "ok" else AUTO_GONE
+            if row.seen == "gone" and (row.target_id or "").startswith(CHECK):
+                text = AUTO_GONE_CHECK
             await self._store.change(
                 row.id,
                 {"closed_at": at, "holds": None, "next_at": None},
@@ -196,8 +252,16 @@ class IncidentWatch:
         if seen == "ok":
             return "ok", "Back to OK"
         if seen == "cant_check":
+            if (row.target_id or "").startswith(CHECK):
+                return (
+                    "cant_check",
+                    "Nobody has looked at the website lately, so it may still be failing",
+                )
             return "cant_check", "Can't check the alert now, so it may still be firing"
         if seen == "gone":
+            if (row.target_id or "").startswith(CHECK):
+                paused = row.target_id in self._paused
+                return "rule_deleted", "The check was paused" if paused else "The check was deleted"
             return "rule_deleted", "The alert rule was deleted, or no longer checks here"
         if seen == "firing":
             if row.seen == "silenced":

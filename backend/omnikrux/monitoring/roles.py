@@ -57,6 +57,7 @@ OPERATOR = frozenset(
         ("POST", "/incidents/{id}/notes"),
         ("PUT", "/incidents/{id}/severity"),
         ("POST", "/incidents/{id}/close"),
+        ("POST", "/checks/{id}/run"),  # a check now (a change of one is Admin: it calls an address)
     )
 )
 # Reads that probe a cluster for tools: part of setup.

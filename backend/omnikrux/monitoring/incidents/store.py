@@ -186,6 +186,15 @@ class IncidentStore:
             )
         return rows[:limit], rows[limit - 1].id if len(rows) > limit else None
 
+    async def holding(self, holds: str) -> IncidentRow | None:
+        """The open incident that holds this target, if any."""
+        async with self._sessionmaker() as session:
+            return await session.scalar(
+                select(IncidentRow).where(
+                    IncidentRow.holds == holds, IncidentRow.closed_at.is_(None)
+                )
+            )
+
     async def watched(self) -> list[IncidentRow]:
         """The open ones, and the closed ones still holding their target."""
         async with self._sessionmaker() as session:
