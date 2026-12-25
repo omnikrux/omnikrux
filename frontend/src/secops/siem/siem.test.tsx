@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SiemPage } from "./SiemPage";
 import { SiemSettings } from "./SiemSettings";
 import { agentPlan, dest, hosts, sources, status } from "./fixtures";
+import { hubApp, hubFixture } from "../../test/hubApps";
 
 let answers: Record<string, unknown> = {}, calls: { key: string; body: unknown }[] = [];
 beforeEach(() => {
@@ -33,6 +34,16 @@ describe("Wazuh found in a cluster", () => {
     expect(screen.getByText("No Wazuh yet? Install it")).toBeTruthy();
     fireEvent.click(screen.getByText("Link it"));
     await waitFor(() => expect(calls.find(c => c.key === "POST /api/secops/siem/link/found")?.body).toEqual({ cluster_id: "c1", namespace: "wazuh-test" }));
+  });
+
+  it("without the Kubernetes app it offers no install", async () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("secops")], available: [] };
+    answers["GET /api/secops/siem"] = none;
+    answers["GET /api/secops/siem/found"] = { items: [], not_checked: [] };
+    wrap(<SiemPage admin />);
+    expect(await screen.findByText(/Link a Wazuh server you already run/)).toBeTruthy();
+    expect(screen.queryByText("No Wazuh yet? Install it")).toBeNull();
+    expect(screen.queryByText("Install Wazuh")).toBeNull();
   });
 
   it("asks only for the part that could not be read and never shows a stored value", async () => {

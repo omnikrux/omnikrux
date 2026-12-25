@@ -6,6 +6,7 @@ import { put } from "../../features/shell/assistant";
 import type { Conversation, TurnEvent } from "../api";
 import { reset } from "../chat";
 import ChatPage from "./ChatPage";
+import { hubApp, hubFixture } from "../../test/hubApps";
 import { sections } from "./ChatList";
 
 let list: Conversation[] = [];
@@ -33,6 +34,18 @@ it("groups chats: favourites, folders, by day, then a closed Archived group", ()
   const g = sections([conv("a", { favourite: true }), conv("b", { folder: "Ops" }), conv("c"), conv("d", { updated_at: "2026-12-23T08:00:00Z" }), conv("e", { updated_at: "2026-10-01T08:00:00Z" }), conv("f", { archived: true })], now);
   expect(g.map(x => x.title)).toEqual(["Favourites", "Ops", "Today", "Yesterday", "Older", "Archived"]);
   expect(g[g.length - 1].closed).toBe(true);
+});
+
+it("suggests nothing about clusters without the Kubernetes app", async () => {
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("assistant")], available: [] };
+  render(<ChatPage />, { wrapper: wrap });
+  await screen.findByRole("group", { name: "Suggestions" });
+  expect(screen.queryByText(/cluster/)).toBeNull();
+  expect(screen.getByText("How do I set up OmniKrux?")).toBeTruthy();
+  cleanup();
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("assistant"), hubApp("kubernetes")], available: [] };
+  render(<ChatPage />, { wrapper: wrap });
+  expect(await screen.findByText(/cluster/)).toBeTruthy();
 });
 
 it("group headings open and close their chats; Archived starts shut and a search opens all", async () => {

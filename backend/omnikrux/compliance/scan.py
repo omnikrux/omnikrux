@@ -258,6 +258,10 @@ async def _scan(state: Any, actor: str, started: datetime, progress: Progress) -
             for task in await session.scalars(select(Task).where(Task.done_at.is_(None))):
                 if (task.check_id, task.target) in passed:
                     task.done_at, task.done_by = scan.finished_at, f"the scan {scan.id}"
+                elif gone and not ids and task.check_id == alerting.RULES.id and not task.target:
+                    # the old "no cluster is connected" finding: with none, there is nothing to check
+                    task.done_at = scan.finished_at
+                    task.done_by = f"the scan {scan.id}: there is no cluster to check"
                 elif (gone and task.target and task.check_id.startswith("K")  # K: the cluster checks
                       and task.target not in ids and (task.check_id, task.target) not in known):  # fmt: skip
                     task.done_at = scan.finished_at

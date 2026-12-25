@@ -110,7 +110,7 @@ def test_missing_old_cut_or_tool_reads_never_pass():
     assert set(statuses(run(monitoring(rules=None), calendar()))) >= {"M2"}
     assert statuses(run(monitoring(rules=None), calendar()))["M2"] == "unread"
     assert run(monitoring(), calendar(), "no hub")["M1"]["status"] == "unread"
-    assert run(monitoring(), calendar(), [])["M1"]["status"] == "fail"
+    assert "M1" not in run(monitoring(), calendar(), [])  # no cluster: nothing to check, no failure
 
 
 class Scan:

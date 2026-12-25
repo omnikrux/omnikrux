@@ -1,7 +1,7 @@
 import type { Gap } from "../design/Coverage";
 import { SEVERITIES, type Severity } from "./model";
+import { useInstalled } from "../features/shell/installedApps";
 import s from "./Secops.module.css";
-
 export const SOURCES = ["Code", "Clusters", "Identity", "Exposure", "Images"] as const;
 export type Source = (typeof SOURCES)[number];
 export type Setup = Record<Source, boolean>;
@@ -84,7 +84,9 @@ export function Reasons({ gaps }: { gaps: Gap[] }) {
 
 /** At most one prompt: the first thing that is not set up, code platforms first. */
 export function SetupPrompt({ chips, admin }: { chips: SourceChip[]; admin: boolean }) {
-  const c = chips.find(x => x.state === "not set up");
+  const kube = useInstalled().has("kubernetes");
+  // Without the Kubernetes app, Clusters is not a step: the prompt goes on to the next one.
+  const c = chips.find(x => x.state === "not set up" && (kube || x.name !== "Clusters"));
   if (!c) return null;
   const code = c.name === "Code";
   return (

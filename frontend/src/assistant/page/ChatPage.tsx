@@ -4,6 +4,7 @@ import { failure } from "../../api/http";
 import { useMe } from "../../api/session";
 import { canDo } from "../../api/useCan";
 import { useConfirm } from "../../features/shell/ReviewSheet";
+import { useInstalled } from "../../features/shell/installedApps";
 import { settingsHash } from "../../route";
 import { modelId, useConversations, useProviders, type Stored } from "../api";
 import { Card } from "../Card";
@@ -18,15 +19,16 @@ import s from "./ChatPage.module.css";
 const idOf = () => { const m = /^#\/assistant\/([^/?#]+)/.exec(location.hash); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } };
 const addressOf = (id: string) => `#/assistant/${encodeURIComponent(id)}`;
 // The ones that read an app only show while the chat uses the apps.
-const STARTS: { q: string; n: IcName; apps?: boolean }[] = [
+const STARTS: { q: string; n: IcName; apps?: boolean; kube?: boolean }[] = [
   { q: "What can you help me with?", n: "chat" },
   { q: "What needs my attention right now?", n: "pulse", apps: true },
-  { q: "What is running in my clusters?", n: "cube", apps: true },
+  { q: "What is running in my clusters?", n: "cube", apps: true, kube: true },
   { q: "How do I set up OmniKrux?", n: "gear" },
-  { q: "How do I connect a cluster?", n: "cube" },
+  { q: "How do I connect a cluster?", n: "cube", kube: true },
 ];
 
 export default function ChatPage() {
+  const kube = useInstalled().has("kubernetes");
   const me = useMe().data, qc = useQueryClient(), providers = useProviders(), convs = useConversations();
   const can = canDo(me?.grants ?? [], "assistant", "operator"), admin = canDo(me?.grants ?? [], "omnikrux", "admin");
   const conv = useChat("conv"), log = useChat("log"), loading = useChat("loading"), busy = useChat("busy"), gone = useChat("gone"), priv = useChat("priv"), chosen = useChat("chosen"), last = useChat("last"), announce = useChat("announce"), usesApps = useChat("usesApps");
@@ -135,7 +137,7 @@ export default function ChatPage() {
               {gone && <p className={s.hint} role="status">This chat no longer exists. <button type="button" className={s.link} onClick={fresh}>New chat</button></p>}
               {empty && <div className={s.hello}>
                 <p className={s.hey}>{priv ? "This chat is private. It is gone when you close it." : "What do you need?"}</p>
-                {model && <div className={s.sug} role="group" aria-label="Suggestions">{STARTS.filter(x => usesApps || !x.apps).slice(0, 3).map(x => <button key={x.q} type="button" onClick={() => void send(x.q, { model: model.v, qc })}><Ic n={x.n} size={18} />{x.q}</button>)}</div>}
+                {model && <div className={s.sug} role="group" aria-label="Suggestions">{STARTS.filter(x => (usesApps || !x.apps) && (kube || !x.kube)).slice(0, 3).map(x => <button key={x.q} type="button" onClick={() => void send(x.q, { model: model.v, qc })}><Ic n={x.n} size={18} />{x.q}</button>)}</div>}
               </div>}
               <Thread model={model?.v} onEdit={edit} onTry={tryAgain} onFork={a => void fork(a)} onAgain={again} onUndo={e => model && void send(`Prepare the reverse of the applied change: ${e.text}.`, { model: model.v, undo: e.undo, qc })} />
               <p className={s.sr} role="status">{announce}</p>

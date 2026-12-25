@@ -421,9 +421,7 @@ def results(v: dict, clusters: list[dict] | str, now: datetime) -> list[dict]:
     if isinstance(clusters, str):
         why = f"The cluster list could not be read: {clusters}"
         out.append(_result(RULES, "unread", why))
-    elif not clusters:
-        out.append(_result(RULES, "fail", "Not set up: no cluster is connected."))
-    else:
+    else:  # no cluster, no check: like K1 to K7, a place without Kubernetes is not a failure
         for c in clusters:
             if isinstance(c, dict) and isinstance(c.get("id"), str):
                 title = f"{c.get('name') or c['id']}: {RULES.title.lower()}"

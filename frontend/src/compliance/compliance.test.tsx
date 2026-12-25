@@ -805,6 +805,21 @@ describe("Apps that are not installed", () => {
   });
 });
 
+describe("Clusters without the Kubernetes app", () => {
+  it("says clusters are read through an app that is not installed, and with it says to connect one", async () => {
+    view = scanned; security = { clusters: {}, cloud: null };
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("compliance")], available: [] };
+    location.hash = "#/compliance/certificates";
+    const { unmount } = show();
+    expect(await screen.findByText("Nothing to read here")).toBeTruthy();
+    expect(screen.queryByText("No cluster is connected")).toBeNull();
+    unmount();
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("compliance"), hubApp("kubernetes")], available: [] };
+    show();
+    expect(await screen.findByText("No cluster is connected")).toBeTruthy();
+  });
+});
+
 describe("Security summary", () => {
   const area = (name: string, critical: number, overdue = 0, last: string | null = at(-1)) => ({ area: name, open: { critical, high: 1, medium: 0, low: 2 }, overdue, last_scan_at: last });
   const summary = (over: object = {}) => ({ generated_at: at(0), areas: [area("code", 2, 1), area("images", 0)], connections: 1, scanned_repos: 1, accepted: 0,

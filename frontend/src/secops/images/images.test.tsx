@@ -13,6 +13,7 @@ import { RegistryForm } from "./RegistryForm";
 import { CodeScreen, Registries } from "./screens";
 import { SigningSettings } from "./SigningSettings";
 import { WherePage } from "./WherePage";
+import { hubApp, hubFixture } from "../../test/hubApps";
 
 afterEach(cleanup);
 const view: ImagesView = { rows: imageRows, clustersRead: "prod-eu-1 and staging.", registriesRead: "GHCR and Harbor.", gaps: [{ name: "Registry ACR", reason: "Token needs AcrPull on acmecr" }], hasSources: true, databaseNote: null };
@@ -26,6 +27,12 @@ describe("ImagesPage", () => {
     expect(rows[0]).toContain("payments-api:1.8.3");
     expect(rows.find(r => r.includes("batch-runner"))).toContain("Not scanned yet");
     expect(screen.getByText("Registry ACR")).toBeTruthy();
+  });
+  it("without the Kubernetes app it speaks of registries only and hides the clusters read", () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("secops")], available: [] };
+    page();
+    expect(screen.getByText("Images in your container registries.")).toBeTruthy();
+    expect(screen.queryByText("Clusters read")).toBeNull();
   });
   it("filters by scope, critical and unsigned, and opens a row with the keyboard", async () => {
     const onOpen = vi.fn();

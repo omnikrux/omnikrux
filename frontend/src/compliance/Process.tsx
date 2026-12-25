@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
+import { useInstalled } from "../features/shell/installedApps";
 import { acceptRisk, addTask, applyFix, attest, editTask, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, useScanRunning, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
 import { Across } from "../design/Across";
 import { Cards, DoNext, issueId, issueLink, nextBlockers, openIssue } from "./Readiness";
@@ -58,6 +59,7 @@ export function Load({ q, what, children }: { q: { isError: boolean; error: unkn
 }
 
 export function Overview() {
+  const kube = useInstalled().has("kubernetes");
   const q = useProcess();
   const admin = useCan("compliance", "admin");
   const scan = useChange(runScan);
@@ -84,7 +86,7 @@ export function Overview() {
       <DoNext view={q.data} />
       {asking && <ReviewSheet title="Run the scan" confirmLabel="Start the scan" onConfirm={() => { setAsking(false); scan.mutate(); }} onCancel={() => setAsking(false)}
         facts={[
-          ["What it checks", "How OmniKrux itself is set up: sign-in, sessions and tokens, the audit trail, the address and its certificate, the secret key, backups, the container and plain connections. In each cluster, read through the Kubernetes app: vulnerabilities, configuration checks, certificates and how old its credentials are."],
+          ["What it checks", `How OmniKrux itself is set up: sign-in, sessions and tokens, the audit trail, the address and its certificate, the secret key, backups, the container and plain connections.${kube ? " In each cluster, read through the Kubernetes app: vulnerabilities, configuration checks, certificates and how old its credentials are." : ""}`],
           ["What it changes", "No setting on its own. You apply each fix, and turning compliance mode on sets the strict sign-in and session rules. Every change is written to the audit trail."],
           ["What stays your company’s work", "Policies, people, suppliers, the identity provider’s own MFA and the audit itself. These become tasks with an owner, and attestations you sign."],
         ]}>

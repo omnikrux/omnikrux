@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useInstalled } from "../../features/shell/installedApps";
 import { Empty, Head } from "../parts";
 import s from "../Secops.module.css";
 import i from "./Images.module.css";
@@ -16,6 +17,7 @@ const total = (r: ImageRow) => (r.counts ? KEYS.reduce((a, k) => a + r.counts![k
 
 /** One row per image, worst first. Filters stay on the page. */
 export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesView; onOpen: (id: string) => void; onWhere: () => void; onConnect: () => void }) {
+  const kube = useInstalled().has("kubernetes");
   const [scope, setScope] = useState<(typeof SCOPES)[number][0]>("all");
   const [crit, setCrit] = useState(false);
   const [uns, setUns] = useState(false);
@@ -27,19 +29,19 @@ export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesV
   if (!view.hasSources)
     return (
       <>
-        <Head title="Images">Running images from each cluster's Trivy Operator reports, and registry images that are not deployed yet.</Head>
+        <Head title="Images">{kube ? "Running images from each cluster's Trivy Operator reports, and registry images that are not deployed yet." : "Images in your container registries."}</Head>
         <Empty title="Nothing to read images from yet">
-          Connect a container registry here, or install Trivy Operator on a cluster in the Kubernetes app. Image numbers show after the next scan.
+          Connect a container registry here{kube ? ", or install Trivy Operator on a cluster in the Kubernetes app" : ""}. Image numbers show after the next scan.
           <br /><button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a registry</button>
         </Empty>
       </>
     );
   return (
     <>
-      <Head title="Images" action={<span className={s.chips}><button className="okx-btn okx-btn--sm" onClick={onConnect}>Add a registry</button>{whereBtn}</span>}>Running images from each cluster's Trivy Operator reports, and registry images that are not deployed yet.</Head>
+      <Head title="Images" action={<span className={s.chips}><button className="okx-btn okx-btn--sm" onClick={onConnect}>Add a registry</button>{whereBtn}</span>}>{kube ? "Running images from each cluster's Trivy Operator reports, and registry images that are not deployed yet." : "Images in your container registries."}</Head>
       {view.databaseNote && <p className={`${s.tiny} ${i.dbnote}`} role="status">{view.databaseNote}</p>}
       <div className={i.boxes}>
-        <div className={s.box}><h3>Clusters read</h3><p className={s.tiny}>{view.clustersRead}</p></div>
+        {kube && <div className={s.box}><h3>Clusters read</h3><p className={s.tiny}>{view.clustersRead}</p></div>}
         <div className={s.box}><h3>Registries read</h3><p className={s.tiny}>{view.registriesRead} ECR comes later through the Cloud app.</p></div>
         <div className={`${s.box} ${i.gap}`}><h3>Not checked</h3>
           {view.gaps.length === 0 ? <p className={s.tiny}>Everything connected was read.</p> : <ul>{view.gaps.map(g => <li key={g.name + g.reason}><b>{g.name}</b><span>{g.reason}</span></li>)}</ul>}

@@ -130,6 +130,19 @@ def test_first_run_makes_every_key_and_starts_kubernetes(install):
     assert not keys[0] in done.stdout + done.stderr
 
 
+def test_without_the_kubernetes_app_nothing_asks_for_a_kubeconfig(install):
+    done, ups = install("monitoring", "calendar")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "kubeconfig" not in (done.stdout + done.stderr).lower()
+    assert ups == ["compose --profile monitoring --profile calendar up -d --build"]
+
+
+def test_with_the_kubernetes_app_a_missing_kubeconfig_is_said(install):
+    for apps in ((), ("kubernetes", "monitoring"), ("all",)):
+        done, _ = install(*apps)
+        assert "No kubeconfig" in done.stdout, apps
+
+
 def test_a_second_run_keeps_every_line_and_adds_apps(install):
     # An old file with a key of the person's own, no new line at the end.
     install.env_file.write_bytes(b"OMNIKRUX_JOIN_KEY_EMAIL=" + b"e" * 40)

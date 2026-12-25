@@ -6,6 +6,7 @@ import { useStartAction } from "../actions/useActions";
 import { capsOf, pressed } from "../chrome/shortcuts";
 import { usePinnedKinds } from "../settings/pinnedKinds";
 import { MENU } from "../settings/menu";
+import { useInstalled } from "../shell/installedApps";
 import { settingsHash } from "../../route";
 import { rowTitle } from "../territories/model";
 import { ProviderBadge } from "../territories/ProviderBadge";
@@ -121,6 +122,7 @@ export function CommandPalette({
 }) {
   const { pinned } = usePinnedKinds();
   const base = useId();
+  const kube = useInstalled().has("kubernetes");
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -241,7 +243,7 @@ export function CommandPalette({
             aria-autocomplete="list"
             aria-activedescendant={at >= 0 ? optionId(at) : undefined}
             aria-label={mode === "kinds" ? "Kind" : placesOnly ? "Command or place" : "Command, kind or view"}
-            placeholder={mode === "kinds" ? "deploy, svc, cm, a custom resource…" : placesOnly ? "Search apps, clusters, people, mail, events, findings, settings" : "A kind, an app, a cluster, or what to do with the selected row"}
+            placeholder={mode === "kinds" ? "deploy, svc, cm, a custom resource…" : placesOnly ? `Search apps, ${kube ? "clusters, " : ""}people, mail, events, findings, settings` : "A kind, an app, a cluster, or what to do with the selected row"}
             spellCheck={false}
             autoComplete="off"
             value={query}

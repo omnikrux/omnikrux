@@ -74,8 +74,8 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
     assert kept["facts"].pop("secops") is None  # Security is not installed
     assert kept["facts"] == FRESH | {"security": {"clusters": {}, "cloud": None}}
     assert (
-        len(kept["results"]) == 35
-    )  # with C1 to C4 (G6b), the alerting checks and the six SEC checks
+        len(kept["results"]) == 34
+    )  # with C1 to C4 (G6b), the alerting checks (none for M1 without a cluster) and the six SEC checks
     assert kept["finished_at"]
     assert (await client.get("/api/compliance/scans/nope")).status_code == 404
 
@@ -508,3 +508,21 @@ async def test_a_task_about_a_removed_cluster_is_closed_by_the_next_scan(comp, a
     await admin.post("/api/compliance/scans")
     assert "target was removed" in await state_of("t-gone")
     assert "target was removed" not in (await state_of("t-kept") or "")
+
+
+async def test_with_no_cluster_the_old_no_cluster_finding_closes_and_none_is_raised(comp, app_for):
+    from sqlalchemy import select
+
+    from omnikrux.compliance.models import Task
+
+    facts_are(comp, FRESH)
+    comp.hub.clusters = []
+    admin = await app_for()
+    async with comp.app.state.sessionmaker() as session:
+        session.add(Task(id="t-old", check_id="M1", target=None, title="Connect", created_by="x"))
+        await session.commit()
+    view = (await admin.post("/api/compliance/scans")).json()
+    assert not [i for i in view["issues"] if i["check"] == "M1"]
+    async with comp.app.state.sessionmaker() as session:
+        done = (await session.scalar(select(Task).where(Task.id == "t-old"))).done_by
+    assert "no cluster to check" in done

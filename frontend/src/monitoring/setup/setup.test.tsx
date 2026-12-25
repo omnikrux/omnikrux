@@ -5,6 +5,7 @@ import type { DiscoveryOut, FoundTool, SourceOut, SuggestOut } from "../api/type
 import { readRecent } from "../home/recent";
 import { BAD_FILTER } from "../projects/FilterField";
 import { FAKE_TOOLS_MISSING, installFakeMonitoringApi, type FakeMonitoringSeed } from "../test/fakeMonitoringApi";
+import { hubApp, hubFixture } from "../../test/hubApps";
 import { renderMonitoringApp, seedProject, tabsWith } from "../test/renderMonitoringApp";
 import type { Plan } from "../../api/types";
 import type { InstallPlanOut } from "../install/api";
@@ -82,7 +83,24 @@ const pickCluster = async (user: ReturnType<typeof userEvent.setup>, name: strin
   await user.click(await screen.findByRole("radio", { name: new RegExp(name) }));
 };
 
+const before = (a: RegExp, b: RegExp) => !!(screen.getByRole("radio", { name: a }).compareDocumentPosition(screen.getByRole("radio", { name: b })) & Node.DOCUMENT_POSITION_FOLLOWING);
+
 describe("Setup page", () => {
+  it("without the Kubernetes app machines come first and clusters last; with it, clusters first", async () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("monitoring")], available: [] };
+    install();
+    renderMonitoringApp({ tabs: tabsWith({ page: "setup" }) });
+    await screen.findByRole("radio", { name: /Servers/ });
+    expect(before(/Servers/, /A Kubernetes cluster/)).toBe(true);
+  });
+
+  it("with the Kubernetes app the cluster comes first", async () => {
+    install();
+    renderMonitoringApp({ tabs: tabsWith({ page: "setup" }) });
+    await screen.findByRole("radio", { name: /A Kubernetes cluster/ });
+    expect(before(/A Kubernetes cluster/, /Servers/)).toBe(true);
+  });
+
   it("a cluster start opens on step 2 with what was found", async () => {
     install();
     startFromCluster();

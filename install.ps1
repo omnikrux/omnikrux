@@ -62,7 +62,7 @@ function Install-OmniKrux([string[]]$Chosen) {
     if (-not $all) { $all = @('kubernetes') }
     $profiles = @($all | ForEach-Object { '--profile'; $_ })
 
-    if (-not (Test-Path (Join-Path $HOME '.kube\config'))) {
+    if ((($all -contains 'kubernetes') -or ($all -contains 'all')) -and -not (Test-Path (Join-Path $HOME '.kube\config'))) {
         Write-Host 'No kubeconfig at ~\.kube\config: OmniKrux starts without clusters, add them in Settings.'
     }
 

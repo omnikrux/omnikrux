@@ -9,6 +9,7 @@ import { seedPodsWorkspace } from "../../test/seedWorkspace";
 import { describeBody } from "../../test/describe";
 import { KINDS, PODS, SECRETS } from "../../test/kinds";
 import { CommandPalette } from "./CommandPalette";
+import { hubApp, hubFixture } from "../../test/hubApps";
 
 vi.mock("@xterm/xterm", () => ({ Terminal: class {} }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
@@ -323,6 +324,16 @@ describe("search across the apps", () => {
     fireEvent.click(mail);
     expect(location.hash).toBe("#/email/m1");
     expect(String((fetch as unknown as { mock: { calls: string[][] } }).mock.calls[0][0])).toBe("/api/hub/across/search?q=invoice");
+  });
+
+  it("leaves clusters out of the search hint without the Kubernetes app", () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("monitoring")], available: [] };
+    const { unmount } = open();
+    expect((input() as HTMLInputElement).placeholder).not.toMatch(/clusters/);
+    unmount();
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("kubernetes")], available: [] };
+    open();
+    expect((input() as HTMLInputElement).placeholder).toMatch(/clusters/);
   });
 
   it("asks nothing for one letter, and says so when the hub itself cannot answer", async () => {

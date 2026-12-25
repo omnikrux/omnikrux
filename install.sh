@@ -81,9 +81,13 @@ main() {
     [ "$code" = 7 ] || fail "Port $port is taken: $hint."
   fi
 
-  if [ ! -f "$HOME/.kube/config" ]; then
+  # Compose mounts ~/.kube for the Kubernetes app, so it must exist whichever apps are chosen.
+  [ -d "$HOME/.kube" ] || mkdir -p "$HOME/.kube" # else Docker makes it, owned by root
+  case "$chosen " in *" kubernetes "* | *" all "*) with_kube=1 ;; *) with_kube="" ;; esac
+  if [ -z "$with_kube" ]; then
+    :
+  elif [ ! -f "$HOME/.kube/config" ]; then
     say "No kubeconfig at ~/.kube/config: OmniKrux starts without clusters, add them in Settings."
-    mkdir -p "$HOME/.kube" # else Docker makes it, owned by root
   elif [ "$(uname)" = Linux ] && [ -z "$(find -L "$HOME/.kube/config" -perm -004)" ]; then
     say "~/.kube/config is private, so the containers cannot read it: see https://omnikrux.com/docs/user/getting-started#linux-specifics"
   fi
@@ -120,7 +124,7 @@ main() {
     eval "value=\${$name:-}"
     [ -z "$value" ] || add_to_env "$name" "$value"
   done
-  if [ "$(uname)" = Darwin ] && [ -z "$(in_env_file OMNIKRUX_PORT_FORWARD_HOST)" ] && ! ifconfig lo0 | grep -qwF 127.0.0.2; then
+  if [ -n "$with_kube" ] && [ "$(uname)" = Darwin ] && [ -z "$(in_env_file OMNIKRUX_PORT_FORWARD_HOST)" ] && ! ifconfig lo0 | grep -qwF 127.0.0.2; then
     add_to_env OMNIKRUX_PORT_FORWARD_HOST 127.0.0.1
     say "While a port-forward is open, other containers on this Mac can reach it. To stop that, run sudo ifconfig lo0 alias 127.0.0.2 yourself, remove OMNIKRUX_PORT_FORWARD_HOST from $(pwd)/.env and run this again (the alias is gone after a restart)."
   fi

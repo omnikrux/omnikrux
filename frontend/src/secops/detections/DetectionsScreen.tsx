@@ -253,7 +253,7 @@ function Rules({ admin }: { admin: boolean }) {
 const PLACE_KIND = (r: SourceRow) => r.key.slice(r.key.indexOf(":") + 1);
 function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; admin: boolean }) {
   const [dlg, setDlg] = useState<{ kind: "install" | "audit"; key: string; audit?: boolean } | null>(null);
-  const qc = useQueryClient();
+  const qc = useQueryClient(), kube = useInstalled().has("kubernetes");
   if (error) return <Empty title="Security did not answer">{failure(error)}</Empty>;
   if (!rows) return <p role="status" className={s.tiny}>Loading...</p>;
   const general = rows.filter(r => r.source === "omnikrux" || r.source === "cloud" || r.source === "events");
@@ -276,7 +276,7 @@ function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; a
       ))}
       {!has("cloud") && link("Cloud audit logs", "No cloud account is linked in the Cloud app, or its logs cannot be read yet.", "Link in the Cloud app", "infra", "#/infra")}
       {!has("events") && link("Kubernetes Events", "No cluster is linked in the Kubernetes app.", "Link a cluster", "kubernetes", "#/kubernetes")}
-      <h3 className={d.h3}>Falco and the API audit log, by cluster</h3>
+      {(kube || falcos.length > 0) && <><h3 className={d.h3}>Falco and the API audit log, by cluster</h3>
       <p className={s.tiny} style={{ maxWidth: "80ch", margin: "0 0 12px" }}>Falco is optional. It adds alerts from inside the nodes: shells in containers, writes below system folders, sensitive files and miners. On self-run clusters it can also receive the Kubernetes API audit log through its k8saudit webhook. {admin ? "" : "Only an Admin installs Falco."}</p>
       {falcos.length === 0 ? <Empty title="No cluster for Falco yet">Security found no linked cluster to install Falco on. Link one in the Kubernetes app first. The number on the Clusters menu counts findings, not clusters.</Empty> : falcos.map(r => {
         const id = PLACE_KIND(r), a = audit(id), self = r.falco?.self_run === true;
@@ -296,7 +296,7 @@ function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; a
             </div>
           </div>
         );
-      })}
+      })}</>}
       {dlg && row && dlg.kind === "install" && <InstallFalco row={row} k8saudit={dlg.audit ?? false} onClose={() => { setDlg(null); void qc.invalidateQueries({ queryKey: KEY }); }} />}
       {dlg && row && dlg.kind === "audit" && <AuditSetup row={row} onClose={() => setDlg(null)} onCheck={() => void qc.invalidateQueries({ queryKey: KEY })}
         onInstall={() => setDlg({ kind: "install", key: `falco:${PLACE_KIND(row)}`, audit: true })} />}

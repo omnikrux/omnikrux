@@ -211,7 +211,8 @@ function Fresh({ at, error }: { at: string | null; error?: string | null }) {
 
 function Clusters({ read, page }: { read: SecurityRead; page: Exclude<SecurityPage, "cloud"> }) {
   const list = Object.entries(read.clusters);
-  if (!list.length) return <section className={s.island}><Empty title="No cluster is connected">Connect a cluster in the Kubernetes app, then scan again.</Empty></section>;
+  const kube = useInstalled().has("kubernetes");
+  if (!list.length) return <section className={s.island}>{kube ? <Empty title="No cluster is connected">Connect a cluster in the Kubernetes app, then scan again.</Empty> : <Empty title="Nothing to read here">Clusters are read through the Kubernetes app, which is not installed.</Empty>}</section>;
   return <>{list.map(([id, c]) => (
     <section key={id} className={s.island} aria-labelledby={`sec-${id}`}>
       <div className={s.head}><h2 id={`sec-${id}`}>{c.name}</h2><Fresh at={"error" in c ? null : c.read_at} error={"error" in c ? c.error : null} /></div>

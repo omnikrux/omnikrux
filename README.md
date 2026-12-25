@@ -9,7 +9,7 @@
   &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-OmniKrux is a web console for your infrastructure that runs on your own machine or in a cluster. A small hub holds the shell, sign-in, Today and the audit log, and each app (Kubernetes, Monitoring, Email, Calendar, Cloud, Compliance, Security and the Assistant) runs in its own container next to it. Install only the apps you want. Point it at your kubeconfig, cloud logins and mail accounts, and it shows what needs someone in one place, with safe ways to change it.
+OmniKrux is a web console for your infrastructure that runs on your own machine or in a cluster. A small hub holds the shell, sign-in, Today and the audit log, and each app (Kubernetes, Monitoring, Email, Calendar, Cloud, Compliance, Security and the Assistant) runs in its own container next to it. Install only the apps you want. Point it at the kubeconfig, cloud logins or mail accounts you want it to read, and it shows what needs someone in one place, with safe ways to change it.
 
 > **Early alpha.** Sign in with your single sign-on provider, or with the break-glass administrator created from the setup code in the log at first start. Each person gets a role on each app: Admin, Operator (changes things), Viewer (looks), Auditor (reads the audit trail), and Member (Compliance only). Give Operator and Admin only to people you trust with that app.
 
@@ -43,7 +43,7 @@ Everything works from the keyboard: `Ctrl K` opens commands, `:` jumps to a kind
 
 ## Quick start
 
-You need Docker with Compose and a kubeconfig (usually `~/.kube/config`). No clone, no Git program and no keys by hand.
+You need Docker with Compose. A kubeconfig (usually `~/.kube/config`) only if you use the Kubernetes app; without it, run `sh install.sh monitoring calendar` and nothing asks for one. No clone, no Git program and no keys by hand.
 
 Linux and macOS (not tried on macOS yet):
 
@@ -85,7 +85,7 @@ Each app has its own join key, a secret it shares only with the hub. To manage t
 
 To drop an app: `docker compose stop <app>`, then `docker compose rm -f <app>`, then remove its entry in Settings, Apps and versions. Running again with fewer profiles does not remove a running app, and `--remove-orphans` does not either.
 
-Then open http://localhost:8080: your clusters appear on Home. The `hub-data` volume keeps your clusters, settings and audit log, and every app except Kubernetes keeps its own in a volume named after it (`monitoring-data`, `email-data` and so on). Keep them all between runs.
+Then open http://localhost:8080: with the Kubernetes app, your clusters appear on Home. The `hub-data` volume keeps your clusters, settings and audit log, and every app except Kubernetes keeps its own in a volume named after it (`monitoring-data`, `email-data` and so on). Keep them all between runs.
 
 **Coming from the single image?** Move your old data in once, before the first start (the old volume, `omnikrux-data` by default, is only read, never changed):
 

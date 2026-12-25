@@ -6,6 +6,7 @@ import { sourceCoverage } from "./MonitoringHome";
 import { recordRecent } from "./recent";
 import { installFakeMonitoringApi, type FakeMonitoringState } from "../test/fakeMonitoringApi";
 import { renderMonitoringApp, seedProject } from "../test/renderMonitoringApp";
+import { hubApp, hubFixture } from "../../test/hubApps";
 import { seedDashboard, spec } from "../test/dashboardSeeds";
 
 beforeEach(() => localStorage.clear());
@@ -70,6 +71,17 @@ describe("Monitoring Home", () => {
     fireEvent.click(screen.getByRole("button", { name: /kind-omnikrux-dev/ }));
     await waitFor(() => expect(selectedTab().textContent).toContain("New project"));
     expect(screen.queryByRole("heading", { name: "Set up your first project" })).toBeNull();
+  });
+
+  it("first use without the Kubernetes app asks for no cluster", async () => {
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("monitoring")], available: [] };
+    installFakeMonitoringApi({}, clustersFallback([]));
+    renderMonitoringApp();
+    expect(await screen.findByRole("heading", { name: "Set up your first project" })).toBeTruthy();
+    expect(screen.getByText(/like a server, a Docker host or an app/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Set up a project" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+    expect(screen.queryByText(/Kubernetes clusters/)).toBeNull();
   });
 
   it("first use without clusters points to Settings", async () => {
