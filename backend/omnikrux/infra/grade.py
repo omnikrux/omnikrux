@@ -1330,7 +1330,7 @@ async def findings(
         "saving": {
             "usd": round(sum(f.saves_usd or 0 for f in cost), 2),
             "unknown": sum(f.saves_usd is None for f in cost),
-        },  # fmt: skip
+        },
         "items": [
             finding_out(
                 f, r, env_of.get(f.resource_id), envs, written.get(f.resource_id, (None,))[0]
