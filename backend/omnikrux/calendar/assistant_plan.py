@@ -22,6 +22,7 @@ from omnikrux.calendar.columns import done_key, first_key
 from omnikrux.calendar.events import DeleteIn, EditIn, event_out, lookup, refused, stamp
 from omnikrux.calendar.models import BoardColumn, Checklist, Person, Reminder, Shift, Window
 from omnikrux.calendar.providers import NOT_ORGANIZER, EventIn, ProviderError, Scope
+from omnikrux.calendar.providers.team import TEAM_ID
 from omnikrux.calendar.web import Session, fail
 from omnikrux.calendar.zones import get_zone, today
 from omnikrux.security.identity import identity_of
@@ -589,7 +590,13 @@ async def plan_event_delete(body: DeleteIn, request: Request) -> dict:
         affects={"scope": body.scope},
         apply=body.model_dump() | {"etag": now.etag},
         warnings=[
-            "It is removed from the calendar at its provider and cannot be brought back here.",
+            "It is removed from "
+            + (
+                "the Team calendar for everyone"
+                if body.account_id == TEAM_ID
+                else "the calendar at its provider"
+            )
+            + " and cannot be brought back here.",
             *_series(body.scope, "removes"),
         ],
         confirm_text=now.title,

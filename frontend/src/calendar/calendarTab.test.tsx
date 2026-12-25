@@ -439,3 +439,18 @@ describe("Calendar C13: requests, remembered tab, delete toast", () => {
     expect(screen.queryByRole("button", { name: "Search the next 2 months" })).toBeNull();
   });
 });
+
+describe("the Team calendar", () => {
+  it("is there without any account, says who sees it and takes no guests", async () => {
+    const team = cal({ key: "team/team", account_id: "team", name: "Team calendar", provider: "team", address: null, invites: false });
+    serve({ events: { calendars: [team], events: [] }, tasks: { tasks: [], labels: [] } });
+    show();
+    expect(await screen.findByRole("group", { name: "Calendars of OmniKrux" })).toBeTruthy();
+    expect(screen.getByText("No calendars connected yet")).toBeTruthy();
+    await userEvent.click(screen.getAllByRole("button", { name: "Add event" })[0]);
+    const form = await screen.findByRole("dialog");
+    expect(within(form).getByText("Kept in OmniKrux. Everyone who can open Calendar sees it.")).toBeTruthy();
+    expect(within(form).getByText("No invitations here: guests need a connected account.")).toBeTruthy();
+    expect(within(form).queryByLabelText("Guests")).toBeNull();
+  });
+});
