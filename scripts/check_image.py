@@ -49,7 +49,7 @@ NO_TOOLS = ["*/bin/uv", "*/bin/uvx"]
 NO_PIP_IN_APPS = ["usr/local/bin/pip*", "*/site-packages/pip/__init__.py"]
 SHELL_TITLE = "omnikrux-agents-shell"  # the one image that keeps pip, on purpose (X173)
 # A tool in an image needs its licence text in the image (/usr/share/licenses/<tool>/ or .../omnikrux/<tool>/).
-TOOLS = ["kubelogin", "helm", "tofu", "trivy", "cosign", "kyverno"]
+TOOLS = ["helm", "tofu", "trivy", "cosign", "kyverno"]
 NOTICES = "usr/share/licenses/omnikrux/THIRD_PARTY.md"
 WEB_LICENCES = "THIRD_PARTY_LICENSES.md"
 REQUIRED_LABELS = [

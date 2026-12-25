@@ -8,7 +8,6 @@ Each tool is downloaded from its upstream release at the exact version below and
 
 | Tool | Version | Licence | Source at that version | Image | Licence text in the image |
 |---|---|---|---|---|---|
-| kubelogin | 0.2.22 | MIT | https://github.com/Azure/kubelogin/tree/v0.2.22 | hub | `/usr/share/licenses/omnikrux/kubelogin/LICENSE` |
 | Helm | 4.3.2 | Apache-2.0 | https://github.com/helm/helm/tree/v4.3.2 | monitoring | `/usr/share/licenses/helm/LICENSE` |
 | kube-prometheus-stack chart | 93.1.1 | Apache-2.0 | https://github.com/prometheus-community/helm-charts/tree/kube-prometheus-stack-93.1.1 | monitoring | `/usr/share/licenses/helm/LICENSE` (the charts are Apache-2.0, the same text) |
 | Loki chart | 7.5.0 | Apache-2.0 | https://github.com/grafana/helm-charts/tree/helm-loki-7.5.0 | monitoring | `/usr/share/licenses/helm/LICENSE` (the charts are Apache-2.0, the same text) |

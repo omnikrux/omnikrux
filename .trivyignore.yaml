@@ -1,6 +1,5 @@
 # Findings scripts/scan.sh leaves out. Most: no release to move to had the fix on 2026-12-14.
-# Checked then: OpenTofu 1.13.11 (same module versions as the pinned 1.13.10), kubelogin 0.2.22
-# (still the latest).
+# Checked then: OpenTofu 1.13.11 (same module versions as the pinned 1.13.10).
 # Each entry names the binary it covers and expires: then the scan fails until it is rechecked.
 # One entry is there for another reason: CVE-2025-47273 in the agent shell. The code with the hole
 # is not in the image (see its statement), so no release is needed.
@@ -40,12 +39,10 @@ vulnerabilities:
   - id: CVE-2026-78661
     paths:
       - usr/local/bin/tofu
-      - usr/local/bin/kubelogin
     expired_at: 2027-01-15
-    statement: "x/net: no OpenTofu release at least two weeks old has the fix; no kubelogin release has the fix"
+    statement: "x/net: no OpenTofu release at least two weeks old has the fix"
   - id: CVE-2026-78669
     paths:
       - usr/local/bin/tofu
-      - usr/local/bin/kubelogin
     expired_at: 2027-01-15
-    statement: "x/net http2: no OpenTofu release at least two weeks old has the fix; no kubelogin release has the fix"
+    statement: "x/net http2: no OpenTofu release at least two weeks old has the fix"
