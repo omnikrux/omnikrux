@@ -11,7 +11,7 @@ const off = { set: false, host: null, last_ok_at: null, last_message: null };
 
 it("not set: saves a pasted address and then shows only its host", async () => {
   let now: unknown = off;
-  const f = fakeHub({ "GET /alive": () => now, "PUT /alive": (b: { url: string }) => (now = { set: true, host: "hc.example.com", last_ok_at: null, last_message: null }) });
+  const f = fakeHub({ "GET /alive": () => now, "PUT /alive": () => (now = { set: true, host: "hc.example.com", last_ok_at: null, last_message: null }) });
   wrap();
   await userEvent.type(await screen.findByLabelText(/check address/i), "https://hc.example.com/ping/key");
   await userEvent.click(screen.getByRole("button", { name: "Save address" }));
