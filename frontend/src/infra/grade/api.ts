@@ -31,8 +31,10 @@ export interface Finding {
   found_at: string; dismissed_by: string | null; dismissed_at: string | null; reason: string | null;
   fixable?: boolean;
   expires?: string | null;
+  /** Monthly dollars saved by cleaning this up (public list price); null when no price is known. */
+  saves_usd?: number | null;
 }
-export interface Findings { items: Finding[]; total: number }
+export interface Findings { items: Finding[]; total: number; saving?: { usd: number; unknown: number } }
 export interface Filters { environment?: string; resource?: string; category?: string; severity?: string; status?: Status }
 
 const BASE = "/api/infra/grade";
