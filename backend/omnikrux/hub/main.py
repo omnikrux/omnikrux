@@ -267,7 +267,10 @@ def create_app(
                 await outside.aclose()
             await engine.dispose()
 
-    app = FastAPI(title="OmniKrux hub", lifespan=lifespan)
+    # No generated API pages (X230): the kept addresses are on omnikrux.com/docs/user/api.
+    app = FastAPI(
+        title="OmniKrux hub", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    )
     app.add_exception_handler(RequestValidationError, validation_error)
     app.state.settings = settings
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)

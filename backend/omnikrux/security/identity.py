@@ -72,7 +72,7 @@ class Identity:
     id: str
     name: str
     actor: str  # what the audit log records
-    method: str  # "sso", "break_glass" or "token"
+    method: str  # "sso", "break_glass", "token" or "read_token" (reads only, X230)
     grants: tuple[Grant, ...] = ()
     email: str | None = None
     # The hub's own handle on the credential ("session", hash) or ("token", id); never sent.

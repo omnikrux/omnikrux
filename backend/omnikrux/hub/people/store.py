@@ -45,6 +45,7 @@ DEFAULT_TIMEOUTS = {"idle_minutes": 60, "absolute_hours": 12}
 MAX_TIMEOUTS = {"idle_minutes": 1440, "absolute_hours": 720}
 STRICT = {"idle_minutes": 30, "absolute_hours": 12}  # compliance mode's ceilings
 MAX_TOKEN_DAYS = 366
+READ_TOKEN = "read_token"  # the Identity method of a read token (X230): the gate lets it only read
 STRICT_TOKEN_DAYS = 90
 INVITE_HOURS = 48
 COMPLIANCE_OFF = {"on": False}
@@ -119,6 +120,7 @@ def token_out(row: TokenRecord, grants: Iterable[GrantRecord]) -> dict[str, Any]
         "grants": [grant_out(g) for g in grants],
         "asks_apply": row.applies_since is None,
         "asks_delete": row.asks_delete is not False,
+        "read_only": bool(row.read_only),
     }
 
 
@@ -753,7 +755,13 @@ class People:
     # Service tokens
 
     async def create_token(
-        self, name: str, maker: Identity, expires_at: datetime, grants: list[Grant]
+        self,
+        name: str,
+        maker: Identity,
+        expires_at: datetime,
+        grants: list[Grant],
+        *,
+        read_only: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         secret = new_token()
         now = self._clock()
@@ -765,6 +773,7 @@ class People:
             created_by_id=maker.id,
             created_at=now,
             expires_at=expires_at,
+            read_only=read_only,
         )
         rows = [
             GrantRecord(
@@ -972,7 +981,7 @@ class People:
             row.id,
             row.name,
             f"token {row.name}",
-            "token",
+            READ_TOKEN if row.read_only else "token",
             tuple(kept),
             None,
             ("token", row.id),

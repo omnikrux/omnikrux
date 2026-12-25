@@ -11,7 +11,7 @@ from starlette.websockets import WebSocket
 from omnikrux.hub import ADMIN_APPS
 from omnikrux.hub.address import is_local
 from omnikrux.hub.apps import AppDirectory
-from omnikrux.hub.people.store import People
+from omnikrux.hub.people.store import READ_TOKEN, People
 from omnikrux.joinkey import CALLER
 from omnikrux.security.identity import (
     HUB_APP,
@@ -72,6 +72,11 @@ ANYONE_WRITES = (
     re.compile(r"/api/hub/me/(password|totp|totp/new|sessions)"),  # their own sign-in
 )
 SIGNED_IN = ("", "")
+READ_ONLY_TOKEN = {"code": "read_only_token", "message": "This token can only read."}
+# The apps a read token may hold (X230): never mail, calendar, the Assistant or agents.
+READ_APPS = ("kubernetes", "monitoring", "infra", "compliance", "secops")
+# The hub's own reads a read token may send; every other hub path is refused, new ones too.
+READ_HUB = ("/api/health", "/api/hub/me", "/api/hub/apps", "/api/clusters")
 # Mail and calendar accounts are personal (the routes check who owns each): Viewer on OmniKrux,
 # Email or Calendar sees their own; changing one (which reaches out to a server) takes Operator on
 # Email or Calendar, or Admin on OmniKrux. The OAuth app registrations stay Admin.
@@ -120,6 +125,14 @@ def needs(method: str, path: str, directory: AppDirectory) -> tuple[str, str]:
     if any(_under(path, p) for p in SETTINGS_READS):
         return HUB_APP, "viewer"
     return SIGNED_IN
+
+
+def read_token_may(scope: Scope, directory: AppDirectory) -> bool:
+    """A read token sends only GET, never a websocket, and only to a read app or `READ_HUB`."""
+    if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
+        return False
+    owner = directory.owner(scope["path"])
+    return scope["path"] in READ_HUB if owner is None else owner.id in READ_APPS
 
 
 def browser_session(identity: Identity) -> bool:
@@ -193,6 +206,10 @@ class SignInGate:
         identity = await identify(scope, people, cookies=not plain)
         if identity is not None:
             scope[SCOPE_KEY] = identity
+        read_only = identity is not None and identity.method == READ_TOKEN
+        if read_only and not read_token_may(scope, state.directory):
+            await _refuse(scope, receive, send, 403, READ_ONLY_TOKEN, 4403)
+            return
         if path in OPEN or path.startswith(OPEN_PREFIXES):
             if plain and path.startswith(OPEN_PREFIXES):
                 await _refuse(scope, receive, send, 403, HTTPS_REQUIRED, 4403)

@@ -187,7 +187,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await http.close()
             await engine.dispose()
 
-    app = FastAPI(title="OmniKrux", lifespan=lifespan)
+    app = FastAPI(
+        title="OmniKrux", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    )
     app.add_exception_handler(RequestValidationError, validation_error)
     app.state.settings = settings
     # No login yet, so no session cookie to check either: refuse writes that another site's
