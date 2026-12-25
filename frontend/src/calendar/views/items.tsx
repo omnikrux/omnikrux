@@ -218,7 +218,7 @@ export function rotaSegments(d: ViewData, days: string[]): RotaSegment[] {
 
 /** One bar over a run of days: only the day that is `named` says what it is, the others are the same bar without text. */
 export const PtoChip = ({ p, named = true }: { p: Off; named?: boolean }) => (
-  <span className={`${styles.item} ${styles.pto} ${p.tone} ${named ? "" : styles.ptoCont}`} title={p.note || undefined}>{named ? p.text : <span className={styles.sr}>{p.text}</span>}</span>
+  <span className={`${styles.item} ${styles.pto} ${p.tone} ${named ? "" : styles.ptoCont}`} title={p.note || p.text}>{named ? p.text : <span className={styles.sr}>{p.text}</span>}</span>
 );
 
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
