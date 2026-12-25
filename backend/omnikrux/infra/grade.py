@@ -898,6 +898,11 @@ async def _price(state, account_id: str) -> None:
             await session.commit()
     except Exception:
         log.exception("Pricing the findings of %s failed; they show no amount", account_id)
+        async with state.sessionmaker() as session:
+            await session.execute(
+                update(Finding).where(Finding.account_id == account_id).values(saves_usd=None)
+            )
+            await session.commit()
 
 
 # The API.

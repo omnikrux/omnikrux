@@ -247,6 +247,7 @@ async def spend_aws_remove(account_id: str, request: Request, session: Session) 
     )
     if gone.rowcount:
         await session.execute(delete(Spend).where(Spend.account_id == account_id))
+        await session.execute(delete(SpendLimit).where(SpendLimit.account_id == account_id))
     await session.commit()
     await request.app.state.audit.finish(record, "succeeded", None)
     return {"removed": True}
@@ -275,6 +276,7 @@ async def spend_limit_set(account_id: str, body: Limit, request: Request, sessio
         limit = limit or SpendLimit(account_id=account_id, told_step=0)
         session.add(limit)
         limit.amount, limit.currency = amount, body.currency.upper()
+        limit.told_step = 0  # a new limit starts its steps again
         limit.set_by, limit.set_at = actor_of(request), request.app.state.clock()
         await session.commit()
     await request.app.state.audit.finish(record, "succeeded", None)

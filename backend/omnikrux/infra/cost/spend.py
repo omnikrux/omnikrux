@@ -334,11 +334,12 @@ async def tell_limits(state, now: datetime) -> None:
                 continue
             step = 100 if status == "over" else 80 if status == "near" else 0
             told = limit.told_step if limit.told_month == month else 0
+            step = max(step, told)  # spend that dips and rises again tells nothing twice
             if step > told:
                 title, level = NOTICES[step]
                 if not await state.hub_cloud.notify(title, SPEND_LINK, level=level):
                     continue
-            if (limit.told_month, limit.told_step) != (month, step):  # a raised limit starts again
+            if (limit.told_month, limit.told_step) != (month, step):
                 limit.told_month, limit.told_step = month, step
                 await session.commit()
 

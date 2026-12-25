@@ -76,6 +76,16 @@ async def test_each_step_is_told_once_a_month_and_a_jump_tells_once(infra):
     assert await _tell(infra) == 1  # straight to 100: one notice, for 100
 
 
+async def test_spend_that_dips_and_rises_again_tells_nothing_twice(infra):
+    await _seed(infra, 120)
+    await _limit(infra)
+    assert await _tell(infra) == 1
+    await _set_total(infra, 90)  # a credit was applied
+    await _tell(infra)
+    await _set_total(infra, 130)
+    assert await _tell(infra) == 1
+
+
 async def test_a_new_month_starts_again(infra):
     await _seed(infra, 120)
     await _limit(infra)
