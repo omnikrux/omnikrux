@@ -93,7 +93,7 @@ function Editor({ existing, gone, zone, today, onChanged, onDone }: { existing: 
       <h3 className={styles.editorHead}>{existing ? "Edit key date" : "New key date"}</h3>
       <div className={styles.editorBody}>
         <fieldset disabled={!!needs} className={styles.bare}>
-          <div className={styles.field}><label htmlFor="kd-name">Name</label><input id="kd-name" maxLength={150} {...invalidProps(error, "kd-name")} value={form.name} onChange={e => patch({ name: e.target.value })} /></div>
+          <div className={styles.field}><label htmlFor="kd-name">Name</label><input id="kd-name" maxLength={140} {...invalidProps(error, "kd-name")} value={form.name} onChange={e => patch({ name: e.target.value })} /></div>
           <div className={styles.field}><label htmlFor="kd-date">Date</label><DateField id="kd-date" mode="date" zone={zone} value={form.date} onChange={date => patch({ date })} {...invalidProps(error, "kd-date")} /></div>
           <div className={styles.field}><label htmlFor="kd-repeats">Repeats</label><select id="kd-repeats" value={form.repeats} onChange={e => patch({ repeats: e.target.value as Repeats })}>{REPEATS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></div>
           <div className={styles.field}><label htmlFor="kd-notice">Days of notice</label><input id="kd-notice" type="number" min={0} max={730} {...invalidProps(error, "kd-notice")} value={Number.isNaN(form.notice_days) ? "" : form.notice_days} onChange={e => patch({ notice_days: e.target.value === "" ? NaN : +e.target.value })} /></div>

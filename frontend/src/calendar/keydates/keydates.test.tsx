@@ -23,7 +23,7 @@ beforeEach(() => {
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [task], labels: [] });
     if (url.startsWith("/api/calendar/key-dates")) return answer(method === "GET" ? [date] : date);
     if (url === "/api/hub/team") return answer({ people: [owner] });
-    if (url === "/api/hub/across/work") return answer({ apps: [{ id: "calendar", title: "Calendar", state: "failed", why: null, partial: [], items: [] }] });
+    if (url === "/api/hub/across/work") return answer({ apps: [{ id: "calendar", title: "Calendar", state: "answered", why: null, partial: [], items: [{ id: "task:t1", app: "calendar", title: task.title, detail: null, due: task.due_date, state: "open", owner, mine: true, link: "#/calendar/task/t1" }] }] });
     if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
     if (url.startsWith("/api/calendar/status")) return answer({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, dropped: [], reminder_problems: [] });
     if (url.startsWith("/api/calendar/channels")) return answer({ channels: [], default_id: null });
@@ -52,6 +52,25 @@ describe("Key dates", () => {
     await userEvent.clear(link);
     await userEvent.click(within(form).getByRole("button", { name: "Save key date" }));
     await waitFor(() => expect(calls.find(c => c.method === "PUT")?.body).toMatchObject({ owner_id: "p1", version: 3, notice_days: 60, link: "" }));
+  });
+
+  it.each(["Week", "Month"])("shows the date in the %s view when nothing else is there", async (view) => {
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const was = date.date;
+    date.date = today;
+    await open("Calendar");
+    await userEvent.click(screen.getByRole("button", { name: view }));
+    expect((await screen.findAllByRole("button", { name: /Key date: Accounting software/ })).length).toBeGreaterThan(0);
+    date.date = was;
+  });
+
+  it("shows its own task once on the board, not again from the work answer", async () => {
+    await open("Board");
+    await screen.findByText(task.title);
+    await waitFor(() => expect(calls.some(c => c.url === "/api/hub/across/work")).toBe(true));
+    await new Promise(r => setTimeout(r, 0)); // let the answer render
+    expect(screen.getAllByText(task.title)).toHaveLength(1);
   });
 
   it("answers Cancelled from the task only after a yes", async () => {

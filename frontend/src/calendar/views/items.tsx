@@ -232,6 +232,10 @@ export const PtoChip = ({ p, named = true }: { p: Off; named?: boolean }) => (
 
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
 
+export function KeyDateChip({ d, k }: { d: ViewData; k: DayItems["keys"][number] }) {
+  return <button type="button" className={`${styles.item} ${styles.keyDate}`} title={k.text} aria-label={`Key date: ${k.text}`} onClick={() => d.onKeyDate?.(k.id)}>{k.text}</button>;
+}
+
 export function AllDayCell({ d, items, grid, detail, keys, drag, cap, day }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean; cap?: number; day?: string }) {
   const nodes = [
     ...(!grid ? items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />) : []),
@@ -239,7 +243,7 @@ export function AllDayCell({ d, items, grid, detail, keys, drag, cap, day }: { d
     ...items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />),
     ...items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
     ...items.work.map(w => <WorkChip key={w.id} d={d} w={w} />),
-    ...items.keys.map(k => <button key={k.id} type="button" className={`${styles.item} ${styles.keyDate}`} title={k.text} aria-label={`Key date: ${k.text}`} onClick={() => d.onKeyDate?.(k.id)}>{k.text}</button>),
+    ...items.keys.map(k => <KeyDateChip key={k.id} d={d} k={k} />),
     ...(!grid ? items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />) : []),
     ...items.pto.filter(p => !p.mine).map(p => <PtoChip key={p.id} p={p} />),
   ];

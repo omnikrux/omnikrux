@@ -47,8 +47,6 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const [ownerId, setOwnerId] = useState(task?.owner?.id ?? null);
   const [cancelling, setCancelling] = useState(false);
   const keyDate = task?.key_date;
-  // Answering moves the task, so typed changes would be lost.
-  const edited = !!task && JSON.stringify([title, col, due, label, notes, steps, ownerId]) !== JSON.stringify([task.title, task.column, task.due_date ?? "", task.label ?? "", task.notes, task.steps, task.owner?.id ?? null]);
   // Reminders start off; the person turns one on.
   const initial = task ? asIn(task.reminder) : null;
   const [reminder, setReminderValue] = useState<ReminderIn | null>(initial);
@@ -58,6 +56,8 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const finished = col === columns.at(-1)?.key;
   // A finished task has nothing left to remind about.
   const shown = finished ? null : reminder && reminder.when !== "at" && !due ? null : reminder;
+  // Answering moves the task, so typed changes would be lost.
+  const edited = !!task && (JSON.stringify([title, col, due, label, notes, steps, ownerId]) !== JSON.stringify([task.title, task.column, task.due_date ?? "", task.label ?? "", task.notes, task.steps, task.owner?.id ?? null]) || !sameReminder(shown, asIn(task.reminder)));
   const [error, setError] = useState<FormError | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);

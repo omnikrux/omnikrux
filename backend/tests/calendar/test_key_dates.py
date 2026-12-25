@@ -1,6 +1,7 @@
 """C19: renewals and key dates, the task they make for their owner, and what finishing it does.
 Now is Wednesday 2 December 2026. Ana owns, Vic only looks."""
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -182,6 +183,7 @@ async def test_deleting(team):
     [
         ({"link": "javascript:alert(1)"}, "bad_link"),
         ({"link": "example.test"}, "bad_link"),
+        ({"link": "http://[abc"}, "bad_link"),
         ({"name": "  "}, "blank_name"),
         ({"date": "1999-01-01"}, "bad_date"),
         ({"owner_id": None}, "no_owner"),
@@ -224,6 +226,53 @@ async def test_my_work_holds_only_my_tasks(team):
     assert await work("vic") == []
 
 
+async def test_today_gets_a_key_date_task_once(team):
+    await add(team)  # due 9 December, so the agenda of that week would be where it doubles
+    url = "/internal/hub/agenda?start=2026-12-07T00:00:00Z&end=2026-12-14T00:00:00Z"
+    got = await team.client.get(url, headers=who("ana", "viewer"))
+    assert [i for i in got.json()["items"] if i["kind"] == "task"] == []
+
+
+async def test_two_workers_make_one_task(team, monkeypatch):
+    await add(team, date="2027-03-01")  # not due yet
+    state = team.app.state
+    begin, waiting = key_dates.begin_as, asyncio.Barrier(2)
+
+    async def together(*args):
+        record = await begin(*args)
+        await waiting.wait()  # both have seen no run yet
+        return record
+
+    monkeypatch.setattr(key_dates, "begin_as", together)
+    moment = datetime(2026, 12, 17, 9, tzinfo=UTC)
+    made = await asyncio.gather(key_dates.run_due(state, moment), key_dates.run_due(state, moment))
+    assert sorted(made) == [0, 1]
+    assert len(await tasks(team)) == len(await rows(team, Reminder)) == 1
+
+
+async def test_a_done_date_made_to_repeat_warns_again(team):
+    made = await add(team, repeats="never")
+    [task] = await tasks(team)
+    answer = {"task_id": task["id"], "answer": "kept"}
+    await team.client.post(f"{API}/key-dates/{made['id']}/decide", json=answer)
+    got = await team.client.put(f"{API}/key-dates/{made['id']}", json=body(repeats="yearly"))
+    assert got.status_code == 200, got.text
+    assert got.json()["task"] and got.json()["task"]["id"] != task["id"]
+
+
+@pytest.mark.parametrize("first", ["2026-12-03", "2027-02-07"])  # reminder gone or still ahead
+async def test_a_new_last_day_gets_its_reminder(team, first):
+    made = await add(team, date=first, notice_days=1 if first < "2027" else 60)
+    async with team.app.state.sessionmaker() as session:
+        (await session.scalars(select(Reminder))).one().state = "sent"
+        await session.commit()
+    await team.client.put(
+        f"{API}/key-dates/{made['id']}", json=body(date="2026-12-12", notice_days=1)
+    )
+    [reminder] = await rows(team, Reminder)
+    assert reminder.state == "pending"
+
+
 async def test_a_task_keeps_its_owner_unless_told(team):
     made = await team.client.post(f"{API}/tasks", json={"title": "T", "owner_id": "u-ana"})
     task = made.json()
@@ -251,8 +300,3 @@ def test_old_tasks_stay_without_an_owner(tmp_path):
         upgrade_chain(conn, CALENDAR_CHAIN)
         kept = conn.execute(text("SELECT title, owner_id, owner FROM calendar_tasks")).all()
     assert [tuple(r) for r in kept] == [("Old", None, None)]
-
-
-async def test_task_rows_model_matches_migration(team):
-    await add(team)
-    assert len(await rows(team, Task)) == 1

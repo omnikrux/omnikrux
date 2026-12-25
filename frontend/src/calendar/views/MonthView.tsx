@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import styles from "../Calendar.module.css";
 import { longDay } from "../time";
 import { useNarrow } from "../useNarrow";
-import { AllDayCell, daysBetween, dayItems, EventChip, onCallLine, PtoChip, RotaNote, TaskChip, WindowChip, WorkChip, weekdayIndex, type ViewData } from "./items";
+import { AllDayCell, daysBetween, dayItems, EventChip, KeyDateChip, onCallLine, PtoChip, RotaNote, TaskChip, WindowChip, WorkChip, weekdayIndex, type ViewData } from "./items";
 
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -31,6 +31,7 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
           ...it.allDay.map(e => <EventChip key={e.key} d={d} e={e} day={day} keys="days" drag />),
           ...it.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
           ...it.work.map(w => <WorkChip key={w.id} d={d} w={w} />),
+          ...it.keys.map(k => <KeyDateChip key={k.id} d={d} k={k} />),
           ...it.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />),
           ...it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed keys="days" drag part={part} />),
           ...it.pto.filter(p => !p.mine).map(p => <PtoChip key={p.id} p={p} />),

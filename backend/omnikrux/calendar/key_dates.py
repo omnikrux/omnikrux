@@ -35,7 +35,7 @@ MOST = 50
 
 
 class KeyDateIn(BaseModel):
-    name: str = Field(min_length=1, max_length=150)
+    name: str = Field(min_length=1, max_length=140)
     date: date
     repeats: Literal["never", "monthly", "yearly"] = "never"
     notice_days: int = Field(default=0, ge=0, le=730)
@@ -187,6 +187,7 @@ async def run_due(state, moment: datetime) -> int:
                 )
                 session.add(KeyDateRun(key_date_id=row.id, occurrence=row.date, task_id=task.id))
                 session.add(task)
+                row.updated_at = now()  # refused if the date was changed or deleted meanwhile
                 await _remind(session, task, moment)
                 await session.commit()
             except IntegrityError:  # another worker made it first
@@ -209,8 +210,12 @@ async def _fill(state, row: KeyDate, body: KeyDateIn) -> None:
         raise fail(422, "blank_name", "Give the key date a name.")
     if not date(2000, 1, 1) <= body.date <= date(2100, 12, 31):
         raise fail(422, "bad_date", "Pick a date between 2000 and 2100.")
-    parts = urlsplit(link)
-    if link and (parts.scheme not in ("http", "https") or not parts.netloc):
+    try:
+        parts = urlsplit(link)
+        ok = not link or (parts.scheme in ("http", "https") and bool(parts.netloc))
+    except ValueError:  # http://[abc
+        ok = False
+    if not ok:
         raise fail(422, "bad_link", "A link starts with http:// or https://.")
     if body.owner_id and body.owner_id != row.owner_id:
         row.owner_id, row.owner = await team.resolve(state.hub, body.owner_id)
@@ -248,6 +253,7 @@ async def create_key_date(body: KeyDateIn, request: Request, session: Session) -
 
     await run_audited(request, session, "calendar_key_date_add", "key_date", row.name, None, work)
     await run_due(state, state.clock())
+    await session.refresh(row)  # making the task gave it a new version
     return await _answer(session, row)
 
 
@@ -259,14 +265,13 @@ async def change_key_date(
     row = await find(session, key_date_id)
     if body.version is not None and body.version != row.version:
         raise changed()
-    before = (row.date, row.repeats)
+    before, was_due = (row.date, row.repeats), last_day(row)
     await _fill(state, row, body)
 
     async def work() -> None:
         row.updated_at = now()  # always a new version, so the next stale save is refused
         if (row.date, row.repeats) != before:
             row.state = "active"
-        if row.date != before[0]:
             # an earlier decision about the new date no longer stands
             await session.execute(
                 delete(KeyDateRun).where(
@@ -281,7 +286,16 @@ async def change_key_date(
                 task.title, task.due_date = task_title(row), last_day(row)
                 task.owner_id, task.owner, task.updated_at = row.owner_id, row.owner, now()
                 await session.flush()
-                await on_task_changed(state, session, task)
+                if last_day(row) == was_due:
+                    await on_task_changed(state, session, task)
+                    continue
+                # a new last day: its reminder starts again, also when the old one was sent
+                await session.execute(
+                    delete(Reminder).where(
+                        Reminder.target_kind == "task", Reminder.target_key == task.id
+                    )
+                )
+                await _remind(session, task, state.clock())
 
     try:
         await run_audited(
