@@ -1,4 +1,4 @@
-export type Provider = "google" | "microsoft" | "caldav" | "imap";
+export type Provider = "google" | "microsoft" | "caldav" | "imap" | "team";
 export type CalendarState = "ok" | "sign_in_expired" | "need_missing" | "unreachable";
 
 export interface CalendarOut {

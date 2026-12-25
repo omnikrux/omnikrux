@@ -29,6 +29,7 @@ from omnikrux.calendar.hub_share import internal as hub_share_internal
 from omnikrux.calendar.key_dates import internal as key_dates_internal
 from omnikrux.calendar.models import Note, Reminder
 from omnikrux.calendar.providers import Endpoints, ProviderError
+from omnikrux.calendar.providers.team import TEAM_ID
 from omnikrux.calendar.reminders import Scheduler
 from omnikrux.calendar.router import router as calendar_router
 from omnikrux.config import Settings, load_settings
@@ -77,7 +78,8 @@ async def held_accounts(state) -> set[str]:
             )
         }
         found = await invites.chosen(session)
-    return held | ({found["account_id"]} if found else set())
+    held |= {found["account_id"]} if found else set()
+    return held - {TEAM_ID}  # the Team calendar is never removed
 
 
 async def forget_removed(state, held: set[str]) -> None:
@@ -123,7 +125,9 @@ def create_app(
         state.clock = lambda: datetime.now(UTC)
         state.accounts = HubAccounts(hub_client, lambda: state.clock())
         state.http = http
-        state.events = EventsService(state.accounts, http, endpoints, lambda: state.clock())
+        state.events = EventsService(
+            state.accounts, http, endpoints, lambda: state.clock(), state.sessionmaker
+        )
         state.scheduler = Scheduler(state)
         runner = asyncio.create_task(state.scheduler.run()) if scheduler else None
         held = await held_accounts(state)

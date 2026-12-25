@@ -216,3 +216,11 @@ class Dropped(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class TeamEvent(Base):
+    """One event of the built-in Team calendar, as an iCalendar file."""
+
+    __tablename__ = "calendar_team_events"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    ics: Mapped[str] = mapped_column(Text)

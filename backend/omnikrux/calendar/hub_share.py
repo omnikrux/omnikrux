@@ -15,6 +15,7 @@ from omnikrux.calendar.columns import done_key
 from omnikrux.calendar.events import MAX_DAYS
 from omnikrux.calendar.models import Shift, Task, Window, utc
 from omnikrux.calendar.providers import ProviderError
+from omnikrux.calendar.providers.team import TEAM_ID
 from omnikrux.calendar.tasks import DONE_STAYS
 from omnikrux.calendar.zones import get_zone
 from omnikrux.security.identity import can, identity_of
@@ -164,7 +165,7 @@ async def agenda(start: str, end: str, request: Request) -> dict:
                 "start": at[0].isoformat(),
                 "end": at[1].isoformat(),
                 "link": link if len(link) <= 500 else "#/calendar",
-                "shared": False,
+                "shared": e["calendar"].startswith(f"{TEAM_ID}/"),
             }
         )
     items.sort(key=lambda i: datetime.fromisoformat(i["start"]))

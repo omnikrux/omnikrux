@@ -432,9 +432,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
                   <button type="button" className={styles.btn} onClick={() => dismiss(r.id, () => reminderSeen(r.id))}>Dismiss</button>
                 </div>
               ))}
-              {events.data && calendars.length === 0 && (
+              {events.data && !calendars.some(c => c.provider !== "team") && (
                 <div className={styles.alert} data-tone="info">
-                  <div><b>No calendars connected yet</b>Connect a calendar in Settings to see your events here. Tasks, maintenance windows and on-call already work without one.</div>
+                  <div><b>No calendars connected yet</b>Connect a calendar in Settings to see its events here. {calendars.length > 0 && "The Team calendar, "}tasks, maintenance windows and on-call already work without one.</div>
                   <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={settings}>Open Settings</button>
                 </div>
               )}

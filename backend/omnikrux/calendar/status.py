@@ -42,7 +42,7 @@ async def status(request: Request, session: Session) -> dict:
     if any(r.target_kind == "event" for r in failed):
         # only events of accounts this person may use; an unreadable list shows none of them
         try:
-            accounts = await request.app.state.events.accounts.list(identity_of(request))
+            accounts = await request.app.state.events.accounts_for(identity_of(request))
         except ProviderError:
             accounts = []
         mine = {a["id"] for a in accounts}
