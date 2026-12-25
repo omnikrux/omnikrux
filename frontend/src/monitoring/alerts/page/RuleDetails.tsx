@@ -396,6 +396,7 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
         {fact("Notifies", notifiesWords(rule))}
         {fact("Checks", checksWords(rule))}
         {fact("Severity", SEVERITY_WORDS[rule.severity])}
+        {rule.instructions_url && fact("Instructions", <a href={rule.instructions_url} target="_blank" rel="noreferrer">{rule.instructions_url}</a>)}
         {rule.origin === "panel" && rule.panel && fact("From panel", (
           <button type="button" className={s.linkButton}
             onClick={() => onOpen({ page: "dashboard", id: rule.panel!.dashboard_id, panel: rule.panel!.panel_id })}>

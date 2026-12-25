@@ -35,6 +35,7 @@ export interface Check {
   last_error: string | null;
   cert_ends_at: string | null;
   created_by: string | null;
+  instructions_url?: string | null;
 }
 export interface CheckChange { id: number; at: string; state: string; text: string }
 export type CheckDetail = Check & { changes: CheckChange[]; incident_id: string | null };
@@ -49,6 +50,7 @@ export interface CheckInput {
   cert_days?: number;
   severity: "critical" | "warning";
   paused: boolean;
+  instructions_url?: string | null;
 }
 /** The answer to adding a job or asking for a new address: the only time the address is told. */
 export type CheckCreated = CheckDetail & { ping_url: string | null };

@@ -16,11 +16,14 @@ export interface DetailsValue {
   notify: string[];
   engine: Engine;
   channel: { receiver: string; labels: Record<string, string> } | null;
+  /** M24: the page that says what to do. Absent where a rule has none (a panel alert). */
+  instructions?: string;
 }
 
 export const SEVERITY_CHOICES: readonly (readonly [Severity, string])[] = [["critical", "Critical"], ["warning", "Warning"], ["info", "Info"]];
 export const MESSAGE_PLACEHOLDER = "p95 latency for {{route}} is {{value}}";
 export const MESSAGE_HELP = "Use {{label}} for a label's value and {{value}} for the number.";
+export const INSTRUCTIONS_HELP = "A page that says what to do when this fires: it is shown on the incident and in the message. Alerts that a tool sends on its own do not carry it.";
 export const NO_CONTACT_POINTS = "No contact points yet.";
 export const ANYWHERE = "Wherever its Alertmanager sends it";
 export const INSTALLED_ALL_HELP =
@@ -55,6 +58,7 @@ const channelKey = (c: { receiver: string; labels: Record<string, string> }) => 
 export interface FieldRefs {
   name?: Ref<HTMLInputElement>;
   message?: Ref<HTMLInputElement>;
+  instructions?: Ref<HTMLInputElement>;
   notify?: Ref<HTMLInputElement>;
   channel?: Ref<HTMLSelectElement>;
 }
@@ -67,7 +71,7 @@ export interface RuleDetailsFieldsProps {
   /** The way to the Contact points tab, for "Add one on the Contact points tab". */
   onAddContactPoint?(): void;
   /** A refusal from the server, by field (`name`, `message`, `contact_point_ids`, `channel`). */
-  errors?: Partial<Record<"name" | "message" | "contact_point_ids" | "channel", string | null>>;
+  errors?: Partial<Record<"name" | "message" | "contact_point_ids" | "channel" | "instructions_url", string | null>>;
   refs?: FieldRefs;
   /** Said under Notify while the contact points can't be listed (being read, or failed). */
   notifyNote?: string | null;
@@ -188,6 +192,18 @@ export function RuleDetailsFields({
         {lost && <p id={`${id}-message-w`} className={s.fieldWarn} data-message-warning="">{lost}</p>}
         {err("message") && <p id={`${id}-message-e`} className={s.fieldError}>{err("message")}</p>}
       </div>
+
+      {value.instructions !== undefined && (
+        <div className={s.field}>
+          <label htmlFor={`${id}-instructions`} className={s.label}>Instructions link</label>
+          <input ref={refs.instructions} id={`${id}-instructions`} className={s.input} type="url" autoComplete="off" spellCheck={false}
+            placeholder="https://wiki.example.com/runbooks/api-latency" maxLength={500} value={value.instructions}
+            aria-invalid={err("instructions_url") ? true : undefined} aria-describedby={described("instructions_url", `${id}-instructions-h`)}
+            onChange={(e) => set({ instructions: e.target.value })} />
+          <p id={`${id}-instructions-h`} className={s.help}>{INSTRUCTIONS_HELP}</p>
+          {err("instructions_url") && <p id={`${id}-instructions_url-e`} className={s.fieldError}>{err("instructions_url")}</p>}
+        </div>
+      )}
     </div>
   );
 }

@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.actions.pipeline import PlanOut
 from omnikrux.audit.store import actor_of
+from omnikrux.monitoring.addresses import instructions_link
 from omnikrux.monitoring.alerts.contact_points.types import ContactPoint, ContactPointType
 from omnikrux.monitoring.alerts.dry_run import (
     FOR_DURATION,
@@ -279,6 +280,7 @@ class RuleIn(BaseModel):
     contact_point_ids: list[str] = Field(default_factory=list)
     engine: Engine = "omnikrux"
     channel: ChannelIn | None = None
+    instructions_url: str | None = None
 
 
 class RuleSaveIn(RuleIn):
@@ -383,6 +385,7 @@ class RuleOut(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+    instructions_url: str | None = None
 
 
 class RuleChangeOut(BaseModel):
@@ -793,6 +796,7 @@ async def _rule_out(
         version=rule.version,
         created_at=rule.created_at,
         updated_at=rule.updated_at,
+        instructions_url=rule.instructions_url,
     )
 
 
@@ -888,6 +892,10 @@ async def _spec(services: MonitoringServices, body: RuleIn) -> RuleSpec:
         raise _invalid(QUERY_LENGTH, "query")
     if len(body.message) > MAX_MESSAGE:
         raise _invalid(MESSAGE_COPY, "message")
+    try:
+        instructions_url = instructions_link(body.instructions_url)
+    except ValueError as exc:
+        raise _invalid(str(exc), "instructions_url") from None
     contact_points = _contact_point_ids(body)
     known = {cp.id for cp in await services.contact_points.list(decrypt=False)}
     if any(id not in known for id in contact_points):
@@ -907,6 +915,7 @@ async def _spec(services: MonitoringServices, body: RuleIn) -> RuleSpec:
         contact_point_ids=contact_points,
         engine=body.engine,
         channel=channel,
+        instructions_url=instructions_url,
     )
 
 

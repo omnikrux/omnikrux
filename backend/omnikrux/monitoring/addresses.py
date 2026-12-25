@@ -14,6 +14,38 @@ _TTL = 30
 _cache: dict[str, tuple[float, bool]] = {}  # host -> (when it was looked up, resolves blocked)
 
 
+INSTRUCTIONS_COPY = (
+    "Use a web address that starts with http:// or https://, with no user name or password in it, "
+    "up to 500 characters."
+)
+
+
+def instructions_link(value: str | None) -> str | None:
+    """The instructions link of a rule or a check: http or https, a host, no user or password,
+    at most 500 characters; empty becomes None. ValueError (INSTRUCTIONS_COPY) when refused."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        parts = urlsplit(text)
+        ok = (
+            len(text) <= 500
+            and parts.scheme in ("http", "https")
+            and parts.hostname
+            and parts.username is None
+            and parts.password is None
+            and "@" not in parts.netloc
+            and not any(c.isspace() or ord(c) < 32 for c in text)
+        )
+        if ok:
+            parts.port  # noqa: B018  (a port above 65535 raises ValueError)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(INSTRUCTIONS_COPY)
+    return text
+
+
 def bare_host_url(host: str) -> str:
     """A host as written in an email setting (an IPv6 literal may come without brackets) as a
     URL the checks below can read."""

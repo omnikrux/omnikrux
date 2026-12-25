@@ -116,7 +116,14 @@ class CheckStore:
     def _change_job(row: CheckRow, values: dict) -> CheckRow:
         resumed = row.paused and values.get("paused") is False
         before = row.every_minutes + (row.grace_minutes or 0)
-        for name in ("name", "every_minutes", "grace_minutes", "severity", "paused"):
+        for name in (
+            "name",
+            "every_minutes",
+            "grace_minutes",
+            "severity",
+            "paused",
+            "instructions_url",
+        ):
             setattr(row, name, values.get(name, getattr(row, name)))
         if resumed:  # an old call is not the new one: wait for the first call again
             row.state, row.state_since, row.last_at, row.next_at = "new", None, None, None

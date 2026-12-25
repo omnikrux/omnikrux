@@ -34,7 +34,7 @@ export interface Incident {
   firing: boolean | null;
 }
 export interface IncidentEvent { id: number; at: string; kind: EventKind; who: string | null; text: string }
-export type IncidentDetail = Incident & { events: IncidentEvent[] };
+export type IncidentDetail = Incident & { events: IncidentEvent[]; instructions_url?: string | null };
 export interface IncidentPage { items: Incident[]; next: string | null; told: "off" | "on" }
 export interface IncidentSettings { open_for: "critical" | "warning" | "none"; channel_id: string | null; wait_minutes: number; everybody: boolean }
 export interface ChannelChoice { id: string; kind: string; name: string }

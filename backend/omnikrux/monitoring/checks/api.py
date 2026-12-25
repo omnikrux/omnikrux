@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
-from omnikrux.monitoring.addresses import BLOCKED, resolves_blocked
+from omnikrux.monitoring.addresses import BLOCKED, instructions_link, resolves_blocked
 from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.checks.store import CheckStore, overdue
 from omnikrux.monitoring.made import who_of
@@ -37,6 +37,12 @@ class CheckIn(BaseModel):
     cert_days: int = Field(default=14, ge=0, le=90)
     severity: Literal["critical", "warning"] = "critical"
     paused: bool = False
+    instructions_url: str | None = None
+
+    @field_validator("instructions_url")
+    @classmethod
+    def _instructions(cls, value: str | None) -> str | None:
+        return instructions_link(value)
 
     @field_validator("name", "url")
     @classmethod
@@ -107,6 +113,7 @@ class CheckOut(BaseModel):
     last_error: str | None
     cert_ends_at: datetime | None
     created_by: str | None
+    instructions_url: str | None = None
 
 
 class CheckCreated(CheckOut):
@@ -168,6 +175,7 @@ def _out(row: CheckRow, admin: bool, at: datetime) -> CheckOut:
         last_error=row.last_error,
         cert_ends_at=utc(row.cert_ends_at),
         created_by=row.created_by,
+        instructions_url=row.instructions_url,
     )
 
 

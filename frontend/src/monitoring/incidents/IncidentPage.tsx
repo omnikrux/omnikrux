@@ -87,6 +87,7 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
       {stale !== null && <p className={v.problem} role="status">Couldn't refresh the incident. Showing what was read {ago(new Date(stale).toISOString())}.</p>}
       {error && <p className={v.formError} role="alert">{error}</p>}
       {i.what && <p className={s.reason}>{i.what}</p>}
+      {i.instructions_url && <p className={s.reason}>What to do: <a className={s.link} href={i.instructions_url} target="_blank" rel="noreferrer">{i.instructions_url}</a></p>}
 
       <div className={s.section}>
         <h3 className={s.sectionTitle}>Who has it</h3>

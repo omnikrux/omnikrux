@@ -64,6 +64,13 @@ describe("the incident page", () => {
     expect(document.querySelector("b")).toBeNull();
   });
 
+  it("shows the instructions link, opening in a new tab", async () => {
+    setup("viewer", {}, inc({ instructions_url: "https://wiki.test/runbook" }));
+    const link = await screen.findByRole("link", { name: "https://wiki.test/runbook" });
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noreferrer");
+  });
+
   it("a Viewer sees no buttons and one line why", async () => {
     setup("viewer");
     await screen.findByText("Pods crash looping");

@@ -20,6 +20,7 @@ from omnikrux.monitoring.alerts.api import read_overview, shown_state
 from omnikrux.monitoring.alerts.silences import matches
 from omnikrux.monitoring.checks.store import KEY as CHECK
 from omnikrux.monitoring.checks.store import SAID, clock, overdue
+from omnikrux.monitoring.incidents.instructions import instructions_for, with_instructions
 from omnikrux.monitoring.incidents.store import IncidentSettings, IncidentStore, line
 from omnikrux.monitoring.models import IncidentRow, now, utc
 
@@ -359,7 +360,9 @@ class IncidentWatch:
         was = {"step": row.step, "sending": 3, "tries": row.tries}
         body = {
             "app": "monitoring",
-            "title": f"Nobody has answered: {row.title}"[:200],
+            "title": with_instructions(
+                f"Nobody has answered: {row.title}", await instructions_for(self._services, row)
+            ),
             "when": at.isoformat(),
             "link": self._link(row),
             "level": "critical",
@@ -422,7 +425,7 @@ class IncidentWatch:
         title = f"For {name}: {title}"  # a channel message names who it is for
         body = {
             "app": "monitoring",
-            "title": title[:200],
+            "title": with_instructions(title, await instructions_for(self._services, row)),
             "link": self._link(row),
             "level": row.severity,
             "channels": [settings.channel_id],
