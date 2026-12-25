@@ -92,6 +92,17 @@ describe("grade", () => {
     expect(screen.getByText(/Cleaning these up saves about \$12 a month. 1 has no known price./)).toBeTruthy();
   });
 
+  it.each([
+    [{ usd: 0, unknown: 3 }, "3 have no known price.", /saves about/],
+    [{ usd: 12, unknown: 0 }, /saves about \$12 a month\./, /no known price/],
+  ])("says only what is true in the sum line: %o", async (sum, shown, hidden) => {
+    items = [{ ...finding, category: "cost", severity: "low" as const, saves_usd: sum.usd || null }];
+    saving = sum;
+    open();
+    expect(await screen.findByText(shown)).toBeTruthy();
+    expect(screen.queryByText(hidden)).toBeNull();
+  });
+
   it("offers an operator of a state-bucket environment no Dismiss or Fix", async () => {
     grantsFixture.current = [{ app: "infra", role: "operator", scope: {} }];
     items = [{ ...finding, environment_service: "omnikrux-state", fixable: true }];

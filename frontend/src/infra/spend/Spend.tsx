@@ -90,7 +90,7 @@ function LimitBox({ a }: { a: SpendAccount }) {
         <div className={styles.meter} role="progressbar" aria-label={`Spending limit of ${a.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(l.percent, 100)}><span style={{ width: `${Math.min(l.percent, 100)}%` }} /></div>}
       <p className={styles.words}>{words}</p>
       {operator && !editing && <span className={styles.actions}>
-        {(a.state === "ok" || l) && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={open}>{!l ? "Set a limit" : l.state === "currency_changed" ? "Set again" : "Change"}</button>}
+        {a.state === "ok" && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={open}>{!l ? "Set a limit" : l.state === "currency_changed" ? "Set again" : "Change"}</button>}
         {l && <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} disabled={remove.isPending} onClick={() => remove.mutate()}>Remove</button>}
       </span>}
       {operator && editing && <form className={styles.setup} onSubmit={e => { e.preventDefault(); save.mutate(); }}>

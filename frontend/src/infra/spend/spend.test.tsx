@@ -120,6 +120,14 @@ describe("spending limit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(calls.find(c => c.method === "DELETE")?.url).toBe("/api/infra/spend/az/limit"));
   });
+  it("offers no Change on an account whose spend is not read, only Remove", async () => {
+    withLimit({ amount: 50, currency: "EUR", percent: null, state: "unknown", version: "v" }, { state: "failed", currency: undefined, message: "No.", fix: "Fix it." });
+    open();
+    await screen.findByText(/limit cannot be checked/);
+    expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set again" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+  });
   it("shows no buttons without the right", async () => {
     grantsFixture.current = [{ app: "infra", role: "viewer", scope: {} }];
     withLimit(null);

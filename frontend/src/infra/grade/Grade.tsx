@@ -223,7 +223,7 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
         <Pick label="Category" all="All categories" value={category} options={CATEGORIES.map(c => [c, cap(c)])} onChange={setCategory} />
         <Pick label="Severity" all="All severities" value={severity} options={SEVERITIES.map(s => [s, cap(s)])} onChange={setSeverity} />
       </div>
-      {status === "open" && list.data?.saving && (list.data.saving.usd > 0 || list.data.saving.unknown > 0) && <p className={shared.hint}>Cleaning these up saves about ${list.data.saving.usd.toLocaleString("en-US", { maximumFractionDigits: 2 })} a month. {list.data.saving.unknown} {list.data.saving.unknown === 1 ? "has" : "have"} no known price.</p>}
+      {status === "open" && list.data?.saving && (list.data.saving.usd > 0 || list.data.saving.unknown > 0) && <p className={shared.hint}>{list.data.saving.usd > 0 && `Cleaning these up saves about $${list.data.saving.usd.toLocaleString("en-US", { maximumFractionDigits: 2 })} a month. `}{list.data.saving.unknown > 0 && `${list.data.saving.unknown} ${list.data.saving.unknown === 1 ? "has" : "have"} no known price.`}</p>}
       {done && <p ref={said} tabIndex={-1} className={styles.done} role="status">{done}</p>}
       {list.isPending && <Skeleton what="findings" lines={4} />}
       {list.isError && <Failed error={list.error} kept={!!list.data} retry={() => void list.refetch()} />}
