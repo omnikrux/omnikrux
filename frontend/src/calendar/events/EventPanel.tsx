@@ -14,6 +14,7 @@ import { NoteBox } from "../notes/DayNotes";
 import { addDays, fromZoned, plusMinutes, zonedParts } from "../time";
 import { defaultReminder } from "../board/ReminderPicker";
 import DayPreview from "./DayPreview";
+import { TEAM_LINE } from "../side/CalendarList";
 import { addGuests, AnswerBar, GuestField, GuestList } from "./Guests";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -70,6 +71,7 @@ export default function EventPanel({ calendars, none, event: opened, day, time, 
   const [description, setDescription] = useState(event?.description ?? "");
   const own = (current ?? calendars.find(c => c.key === calendar))?.address;
   const invites = (current ?? calendars.find(c => c.key === calendar))?.invites === true;
+  const team = (current ?? calendars.find(c => c.key === calendar))?.provider === "team";
   const before = (event?.guests ?? []).filter(g => !g.organizer).map(g => g.address);
   const [guests, setGuests] = useState(before);
   const [draft, setDraft] = useState("");
@@ -283,8 +285,10 @@ export default function EventPanel({ calendars, none, event: opened, day, time, 
             <select id="ev-cal" value={calendar} onChange={e => setCalendar(e.target.value)}>
               {writable.map(c => <option key={c.key} value={c.key}>{c.name}</option>)}
             </select>
+            {team && <p className={styles.hint} style={{ margin: 0 }}>{TEAM_LINE}</p>}
           </div>
         ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{writes || locked ? "" : current?.state === "unreachable" ? ". Its server is not reachable, so it can't be changed now." : ". This calendar is read only."}</p>}
+        {event !== null && team && <p className={styles.hint} style={{ margin: 0 }}>{TEAM_LINE}</p>}
         {plain && event && (
           <dl className={styles.plain}>
             {row("Starts", whenText(event.start, event.all_day, zone))}
@@ -301,7 +305,8 @@ export default function EventPanel({ calendars, none, event: opened, day, time, 
         <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><DateField id="ev-end" {...invalidProps(error, "ev-end")} mode={allDay ? "date" : "datetime"} zone={zone} value={end} disabled={!editable} onChange={setEnd} partner={start} /></div>
         <div className={styles.field}><label htmlFor="ev-loc">Location</label><input id="ev-loc" maxLength={500} value={location} disabled={!editable} onChange={e => setLocation(e.target.value)} /></div>
         </>}
-        {editable && (
+        {editable && team && <p className={styles.note}>No invitations here: guests need a connected account.</p>}
+        {editable && !team && (
           <GuestField guests={guests} draft={draft} own={own} error={error} available={invites} onGuests={list => { setGuests(list); setError(null); }} onDraft={setDraft} onProblem={text => problem("ev-guests", text)}
             hint={event ? "Press Enter or comma to add. Guests are told about changes by email." : "Press Enter or comma to add. Guests get an invite by email when you create the event."} />
         )}

@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 import aiohttp
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.audit import begin_change, finish_change
@@ -35,6 +36,7 @@ from omnikrux.calendar.providers import (
     as_utc,
     provider_for,
 )
+from omnikrux.calendar.providers.team import TEAM, TEAM_ID, TeamCalendar
 from omnikrux.calendar.web import Session, fail
 from omnikrux.calendar.zones import get_zone
 from omnikrux.security.identity import Identity, identity_of
@@ -150,8 +152,10 @@ class EventsService:
         http: aiohttp.ClientSession,
         endpoints: Endpoints,
         clock: Callable[[], datetime],
+        sessionmaker: async_sessionmaker,
     ) -> None:
         self.accounts = accounts
+        self._team = TeamCalendar(sessionmaker)
         self._http = http
         self._endpoints = endpoints
         self._clock = clock
@@ -167,10 +171,19 @@ class EventsService:
         self.creates: OrderedDict[str, str] = OrderedDict()
 
     def provider(self, account: dict) -> Provider:
+        if account["id"] == TEAM_ID:
+            return self._team
         return provider_for(account, self.accounts, self._http, self._endpoints)
+
+    async def accounts_for(self, person: Identity | None = None) -> list[dict]:
+        """The accounts `person` may use, and the Team calendar, which is everyone's. It comes
+        last, so a connected calendar is the one a new event starts in."""
+        return [*await self.accounts.list(person), TEAM]
 
     async def account_named(self, account_id: str, person: Identity | None = None) -> dict:
         """`person`: the signed-in caller, who must be allowed to use the account."""
+        if account_id == TEAM_ID:
+            return TEAM
         for account in await self.accounts.list(person):
             if account["id"] == account_id:
                 return account
@@ -466,7 +479,7 @@ class EventsService:
         return calendars, events
 
     async def range(self, start: datetime, end: datetime, person: Identity | None = None) -> dict:
-        accounts = await self.accounts.list(person)
+        accounts = await self.accounts_for(person)
         parts = await asyncio.gather(*(self._account(a, start, end) for a in accounts))
         return {
             "calendars": [c for calendars, _ in parts for c in calendars],

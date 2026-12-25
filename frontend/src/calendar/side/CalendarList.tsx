@@ -8,7 +8,8 @@ export const DEFAULT_KEPT: Kept = { events: true, tasks: true, checklists: true,
 export interface Options { hideDeclined: boolean; query: string }
 export const DEFAULT_OPTIONS: Options = { hideDeclined: false, query: "" };
 const KEPT: [keyof Kept, string][] = [["events", "Events"], ["tasks", "Tasks"], ["checklists", "Checklists"], ["oncall", "On call"], ["windows", "Freezes and maintenance"]];
-export const PROVIDER: Record<string, string> = { google: "Google", microsoft: "Microsoft 365", caldav: "CalDAV", imap: "Mail" };
+export const PROVIDER: Record<string, string> = { google: "Google", microsoft: "Microsoft 365", caldav: "CalDAV", imap: "Mail", team: "OmniKrux" };
+export const TEAM_LINE = "Kept in OmniKrux. Everyone who can open Calendar sees it.";
 
 interface Props {
   calendars: CalendarOut[];
@@ -31,7 +32,7 @@ interface Props {
 function byAccount(calendars: CalendarOut[]): [string, CalendarOut[]][] {
   const groups = new Map<string, CalendarOut[]>();
   for (const c of calendars) {
-    const name = c.address ?? c.account_id;
+    const name = c.provider === "team" ? PROVIDER.team : c.address ?? c.account_id;
     groups.set(name, [...(groups.get(name) ?? []), c]);
   }
   return [...groups];
@@ -86,6 +87,7 @@ export default function CalendarList({ loading, colours, calendars, hidden, now,
                 <input type="checkbox" checked={!hidden.has(c.key)} disabled={!usable} onChange={() => onToggle(c.key)} aria-label={`Show ${c.name}`} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   {c.name}
+                  {c.provider === "team" && <span className={styles.hint} style={{ display: "block" }}>{TEAM_LINE}</span>}
                   {c.state === "unreachable" && <span className={styles.cantReach}>Can't reach it{age !== null ? `, last read ${agoText(age).replace("Updated ", "")}` : ""}</span>}
                   {usable && stale && age !== null && <span className={`${styles.hint} ${styles.warnText}`} style={{ display: "block" }}>{agoText(age)}</span>}
                 </span>
