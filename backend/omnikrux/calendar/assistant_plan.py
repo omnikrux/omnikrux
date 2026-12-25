@@ -15,15 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
 from omnikrux.appkit_plan import answer
-from omnikrux.calendar import checklists, oncall, tasks, windows
+from omnikrux.calendar import checklists, oncall, tasks, time_off, windows
 from omnikrux.calendar.checklists import ChecklistIn
 from omnikrux.calendar.columns import check as check_column
 from omnikrux.calendar.columns import done_key, first_key
 from omnikrux.calendar.events import DeleteIn, EditIn, event_out, lookup, refused, stamp
-from omnikrux.calendar.models import BoardColumn, Checklist, Reminder, Shift, Window
+from omnikrux.calendar.models import BoardColumn, Checklist, Person, Reminder, Shift, Window
 from omnikrux.calendar.providers import NOT_ORGANIZER, EventIn, ProviderError, Scope
 from omnikrux.calendar.web import Session, fail
 from omnikrux.calendar.zones import get_zone, today
+from omnikrux.security.identity import identity_of
 from omnikrux.stamp import check
 
 router = APIRouter()
@@ -315,46 +316,51 @@ async def plan_shift_delete(shift_id: str, session: Session) -> dict:
 
 # -- time off -----------------------------------------------------------------------------------
 
-_PTO = ("kind", "start_date", "end_date", "note")
+_PTO = {"kind", "start_date", "end_date", "note"}
+
+
+def _asks(p: Person) -> list[str]:
+    who = p.approver if time_off.approver_of(p) else "a Calendar admin"
+    return [f"These days wait until {who} approves them."]
 
 
 @router.post("/pto/plan")
-async def plan_pto_create(body: Body, session: Session) -> dict:
-    """What `POST /pto` would add."""
-    data = _merged(oncall.PtoIn, {}, body)
-    await oncall.check_new_pto(session, data)
-    after = {k: getattr(data, k) for k in _PTO} | {
-        "start_date": data.start_date.isoformat(),
-        "end_date": data.end_date.isoformat(),
-    }
-    name = f"{data.kind} {after['start_date']} to {after['end_date']}"
+async def plan_pto_create(body: Body, request: Request, session: Session) -> dict:
+    """What `POST /pto` would add: always the caller's own days."""
+    data = _merged(time_off.PtoIn, {}, body)
+    p = await time_off.record_of(session, identity_of(request).person)
+    if p is None:
+        p = await time_off.new_record(request, session)
+    await time_off.refuse_overlap(session, p.id, data, None)
+    waits = await time_off.state_of_new(request.app.state.hub, p) == "requested"
+    name = time_off.pto_name(data)
     return answer(
         "pto_create",
-        f"Add days off: {name}",
+        f"{'Ask for' if waits else 'Add'} days off: {name}",
         {"kind": "pto", "id": None, "name": name},
         None,
-        after,
+        data.model_dump(mode="json", include=_PTO),
+        warnings=_asks(p) if waits else None,
         apply=_body(data),
     )
 
 
 @router.post("/pto/{pto_id}/plan")
-async def plan_pto_save(pto_id: str, body: Body, session: Session) -> dict:
-    """What `PUT /pto/{pto_id}` would change."""
-    t = await oncall.find_pto(session, pto_id)
-    stored = oncall.pto_out(t)
-    data = _merged(oncall.PtoIn, stored, body)
-    await oncall.check_pto_change(session, t, data)
-    after = {k: getattr(data, k) for k in _PTO} | {
-        "start_date": data.start_date.isoformat(),
-        "end_date": data.end_date.isoformat(),
-    }
+async def plan_pto_save(pto_id: str, body: Body, request: Request, session: Session) -> dict:
+    """What `PUT /pto/{pto_id}` would change: only the caller's own days."""
+    who = identity_of(request)
+    t, p = await time_off.find_own(session, who, pto_id)
+    [stored] = await time_off.rows_out(who, session, [t])
+    data = _merged(time_off.PtoIn, stored, body)
+    again = await time_off.check_pto_change(session, t, data)
+    waits = again and await time_off.state_of_new(request.app.state.hub, p) == "requested"
     return answer(
         "pto_save",
-        f"Change days off {oncall.pto_name(t)}",
-        {"kind": "pto", "id": t.id, "name": oncall.pto_name(t)},
+        f"Change days off {time_off.pto_name(t)}",
+        {"kind": "pto", "id": t.id, "name": time_off.pto_name(t)},
         {k: stored[k] for k in _PTO},
-        after,
+        data.model_dump(mode="json", include=_PTO),
+        warnings=_asks(p) if waits else None,
         apply=_body(data),
     )
 

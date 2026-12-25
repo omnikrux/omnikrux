@@ -4,7 +4,7 @@ import { useNeeds } from "../../api/useNeeds";
 import { useInstalled } from "../../features/shell/installedApps";
 import { addShifts, putOncallSettings, removeShift } from "../api/client";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
-import type { MaintenanceOut, OncallSettings, PersonOut, PtoOut, ShiftOut, WindowKind, WindowOut } from "../api/types";
+import type { AwayOut, MaintenanceOut, OncallSettings, PersonOut, PtoOut, ShiftOut, WindowKind, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { addDays, dayOf, fromZoned, nextSlot, packRows, weekStart } from "../time";
@@ -26,8 +26,10 @@ interface Props {
   rota: ShiftOut[];
   windows: WindowOut[];
   people: PersonOut[];
-  /** Me's days off. */
+  /** Me's approved days off. */
   pto: PtoOut[];
+  /** Everyone's, for a new shift. */
+  away: (AwayOut | PtoOut)[];
   settings: OncallSettings | undefined;
   today: string;
   now: Date;
@@ -42,7 +44,7 @@ interface Props {
 
 type Pane = "details" | "override" | "remove" | "done";
 
-export default function OnCall({ rota: loaded, windows, people, pto, settings, today, now, zone, onWindow, onNewWindow, onPeople, onChanged, truncated }: Props) {
+export default function OnCall({ rota: loaded, windows, people, pto, away, settings, today, now, zone, onWindow, onNewWindow, onPeople, onChanged, truncated }: Props) {
   const handover = settings?.handover ?? "09:00";
   // A new override shows at once: the server's answer is kept here until the refetched rota carries it.
   const [fresh, setFresh] = useState<ShiftOut[]>([]);
@@ -321,7 +323,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
                   </div>
                 </div>
                 <div className={css.tlrow}>
-                  <span className={css.lab}>PTO<small>{me ? `${me.name.split(/\s+/)[0]} only` : "Mark yourself as Me"}</small></span>
+                  <span className={css.lab}>PTO<small>Yours only</small></span>
                   <div className={css.trk} style={{ minHeight: ROW + 6 }}>
                     {offs.map(p => bar(p.id, `${css.pto} ${ptoTone(p.kind)} ${clashes.some(c => c.pto.id === p.id) ? css.warnout : ""}`, 0, dayStart(p.start_date), dayStart(addDays(p.end_date, 1)), `${PTO_NAMES[p.kind]}, ${dayText(p.start_date)} to ${dayText(p.end_date)}. Open People and PTO.`,
                       <><b>{PTO_NAMES[p.kind]}</b><small>{dayText(p.start_date)} to {dayText(p.end_date)}, {workdays(p.start_date, p.end_date)} days</small></>, <b>{PTO_NAMES[p.kind][0]}</b>, onPeople, { "data-pto": "1" }, PTO_NAMES[p.kind]))}
@@ -445,7 +447,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
       )}
 
       {drawer && (
-        <ShiftDrawer people={people} rota={rota} pto={pto} windows={windows} handover={handover} zone={zone} now={now} editing={drawer.editing} prefill={drawer.prefill}
+        <ShiftDrawer people={people} rota={rota} pto={away} windows={windows} handover={handover} zone={zone} now={now} editing={drawer.editing} prefill={drawer.prefill}
           onPeople={() => { setDrawer(null); onPeople(); }} onClose={() => setDrawer(null)} onSaved={() => { setDrawer(null); onChanged(); }} onRefresh={onChanged} />
       )}
     </div>

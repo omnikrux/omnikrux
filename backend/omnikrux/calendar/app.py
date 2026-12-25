@@ -35,7 +35,7 @@ from omnikrux.db import CALENDAR_CHAIN, init_db, make_engine, make_sessionmaker
 
 CALENDAR_VERSION = "0.1.0"
 PORT = 8085
-NEEDS_HUB = "0.2.0"
+NEEDS_HUB = "0.3.0"  # who is in the team, and the roles they stand for
 PREFIXES = ["/api/calendar"]
 NEEDS = ["calendar"]
 

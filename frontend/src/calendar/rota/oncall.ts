@@ -1,4 +1,4 @@
-import type { PtoKind, PtoOut, Role } from "../api/types";
+import type { AwayOut, PtoKind, PtoOut, Role } from "../api/types";
 import { addDays, fromZoned } from "../time";
 
 /** The fields the rota logic reads; old fixtures without a role or override are Primary shifts. */
@@ -92,27 +92,33 @@ export function workdaysByYear(start: string, end: string): Record<string, numbe
 }
 export const workdays = (start: string, end: string) => Object.values(workdaysByYear(start, end)).reduce((a, b) => a + b, 0);
 
-/** Each type is counted apart: Vacation and National days have an allowance, Sick and Other are only counted. Taken is up to yesterday. */
-export function balance(pto: PtoOut[], year: number, allowed: number, today: string, kind: PtoKind = "vacation") {
-  let taken = 0, planned = 0;
+/** Each type is counted apart: Vacation and National days have an allowance, Sick and Other are only counted. Taken is up to yesterday. Requests wait apart from what is left. */
+export function balance(pto: Pick<PtoOut, "kind" | "state" | "start_date" | "end_date">[], year: number, allowed: number, today: string, kind: PtoKind = "vacation") {
+  let taken = 0, planned = 0, waiting = 0;
   for (const p of pto) {
-    if (p.kind !== kind) continue;
+    if (p.kind !== kind || p.state === "rejected") continue;
     const y = String(year);
     const from = p.start_date > `${y}-01-01` ? p.start_date : `${y}-01-01`, to = p.end_date < `${y}-12-31` ? p.end_date : `${y}-12-31`;
     if (from > to) continue;
+    if (p.state === "requested") { waiting += workdays(from, to); continue; }
     const split = addDays(today, -1);
     taken += split < from ? 0 : workdays(from, split < to ? split : to);
     planned += today > to ? 0 : workdays(today > from ? today : from, to);
   }
-  return { allowed, taken, planned, used: taken + planned, left: allowed - taken - planned };
+  return { allowed, taken, planned, waiting, used: taken + planned, left: allowed - taken - planned };
 }
 
-export const ptoStatus = (p: PtoOut, today: string) => (p.end_date < today ? "Taken" : p.start_date > today ? "Planned" : "Now");
+/** Whether a row says more than that someone is away. */
+export const isFull = (p: AwayOut | PtoOut): p is PtoOut => "state" in p;
+/** Others only ever get approved rows; the person, the approver and admins also get what waits or was rejected. */
+export const isAway = (p: AwayOut | PtoOut) => !isFull(p) || p.state === "approved";
 
-/** Me's days off on which Me still counts as on call (either role). An override that covers the time clears it. */
-export function ptoClashes<S extends Shift>(shifts: S[], pto: PtoOut[], meId: string | null, zone: string): { pto: PtoOut; shift: S; start: Date; end: Date }[] {
+export const ptoStatus = (p: PtoOut, today: string) => (p.state === "requested" ? "Waiting" : p.state === "rejected" ? "Rejected" : p.end_date < today ? "Taken" : p.start_date > today ? "Planned" : "Now");
+
+/** The person's days off on which they still count as on call (either role). An override that covers the time clears it. */
+export function ptoClashes<S extends Shift, P extends AwayOut>(shifts: S[], pto: P[], meId: string | null, zone: string): { pto: P; shift: S; start: Date; end: Date }[] {
   if (!meId) return [];
-  const out: { pto: PtoOut; shift: S; start: Date; end: Date }[] = [];
+  const out: { pto: P; shift: S; start: Date; end: Date }[] = [];
   for (const p of pto) {
     if (p.person_id !== meId) continue;
     const from = dayStart(p.start_date, zone), to = dayStart(addDays(p.end_date, 1), zone);

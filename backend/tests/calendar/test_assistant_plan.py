@@ -99,7 +99,7 @@ async def test_window_plans(cal):
 
 
 async def test_oncall_and_pto_plans(cal):
-    dan, ana = await _person(cal, "Dan", is_me=True), await _person(cal, "Ana")
+    dan, ana = await _person(cal, "Dan"), await _person(cal, "Ana")
     span = {"starts_at": "2026-12-08T09:00:00Z", "ends_at": "2026-12-09T09:00:00Z"}
     shift = (await cal.client.post(f"{API}/oncall", json={"person_ids": [dan], **span})).json()[0]
     pto = (
@@ -214,7 +214,6 @@ async def test_a_person_who_may_not_write_is_refused(cal):
         "/tasks/plan",
         "/windows/plan",
         "/oncall/plan",
-        "/pto/plan",
         "/checklists/plan",
         "/events/plan",
         "/tasks/t1/delete/plan",

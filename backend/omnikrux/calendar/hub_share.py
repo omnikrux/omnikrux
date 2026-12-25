@@ -1,6 +1,6 @@
 """What the hub reads from Calendar for one person's agenda (hub relay, read only, not audited):
-their own meetings, who is on call and maintenance or freeze windows. Never more than the
-person's own Calendar views show."""
+their own meetings, who is on call, maintenance or freeze windows, and requests for days off.
+Never more than the person's own Calendar views show."""
 
 import asyncio
 from datetime import UTC, datetime, time, timedelta
@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select
 
+from omnikrux.calendar import time_off
 from omnikrux.calendar.columns import done_key
 from omnikrux.calendar.events import MAX_DAYS
 from omnikrux.calendar.models import Shift, Task, Window, utc
@@ -176,6 +177,16 @@ def _names(w: Window) -> list[str]:
     return [
         x for x in [*(str(s.get("name", "")) for s in w.systems or []), w.applies_to or ""] if x
     ]
+
+
+@internal.get("/hub/attention")
+async def attention(request: Request) -> dict:
+    """Today: requests for days off that wait for this person, and the answers to their own."""
+    if not can(identity_of(request), "calendar", "viewer"):
+        return {"items": [], "partial": []}
+    items = await time_off.attention(request)
+    partial = [{"name": "Time off", "why": f"Only the first {MOST} of {len(items)} are shown."}]
+    return {"items": items[:MOST], "partial": partial if len(items) > MOST else []}
 
 
 @internal.get("/hub/related")
