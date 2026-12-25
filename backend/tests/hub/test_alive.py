@@ -58,3 +58,64 @@ def test_a_timeout_is_a_plain_message_and_never_raises(hub):
     hub.outside.on("GET", URL, _ok)  # the next call works: the state recovers
     _run(hub)
     assert hub.get("/api/hub/alive").json()["last_message"] is None
+
+
+def test_a_call_that_never_finishes_times_out(hub, monkeypatch):
+    import asyncio
+
+    from omnikrux.hub import alive
+
+    hub.put("/api/hub/alive", json={"url": URL})
+
+    async def trickle(*args, **options):
+        await asyncio.sleep(60)  # an answer that keeps a read alive forever
+
+    monkeypatch.setattr(alive, "_post", trickle)
+    monkeypatch.setattr(alive, "SEND_SECONDS", 0.05)
+    _run(hub)
+    assert hub.get("/api/hub/alive").json()["last_message"] == "Timed out"
+
+
+def test_the_loop_goes_on_after_a_failure(hub, monkeypatch):
+    import asyncio
+
+    from omnikrux.hub import alive
+
+    state = hub.app.state.alive
+    calls = []
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(state, "call_once", flaky)
+    monkeypatch.setattr(alive, "EVERY_SECONDS", 0.01)
+
+    async def go():
+        task = asyncio.create_task(state.run())
+        await asyncio.sleep(0.2)
+        task.cancel()
+
+    hub.run(go())
+    assert len(calls) >= 2
+
+
+def test_an_unreadable_saved_address_can_be_replaced(hub):
+    from omnikrux.hub.models import HubSetting
+
+    hub.put("/api/hub/alive", json={"url": URL})
+
+    async def spoil():
+        async with hub.app.state.sessionmaker() as session:
+            await session.merge(HubSetting(key="alive_url", value="not-encrypted"))
+            await session.commit()
+
+    hub.run(spoil())
+    out = hub.get("/api/hub/alive")
+    assert (
+        out.status_code == 200
+        and out.json()["set"]
+        and "can't be read" in out.json()["last_message"]
+    )
+    assert hub.put("/api/hub/alive", json={"url": URL}).json()["host"] == "hc-ping.example.com"

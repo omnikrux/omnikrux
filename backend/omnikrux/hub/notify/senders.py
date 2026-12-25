@@ -174,14 +174,18 @@ def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "\u2026"
 
 
-def chat_text(out: Outgoing) -> str:
-    return f"{out.title}, {out.when_text}" if out.when_text else out.title
+def chat_text(out: Outgoing, limit: int = 4096) -> str:
+    """Title, time and link in one text of at most `limit`: the title is cut, the link never."""
+    text = f"{out.title}, {out.when_text}" if out.when_text else out.title
+    if not out.link:
+        return _cut(text, limit)
+    return _cut(text, limit - len(out.link) - 1) + "\n" + out.link
 
 
 def matrix_request(settings: dict, token: str, out: Outgoing) -> tuple[str, dict, dict]:
     room = quote(settings["room"], safe="")
     url = f"{settings['server']}/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid4().hex}"
-    body = {"msgtype": "m.text", "body": chat_text(out)}
+    body = {"msgtype": "m.text", "body": chat_text(out), "m.mentions": {}}  # no @room ping
     return url, {"Authorization": f"Bearer {token}"}, body
 
 
@@ -215,13 +219,14 @@ async def _deliver(
         )
         await _post(http, secret["url"], json=webhook_payload(out), headers=headers)
     elif kind == "discord":  # no mention is ever parsed: a title can't ping a server
-        body = {"content": _cut(chat_text(out), 2000), "allowed_mentions": {"parse": []}}
+        body = {"content": chat_text(out, 2000), "allowed_mentions": {"parse": []}}
         await _post(http, secret["webhook_url"], json=body)
     elif kind == "mattermost":
-        await _post(http, secret["webhook_url"], json={"text": chat_text(out)})
+        text = chat_text(out).replace("@", "@\u200b")  # no @channel ping
+        await _post(http, secret["webhook_url"], json={"text": text})
     elif kind == "telegram":
         url = f"https://api.telegram.org/bot{secret['token']}/sendMessage"
-        body = {"chat_id": settings["chat_id"], "text": _cut(chat_text(out), 4096)}
+        body = {"chat_id": settings["chat_id"], "text": chat_text(out, 4096)}
         await _post(http, url, json=body)
     elif kind == "matrix":
         url, headers, body = matrix_request(settings, secret["token"], out)

@@ -18,12 +18,13 @@ from omnikrux.hub.api import audited_change
 from omnikrux.hub.models import HubSetting
 from omnikrux.hub.notify.channels import ChannelInvalid, _web
 from omnikrux.hub.notify.notices import iso
-from omnikrux.hub.notify.senders import DeliveryFailed, _post
-from omnikrux.security.secrets import SecretBox
+from omnikrux.hub.notify.senders import SEND_SECONDS, DeliveryFailed, _post
+from omnikrux.security.secrets import SecretBox, SecretError
 
 log = logging.getLogger(__name__)
 KEY = "alive_url"
 EVERY_SECONDS = 60
+UNREADABLE = "The saved address can't be read. Enter it again."
 
 router = APIRouter()
 
@@ -58,11 +59,16 @@ class Alive:
         url = await self.url()
         if url is None:
             return
-        try:
-            await _post(self._http, url, "GET")  # blocked-address check, 10 s, no redirects
-            self.last_ok_at, self.last_message = datetime.now(UTC), None
+        ok, message = None, None
+        try:  # httpx times each read, not the whole call: a trickling answer needs this limit
+            await asyncio.wait_for(_post(self._http, url, "GET"), SEND_SECONDS)
+            ok = datetime.now(UTC)
+        except TimeoutError:
+            message = "Timed out"
         except DeliveryFailed as exc:  # its reason never carries the address
-            self.last_message = exc.reason
+            message = exc.reason
+        if await self.url() == url:  # not an old address's answer shown for a new one
+            self.last_ok_at, self.last_message = ok, message
 
     async def run(self) -> None:
         while True:
@@ -74,7 +80,10 @@ class Alive:
 
 
 async def _out(alive: Alive) -> dict[str, Any]:
-    url = await alive.url()
+    try:
+        url = await alive.url()
+    except SecretError:  # the key changed: say so, and let the card replace or remove it
+        return {"set": True, "host": None, "last_ok_at": None, "last_message": UNREADABLE}
     return {
         "set": url is not None,
         "host": httpx.URL(url).host if url else None,

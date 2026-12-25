@@ -531,13 +531,15 @@ def test_discord_mattermost_telegram_matrix_bodies(hub):
     assert [r["ok"] for r in result["results"]] == [True] * 4
     body = json.loads(hub.outside.to(discord)[0].content)
     assert body["allowed_mentions"] == {"parse": []} and body["content"].startswith("@everyone")
-    assert json.loads(hub.outside.to(mm)[0].content)["text"].startswith("@everyone")
+    mm_text = json.loads(hub.outside.to(mm)[0].content)["text"]
+    assert mm_text.startswith("@\u200beveryone") and "/#/calendar/42" in mm_text
     sent = json.loads(hub.outside.to(tg)[0].content)
     assert sent["chat_id"] == "-5" and "parse_mode" not in sent
     (put,) = hub.outside.to(MX)
     assert put.method == "PUT" and put.headers["authorization"] == "Bearer mxtok"
     assert "/rooms/%21r%3Aexample.com/send/m.room.message/" in str(put.url)
     assert json.loads(put.content)["msgtype"] == "m.text"
+    assert json.loads(put.content)["m.mentions"] == {}
 
 
 @pytest.mark.parametrize("fault", ["401", "timeout", "connect"])
@@ -564,7 +566,19 @@ def test_a_failed_send_never_shows_the_token(hub, caplog, kind, fault):
         assert token not in place and "mxtok-secret" not in place
 
 
-def test_a_long_title_is_cut_not_lost():
-    out = senders.Outgoing("hub", "x" * 5000, None, None, "info", False, datetime.now(UTC))
-    assert len(senders._cut(senders.chat_text(out), 2000)) == 2000
-    assert len(senders._cut("short", 2000)) == 5
+async def test_a_long_title_is_cut_and_the_link_stays():
+    out = senders.Outgoing(
+        "hub", "x" * 5000, None, "https://o.example/#/a", "info", False, datetime.now(UTC)
+    )
+    sent: list[dict] = []
+
+    async def take(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(take)) as http:
+        discord, tg = "https://discord.com/api/webhooks/1/s", {"chat_id": "-1"}
+        await senders.deliver("discord", {}, {"webhook_url": discord}, out, http, None)
+        await senders.deliver("telegram", tg, {"token": TG_TOKEN}, out, http, None)
+    assert len(sent[0]["content"]) == 2000 and sent[0]["content"].endswith("https://o.example/#/a")
+    assert len(sent[1]["text"]) == 4096 and sent[1]["text"].endswith("https://o.example/#/a")
