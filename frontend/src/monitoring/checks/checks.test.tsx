@@ -8,12 +8,14 @@ import { ChecksTab } from "./ChecksTab";
 import { NO_CHECKS, daysLeft, stateWords } from "./words";
 import type { Check, CheckDetail } from "./api";
 
+const ADDRESS = "https://omni.example.com/ping/abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456";
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const NOW = Date.now();
 const iso = (ms: number) => new Date(NOW + ms).toISOString();
 const check = (over: Partial<Check> = {}): Check => ({
-  id: "c1", name: "Main site", url: "https://omnikrux.com", url_hidden: false, every_minutes: 5, expect_status: null, expect_text: null,
+  id: "c1", kind: "web", grace_minutes: null, name: "Main site", url: "https://omnikrux.com", url_hidden: false, every_minutes: 5, expect_status: null, expect_text: null,
   cert_days: 14, severity: "critical", paused: false, state: "ok", state_since: iso(-3_600_000), overdue: false, last_at: iso(-60_000),
   last_ok_at: iso(-60_000), last_status: 200, last_ms: 120, last_error: null, cert_ends_at: iso(60 * 86_400_000), created_by: null, ...over,
 });
@@ -48,9 +50,18 @@ describe("website words", () => {
     expect(stateWords(check({ overdue: true }), NOW)).toMatch(/^Not checked since /);
     expect(daysLeft(null, NOW)).toBeNull();
   });
+
+  it("says what a job is doing", () => {
+    const job = (over: Partial<Check> = {}) => check({ kind: "job", url: "", grace_minutes: 30, every_minutes: 1440, state: "ok", last_at: iso(-5 * 60_000), ...over });
+    expect(stateWords(job({ state: "new", last_at: null }), NOW)).toBe("Waiting for the first call");
+    expect(stateWords(job(), NOW)).toBe("Called 5 minutes ago");
+    expect(stateWords(job({ state: "failing", state_since: iso(-1000) }), NOW)).toMatch(/^Late since /);
+    expect(stateWords(job({ state: "failing", last_error: "The job said that it failed" }), NOW)).toBe("The job said that it failed");
+    expect(stateWords(job({ paused: true }), NOW)).toBe("Paused");
+  });
 });
 
-describe("Websites tab", () => {
+describe("Websites and jobs tab", () => {
   it("invites the first website when there is none", async () => {
     setup("admin", []);
     expect(await screen.findByText(NO_CHECKS)).toBeTruthy();
@@ -73,13 +84,14 @@ describe("Websites tab", () => {
   it("keeps adding and changing for an admin", async () => {
     setup("viewer", [check()]);
     await screen.findByText("Main site");
-    expect(screen.getByRole("button", { name: "Add website" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "Add" }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("adds a website with only a name and an address", async () => {
     const { calls } = setup("admin", [], {}, { "POST /api/monitoring/checks": () => json(check(), 201) });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Add website" }));
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a website" }));
     await user.type(screen.getByLabelText("Name"), "Main site");
     await user.type(screen.getByLabelText("Address"), "https://omnikrux.com");
     await user.click(document.querySelector("form button[type=submit]")!);
@@ -90,7 +102,8 @@ describe("Websites tab", () => {
   it("refuses an address that is not http or https before asking the server", async () => {
     const { calls } = setup("admin", []);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Add website" }));
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a website" }));
     await user.type(screen.getByLabelText("Name"), "x");
     await user.type(screen.getByLabelText("Address"), "ftp://x");
     await user.click(document.querySelector("form button[type=submit]")!);
@@ -101,7 +114,8 @@ describe("Websites tab", () => {
   it("says the server's words when it refuses an address", async () => {
     setup("admin", [], {}, { "POST /api/monitoring/checks": () => json({ detail: { code: "blocked_address", message: "That address is not allowed." } }, 422) });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Add website" }));
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a website" }));
     await user.type(screen.getByLabelText("Name"), "x");
     await user.type(screen.getByLabelText("Address"), "http://169.254.169.254/");
     await user.click(document.querySelector("form button[type=submit]")!);
@@ -125,5 +139,72 @@ describe("Websites tab", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
+  });
+});
+
+describe("jobs", () => {
+  const job = (over: Partial<Check> = {}) => check({ kind: "job", name: "Backup", url: "", grace_minutes: 30, every_minutes: 1440, last_at: iso(-5 * 60_000), ...over });
+
+  it("asks what to watch before it shows a form", async () => {
+    setup("admin", []);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    expect(screen.getByRole("button", { name: "Watch a website" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Watch a job" }));
+    expect(screen.getByRole("form", { name: "Add job" })).toBeTruthy();
+    expect(screen.getByLabelText("Wait this long before telling (minutes)")).toHaveProperty("value", "30");
+    expect(screen.queryByLabelText("Address")).toBeNull();
+  });
+
+  it("makes a job and shows its address once, with the curl lines", async () => {
+    const { calls } = setup("admin", [], {}, { "POST /api/monitoring/checks": () => json({ ...job(), changes: [], incident_id: null, ping_url: ADDRESS }, 201) });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a job" }));
+    await user.type(screen.getByLabelText("Name"), "Backup");
+    await user.selectOptions(screen.getByLabelText("It runs every"), "1440");
+    await user.click(document.querySelector("form button[type=submit]")!);
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ kind: "job", name: "Backup", every_minutes: 1440, grace_minutes: 30 });
+    expect(await screen.findByText(/shown only now/)).toBeTruthy();
+    expect(screen.getByText(ADDRESS)).toBeTruthy();
+    expect(screen.getByText(`curl -fsS -m 10 --retry 5 "${ADDRESS}"`)).toBeTruthy();
+    expect(screen.getByText(`curl -fsS -m 10 --retry 5 "${ADDRESS}/fail"`)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "I have saved it" }));
+    expect(screen.queryByText(ADDRESS)).toBeNull();
+  });
+
+  it("refuses a job that runs more often than every 5 minutes before asking the server", async () => {
+    const { calls } = setup("admin", []);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a job" }));
+    await user.type(screen.getByLabelText("Name"), "x");
+    await user.selectOptions(screen.getByLabelText("It runs every"), "own");
+    await user.clear(screen.getByLabelText("Minutes between two runs"));
+    await user.type(screen.getByLabelText("Minutes between two runs"), "2");
+    await user.click(document.querySelector("form button[type=submit]")!);
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "A job runs every 5 minutes to 5 weeks.");
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("lists a job by what it did last, never by an address", async () => {
+    setup("viewer", [job(), job({ id: "c2", name: "Report", state: "new", last_at: null }), job({ id: "c3", name: "Sync", state: "failing", state_since: iso(-1000) })]);
+    expect(await screen.findByText("Called 5 minutes ago")).toBeTruthy();
+    expect(screen.getByText("Waiting for the first call")).toBeTruthy();
+    expect(screen.getByText(/^Late since /)).toBeTruthy();
+    expect(screen.getAllByText(/Job, runs every day, 30 min to spare/).length).toBe(3);
+    expect(document.body.textContent).not.toContain("/ping/");
+  });
+
+  it("asks before it makes a new address, then shows it once", async () => {
+    const { calls } = setup("admin", [job()], { check: "c1" }, { "POST /api/monitoring/checks/c1/address": () => json({ ...job(), changes: [], incident_id: null, ping_url: ADDRESS }) });
+    const user = userEvent.setup();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "New address" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(screen.getByText(/old address stops working at once/)).toBeTruthy();
+    await user.click(screen.getAllByRole("button", { name: "New address" })[0]!);
+    expect(await screen.findByText(ADDRESS)).toBeTruthy();
   });
 });

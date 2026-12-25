@@ -26,3 +26,11 @@
 .how { max-width: 75ch; line-height: 1.5; color: var(--okx-text-muted); }
 .tables table { width: 100%; }
 .tables thead th:not(:first-child) { text-align: right; }
+
+.limit { display: grid; gap: 6px; }
+.meter { height: 8px; border-radius: 4px; background: var(--okx-border); overflow: hidden; max-width: 420px; }
+.meter span { display: block; height: 100%; background: var(--okx-accent, var(--okx-text)); }
+.limit[data-tone="warn"] .meter span { background: var(--okx-warning); }
+.limit[data-tone="bad"] .meter span { background: var(--okx-danger); }
+.words { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.actions { display: flex; gap: 8px; }

@@ -182,6 +182,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["infra_git_commit", "Committed cloud code to Git"],
   ["infra_spend_source_set", "Set the AWS spend source"],
   ["infra_spend_source_remove", "Removed the AWS spend source"],
+  ["infra_spend_limit_set", "Set a cloud spending limit"],
+  ["infra_spend_limit_remove", "Removed a cloud spending limit"],
   ["infra_git_pull", "Pulled pushed cloud code from Git"],
   ["infra_state_move", "Moved a cloud state"],
   ["infra_agent_install", "Installed the Wazuh agent on VMs"],

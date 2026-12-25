@@ -3,8 +3,31 @@
 import { clockTime } from "../alerts/page/words";
 import type { Check } from "./api";
 
-export const NO_CHECKS = "Watch a website with only its address. OmniKrux tells who is on call when it stops answering, and shows when its certificate is about to end.";
-export const NEEDS_ADMIN = "Adding, changing or removing a website needs the Admin role in Monitoring.";
+export const NO_CHECKS = "Watch a website with only its address, or a job that calls OmniKrux when it has run. OmniKrux tells who is on call when the website stops answering or the call does not come.";
+export const NEEDS_ADMIN = "Adding, changing or removing a website or a job needs the Admin role in Monitoring.";
+/** What the job said when it called `/fail`; the server writes the same words. */
+export const JOB_SAID = "The job said that it failed";
+
+const MIN = 60_000;
+/** "5 minutes ago", "2 hours ago", "3 days ago". */
+export function agoWords(iso: string, now: number): string {
+  const m = Math.max(0, Math.floor((now - Date.parse(iso)) / MIN));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} ${m === 1 ? "minute" : "minutes"} ago`;
+  if (m < 2880) return `${Math.floor(m / 60)} ${m < 120 ? "hour" : "hours"} ago`;
+  return `${Math.floor(m / 1440)} days ago`;
+}
+
+/** "every hour", "every day", "every 90 minutes". */
+export function everyWords(minutes: number): string {
+  if (minutes === 60) return "every hour";
+  if (minutes === 1440) return "every day";
+  if (minutes === 10080) return "every week";
+  return `every ${minutes} minutes`;
+}
+
+/** The copy the job runs: it calls the address, and `/fail` when it failed. */
+export const curlLine = (address: string): string => `curl -fsS -m 10 --retry 5 "${address}"`;
 
 const DAY = 86_400_000;
 
@@ -16,6 +39,10 @@ export const daysWords = (days: number): string => (days <= 0 ? "The certificate
 /** The state as one short sentence, for the row and the details. */
 export function stateWords(c: Check, now: number): string {
   if (c.paused) return "Paused";
+  if (c.kind === "job") {
+    if (c.state === "failing") return c.last_error === JOB_SAID ? JOB_SAID : `Late since ${clockTime(c.state_since ?? c.last_at ?? "")}`;
+    return c.last_at ? `Called ${agoWords(c.last_at, now)}` : "Waiting for the first call";
+  }
   if (c.state === "new") return "Not checked yet";
   if (c.overdue) return `Not checked since ${clockTime(c.last_at ?? "")}`;
   if (c.state === "failing") return `Not answering since ${clockTime(c.state_since ?? c.last_at ?? "")}`;

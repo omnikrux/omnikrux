@@ -95,7 +95,7 @@ describe("the Alerts page", () => {
     ));
     expect(note.getAttribute("data-tone")).toBe("muted");
     const tabs = within(screen.getByRole("tablist", { name: "Alerts views" })).getAllByRole("tab");
-    expect(tabs.map((t) => [t.textContent, t.getAttribute("aria-keyshortcuts")])).toEqual([["Rules1", "1"], ["Incidents", "2"], ["Silences", "3"], ["Contact points", "4"], ["Websites", null]]);
+    expect(tabs.map((t) => [t.textContent, t.getAttribute("aria-keyshortcuts")])).toEqual([["Rules1", "1"], ["Incidents", "2"], ["Silences", "3"], ["Contact points", "4"], ["Websites and jobs", null]]);
     const create = screen.getByRole("button", { name: "New alert rule" });
     expect(create.getAttribute("aria-disabled")).toBeNull();
     expect(create.getAttribute("title")).toBeNull();

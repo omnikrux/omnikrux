@@ -67,13 +67,17 @@ def test_address_change_is_audited(hub):
 
 def test_internal_public_address(hub):
     assert hub.internal("GET", "/internal/public-address").json() == {
-        "address": "http://127.0.0.1:8080"
+        "address": "http://127.0.0.1:8080",
+        "saved": False,
+        "ping": True,
     }
     hub.get("/api/hub/address")  # the browser's origin is remembered
     assert hub.internal("GET", "/internal/public-address").json()["address"] == "http://testserver"
     hub.put("/api/hub/address", json={"address": "https://omnikrux.example.com"})
     assert hub.internal("GET", "/internal/public-address").json() == {
-        "address": "https://omnikrux.example.com"
+        "address": "https://omnikrux.example.com",
+        "saved": True,
+        "ping": True,
     }
     assert hub.internal("GET", "/internal/public-address", key=None).status_code == 401
 

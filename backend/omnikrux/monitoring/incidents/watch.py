@@ -19,7 +19,7 @@ from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.alerts.api import read_overview, shown_state
 from omnikrux.monitoring.alerts.silences import matches
 from omnikrux.monitoring.checks.store import KEY as CHECK
-from omnikrux.monitoring.checks.store import clock, overdue
+from omnikrux.monitoring.checks.store import SAID, clock, overdue
 from omnikrux.monitoring.incidents.store import IncidentSettings, IncidentStore, line
 from omnikrux.monitoring.models import IncidentRow, now, utc
 
@@ -182,7 +182,14 @@ class IncidentWatch:
                     else "Never fine yet"
                 )  # type: ignore[arg-type]
                 title, severity, key = check.name, check.severity, key + DOWN
-                first = f"The check failed: {check.last_error}. {fine}."
+                if check.kind == "job":
+                    first = (
+                        "The job said that it failed."
+                        if check.last_error == SAID
+                        else f"The job did not report. Last call: {clock(utc(check.last_at))}."  # type: ignore[arg-type]
+                    )
+                else:
+                    first = f"The check failed: {check.last_error}. {fine}."
             else:
                 ends = utc(check.cert_ends_at) or now()
                 key += ENDS

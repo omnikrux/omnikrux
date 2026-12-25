@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.cost import spend
-from omnikrux.infra.models import Spend, SpendSource
+from omnikrux.infra.models import Spend, SpendLimit, SpendSource
 from omnikrux.infra.routes import Session, fail, iso
 from omnikrux.stamp import check, guard, stamp
 
@@ -33,6 +33,25 @@ class AwsSource(BaseModel):
     prefix: str = Field("", max_length=200)
     region: str = Field(max_length=30)
     version: str | None = Field(default=None, max_length=40)  # what the form opened with
+
+
+class Limit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount: float = Field(gt=0, le=1_000_000_000)
+    currency: str = Field(min_length=3, max_length=3)
+    version: str | None = Field(default=None, max_length=40)
+
+
+def _limit_version(limit: SpendLimit | None) -> str:
+    return "none" if limit is None else stamp(limit.amount, limit.currency)
+
+
+def _limit_out(limit: SpendLimit | None, source: SpendSource | None, month: float) -> dict | None:
+    if limit is None:
+        return None
+    percent, status = spend.use(limit, source, month)
+    return {"amount": limit.amount, "currency": limit.currency, "percent": percent,
+            "state": status, "version": _limit_version(limit)}  # fmt: skip
 
 
 def _source_version(source: SpendSource | None) -> str:
@@ -75,6 +94,7 @@ async def spend_page(request: Request, session: Session) -> dict:
     start, today = spend.window(now)
     since, month_start = (start + timedelta(days=1)).isoformat(), today.replace(day=1).isoformat()
     sources = {s.account_id: s for s in await session.scalars(select(SpendSource))}
+    limits = {s.account_id: s for s in await session.scalars(select(SpendLimit))}
     held: dict[str, list[Spend]] = defaultdict(list)
     for r in await session.scalars(select(Spend)):
         held[r.account_id].append(r)
@@ -117,8 +137,11 @@ async def spend_page(request: Request, session: Session) -> dict:
                 last30, month = sums["total"].get("", [0.0, 0.0])
                 item |= {"state": "ok", "currency": source.currency or "USD", "last30": round(last30, 2), "month": round(month, 2),
                          "services": _named(sums["service"]), "environments": _named(sums["environment"])}  # fmt: skip
+                item["limit"] = _limit_out(limits.get(a["id"]), source, month)
                 totals[item["currency"]][0] += last30
                 totals[item["currency"]][1] += month
+        if "limit" not in item:  # not read yet, so the limit cannot be checked
+            item["limit"] = _limit_out(limits.get(a["id"]), None, 0)
         item["running"] = a["id"] in state.spend_tasks
         out.append(item)
     return {
@@ -151,11 +174,11 @@ async def spend_refresh(request: Request) -> dict:
     return {"started": started}
 
 
-async def _begin(request: Request, action: str, account_id: str, bucket: str | None):
+async def _begin(request: Request, action: str, account_id: str, detail: dict):
     """The open audit record; 503 (nothing changes) without it. Details never hold a secret."""
     try:
         return await request.app.state.audit.begin_app(AppAuditEntry(
-            actor_of(request), "infra", action, "account", account_id, {"bucket": bucket}))  # fmt: skip
+            actor_of(request), "infra", action, "account", account_id, detail))  # fmt: skip
     except AuditUnavailable as exc:
         raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
 
@@ -187,7 +210,9 @@ async def spend_aws(account_id: str, body: AwsSource, request: Request, session:
     async with guard(f"infra-spend:{account_id}"):
         source = await session.get(SpendSource, account_id)
         check(body.version, _source_version(source))
-        record = await _begin(request, "infra_spend_source_set", account_id, body.bucket)
+        record = await _begin(
+            request, "infra_spend_source_set", account_id, {"bucket": body.bucket}
+        )
         source = source or SpendSource(account_id=account_id)
         session.add(source)
         source.bucket, source.prefix, source.region = body.bucket, prefix, body.region
@@ -210,7 +235,7 @@ async def spend_aws_remove(account_id: str, request: Request, session: Session) 
     """Forgets where the export is and what was read from it. Nothing in the cloud changes."""
     source = await session.get(SpendSource, account_id)
     record = await _begin(
-        request, "infra_spend_source_remove", account_id, source and source.bucket
+        request, "infra_spend_source_remove", account_id, {"bucket": source and source.bucket}
     )
     if running := request.app.state.spend_tasks.pop(account_id, None):
         running.cancel()
@@ -222,6 +247,47 @@ async def spend_aws_remove(account_id: str, request: Request, session: Session) 
     )
     if gone.rowcount:
         await session.execute(delete(Spend).where(Spend.account_id == account_id))
+        await session.execute(delete(SpendLimit).where(SpendLimit.account_id == account_id))
     await session.commit()
+    await request.app.state.audit.finish(record, "succeeded", None)
+    return {"removed": True}
+
+
+@router.put("/spend/{account_id}/limit")
+async def spend_limit_set(account_id: str, body: Limit, request: Request, session: Session) -> dict:
+    """The most this account should spend in a month. OmniKrux only tells; it stops nothing."""
+    async with guard(f"infra-spend-limit:{account_id}"):
+        source = await session.get(SpendSource, account_id)
+        if source is None or source.fetched_at is None or source.error:
+            raise fail(409, "no_spend_yet", "Wait for the first spend figures.")
+        if body.currency.upper() != (source.currency or "USD"):
+            raise fail(422, "wrong_currency", f"This account bills in {source.currency or 'USD'}.")
+        limit = await session.get(SpendLimit, account_id)
+        check(body.version, _limit_version(limit))
+        amount = round(body.amount, 2)
+        if amount <= 0:
+            raise fail(422, "invalid_limit", "The limit must be more than zero.")
+        record = await _begin(
+            request,
+            "infra_spend_limit_set",
+            account_id,
+            {"amount": amount, "currency": body.currency.upper()},
+        )
+        limit = limit or SpendLimit(account_id=account_id, told_step=0)
+        session.add(limit)
+        limit.amount, limit.currency = amount, body.currency.upper()
+        limit.told_step = 0  # a new limit starts its steps again
+        limit.set_by, limit.set_at = actor_of(request), request.app.state.clock()
+        await session.commit()
+    await request.app.state.audit.finish(record, "succeeded", None)
+    return {"saved": True, "version": _limit_version(limit)}
+
+
+@router.delete("/spend/{account_id}/limit")
+async def spend_limit_remove(account_id: str, request: Request, session: Session) -> dict:
+    async with guard(f"infra-spend-limit:{account_id}"):
+        record = await _begin(request, "infra_spend_limit_remove", account_id, {})
+        await session.execute(delete(SpendLimit).where(SpendLimit.account_id == account_id))
+        await session.commit()
     await request.app.state.audit.finish(record, "succeeded", None)
     return {"removed": True}

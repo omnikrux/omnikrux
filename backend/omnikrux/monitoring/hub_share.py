@@ -6,6 +6,7 @@ from datetime import UTC, timedelta
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnikrux.monitoring.alerts.api import _SEVERITY_ORDER, overview
 from omnikrux.monitoring.incidents.store import incident_out
@@ -14,6 +15,20 @@ from omnikrux.security.identity import can, identity_of
 
 internal = APIRouter(prefix="/internal/hub")
 MOST = 50
+
+
+class Ping(BaseModel):
+    """A job's call, relayed by the hub: only the digest of its address, never the address."""
+
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    failed: bool = False
+
+
+@internal.post("/ping")
+async def ping(body: Ping, request: Request) -> dict[str, bool]:
+    known = await request.app.state.monitoring.checks.ping(body.digest, body.failed, now())
+    return {"known": known}
 
 
 @internal.get("/attention")

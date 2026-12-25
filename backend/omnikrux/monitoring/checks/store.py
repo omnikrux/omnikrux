@@ -3,11 +3,12 @@ state: two failures in a row, 30 seconds apart, make `failing`; one good answer 
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.monitoring.models import CheckChangeRow, CheckRow, utc
@@ -15,6 +16,10 @@ from omnikrux.monitoring.models import CheckChangeRow, CheckRow, utc
 RETRY = timedelta(seconds=30)  # a failed check is asked once more after this
 KEEP_CHANGES = 200
 KEY = "check:"
+SAID = "The job said that it failed"
+SPAM = timedelta(seconds=5)  # the same answer from a job is written at most this often
+GAP = timedelta(minutes=3)  # OmniKrux not listening for less than this changes nothing
+LISTEN_EVERY = timedelta(minutes=1)
 
 
 @dataclass
@@ -30,19 +35,38 @@ def clock(moment: datetime) -> str:
     return f"{moment:%Y-%m-%d %H:%M} UTC"
 
 
+def _age(span: timedelta) -> str:
+    minutes = max(1, int(span.total_seconds() // 60))
+    return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+
+
 def overdue(row: CheckRow, at: datetime) -> bool:
     """OmniKrux has not looked for longer than two intervals (and a grace of 30 seconds)."""
     last = utc(row.last_at)
     return (
-        not row.paused
+        row.kind == "web"  # a job that does not call is late, never "not looked at"
+        and not row.paused
         and last is not None
         and at - last > 2 * timedelta(minutes=row.every_minutes) + timedelta(seconds=30)
     )
 
 
+def _locked(fn):
+    """One write at a time for a job's state: a call and the judging of its silence read the row,
+    decide and write, so two at once could drop the call."""
+
+    async def wrapper(self, *args, **kwargs):
+        async with self._lock:
+            return await fn(self, *args, **kwargs)
+
+    wrapper.__name__ = fn.__name__
+    return wrapper
+
+
 class CheckStore:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]):
         self._sessionmaker = sessionmaker
+        self._lock = asyncio.Lock()
 
     async def list(self) -> list[CheckRow]:
         async with self._sessionmaker() as session:
@@ -55,16 +79,26 @@ class CheckStore:
             return await session.get(CheckRow, id)
 
     async def add(self, values: dict, at: datetime) -> CheckRow:
-        row = CheckRow(id=uuid.uuid4().hex, next_at=at, **values)
+        job = values.get("kind") == "job"
+        # a job is judged only after its first call; `listened_at` starts the gap watch
+        row = CheckRow(
+            id=uuid.uuid4().hex,
+            next_at=None if job else at,
+            listened_at=at if job else None,
+            **values,
+        )
         async with self._sessionmaker.begin() as session:
             session.add(row)
         return row
 
+    @_locked
     async def change(self, id: str, values: dict, at: datetime) -> CheckRow | None:
         async with self._sessionmaker.begin() as session:
             row = await session.get(CheckRow, id)
             if row is None:
                 return None
+            if row.kind == "job":
+                return self._change_job(row, values)
             moved = values.get("url", row.url) != row.url
             resumed = row.paused and values.get("paused") is False
             sooner = values.get("every_minutes", row.every_minutes) != row.every_minutes
@@ -78,6 +112,30 @@ class CheckStore:
                     row.cert_ends_at = None
             return row
 
+    @staticmethod
+    def _change_job(row: CheckRow, values: dict) -> CheckRow:
+        resumed = row.paused and values.get("paused") is False
+        before = row.every_minutes + (row.grace_minutes or 0)
+        for name in ("name", "every_minutes", "grace_minutes", "severity", "paused"):
+            setattr(row, name, values.get(name, getattr(row, name)))
+        if resumed:  # an old call is not the new one: wait for the first call again
+            row.state, row.state_since, row.last_at, row.next_at = "new", None, None, None
+        elif row.next_at is not None and row.state != "failing":
+            # move the moment by what changed: a rename keeps a gap's fresh moment
+            after = row.every_minutes + (row.grace_minutes or 0)
+            row.next_at = utc(row.next_at) + timedelta(minutes=after - before)
+        return row
+
+    @_locked
+    async def new_address(self, id: str, digest: str) -> bool:
+        async with self._sessionmaker.begin() as session:
+            row = await session.get(CheckRow, id)
+            if row is None:
+                return False
+            row.secret_digest = digest
+            return True
+
+    @_locked
     async def remove(self, id: str) -> bool:
         async with self._sessionmaker.begin() as session:
             await session.execute(delete(CheckChangeRow).where(CheckChangeRow.check_id == id))
@@ -89,7 +147,9 @@ class CheckStore:
     async def due(self, at: datetime) -> list[CheckRow]:
         async with self._sessionmaker() as session:
             found = await session.scalars(
-                select(CheckRow).where(CheckRow.paused.is_(False), CheckRow.next_at <= at)
+                select(CheckRow).where(
+                    CheckRow.kind == "web", CheckRow.paused.is_(False), CheckRow.next_at <= at
+                )
             )
             return list(found)
 
@@ -153,12 +213,101 @@ class CheckStore:
             session.add_all(added)
             if added:
                 await session.flush()
-                old = await session.scalars(
-                    select(CheckChangeRow.id)
-                    .where(CheckChangeRow.check_id == id)
-                    .order_by(CheckChangeRow.id.desc())
-                    .offset(KEEP_CHANGES)
+                await self._trim(session, id)
+
+    # Jobs (M23): they call in, so what is judged is the silence
+
+    @_locked
+    async def ping(self, digest: str, failed: bool, at: datetime) -> bool:
+        """A call from a job. False when nobody has this address; a paused job says True and
+        records nothing. The same answer again inside 5 seconds writes nothing."""
+        async with self._sessionmaker.begin() as session:
+            row = await session.scalar(select(CheckRow).where(CheckRow.secret_digest == digest))
+            if row is None:
+                return False
+            if row.paused:
+                return True
+            last = utc(row.last_at)
+            same = row.state == ("failing" if failed else "ok") and (
+                not failed or row.last_error == SAID
+            )
+            if same and last is not None and at - last < SPAM:
+                return True
+            was_late = row.state == "failing" and row.last_error != SAID
+            since = utc(row.state_since)
+            state = "failing" if failed else "ok"
+            if state != row.state:
+                if failed:
+                    text = SAID
+                elif was_late and since is not None:
+                    text = f"Called again, {_age(at - since)} late"
+                else:
+                    text = "Called"
+                session.add(CheckChangeRow(check_id=row.id, at=at, state=state, text=text))
+                row.state, row.state_since = state, at
+            row.last_at, row.last_error = at, SAID if failed else None
+            if not failed:
+                row.last_ok_at = at
+            row.next_at = at + timedelta(minutes=row.every_minutes + (row.grace_minutes or 0))
+            await self._trim(session, row.id)
+            return True
+
+    @_locked
+    async def late(self, at: datetime) -> None:
+        """Jobs past their moment fail. No second try: the grace was the second try."""
+        async with self._sessionmaker.begin() as session:
+            rows = await session.scalars(
+                select(CheckRow).where(
+                    CheckRow.kind == "job",
+                    CheckRow.paused.is_(False),
+                    CheckRow.state != "failing",
+                    CheckRow.next_at <= at,
                 )
-                gone = list(old)
-                if gone:
-                    await session.execute(delete(CheckChangeRow).where(CheckChangeRow.id.in_(gone)))
+            )
+            for row in rows:
+                text = f"No call since {clock(utc(row.last_at))}"  # type: ignore[arg-type]
+                session.add(CheckChangeRow(check_id=row.id, at=at, state="failing", text=text))
+                row.state, row.state_since, row.last_error = "failing", utc(row.next_at), text
+                await session.flush()
+                await self._trim(session, row.id)
+
+    @_locked
+    async def listening(self, at: datetime) -> None:
+        """Called while the hub answers. If OmniKrux was not listening for a while, a call may
+        have been lost: every job that is not failing gets a fresh time and one change that says
+        so (a job may have called early, so no window of "expected" is trusted). Then everyone's `listened_at` moves on."""
+        async with self._sessionmaker.begin() as session:
+            rows = await session.scalars(
+                select(CheckRow).where(CheckRow.kind == "job", CheckRow.paused.is_(False))
+            )
+            for row in rows:
+                began, due = utc(row.listened_at), utc(row.next_at)
+                if began is None or due is None or at - began < GAP or row.state == "failing":
+                    continue
+                grace = timedelta(minutes=row.grace_minutes or 0)
+                row.next_at = at + timedelta(minutes=row.every_minutes) + grace
+                text = f"Not listening from {clock(began)} to {clock(at)}: OmniKrux could not be reached"
+                session.add(CheckChangeRow(check_id=row.id, at=at, state=row.state, text=text))
+                await session.flush()
+                await self._trim(session, row.id)
+            await session.execute(
+                update(CheckRow)
+                .where(
+                    CheckRow.kind == "job",
+                    (CheckRow.listened_at.is_(None)) | (CheckRow.listened_at <= at - LISTEN_EVERY),
+                )
+                .values(listened_at=at)
+                .execution_options(synchronize_session=False)
+            )
+
+    @staticmethod
+    async def _trim(session: AsyncSession, id: str) -> None:
+        old = await session.scalars(
+            select(CheckChangeRow.id)
+            .where(CheckChangeRow.check_id == id)
+            .order_by(CheckChangeRow.id.desc())
+            .offset(KEEP_CHANGES)
+        )
+        gone = list(old)
+        if gone:
+            await session.execute(delete(CheckChangeRow).where(CheckChangeRow.id.in_(gone)))

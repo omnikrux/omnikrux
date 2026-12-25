@@ -48,7 +48,7 @@ const TABS: readonly { id: Tab; label: string }[] = [
   { id: "silences", label: "Silences" },
   { id: "contacts", label: "Contact points" },
   // Last, so the keys 1 to 4 keep their views.
-  { id: "websites", label: "Websites" },
+  { id: "websites", label: "Websites and jobs" },
 ];
 
 const REFETCH_MS = 15_000;

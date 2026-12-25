@@ -215,6 +215,20 @@ class SpendSource(Base):
     error: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {code, message, fix}
 
 
+class SpendLimit(Base):
+    """What an account may spend in a month before OmniKrux says so. It only tells: nothing is
+    stopped. `told_step` (0, 80 or 100) is the last notice sent in `told_month`."""
+
+    __tablename__ = "infra_spend_limits"
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    amount: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String)
+    told_month: Mapped[str | None] = mapped_column(String, nullable=True)  # "2026-12"
+    told_step: Mapped[int] = mapped_column(Integer, default=0)
+    set_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    set_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Environment(Base):
     """A service's environment: its definitions, OpenTofu state (encrypted with the app's key)
     and the definitions as last applied (what drift compares the clouds with)."""
@@ -533,6 +547,7 @@ class Finding(Base):
     dismissed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    saves_usd: Mapped[float | None] = mapped_column(Float, nullable=True)  # a month, list price
 
     __table_args__ = (
         UniqueConstraint("resource_id", "rule", name="uq_infra_findings_rule"),
