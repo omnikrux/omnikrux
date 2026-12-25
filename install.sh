@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs OmniKrux with Docker Compose on Linux and macOS. It makes a folder "omnikrux" here (or
-# uses this one, in a clone or an earlier install), gets docker-compose.yml, writes the join keys that are missing into .env, starts the apps and
+# Installs OmniKrux with Docker Compose on Linux and macOS. It makes a folder "omnikrux" here,
+# gets docker-compose.yml, writes the join keys that are missing into .env, starts the apps and
 # waits until the hub answers. Running it again keeps every key and every volume.
 #   sh install.sh                        the hub and Kubernetes
 #   sh install.sh monitoring calendar    add apps
@@ -49,14 +49,9 @@ main() {
   docker compose version >/dev/null 2>&1 </dev/null || fail "Docker Compose v2 is needed."
 
   project=${COMPOSE_PROJECT_NAME:-omnikrux}
-  # In a clone or an earlier install, work there instead of nesting another folder.
   dir=omnikrux
-  ! grep -qs OMNIKRUX_JOIN_KEY docker-compose.yml || dir=.
-  # Whoever can write to the folder decides what Docker runs.
-  if [ -e "$dir" ] || [ -L "$dir" ]; then
-    { [ ! -L "$dir" ] && [ -n "$(find "$dir" -prune -type d -user "$(id -u)" ! -perm -002)" ]; } ||
-      fail "The folder \"$dir\" is a link, or someone else can write to it: run this in a folder of your own."
-  fi
+  ! grep -qs OMNIKRUX_JOIN_KEY docker-compose.yml ||
+    fail "This is an OmniKrux folder: run this from the folder above it (cd ..)."
   if [ ! -f "$dir/.env" ] &&
     [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=hub </dev/null)" ]; then
     fail "OmniKrux is already installed from another folder: run this again from where you ran it first."
@@ -95,6 +90,11 @@ main() {
 
   umask 077 # .env holds the keys: only this user may read it
   mkdir -p "$dir"
+  # Whoever can write to the folder decides what Docker runs. Checked after mkdir, so one planted
+  # while this ran is seen too. Under sudo, the person's own clone counts as theirs.
+  { [ ! -L "$dir" ] &&
+    [ -n "$(find "$dir" -prune -type d \( -user "$(id -u)" -o -user "${SUDO_UID:-$(id -u)}" \) ! -perm -002)" ]; } ||
+    fail "The folder \"$dir\" is a link, or someone else can write to it: run this in a folder of your own (on WSL, one in your Linux home)."
   cd "$dir"
   source=$(in_env_file OMNIKRUX_SOURCE)
   saved=""
@@ -122,7 +122,7 @@ main() {
   done
   if [ "$(uname)" = Darwin ] && [ -z "$(in_env_file OMNIKRUX_PORT_FORWARD_HOST)" ] && ! ifconfig lo0 | grep -qwF 127.0.0.2; then
     add_to_env OMNIKRUX_PORT_FORWARD_HOST 127.0.0.1
-    say "While a port-forward is open, other containers on this Mac can reach it. To stop that, run sudo ifconfig lo0 alias 127.0.0.2 yourself, remove OMNIKRUX_PORT_FORWARD_HOST from omnikrux/.env and run this again."
+    say "While a port-forward is open, other containers on this Mac can reach it. To stop that, run sudo ifconfig lo0 alias 127.0.0.2 yourself, remove OMNIKRUX_PORT_FORWARD_HOST from $(pwd)/.env and run this again (the alias is gone after a restart)."
   fi
   for app in $APPS; do
     name=OMNIKRUX_JOIN_KEY_$(say "$app" | tr '[:lower:]' '[:upper:]')

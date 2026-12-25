@@ -208,6 +208,12 @@ def test_refused_before_anything_starts(install, apps, env, says):
     assert ups == [] and not install.env_file.exists()
 
 
+def test_refused_inside_an_omnikrux_folder(install):
+    (install.env_file.parent.parent / "docker-compose.yml").write_text("# OMNIKRUX_JOIN_KEY\n")
+    done, ups = install()
+    assert done.returncode != 0 and ups == [] and "folder above" in done.stdout + done.stderr
+
+
 @pytest.mark.parametrize("ref, says", [("other", "follows"), ("../x", "Bad OMNIKRUX_REF")])
 def test_a_ref_that_cannot_be_installed_is_refused(install, ref, says):
     if ref == "other":

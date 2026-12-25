@@ -1,5 +1,5 @@
-# Installs OmniKrux with Docker Compose from Windows PowerShell. It makes a folder "omnikrux" here
-# (or uses this one, in a clone or an earlier install), gets docker-compose.yml, writes the join keys that are missing into .env, starts the apps
+# Installs OmniKrux with Docker Compose from Windows PowerShell. It makes a folder "omnikrux"
+# here, gets docker-compose.yml, writes the join keys that are missing into .env, starts the apps
 # and waits until the hub answers. Running it again keeps every key and every volume.
 #   .\install.ps1                        the hub and Kubernetes
 #   .\install.ps1 monitoring calendar    add apps
@@ -26,20 +26,11 @@ function Install-OmniKrux([string[]]$Chosen) {
     docker compose version 2>&1 | Out-Null
     if ($LASTEXITCODE) { return 'Docker Compose v2 is needed.' }
 
-    # In a clone or an earlier install, work there instead of nesting another folder.
-    $folder = $PWD.ProviderPath
-    $here = Join-Path $folder 'docker-compose.yml'
-    if (-not ((Test-Path $here) -and (Select-String -Path $here -Pattern 'OMNIKRUX_JOIN_KEY' -Quiet))) {
-        $folder = Join-Path $folder 'omnikrux'
+    $here = Join-Path $PWD.ProviderPath 'docker-compose.yml'
+    if ((Test-Path $here) -and (Select-String -Path $here -Pattern 'OMNIKRUX_JOIN_KEY' -Quiet)) {
+        return 'This is an OmniKrux folder: run this from the folder above it (cd ..).'
     }
-    # Whoever can write to the folder decides what Docker runs.
-    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    if (Test-Path $folder) {
-        $owner = (Get-Acl $folder).GetOwner([Security.Principal.SecurityIdentifier]).Value
-        if ((Get-Item $folder -Force).LinkType -or @($me, 'S-1-5-18', 'S-1-5-32-544') -notcontains $owner) {
-            return "The folder $folder is a link or someone else's: run this in a folder of your own."
-        }
-    }
+    $folder = Join-Path $PWD.ProviderPath 'omnikrux'
     $envFile = Join-Path $folder '.env'
     $project = if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'omnikrux' }
     $hubFilter = '--filter', "label=com.docker.compose.project=$project", '--filter', 'label=com.docker.compose.service=hub'
@@ -83,6 +74,15 @@ function Install-OmniKrux([string[]]$Chosen) {
     }
 
     New-Item -ItemType Directory -Force $folder -ErrorAction Stop | Out-Null
+    # Whoever can write to the folder decides what Docker runs. A planted folder or file belongs to
+    # whoever planted it. Checked after the folder is made, so one planted meanwhile is seen too.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    foreach ($item in @(Get-Item $folder -Force) + @(Get-ChildItem $folder -Force)) {
+        $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        if (($item.PSIsContainer -and $item.LinkType) -or @($me, 'S-1-5-18', 'S-1-5-32-544') -notcontains $owner) {
+            return "$($item.FullName) is a link or someone else's: run this in a folder of your own."
+        }
+    }
     # Only this user, Windows and administrators may change what is in the folder.
     icacls $folder /inheritance:r /grant:r "*${me}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE) { Write-Host "Could not limit who changes $folder." }
