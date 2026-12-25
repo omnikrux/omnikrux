@@ -185,6 +185,17 @@ def test_a_folder_others_can_write_to_is_refused(install):
     assert done.returncode != 0 and ups == [] and "folder of your own" in done.stderr
 
 
+def test_a_folder_that_stays_open_to_others_is_refused(install):
+    if install.kind != "ps1":
+        pytest.skip("Windows rights")
+    # An entry of its own for another group survives the lock.
+    folder = str(install.env_file.parent)
+    subprocess.run(["icacls", folder, "/grant", "*S-1-5-32-545:(OI)(CI)M"], check=True)
+    done, ups = install()
+    assert done.returncode != 0 and ups == [] and "Other accounts have rights" in done.stdout
+    assert not install.env_file.exists()
+
+
 def test_ready_images_are_not_built(install):
     done, ups = install(OMNIKRUX_IMAGES="ghcr.io/omnikrux/omnikrux")
     assert done.returncode == 0, done.stdout + done.stderr

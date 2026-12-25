@@ -17,6 +17,8 @@ function Install-OmniKrux([string[]]$Chosen) {
     foreach ($app in $Chosen) {
         if ((@('all') + $apps) -cnotcontains $app) { return "Unknown app `"$app`". Choose from: all $apps." }
     }
+    # PowerShell reads [ and ] in a path as wildcards, so it would check the wrong folder.
+    if ($PWD.ProviderPath -match '[\[\]]') { return 'This path has [ or ] in it: run this in another folder.' }
     # Either would make Compose read another project's files instead of this folder's.
     if ($env:COMPOSE_FILE -or $env:COMPOSE_ENV_FILES) { return 'Unset COMPOSE_FILE and COMPOSE_ENV_FILES, then run this again.' }
 
@@ -60,23 +62,16 @@ function Install-OmniKrux([string[]]$Chosen) {
     if (-not $all) { $all = @('kubernetes') }
     $profiles = @($all | ForEach-Object { '--profile'; $_ })
 
-    $saved = Get-EnvValue 'OMNIKRUX_PORT'
-    $port = if ($env:OMNIKRUX_PORT) { $env:OMNIKRUX_PORT } elseif ($saved) { $saved } else { '8080' }
-    $hint = if ($saved) { "change OMNIKRUX_PORT in $envFile" } else { 'set $env:OMNIKRUX_PORT to another, for example 8090, and run again' }
-    if (-not (docker ps -q @hubFilter)) {
-        $client = New-Object Net.Sockets.TcpClient
-        $taken = try { $client.Connect('127.0.0.1', [int]$port); $true } catch { $false } finally { $client.Close() }
-        if ($taken) { return "Port $port is taken: $hint." }
-    }
-
     if (-not (Test-Path (Join-Path $HOME '.kube\config'))) {
         Write-Host 'No kubeconfig at ~\.kube\config: OmniKrux starts without clusters, add them in Settings.'
     }
 
     New-Item -ItemType Directory -Force $folder -ErrorAction Stop | Out-Null
+    # While this is the process's own folder, Windows lets nobody rename it or a folder above it (a junction is not held).
+    [Environment]::CurrentDirectory = $folder
     # Whoever can write to the folder decides what Docker runs. A planted folder or file belongs to
-    # whoever planted it; one whose owner cannot be read is refused too. The folder is checked and
-    # locked first, so nothing can be planted after the files are checked.
+    # whoever planted it; one whose owner cannot be read is refused too. The folder is locked before
+    # its files are checked. An owner says who made a file, not who changed it before the lock.
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     function Test-Mine($item) {
         if ($item.PSIsContainer -and $item.LinkType) { return $false }
@@ -89,10 +84,23 @@ function Install-OmniKrux([string[]]$Chosen) {
     if (-not (Test-Mine (Get-Item $folder -Force))) { return "$folder $refusal" }
     # Only this user, Windows and administrators may change what is in the folder.
     icacls $folder /inheritance:r /grant:r "*${me}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
-    if ($LASTEXITCODE) { Write-Host "Could not limit who changes $folder." }
+    # /grant:r replaces only the accounts it names, so read back that nobody else is left.
+    $others = $LASTEXITCODE -or @((Get-Acl -LiteralPath $folder -ErrorAction Stop).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+        Where-Object { @($me, 'S-1-5-18', 'S-1-5-32-544') -notcontains $_.IdentityReference.Value })
+    if ($others) { return "Other accounts have rights on ${folder}. If you trust what is in it, run: icacls `"$folder`" /reset, then run this again." }
     foreach ($item in @(Get-ChildItem $folder -Force -ErrorAction Stop)) {
         if (-not (Test-Mine $item)) { return "$($item.FullName) $refusal" }
     }
+
+    $saved = Get-EnvValue 'OMNIKRUX_PORT'
+    $port = if ($env:OMNIKRUX_PORT) { $env:OMNIKRUX_PORT } elseif ($saved) { $saved } else { '8080' }
+    $hint = if ($saved) { "change OMNIKRUX_PORT in $envFile" } else { 'set $env:OMNIKRUX_PORT to another, for example 8090, and run again' }
+    if (-not (docker ps -q @hubFilter)) {
+        $client = New-Object Net.Sockets.TcpClient
+        $taken = try { $client.Connect('127.0.0.1', [int]$port); $true } catch { $false } finally { $client.Close() }
+        if ($taken) { return "Port $port is taken: $hint." }
+    }
+
     $saved = if ((Get-EnvValue 'OMNIKRUX_SOURCE') -match '#(.*)$') { $Matches[1] } else { '' }
     $ref = if ($env:OMNIKRUX_REF) { $env:OMNIKRUX_REF } elseif ($saved) { $saved } else { 'main' }
     if ($saved -and $ref -cne $saved) {
@@ -157,7 +165,10 @@ function Install-OmniKrux([string[]]$Chosen) {
 
 # A problem comes back as one line. Exit only when run from a file: piped to iex it would close
 # the person's window.
-$problem = Install-OmniKrux @($args | ForEach-Object { $_ })
+$was = [Environment]::CurrentDirectory
+try { $problem = Install-OmniKrux @($args | ForEach-Object { $_ }) }
+catch { $problem = "$_" }
+finally { [Environment]::CurrentDirectory = $was }
 if ($problem) {
     Write-Host $problem -ForegroundColor Red
     if ($PSCommandPath) { exit 1 }
