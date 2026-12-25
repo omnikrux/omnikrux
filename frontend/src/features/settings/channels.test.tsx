@@ -125,3 +125,29 @@ it("gives focus back to the Remove button after Escape and after Cancel", async 
   await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
+
+it("each new kind shows its own fields and sends the shape the hub wants", async () => {
+  const f = fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "POST /channels": ch({ id: "ch_new" }) });
+  wrap();
+  await userEvent.click(await screen.findByRole("button", { name: "Add a channel" }));
+  const kind = screen.getByLabelText("Kind");
+  await userEvent.selectOptions(kind, "telegram");
+  await userEvent.type(screen.getByLabelText("Name"), "Phone");
+  await userEvent.type(screen.getByLabelText("Chat id"), "-100123");
+  await userEvent.type(screen.getByLabelText("Bot token"), "123456:abc");
+  await userEvent.click(screen.getByRole("button", { name: "Add channel" }));
+  await waitFor(() => expect(calls(f, "POST /channels")).toHaveLength(1));
+  expect(JSON.parse(String((calls(f, "POST /channels")[0][1] as RequestInit).body))).toEqual({ kind: "telegram", name: "Phone", settings: { chat_id: "-100123" }, secrets: { token: "123456:abc" } });
+});
+
+it("editing a Matrix channel never shows the saved token", async () => {
+  const matrix = ch({ id: "ch_mx", kind: "matrix", name: "Room", settings: { server: "https://m.example.com", room: "!r:x" }, secret_set: { token: true } });
+  fakeHub({ "GET /channels": { channels: [...base, matrix], default_id: "ch_omnikrux" } });
+  wrap();
+  await userEvent.click(await screen.findByRole("button", { name: /More for Room/ }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  const token = screen.getByLabelText(/Access token/) as HTMLInputElement;
+  expect(token.value).toBe("");
+  expect(token.placeholder).toMatch(/Set/);
+  expect((screen.getByLabelText("Room id") as HTMLInputElement).value).toBe("!r:x");
+});

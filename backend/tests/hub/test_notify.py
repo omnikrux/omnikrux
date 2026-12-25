@@ -498,3 +498,112 @@ def test_a_reason_quoting_the_address_never_shows_it(hub, monkeypatch):
     assert "the person's address" in audit
     for seen in (answer.text, hub.get("/api/hub/channels").text, str(_bell(hub)), audit):
         assert "example.com" not in seen.lower()
+
+
+TG_TOKEN = "123456:planted-telegram-token-abcdefghijklmnopqrstuv"
+MX = "https://matrix.example.com"
+
+
+def test_discord_mattermost_telegram_matrix_bodies(hub):
+    discord = "https://discord.com/api/webhooks/1/secret"
+    mm = "https://chat.example.com/hooks/secret"
+    ids = [
+        _channel(hub, kind="discord", name="D", secrets={"webhook_url": discord}),
+        _channel(hub, kind="mattermost", name="M", secrets={"webhook_url": mm}),
+        _channel(
+            hub, kind="telegram", name="T", settings={"chat_id": "-5"}, secrets={"token": TG_TOKEN}
+        ),
+        _channel(
+            hub,
+            kind="matrix",
+            name="X",
+            settings={"server": MX, "room": "!r:example.com"},
+            secrets={"token": "mxtok"},
+        ),
+    ]
+    tg = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
+    hub.outside.on("POST", discord, _ok)
+    hub.outside.on("POST", mm, _ok)
+    hub.outside.on("POST", tg, _ok)
+    hub.outside.on("PUT", MX, _ok)
+    title = "@everyone " + "x" * 150
+    result = _notify(hub, channels=ids, title=title)
+    assert [r["ok"] for r in result["results"]] == [True] * 4
+    body = json.loads(hub.outside.to(discord)[0].content)
+    assert body["allowed_mentions"] == {"parse": []} and body["content"].startswith("\\@everyone")
+    mm_text = json.loads(hub.outside.to(mm)[0].content)["text"]
+    assert mm_text.startswith("\\@\u200beveryone") and "/#/calendar/42" in mm_text
+    sent = json.loads(hub.outside.to(tg)[0].content)
+    assert sent["chat_id"] == "-5" and "parse_mode" not in sent
+    (put,) = hub.outside.to(MX)
+    assert put.method == "PUT" and put.headers["authorization"] == "Bearer mxtok"
+    assert "/rooms/%21r%3Aexample.com/send/m.room.message/" in str(put.url)
+    assert json.loads(put.content)["msgtype"] == "m.text"
+    assert json.loads(put.content)["m.mentions"] == {}
+
+
+@pytest.mark.parametrize("fault", ["401", "timeout", "connect"])
+@pytest.mark.parametrize("kind", ["telegram", "matrix"])
+def test_a_failed_send_never_shows_the_token(hub, caplog, kind, fault):
+    token = TG_TOKEN if kind == "telegram" else "mxtok-secret-value"
+    settings = {"chat_id": "-5"} if kind == "telegram" else {"server": MX, "room": "!r:example.com"}
+    cid = _channel(hub, kind=kind, name="N", settings=settings, secrets={"token": token})
+
+    def fail(request):
+        if fault == "timeout":
+            raise httpx.ReadTimeout(f"slow {request.url}")
+        if fault == "connect":
+            raise httpx.ConnectError(f"no route {request.url}")
+        return httpx.Response(401, text=f"bad {request.url}")
+
+    hub.outside.on("POST", "https://api.telegram.org/", fail)
+    hub.outside.on("PUT", MX, fail)
+    with caplog.at_level("DEBUG"):
+        result = _notify(hub, channels=[cid])["results"][0]
+    assert result["ok"] is False
+    stored = hub.get("/api/hub/channels").text + json.dumps(hub.get("/api/audit").json())
+    for place in (result["message"], caplog.text, stored):
+        assert token not in place and "mxtok-secret" not in place
+
+
+async def test_a_long_title_is_cut_and_the_link_stays():
+    out = senders.Outgoing(
+        "hub", "x" * 5000, None, "https://o.example/#/a", "info", False, datetime.now(UTC)
+    )
+    sent: list[dict] = []
+
+    async def take(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(take)) as http:
+        discord, tg = "https://discord.com/api/webhooks/1/s", {"chat_id": "-1"}
+        await senders.deliver("discord", {}, {"webhook_url": discord}, out, http, None)
+        await senders.deliver("telegram", tg, {"token": TG_TOKEN}, out, http, None)
+    assert len(sent[0]["content"]) == 2000 and sent[0]["content"].endswith("https://o.example/#/a")
+    assert len(sent[1]["text"]) == 4096 and sent[1]["text"].endswith("https://o.example/#/a")
+
+
+def test_a_markdown_title_makes_no_link_or_mention(hub):
+    discord = "https://discord.com/api/webhooks/1/secret"
+    mm = "https://chat.example.com/hooks/secret"
+    ids = [
+        _channel(hub, kind="discord", name="D", secrets={"webhook_url": discord}),
+        _channel(hub, kind="mattermost", name="M", secrets={"webhook_url": mm}),
+    ]
+    hub.outside.on("POST", discord, _ok)
+    hub.outside.on("POST", mm, _ok)
+    link = "/#/calendar/a@b"
+    _notify(
+        hub,
+        channels=ids,
+        title="[Reset](https://evil.example) @everyone ![x](https://e.example/p.png)",
+        link=link,
+    )
+    d = json.loads(hub.outside.to(discord)[0].content)
+    m = json.loads(hub.outside.to(mm)[0].content)["text"]
+    for text in (d["content"], m):
+        assert "[Reset](" not in text and "![x](" not in text
+        assert text.endswith(link)  # our own link arrives unchanged, even with an @ in it
+    assert d["allowed_mentions"] == {"parse": []}
+    assert "@everyone" not in m

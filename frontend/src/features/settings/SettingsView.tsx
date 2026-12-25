@@ -17,6 +17,7 @@ import { AuditLogSection } from "./AuditLogSection";
 import { AddressSection } from "./AddressSection";
 import { MailAccountsSection } from "./MailAccountsSection";
 import { ChannelsSection } from "./ChannelsSection";
+import { AliveCard } from "./AliveCard";
 import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
 import { SettingsPage, SettingsSection } from "./page";
@@ -190,7 +191,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
       {current === "clusters" && <ClustersSection />}
       {current === "cloud-accounts" && <AccountsSection />}
       {current === "mail-accounts" && <MailAccountsSection ret={mailReturn} />}
-      {current === "channels" && <ChannelsSection />}
+      {current === "channels" && <ChannelsSection><AliveCard /></ChannelsSection>}
       {current === "address" && <SettingsPage title="Address and secret key" hint="Where this OmniKrux lives and what protects its stored credentials."><AddressSection /><EncryptionSection /></SettingsPage>}
       {current === "audit" && <AuditLogSection />}
       {current === "apps" && <AppsSection />}

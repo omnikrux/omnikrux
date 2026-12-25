@@ -67,6 +67,23 @@ export const CHANNEL: Record<string, HowStep[]> = {
     { text: "Pick a topic name nobody could guess: anyone who knows it can read what is sent there. Install the ntfy app and subscribe to it.", link: ["ntfy: subscribe on a phone", "https://docs.ntfy.sh/subscribe/phone/"] },
     { text: "Leave the server empty to use the default ntfy server, or type your own. An access token is only for a topic that needs a login." },
   ],
+  discord: [
+    { text: "In Discord open the channel's settings, then Integrations, then Webhooks, and make a new webhook.", link: ["Discord: webhooks", "https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks"] },
+    { text: "Copy the webhook URL. Treat it as a secret. A message never pings anyone." },
+  ],
+  mattermost: [
+    { text: "In Mattermost open Integrations, then Incoming Webhooks, and add one for the channel that should get alerts. An administrator may need to turn webhooks on first.", link: ["Mattermost: incoming webhooks", "https://developers.mattermost.com/integrate/webhooks/incoming/"] },
+    { text: "Copy the webhook URL. Treat it as a secret." },
+  ],
+  telegram: [
+    { text: "In Telegram talk to @BotFather, send /newbot and follow the steps. It gives you the bot token.", link: ["Telegram: bots", "https://core.telegram.org/bots#how-do-i-create-a-bot"] },
+    { text: "Send your bot any message (or add it to the group or channel), then open the bot's getUpdates page to read the chat id. Use @name for a public channel." },
+    { text: "Take care with the token: whoever has it controls the bot. It is stored encrypted and never shown again." },
+  ],
+  matrix: [
+    { text: "Make an account for OmniKrux on your Matrix server and invite it to the room that should get alerts. Accept the invite once from a Matrix app." },
+    { text: "Copy the room id (in the room's settings, under Advanced; it starts with !) and an access token for the account.", link: ["Matrix: client API", "https://spec.matrix.org/latest/client-server-api/"] },
+  ],
   webhook: [
     { text: "Use the address of a service of yours that accepts a POST with JSON, for example a chat bridge or an incident tool." },
     { text: "If it wants a bearer token, add it below. It is stored encrypted and never shown again." },

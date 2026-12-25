@@ -125,6 +125,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["channel_default", "Set the default notification channel"],
   ["notify_send", "Sent a notification"],
   ["address_change", "Changed the public address"],
+  ["alive_change", "Changed the alive call"],
   ["oauth_client_change", "Changed a sign-in app registration"],
   ["audit_chain_start", "Started the audit chain"],
   ["audit_export", "Exported the audit log"],

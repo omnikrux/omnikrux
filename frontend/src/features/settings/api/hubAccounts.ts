@@ -32,7 +32,7 @@ export type NextcloudStatus =
   | { status: "connected"; message: null; account: Account };
 export interface Address { address: string | null; effective: string; needs_https: boolean }
 export interface OauthClient { provider: Provider; client_id: string | null; secret_set: boolean; redirect_url: string }
-export type ChannelKind = "omnikrux" | "email" | "slack" | "teams" | "ntfy" | "webhook";
+export type ChannelKind = "omnikrux" | "email" | "slack" | "teams" | "ntfy" | "webhook" | "discord" | "mattermost" | "telegram" | "matrix";
 export interface Channel {
   id: string; kind: ChannelKind; name: string; builtin: boolean; is_default: boolean;
   settings: Record<string, string>; secret_set: Record<string, boolean>;
@@ -72,6 +72,9 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
 export const words = (err: unknown): string => failure(err);
 
 export const getAddress = () => call<Address>("GET", "/address");
+export interface Alive { set: boolean; host: string | null; last_ok_at: string | null; last_message: string | null }
+export const getAlive = () => call<Alive>("GET", "/alive");
+export const putAlive = (url: string | null) => call<Alive>("PUT", "/alive", { url });
 export const putAddress = (address: string | null) => call<Address>("PUT", "/address", { address });
 export const getOauthClients = () => call<OauthClient[]>("GET", "/oauth-clients").then(r => { if (!Array.isArray(r)) throw new Error("The hub's sign-in setup came back in a form this page does not know."); return r; });
 export const putOauthClient = (provider: Provider, body: { client_id: string; client_secret?: string }) => call<OauthClient>("PUT", `/oauth-clients/${provider}`, body);

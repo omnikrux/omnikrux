@@ -164,6 +164,7 @@ Action = Literal[
     "channel_default",
     "notify_send",
     "address_change",
+    "alive_change",
     "oauth_client_change",
     "infra_environment_add",
     "infra_environment_change",
