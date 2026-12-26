@@ -9,6 +9,7 @@ import { ago, providerOf } from "../api";
 import { Failed, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
 import { SPEND_KEY, money, readSpend, refreshSpend, removeLimit, removeSource, saveLimit, saveSource, useInvalidateSpend, useSpend, type Named, type SpendAccount } from "./api";
+import Change from "./Change";
 import styles from "./Spend.module.css";
 
 function Table({ title, rows, currency }: { title: string; rows: Named[]; currency: string }) {
@@ -159,6 +160,7 @@ export default function Spend() {
             <small>{money(t.month, t.currency)} this month</small>
           </li>)}
         </ul>}
+        {d.accounts.length > 0 && <Change />}
         {d.accounts.length === 0 ? <p className={`${shared.island} ${styles.total}`}>No cloud accounts yet.</p>
           : <ul className={`${shared.plain} ${styles.tables}`} style={{ gridTemplateColumns: "1fr" }} aria-label="Accounts">{d.accounts.map(a => <Account key={a.id} a={a} now={now} />)}</ul>}
       </>}

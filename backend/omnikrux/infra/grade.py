@@ -2,6 +2,7 @@
 state and resource, and the findings a person can dismiss. A rule whose input the scan did not
 read is not checked, never passed; grading runs at the end of each scan and never fails it."""
 
+import asyncio
 import ipaddress
 import logging
 import re
@@ -9,14 +10,14 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import bindparam, delete, select, update
 
-from omnikrux.audit.store import actor_of
+from omnikrux.audit.store import SYSTEM_ACTOR, AppAuditEntry, AuditUnavailable, actor_of
 from omnikrux.infra import code_edit, rules
 from omnikrux.infra.environments import begin, finish, label, plan_out
 from omnikrux.infra.models import (
@@ -751,12 +752,15 @@ async def run(state, account_id: str, now: datetime) -> None:
                 (fired if result else passed).add((r.id, rule.id))
             if done:
                 checks[r.id] = " ".join(done)
+        # a finding put aside is opened again once its last day has passed; one whose problem is
+        # gone (it passed in this scan) stays put and resolves below
+        reopened = await reopen_due(state, session, {account_id}, now, passed)
         existing = {
             (f.resource_id, f.rule): (f.id, f.status)
             for f in await session.scalars(select(Finding).where(Finding.account_id == account_id))
         }
         first = await session.get(Grade, account_id) is None  # the first scan tells only the page
-        arrived = [RULES[k[1]].severity for k in fired if k not in existing or existing[k][1] == "resolved"]  # fmt: skip
+        arrived = [RULES[k[1]].severity for k in fired if k not in existing or existing[k][1] == "resolved" or k in reopened]  # fmt: skip
         new, seen_again, back, resolved = [], [], [], []
         for key in fired:
             if key not in existing:
@@ -784,7 +788,8 @@ async def run(state, account_id: str, now: datetime) -> None:
         if back:
             await conn.execute(
                 guarded.values(status="open", found_at=now, seen_at=now, resolved_at=None,
-                               dismissed_by=None, dismissed_at=None, reason=None), back)  # fmt: skip
+                               dismissed_by=None, dismissed_at=None, dismissed_until=None,
+                               reason=None), back)  # fmt: skip
         if resolved:
             await conn.execute(guarded.values(status="resolved", resolved_at=now), resolved)
         await session.execute(
@@ -800,6 +805,47 @@ async def run(state, account_id: str, now: datetime) -> None:
     if arrived and not first:
         await _tell_new(state, arrived)
     await _price(state, account_id)
+
+
+_reopening = asyncio.Lock()
+
+
+async def reopen_due(
+    state, session, account_ids: set[str], now: datetime, gone: set | frozenset = frozenset()
+) -> set[tuple[str, str]]:
+    """Opens again the dismissed findings whose last day has passed, each with an audit row ("no
+    audit, no change": one the hub can't record stays dismissed until the next read). `gone`:
+    findings whose problem is no longer there; they are left for the scan to resolve. One lock, so
+    two readers at once reopen a finding once. shortcut: one process, as `environments.saving`."""
+    async with _reopening:
+        due = (await session.execute(
+            select(Finding, Resource.name, Resource.type, Resource.provider)
+            .join(Resource, Resource.id == Finding.resource_id)
+            .where(Finding.account_id.in_(account_ids), Finding.status == "dismissed",
+                   Finding.dismissed_until < now.date())
+        )).all()  # fmt: skip
+        done: set[tuple[str, str]] = set()
+        for f, name, kind, cloud in due:
+            if (f.resource_id, f.rule) in gone:
+                continue
+            try:
+                record = await state.audit.begin_app(AppAuditEntry(
+                    SYSTEM_ACTOR, "infra", "infra_finding_expire", "finding", name,
+                    {"rule": f.rule, "type": kind, "cloud": cloud}))  # fmt: skip
+            except AuditUnavailable:
+                continue
+            moved = await session.execute(
+                update(Finding).where(Finding.id == f.id, Finding.status == "dismissed")
+                .values(status="open", found_at=now, dismissed_by=None, dismissed_at=None,
+                        dismissed_until=None, reason=None)
+            )  # fmt: skip
+            await session.commit()
+            if moved.rowcount == 0:  # someone else moved it while the audit waited
+                await state.audit.finish(record, "failed", "The finding had already changed.")
+                continue
+            await state.audit.finish(record, "succeeded", None)
+            done.add((f.resource_id, f.rule))
+        return done
 
 
 async def _tell_new(state, severities: list[str]) -> None:
@@ -1016,6 +1062,7 @@ FINDINGS_CAP = 1000  # shortcut: no paging, the list stops at 1000; page when an
 
 class Dismiss(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    until: date | None = None  # the last day it stays aside; none: until someone opens it again
 
 
 def letter(score: int | None) -> str | None:
@@ -1095,6 +1142,10 @@ async def _environments(session, ids: set[str]) -> tuple[dict[str, str], dict[st
 
 async def _scope(request: Request, session, environment: str | None):
     v = await view(request, session)
+    state = request.app.state
+    opened = await reopen_due(state, session, set(v.ids), state.clock())
+    if opened:  # the scan after this finds them already open, so tell now
+        await _tell_new(state, [RULES[rule].severity for _, rule in opened])
     env_of, envs = await _environments(session, v.ids)
     if environment is not None and environment not in envs:
         raise fail(404, "not_found", "This environment no longer exists.")
@@ -1215,6 +1266,7 @@ def finding_out(
         "environment_service": envs[env_id].service if env_id in envs else None,
         "found_at": iso(f.found_at), "dismissed_by": f.dismissed_by,
         "dismissed_at": iso(f.dismissed_at), "reason": f.reason,
+        "dismissed_until": f.dismissed_until.isoformat() if f.dismissed_until else None,
         "fixable": _fixer(f.rule, address) is not None,
         "saves_usd": f.saves_usd if f.rule in PRICED else None,
     }  # fmt: skip
@@ -1394,9 +1446,15 @@ async def dismiss(finding_id: str, body: Dismiss, request: Request, session: Ses
     f, r = await _finding(request, session, finding_id)
     if f.status != "open":
         raise fail(409, f.status, f"This finding is {f.status}; only an open one can be dismissed.")
-    return await _move(request, session, f, r, "infra_finding_dismiss", {"reason": body.reason},
+    now = request.app.state.clock()
+    # a day of slack each way: the browser counts its own local days, the server counts UTC
+    today = now.date()
+    if body.until is not None and not today < body.until <= today + timedelta(days=366):
+        raise fail(422, "bad_date", "Pick a day from tomorrow to a year ahead.")
+    return await _move(request, session, f, r, "infra_finding_dismiss",
+                       {"reason": body.reason, "until": body.until and body.until.isoformat()},
                        {"status": "dismissed", "reason": body.reason, "dismissed_by": actor_of(request),
-                        "dismissed_at": request.app.state.clock()})  # fmt: skip
+                        "dismissed_at": now, "dismissed_until": body.until})  # fmt: skip
 
 
 @router.post("/grade/findings/{finding_id}/reopen")
@@ -1413,7 +1471,13 @@ async def reopen(finding_id: str, request: Request, session: Session) -> dict:
         r,
         "infra_finding_reopen",
         {},
-        {"status": "open", "dismissed_by": None, "dismissed_at": None, "reason": None},
+        {
+            "status": "open",
+            "dismissed_by": None,
+            "dismissed_at": None,
+            "reason": None,
+            "dismissed_until": None,
+        },
     )
 
 

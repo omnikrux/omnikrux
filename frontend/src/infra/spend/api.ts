@@ -32,3 +32,16 @@ export const removeLimit = (id: string) => deleteEmpty(`${BASE}/${encodeURICompo
 export const useInvalidateSpend = () => { const c = useQueryClient(); return () => c.invalidateQueries({ queryKey: SPEND_KEY }); };
 
 export const money = (n: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: 2 }).format(n);
+
+export interface Move { name: string; now: number; before: number; change: number; state: "up" | "down" | "new" | "stopped" }
+export interface ChangeCurrency {
+  currency: string; now: number; before: number; services: Move[]; environments: Move[];
+  changes: { at: string; who: string; what: string; link: string }[];
+}
+export interface SpendChange {
+  period: "week" | "month"; from: string | null; to: string | null; before_from: string | null; before_to: string | null;
+  kept_since: string | null; currencies: ChangeCurrency[]; skipped: { id: string; name: string; message: string }[];
+}
+/** Why the bill changed: read from days already kept, so it never calls a billing address. */
+export const useSpendChange = (period: "week" | "month") =>
+  useQuery({ queryKey: [...SPEND_KEY, "change", period], queryFn: () => getJson<SpendChange>(`${BASE}/change?period=${period}`) });

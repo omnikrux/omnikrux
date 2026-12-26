@@ -1,11 +1,12 @@
 """Cloud's own tables: a local copy of what the clouds listed, read by search and the landing.
 Kept identical to the migrations in `migrations/versions/`; a later change is a new migration."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     Float,
     Index,
@@ -547,6 +548,7 @@ class Finding(Base):
     dismissed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dismissed_until: Mapped[date | None] = mapped_column(Date, nullable=True)  # last day put aside
     saves_usd: Mapped[float | None] = mapped_column(Float, nullable=True)  # a month, list price
 
     __table_args__ = (

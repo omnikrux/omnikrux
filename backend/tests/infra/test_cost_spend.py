@@ -4,11 +4,12 @@ import asyncio
 import gzip
 import io
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from omnikrux.cloud.http import CloudError
+from tests.infra.conftest import NOW
 
 AWS = {"kind": "aws_keys", "access_key_id": "AK", "secret_access_key": "s"}
 OCI = {"kind": "oci", "tenancy": "ocid1.tenancy.oc1..t", "regions": ["eu-frankfurt-1"]}
@@ -280,3 +281,165 @@ async def test_aws_source_set_and_remove_are_audited(billed):
     got = [a for a in billed.hub.audit if a["action"].startswith("infra_spend_source")]
     assert [a["action"] for a in got] == ["infra_spend_source_set", "infra_spend_source_remove"]
     assert all(a["name"] == "aws1" for a in got)
+
+
+# -- why the bill changed (L58) ----------------------------------------------------------------
+
+
+async def _keep(infra, account, currency, days, *, error=None):
+    """Stores billing days as a read would: days is {day: {(kind, name): amount}}."""
+    from omnikrux.infra.models import Spend, SpendSource
+
+    async with infra.app.state.sessionmaker() as s:
+        s.add(SpendSource(account_id=account, currency=currency, tried_at=NOW, error=error,
+                          fetched_at=None if error else NOW))  # fmt: skip
+        for day, items in days.items():
+            s.add_all(Spend(account_id=account, day=day, kind=k, name=n, amount=a)
+                      for (k, n), a in items.items())  # fmt: skip
+        await s.commit()
+
+
+def _days(start, count, per_day):
+    first = datetime.fromisoformat(start)
+    return {(first + timedelta(days=i)).date().isoformat(): per_day(i) for i in range(count)}
+
+
+def _bill(total, **services):
+    return {("total", ""): total} | {("service", k): v for k, v in services.items()}
+
+
+async def _change(infra, **query):
+    answer = await infra.client.get("/api/infra/spend/change", params=query)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def test_the_week_against_the_week_before_names_new_and_stopped(billed):
+    # data ends on 5 December: the billing data is two days late, so that day ends the period
+    days = _days("2026-11-01", 35, lambda i: _bill(10.0, shop=6.0, db=4.0))
+    for day in (
+        "2026-11-22",
+        "2026-11-23",
+        "2026-11-24",
+        "2026-11-25",
+        "2026-11-26",
+        "2026-11-27",
+        "2026-11-28",
+    ):
+        days[day] = _bill(10.0, shop=6.0, cache=4.0)  # the week before ran cache, not db
+    for day in ("2026-12-03", "2026-12-04", "2026-12-05"):
+        days[day] = _bill(16.0, shop=12.0, db=4.0)
+    await _keep(billed, "az1", "EUR", days)
+    out = await _change(billed, period="week")
+    assert (out["from"], out["to"]) == ("2026-11-29", "2026-12-05")
+    assert (out["before_from"], out["before_to"]) == ("2026-11-22", "2026-11-28")
+    assert out["kept_since"] == "2026-11-01"
+    assert [x["id"] for x in out["skipped"]] == ["aws1", "oci1"]  # nothing read yet
+    [eur] = out["currencies"]
+    assert (eur["currency"], eur["now"], eur["before"]) == ("EUR", 88.0, 70.0)
+    by = {s["name"]: s for s in eur["services"]}
+    assert by["shop"]["state"] == "up" and by["shop"]["change"] == 18.0
+    assert by["db"]["state"] == "new" and by["cache"]["state"] == "stopped"
+    assert by["cache"]["now"] == 0 and by["db"]["before"] == 0
+
+
+async def test_it_compares_only_the_days_it_has(billed):
+    await _keep(billed, "az1", "EUR", _days("2026-11-25", 11, lambda i: _bill(10.0)))  # to 5 Dec
+    out = await _change(billed, period="week")
+    assert out["kept_since"] == "2026-11-25"
+    # the week before is cut to 25 to 28 November and this week to the same number of days
+    assert (out["before_from"], out["before_to"]) == ("2026-11-25", "2026-11-28")
+    assert (out["from"], out["to"]) == ("2026-12-02", "2026-12-05")
+    assert out["currencies"][0]["now"] == out["currencies"][0]["before"] == 40.0
+    await _keep(
+        billed, "oci1", "USD", _days("2026-12-01", 5, lambda i: _bill(1.0))
+    )  # no week before
+    nothing = await _change(billed, period="week", account="oci1")
+    assert nothing["from"] is None and nothing["currencies"] == []
+    assert nothing["kept_since"] == "2026-12-01"
+
+
+async def test_this_month_so_far_against_the_same_days_of_last_month(billed):
+    await _keep(
+        billed, "az1", "EUR", _days("2026-11-01", 35, lambda i: _bill(1.0 if i < 30 else 3.0))
+    )
+    out = await _change(billed, period="month")
+    assert (out["from"], out["to"]) == ("2026-12-01", "2026-12-05")
+    assert (out["before_from"], out["before_to"]) == ("2026-11-01", "2026-11-05")
+    assert (out["currencies"][0]["now"], out["currencies"][0]["before"]) == (15.0, 5.0)
+
+
+async def test_two_currencies_are_never_added_and_a_failed_account_is_left_out(billed):
+    await _keep(billed, "az1", "EUR", _days("2026-11-20", 16, lambda i: _bill(2.0)))
+    await _keep(billed, "oci1", "USD", _days("2026-11-20", 16, lambda i: _bill(5.0)))
+    await _keep(billed, "aws1", "USD", _days("2026-11-20", 16, lambda i: _bill(100.0)),
+                error={"code": "x", "message": "That bucket was not found."})  # fmt: skip
+    out = await _change(billed, period="week")
+    assert [(c["currency"], c["now"]) for c in out["currencies"]] == [("EUR", 14.0), ("USD", 35.0)]
+    assert out["skipped"] == [
+        {"id": "aws1", "name": "Shop AWS", "message": "That bucket was not found."}
+    ]
+    assert all(c["now"] < 100 for c in out["currencies"])
+
+
+async def test_applies_in_the_same_days_are_listed_without_a_cause(billed):
+    from omnikrux.infra.models import Environment, History
+
+    await _keep(billed, "az1", "EUR", _days("2026-11-20", 16, lambda i: _bill(2.0)))
+    async with billed.app.state.sessionmaker() as s:
+        s.add(Environment(id="e1", service="shop", name="prod", definitions=[], created_at=NOW))
+        for kind, day in (("apply", 3), ("apply", 20), ("plan", 3)):
+            at = NOW.replace(month=12 if day < 10 else 11, day=day)
+            s.add(History(id=f"h{kind}{day}", environment_id="e1", kind=kind, actor="Ana",
+                          started_at=at, finished_at=at, result="done"))  # fmt: skip
+        await s.commit()
+    [eur] = (await _change(billed, period="week"))["currencies"]
+    assert [(c["who"], c["what"]) for c in eur["changes"]] == [
+        ("Ana", "Applied changes to shop/prod")
+    ]
+    assert eur["changes"][0]["link"] == "#/infra/canvas/service/shop/prod"
+
+
+async def test_a_read_replaces_the_days_it_read_keeps_older_ones_and_costs_no_extra_call(billed):
+    old_day, window_day = "2026-10-01", "2026-12-02"
+    await _keep(billed, "az1", "EUR", {old_day: _bill(9.0), window_day: _bill(999.0)})
+    await refresh(billed)  # the Azure read corrects 2 December and does not touch 1 October
+    from sqlalchemy import select
+
+    from omnikrux.infra.models import Spend
+
+    async with billed.app.state.sessionmaker() as s:
+        rows = {
+            (r.day, r.kind): r.amount
+            for r in await s.scalars(select(Spend).where(Spend.account_id == "az1"))
+        }
+    assert rows[old_day, "total"] == 9.0 and ("2026-12-02", "total") not in rows
+    assert rows["2026-12-05", "total"] == 5.0
+    asked = len(billed.bills.asked)
+    await _change(billed, period="week")
+    await _change(billed, period="month")
+    assert len(billed.bills.asked) == asked  # the page reads kept days, never the billing address
+
+
+async def test_a_new_currency_drops_the_days_kept_in_the_old_one(billed):
+    old_day = "2026-10-01"
+    await _keep(
+        billed, "az1", "USD", {old_day: _bill(9.0)}
+    )  # kept in dollars, the cloud now says EUR
+    await refresh(billed)
+    from sqlalchemy import select
+
+    from omnikrux.infra.models import Spend
+
+    async with billed.app.state.sessionmaker() as s:
+        days = {r.day for r in await s.scalars(select(Spend).where(Spend.account_id == "az1"))}
+    assert old_day not in days and "2026-12-05" in days
+
+
+async def test_one_account_whose_billing_stopped_does_not_freeze_the_others(billed):
+    await _keep(billed, "az1", "EUR", _days("2026-11-20", 17, lambda i: _bill(2.0)))  # to 6 Dec
+    await _keep(billed, "oci1", "USD", _days("2026-08-01", 20, lambda i: _bill(5.0)))  # stopped
+    out = await _change(billed, period="week")
+    assert out["to"] == "2026-12-03"  # never more than 4 days before today
+    eur = next(c for c in out["currencies"] if c["currency"] == "EUR")
+    assert eur["now"] == 14.0
