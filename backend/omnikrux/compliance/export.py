@@ -18,7 +18,7 @@ from sqlalchemy import select
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import FORMULA_START, actor_of
 from omnikrux.compliance import alerting, changes, isms, library, scan
-from omnikrux.compliance.models import Evidence, Record
+from omnikrux.compliance.models import Evidence, Framework, FrameworkItem, Record
 from omnikrux.compliance.router import ROLES, fail, refuse_cross_origin
 from omnikrux.security.identity import identity_of, require
 from omnikrux.security.secrets import SecretBox
@@ -183,6 +183,18 @@ def build(out, layout: str, found: dict, soa: list) -> None:
         out.writestr("statement-of-applicability.csv", _csv(header, rows))
 
 
+def add_frameworks(out, own: list[tuple[str, list]]) -> None:
+    """One CSV per own framework: its items and the controls that meet them."""
+    for n, (title, items) in enumerate(own, start=1):
+        rows = [[i.ref, i.title, i.text or "", " ".join(i.controls) or "not mapped"] for i in items]
+        out.writestr(f"own-frameworks/{n}.csv", _csv(["ref", "title", "text", "controls"], rows))
+    if own:
+        names = "".join(
+            f"{n}.csv is {' '.join(title.split())}\n" for n, (title, _) in enumerate(own, start=1)
+        )
+        out.writestr("own-frameworks/README.txt", names)
+
+
 @router.get("/export")
 async def export(
     request: Request, period: str, layout: Literal["iso", "soc2"] = "iso"
@@ -194,6 +206,11 @@ async def export(
         found = await isms.gather(session, start, end)
         answered = await session.scalars(select(Record).where(Record.kind == "soa"))
         soa = [r.fields for r in answered]
+        own = [
+            (f.title, list(await session.scalars(select(FrameworkItem)
+                .where(FrameworkItem.framework_id == f.id).order_by(FrameworkItem.position))))
+            for f in await session.scalars(select(Framework).order_by(Framework.created_at))
+        ]  # fmt: skip
     records, chain = await _audit_records(request, start, end)
     log, changed = await _changes(request, start, end)
     name = row.fields["title"]
@@ -208,6 +225,7 @@ async def export(
                     if blob is not None:  # deleted since the export began
                         await asyncio.to_thread(add_file, out, layout, e, blob, box)
             await asyncio.to_thread(build, out, layout, found, soa)
+            await asyncio.to_thread(add_frameworks, out, own)
             if log is not None:
                 await asyncio.to_thread(add_changes, out, layout, log)
             if chain is None:

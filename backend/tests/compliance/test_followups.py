@@ -142,7 +142,7 @@ async def test_an_owner_is_asked_once_a_day_and_reminded_of_a_late_task(comp, ap
     clock(comp, NOW + timedelta(days=7))
     await reminders.remind(state)
     assert [n["title"] for n in comp.hub.notices] == [
-        "Reminder: 1 person has a policy to accept or a task past due: Bob Builder"
+        "Reminder: 1 person has a task past due: Bob Builder"
     ]
 
 

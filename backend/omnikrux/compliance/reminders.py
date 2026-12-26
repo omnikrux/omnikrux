@@ -15,6 +15,8 @@ from omnikrux.compliance.models import Ack, Reminder, Task, utc
 log = logging.getLogger(__name__)
 REPEAT = timedelta(days=7)
 UNNAMED = "someone not signed in yet"
+NOOWNER = "no owner"
+WHAT = {"policy": "a policy to accept", "task": "a task past due", "review": "a review past due"}
 
 
 async def waiting(state: Any) -> dict[tuple[str, str], str] | None:
@@ -33,6 +35,7 @@ async def waiting(state: Any) -> dict[tuple[str, str], str] | None:
         acks = {(a.item, a.version, a.person_id) for a in await session.scalars(select(Ack))}
         late = await session.scalars(select(Task).where(Task.done_at.is_(None), Task.due < today))
         owners = [(t.id, t.owner.strip(), t.owner_id) for t in late if (t.owner or "").strip()]
+        reviews = await isms.late_reviews(session, today)
     wanted = [
         v for i, v in versions.items() if i in docs and i != isms.DESCRIPTION.id
     ]  # fmt: skip
@@ -50,10 +53,27 @@ async def waiting(state: Any) -> dict[tuple[str, str], str] | None:
         person = owner_id or by_name.get(owner.casefold())
         name = (users.get(person, {}).get("name") if person else None) or owner
         out[person or f"owner:{owner.casefold()}", f"task:{task}"] = name
+    for r in reviews:  # one line in the shared notice, whoever the owner is
+        person = r.owner_id or by_name.get((r.owner or "").strip().casefold())
+        name = (users.get(person, {}).get("name") if person else None) or (r.owner or "").strip()
+        out[person or (f"owner:{name.casefold()}" if name else "no-owner"), r.key] = name or NOOWNER
     return out
 
 
-def _title(names: list[str]) -> str:
+def _what(items: set[str]) -> str:
+    kinds = [
+        k for k in WHAT if any(i.startswith(k) for i in items)
+    ]  # "review-..." starts with review
+    parts = [WHAT[k] for k in kinds]
+    return ", ".join(parts[:-1]) + " or " + parts[-1] if len(parts) > 1 else parts[0]
+
+
+def _title(names: list[str], items: set[str]) -> str:
+    what = _what(items)
+    orphans = names.count(NOOWNER)
+    names = [n for n in names if n != NOOWNER]
+    if not names:
+        return f"Reminder: {what} has no owner"
     one = len(names) == 1
     who = "1 person has" if one else f"{len(names)} people have"
     named = sorted(n for n in names if n != UNNAMED)
@@ -61,8 +81,9 @@ def _title(names: list[str]) -> str:
     more = len(names) - len(named[:3])
     if shown and more:
         shown += f" and {more} more"
-    title = f"Reminder: {who} a policy to accept or a task past due"
-    return f"{title}: {shown}"[:200] if shown else title
+    title = f"Reminder: {who} {what}"
+    title = f"{title}: {shown}" if shown else title
+    return (title + " (and some with no owner)" if orphans else title)[:200]
 
 
 async def remind(state: Any) -> None:
@@ -79,7 +100,10 @@ async def remind(state: Any) -> None:
     due = {p for k, p in keys.items() if k not in sent or now - sent[k] >= REPEAT}
     names = {person: name for (person, _), name in open_now.items() if person in due}
     if due and not await scan.notify(
-        state, _title(list(names.values())), "/#/compliance/mine", "info"
+        state,
+        _title(list(names.values()), {i for p, i in open_now if p in due}),
+        "/#/compliance/mine",
+        "info",
     ):
         return  # not marked as sent: the next hour tries again
     async with state.writing, state.sessionmaker() as session:
