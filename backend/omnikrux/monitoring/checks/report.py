@@ -1,13 +1,14 @@
 """The monthly uptime mail (M29). On the 1st after 08:00 UTC, and on any start up to the 7th, last
 month's numbers go out once through an email contact point. The month is marked as sent before
-the mail goes out, in one update, so two starts at the same moment send one."""
+the mail goes out, in one update, so two starts at the same moment send one. A mail nobody got
+is tried again once a UTC day (3 tries a round) up to the 7th; one some got counts as sent."""
 
 from __future__ import annotations
 
 import asyncio
 import html
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select, update
@@ -75,6 +76,9 @@ def build(cp, month: str, rows: list[dict]):
 class UptimeReport:
     def __init__(self, services: MonitoringServices) -> None:
         self._services = services
+        self._failed_day: date | None = (
+            None  # the UTC day of the last failed round; a restart tries again
+        )
 
     async def get(self) -> dict:
         async with self._services.sessionmaker() as session:
@@ -118,12 +122,15 @@ class UptimeReport:
         if on and before["last_sent"] is None:
             values["last_sent"] = previous_month(at)  # the first mail is for the month that ends
         await self._save(**values)
+        self._failed_day = None  # new settings: the next tick may try
 
     async def tick(self, at: datetime) -> None:
         """Called every few seconds by the check runner; never raises."""
         try:
             if at.day > UNTIL_DAY or (at.day == 1 and at.hour < FROM_HOUR):
                 return
+            if self._failed_day == at.date():
+                return  # a failed month is tried again once a day, not every few seconds
             month = previous_month(at)
             async with self._services.sessionmaker.begin() as session:
                 before = await session.scalar(
@@ -139,35 +146,53 @@ class UptimeReport:
                     .values(last_sent=month, last_error=None)
                 )
             if done.rowcount:
-                problem = await self.send(month, at)
-                if problem:  # not sent: the next start up to the 7th tries again
-                    await self._save(last_sent=before)
+                try:
+                    problem, counted = await self.send(month, at)
+                except BaseException:  # also a shutdown: the month was not sent
+                    await self._unclaim(month, before, at)
+                    raise
+                if problem and not counted:  # nobody got it: tomorrow, up to the 7th
+                    await self._unclaim(month, before, at)
         except Exception:
             log.exception("The monthly uptime mail failed in a way that was not expected")
 
-    async def send(self, month: str, at: datetime) -> str | None:
-        """Sends `month` now. None when it went (or nothing needed to go), else the words."""
+    async def _unclaim(self, month: str, before: str | None, at: datetime) -> None:
+        """Gives the month back, unless the settings changed it meanwhile."""
+        self._failed_day = at.date()
+        async with self._services.sessionmaker.begin() as session:
+            await session.execute(
+                update(CheckReportRow)
+                .where(CheckReportRow.id == 1, CheckReportRow.last_sent == month)
+                .values(last_sent=before)
+            )
+
+    async def send(self, month: str, at: datetime, tries: int = TRIES) -> tuple[str | None, bool]:
+        """Sends `month` now: (None, True) when it went or nothing needed to go, else the words and
+        whether the month counts as sent anyway (some recipients got it)."""
         async with self._services.sessionmaker() as session:
             row = await session.scalar(select(CheckReportRow).where(CheckReportRow.id == 1))
         try:
             cp = await self._services.contact_points.get(row.contact_point_id if row else "")
         except UnknownContactPoint:
             await self._save(on=False, contact_point_id=None, last_error=GONE)
-            return GONE
+            return GONE, False
         rows = await self._services.checks.uptime(month, at)
         if not rows:
-            return None  # no website checks: nothing to say
+            return None, True  # no website checks: nothing to say
         message = build(cp, month, rows)
         problem = ""
-        for attempt in range(TRIES):
+        counted = False
+        for attempt in range(tries):
             try:
                 await self._services.senders.send_email(cp, message)
                 await self._save(last_error=None)
-                return None
+                return None, True
             except DeliveryFailed as exc:
-                problem = str(exc)
-            if attempt + 1 < TRIES:
+                problem, counted = str(exc), exc.delivered_some
+                if not exc.retry or exc.delivered_some:
+                    break
+            if attempt + 1 < tries:
                 await asyncio.sleep(RETRY_WAIT)
         problem = f"The monthly mail could not be sent: {problem}"[:300]
         await self._save(last_error=problem)
-        return problem
+        return problem, counted

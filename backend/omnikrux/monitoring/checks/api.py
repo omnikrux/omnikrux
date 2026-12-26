@@ -381,7 +381,7 @@ async def send_report(request: Request) -> dict:
     if saved["contact_point_id"] is None:
         raise _fail(409, "no_contact_point", saved["last_error"] or "Pick a contact point first.")
     at = now()
-    problem = await report.send(previous_month(at), at)
+    problem, _ = await report.send(previous_month(at), at, tries=1)  # the user can press again
     if problem:
         raise _fail(502, "not_sent", problem)
     return await report.get()
@@ -398,6 +398,10 @@ async def import_checks(body: ImportIn, request: Request) -> dict:
     """All or nothing. One that is already there (same name and address; a job: same name) is
     left out and counted, so the same file twice adds nothing. A job's new address is in the
     answer once, here."""
+    if any(c.through_id for c in body.checks):
+        raise _fail(
+            422, "no_through", "An import cannot set which check a website is reached through."
+        )
     store = _store(request)
     have = {(r.name, r.url if r.kind == "web" else "") for r in await store.list()}
     fresh = []

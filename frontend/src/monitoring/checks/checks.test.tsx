@@ -228,7 +228,7 @@ describe("jobs", () => {
 
 describe("Uptime and Kuma import", () => {
   it("shows a month with since, down time and the monthly mail", async () => {
-    const row = { id: "c1", name: "Main site", percent: 99.99, down_seconds: 600, planned_seconds: 300, measured_percent: 61, since: "2027-05-20", incidents: 1, longest_seconds: 600 };
+    const row = { id: "c1", name: "Main site", percent: 99.99, down_seconds: 600, planned_seconds: 300, measured_percent: 61.96, since: "2027-05-20", incidents: 1, longest_seconds: 600 };
     const { calls } = setup("operator", [check()], {}, {
       "GET /api/monitoring/checks/uptime?month=2027-01": () => json([row]),
       [`GET /api/monitoring/checks/uptime?month=${new Date().toISOString().slice(0, 7)}`]: () => json([row]),

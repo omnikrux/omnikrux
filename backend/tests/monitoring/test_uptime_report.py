@@ -80,25 +80,101 @@ async def test_the_month_is_marked_and_no_checks_send_nothing(monitoring_app, se
     assert sent == [] and (await http.get(REPORT)).json()["last_sent"] == "2027-01"
 
 
-async def test_a_mail_that_fails_is_tried_three_times_then_shown(monitoring_app, monkeypatch):
-    http, app = monitoring_app
-    await one_check(app)
-    await turned_on(http, app)
+async def failing(app, monkeypatch, **kw):
+    """A sender that always fails; returns the list of tries."""
     tries = []
 
     async def deliver(cp, message):
         tries.append(1)
-        raise DeliveryFailed("The mail server did not answer")
+        raise DeliveryFailed("The mail server did not answer", **kw)
 
     monkeypatch.setattr(app.state.monitoring.senders.senders["email"], "deliver", deliver)
     monkeypatch.setattr(report, "RETRY_WAIT", 0)
-    await app.state.monitoring.uptime_report.tick(t(2))
+    return tries
+
+
+async def test_a_failed_mail_makes_one_round_a_day_not_one_every_few_seconds(
+    monitoring_app, monkeypatch
+):
+    http, app = monitoring_app
+    await one_check(app)
+    await turned_on(http, app)
+    tries = await failing(app, monkeypatch)
+    r = app.state.monitoring.uptime_report
+    for s in range(0, 30, 5):  # the runner ticks every 5 seconds
+        await r.tick(t(2).replace(second=s))
     assert len(tries) == 3
     shown = (await http.get(REPORT)).json()
     assert shown["last_sent"] == "2026-12" and "did not answer" in shown["last_error"]
-    # still due: the next start tries again, and a mail that goes marks the month
-    await app.state.monitoring.uptime_report.tick(t(3))
+    await r.tick(t(3))  # the next day tries again
     assert len(tries) == 6
+    await r.tick(t(8))  # but never after the 7th
+    assert len(tries) == 6
+
+
+async def test_a_mail_some_recipients_got_counts_as_sent_and_is_not_sent_again(
+    monitoring_app, monkeypatch
+):
+    http, app = monitoring_app
+    await one_check(app)
+    await turned_on(http, app)
+    tries = await failing(app, monkeypatch, retry=False, delivered_some=True)
+    r = app.state.monitoring.uptime_report
+    await r.tick(t(2))
+    await r.tick(t(3))
+    assert len(tries) == 1
+    shown = (await http.get(REPORT)).json()
+    assert shown["last_sent"] == "2027-01" and "did not answer" in shown["last_error"]
+
+
+async def test_a_mail_that_cannot_be_retried_is_tried_once_that_day(monitoring_app, monkeypatch):
+    http, app = monitoring_app
+    await one_check(app)
+    await turned_on(http, app)
+    tries = await failing(app, monkeypatch, retry=False)
+    r = app.state.monitoring.uptime_report
+    await r.tick(t(2))
+    await r.tick(t(2, 10))
+    assert len(tries) == 1
+    assert (await http.get(REPORT)).json()["last_sent"] == "2026-12"
+    await r.tick(t(3))
+    assert len(tries) == 2
+
+
+async def test_two_ticks_while_a_send_waits_between_tries_make_one_round(
+    monitoring_app, monkeypatch
+):
+    http, app = monitoring_app
+    await one_check(app)
+    await turned_on(http, app)
+    tries = await failing(app, monkeypatch)
+    monkeypatch.setattr(report, "RETRY_WAIT", 0.05)
+    r = app.state.monitoring.uptime_report
+    await asyncio.gather(r.tick(t(2)), r.tick(t(2)), r.tick(t(2)))
+    assert len(tries) == 3
+
+
+async def test_an_unexpected_error_gives_the_month_back(monitoring_app, monkeypatch):
+    http, app = monitoring_app
+    await one_check(app)
+    await turned_on(http, app)
+
+    async def boom(cp, message):
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(app.state.monitoring.senders, "send_email", boom)
+    await app.state.monitoring.uptime_report.tick(t(2))
+    assert (await http.get(REPORT)).json()["last_sent"] == "2026-12"
+
+
+async def test_send_now_makes_one_try(monitoring_app, monkeypatch):
+    http, app = monitoring_app
+    await one_check(app)
+    cp = (await http.post(BASE, json=email_body())).json()["id"]
+    await http.put(REPORT, json={"on": False, "contact_point_id": cp})
+    tries = await failing(app, monkeypatch)
+    r = await http.post(f"{REPORT}/send")
+    assert r.status_code == 502 and len(tries) == 1
 
 
 async def test_a_deleted_contact_point_turns_it_off_and_says_so(monitoring_app, sent):

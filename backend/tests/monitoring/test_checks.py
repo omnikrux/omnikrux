@@ -765,3 +765,11 @@ async def test_an_import_with_the_same_row_twice_adds_it_once(monitoring_app):
     row = body(name="Twice", url="https://twice.test")
     answer = (await http.post(f"{API}/import", json={"checks": [row, row]})).json()
     assert (len(answer["added"]), answer["skipped"]) == (1, 1)
+
+
+async def test_an_import_refuses_a_row_that_names_a_check_to_go_through(monitoring_app):
+    http, _ = monitoring_app
+    row = body(name="Through", url="https://through.test", through_id="abc")
+    refused = await http.post(f"{API}/import", json={"checks": [row]})
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "no_through")
+    assert (await http.get(API)).json() == []
