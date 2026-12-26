@@ -6,6 +6,7 @@ import { SignedIn } from "../../api/session";
 import { grantsFixture } from "../../test/grants";
 import { bothRunning, hubApp, hubFixture } from "../../test/hubApps";
 import { IncidentsTab } from "./IncidentsTab";
+import { StatusPageSettings } from "./StatusPageSettings";
 import { stateWords, takeAction, timeWords } from "./words";
 import type { IncidentDetail } from "./api";
 
@@ -286,4 +287,58 @@ describe("the On call link", () => {
     expect(link.getAttribute("href")).toBe("#/calendar/on-call");
     expect(screen.getByRole("link", { name: "Open the page" }).getAttribute("href")).toBe("#/incidents");
   }, 15000);
+});
+
+describe("the public status page", () => {
+  it("an Operator switches an incident on with a public text", async () => {
+    const one = inc({ status_page: true, on_status_page: false, public_text: null });
+    const { calls } = setup("operator", { "PUT /api/monitoring/incidents/i1/status-page": () => json({ ...one, on_status_page: true }) }, one);
+    const u = userEvent.setup();
+    await u.click(await screen.findByLabelText("Show on the status page"));
+    expect(screen.getByText("Write what the public reads before you show it.")).toBeTruthy();
+    await u.type(screen.getByLabelText(/What the public reads/), "Payments are slow.");
+    await u.click(screen.getByRole("button", { name: "Save for the status page" }));
+    await screen.findByText("Saved.");
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ show: true, text: "Payments are slow." });
+  });
+
+  it("asks nothing while the page is not set up, and nothing of a Viewer", async () => {
+    setup("operator", {}, inc({ status_page: false }));
+    await screen.findByText(/Posted in/);
+    expect(screen.queryByLabelText("Show on the status page")).toBeNull();
+    cleanup();
+    setup("viewer", {}, inc({ status_page: true }));
+    await screen.findByText(/Posted in/);
+    expect(screen.queryByLabelText("Show on the status page")).toBeNull();
+  });
+
+  it("chooses nothing by itself, asks for a public name, and previews the file in a sandbox", async () => {
+    const sent: unknown[] = [];
+    let saved: unknown = { title: null, checks: [] };
+    grantsFixture.current = [{ app: "monitoring", role: "admin", scope: null }];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/monitoring/status-page" && init?.method === "PUT") { saved = JSON.parse(String(init.body)); sent.push(saved); return Promise.resolve(json(saved)); }
+      if (url === "/api/monitoring/status-page") return Promise.resolve(json(saved));
+      if (url === "/api/monitoring/status-page/file") return Promise.resolve(new Response("<h1>Shop status</h1>"));
+      if (url === "/api/monitoring/checks") return Promise.resolve(json([{ id: "c1", kind: "web", name: "int-checkout" }, { id: "j1", kind: "job", name: "nightly job" }]));
+      return Promise.resolve(json({ detail: { code: "not_found", message: "no" } }, 404));
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><StatusPageSettings /></QueryClientProvider>);
+    const u = userEvent.setup();
+    const tick = await screen.findByLabelText<HTMLInputElement>("int-checkout");
+    expect(tick.checked).toBe(false);
+    expect(screen.queryByText("nightly job")).toBeNull();
+    await u.type(screen.getByLabelText("Page title"), "Shop status");
+    await u.click(tick);
+    const button = screen.getByRole("button", { name: "Set up status page" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await u.type(screen.getByLabelText("Public name for int-checkout"), "Checkout");
+    await u.click(button);
+    const frame = await screen.findByTitle("Preview of the status page file");
+    expect(frame.getAttribute("sandbox")).toBe("");
+    expect(frame.getAttribute("srcdoc")).toBe("<h1>Shop status</h1>");
+    expect(sent).toEqual([{ title: "Shop status", checks: [{ id: "c1", name: "Checkout" }] }]);
+    expect(document.querySelector("code")?.textContent).toContain('Authorization: Bearer YOUR_READ_TOKEN');
+  });
 });

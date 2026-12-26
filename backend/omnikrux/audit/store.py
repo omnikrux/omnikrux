@@ -103,6 +103,8 @@ Action = Literal[
     "incident_severity",
     "incident_close",
     "incident_settings",
+    "incident_status_page",
+    "status_page",
     "check_add",
     "check_change",
     "check_remove",

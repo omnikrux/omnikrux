@@ -71,6 +71,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["incident_severity", "Changed how bad an incident is"],
   ["incident_close", "Closed an incident"],
   ["incident_settings", "Changed the incident settings"],
+  ["incident_status_page", "Changed what an incident says on the status page"],
+  ["status_page", "Changed the public status page"],
   ["check_add", "Added a website check"],
   ["check_change", "Changed a website check"],
   ["check_remove", "Removed a website check"],
@@ -318,7 +320,7 @@ export function recordActionLabel(r: Pick<AuditRecord, "app" | "action" | "detai
 /** What Monitoring's records act on, in words (the record's kind key is the object in the singular). */
 export const MONITORING_KINDS: Record<string, string> = {
   source: "Source", project: "Project", group: "Group", dashboard: "Dashboard", alert_rule: "Alert rule",
-  contact_point: "Contact point", silence: "Silence", incident: "Incident", check: "Website check", loki_rule: "Loki rule", grafana: "Grafana connection",
+  contact_point: "Contact point", silence: "Silence", incident: "Incident", status_page: "Status page", check: "Website check", loki_rule: "Loki rule", grafana: "Grafana connection",
 };
 
 /** The kind key as one thing: "deployments.apps" -> "deployment". */

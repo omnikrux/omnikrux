@@ -12,7 +12,7 @@ import { ago } from "../../features/shell/NoticeBell";
 import { clockTime } from "../alerts/page/words";
 import { durationWords } from "../alerts/format";
 import {
-  useAddNote, useClose, useIncident, useSetSeverity, useTake, type IncidentDetail, type IncidentError, type Severity,
+  useAddNote, useClose, useIncident, useSetPublic, useSetSeverity, useTake, type IncidentDetail, type IncidentError, type Severity,
 } from "./api";
 import { ChangesBefore } from "./Before";
 import { EVENT_WORDS, NO_ROLE, SEVERITY_WORDS, stateWords, takeAction, timeWords } from "./words";
@@ -20,6 +20,7 @@ import v from "../alerts/silences/Silences.module.css";
 import s from "./Incidents.module.css";
 
 export const NOTE_MAX = 2000;
+const PUBLIC_MAX = 1000;
 export const STILL_FIRING = "This alert is still firing. Closing the incident does not stop it. A new one opens only if it goes back to OK and fires again.";
 export const GONE = "That incident is not there. Go back to the list.";
 
@@ -159,6 +160,8 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
         )}
       </div>
 
+      {operator && i.status_page && <OnStatusPage key={i.id} i={i} />}
+
       <ChangesBefore openedAt={i.opened_at} />
 
       {closing && (
@@ -172,5 +175,37 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
         </DeleteReviewDialog>
       )}
     </>
+  );
+}
+
+/** M25: whether strangers read about this incident, and in which words. Off by default. */
+function OnStatusPage({ i }: { i: IncidentDetail }) {
+  const save = useSetPublic();
+  const [show, setShow] = useState(i.on_status_page ?? false);
+  const [text, setText] = useState(i.public_text ?? "");
+  const [saved, setSaved] = useState(false);
+  const ok = !show || text.trim().length > 0;
+  return (
+    <form className={`${s.section} ${s.noteForm}`} aria-label="Status page" onSubmit={(e) => {
+      e.preventDefault();
+      if (ok && !save.isPending) save.mutate({ id: i.id, show, text }, { onSuccess: () => setSaved(true) });
+    }}>
+      <h3 className={s.sectionTitle}>Status page</h3>
+      <label className={s.check}>
+        <input type="checkbox" checked={show} onChange={(e) => { setSaved(false); setShow(e.target.checked); }} />
+        <span>Show on the status page</span>
+      </label>
+      <label className={v.field}>
+        <span className={v.label}>What the public reads</span>
+        <textarea className={v.input} rows={3} maxLength={PUBLIC_MAX} value={text} onChange={(e) => { setSaved(false); setText(e.target.value); }} />
+        <span className={v.hint}>Only this text and when the incident began and ended go into the file. Nothing else about it does.</span>
+      </label>
+      {!ok && <p className={v.fieldError}>Write what the public reads before you show it.</p>}
+      {save.isError && <p className={v.formError} role="alert">{save.error.message}</p>}
+      <div className={s.buttons}>
+        <button type="submit" className={v.secondary} aria-disabled={!ok || save.isPending || undefined}>{save.isPending ? "Saving…" : "Save for the status page"}</button>
+        {saved && <span className={v.keyHint} role="status">Saved.</span>}
+      </div>
+    </form>
   );
 }

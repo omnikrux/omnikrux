@@ -11,6 +11,7 @@ import { staleWords } from "../alerts/page/words";
 import { listIncidents, useIncidentList, useOpenIncident, type Incident, type IncidentPage as Page, type Severity } from "./api";
 import { IncidentPage } from "./IncidentPage";
 import { IncidentSettings } from "./IncidentSettings";
+import { StatusPageSettings } from "./StatusPageSettings";
 import { NOBODY_TOLD_OTHERS, NO_INCIDENTS, SEVERITY_WORDS, stateWords, timeWords } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "./Incidents.module.css";
@@ -86,6 +87,7 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
   const openList = useIncidentList("open");
   const closedList = useIncidentList("closed");
   const [creating, setCreating] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
   const [draft, setDraft] = useState<{ n: number; fill: IncidentDraft }>({ n: 0, fill: {} });
   const [older, setOlder] = useState<{ items: Incident[]; next: string | null; base: string | undefined } | null>(null);
   const [olderError, setOlderError] = useState<string | null>(null);
@@ -184,6 +186,12 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
         <details ref={settingsRef} className={v.fold}>
           <summary className={v.foldTitle}>Settings</summary>
           <IncidentSettings />
+        </details>
+      )}
+      {admin && (
+        <details className={v.fold} onToggle={(e) => setStatusOpen(e.currentTarget.open)}>
+          <summary className={v.foldTitle}>Status page</summary>
+          {statusOpen && <StatusPageSettings />}
         </details>
       )}
     </section>

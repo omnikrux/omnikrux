@@ -11,6 +11,13 @@ export function MonitoringSettings() {
         </SettingsRow>
       </SettingsCard>
     </SettingsSection>
+    <SettingsSection title="Status page" hint="One file for people outside, on a web host of your own.">
+      <SettingsCard padded={false}>
+        <SettingsRow title="Public status page" hint="Open Incidents and choose Status page. Off until an admin sets it up.">
+          <a className={a.go} href="#/monitoring/incidents">Open Incidents</a>
+        </SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
     <SettingsSection title="Alerts" hint="Where an alert or a reminder is sent.">
       <SettingsCard padded={false}>
         <SettingsRow title="Monitoring alerts" hint="They go to the contact points of Monitoring's own Alertmanager. Open Alerts and choose Contact points.">

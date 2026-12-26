@@ -22,6 +22,7 @@ from omnikrux.monitoring.roles import check_role
 from omnikrux.monitoring.servers.api import router as servers_router
 from omnikrux.monitoring.sources.api import finding_router
 from omnikrux.monitoring.sources.api import router as sources_router
+from omnikrux.monitoring.status_page import router as status_page_router
 from omnikrux.monitoring.transfer.api import router as transfer_router
 from omnikrux.monitoring.transfer.importing import router as import_router
 from omnikrux.monitoring.transfer.update import router as update_router
@@ -55,6 +56,7 @@ adopt(dashboards_router)
 adopt(explore_router)
 adopt(alerts_router)
 adopt(incidents_router)
+adopt(status_page_router)
 adopt(checks_router)
 adopt(servers_router)
 adopt(install_router)
