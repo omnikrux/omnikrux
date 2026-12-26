@@ -104,7 +104,7 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
       <div className={s.section}>
         <h3 className={s.sectionTitle}>Who has it</h3>
         <div className={s.buttons}>
-          <span>{i.state === "taken" && i.taken_by ? i.taken_by : fixed ? "Closed" : "Nobody yet"}</span>
+          <span>{i.taken_by ? (fixed ? `${i.taken_by} had it` : i.taken_by) : fixed ? "Closed" : "Nobody yet"}</span>
           {action && (
             <button type="button" className={action === "take" ? v.primary : v.secondary} aria-disabled={take.isPending || undefined}
               onClick={() => { if (!take.isPending) doTake(); }}>
@@ -136,7 +136,8 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
           <ol className={s.timeline} aria-label="What happened">
             {i.events.map((e) => (
               <li key={e.id} className={s.event}>
-                <p className={s.eventText}>{e.text}</p>
+                {/* the fired text of a website says its times in UTC; the facts below it show them in the person's time */}
+                <p className={s.eventText}>{e.kind === "fired" && i.proof?.failing_since ? i.title : e.text}</p>
                 <p className={s.eventWhen}>{EVENT_WORDS[e.kind] ?? e.kind}, {clockTime(e.at)}{e.who ? `, ${e.who}` : ""}</p>
               </li>
             ))}

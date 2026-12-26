@@ -414,7 +414,8 @@ class FiringOut(BaseModel):
     silenced: int  # of the firing instances, how many a silence mutes (they still fire)
     summary: str
     where: str
-    quiet: str | None = None  # "Quiet: <window> until <time>" when a maintenance window mutes it
+    quiet: str | None = None  # "Quiet: <window>" when a maintenance window mutes it
+    quiet_until: datetime | None = None
 
 
 class EngineOut(BaseModel):
@@ -1836,9 +1837,9 @@ async def read_overview(services: MonitoringServices) -> OverviewOut:
                     )
                 )
             project = names.project(target.project_id)
-            quiet = next(
+            quiet_silence = next(
                 (
-                    s.comment
+                    s
                     for s in active
                     if muted
                     and s.id.startswith("quiet:")
@@ -1848,7 +1849,8 @@ async def read_overview(services: MonitoringServices) -> OverviewOut:
             )
             firing.append(
                 FiringOut(
-                    quiet=quiet,
+                    quiet=quiet_silence.comment if quiet_silence else None,
+                    quiet_until=quiet_silence.ends_at if quiet_silence else None,
                     rule_id=rule.id,
                     rule_name=rule.name,
                     target_id=target.id,

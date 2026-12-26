@@ -267,6 +267,14 @@ describe("Uptime and Kuma import", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/report/send"))).toBe(true));
   });
 
+  it("says a website that never answered, not no data", async () => {
+    const row = { id: "c1", name: "Main site", percent: null, down_seconds: 0, planned_seconds: 0, measured_percent: 0, since: null, incidents: 1, longest_seconds: 46 };
+    const month = new Date().toISOString().slice(0, 7);
+    setup("operator", [check()], {}, { [`GET /api/monitoring/checks/uptime?month=${month}`]: () => json([row]) });
+    await userEvent.click(await screen.findByRole("button", { name: "Uptime" }));
+    expect(await screen.findByText(/^Not measured, 1 incident/)).toBeTruthy();
+  });
+
   it("previews a Kuma file, sends only check fields, and says the interval changed", async () => {
     const kuma = JSON.stringify({ monitorList: { 1: { name: "Shop", type: "http", url: "https://shop.example.com", method: "GET", interval: 20, active: true, basic_auth_pass: "PW-SECRET", telegramBotToken: "TOKEN-SECRET" }, 2: { name: "Ping", type: "ping" } } });
     const { calls } = setup("admin", [], {}, { "POST /api/monitoring/checks/import": () => json({ added: [{ id: "n1", name: "Shop", ping_url: null }], skipped: 0 }, 201) });

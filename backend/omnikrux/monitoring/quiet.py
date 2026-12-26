@@ -135,7 +135,7 @@ class QuietWindows:
                             matchers=(Matcher("project", "=", p.name),),
                             starts_at=w.starts_at,
                             ends_at=w.ends_at,
-                            comment=f"Quiet: {w.title} until {w.ends_at:%d %b %H:%M} UTC",
+                            comment=f"Quiet: {w.title}",  # the end time is shown by whoever reads it, in their zone
                             # shown as "Silenced by <this>"; an @ would be cut as an address
                             created_by=f"quiet window {w.title}".replace("@", " at "),
                             created_at=w.starts_at,
