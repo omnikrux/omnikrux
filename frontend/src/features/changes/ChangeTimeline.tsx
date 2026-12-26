@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { HttpError, failure } from "../../api/http";
 import { useChanges, type ChangesAsk } from "./useChanges";
 import {
-  NAMES_FOR_AUDITORS, NOTHING_WATCHED, dayWords, fieldWords, firstWords, gapWords, timeWords, told, whoWords,
+  NAMES_FOR_AUDITORS, NOTHING_WATCHED, NOT_REPORTED, dayWords, fieldWords, firstWords, gapWords, timeWords, told, whoWords,
   type Change, type Watched,
 } from "./words";
 import s from "./Changes.module.css";
@@ -38,7 +38,7 @@ function ChangeRow({ c }: { c: Change }) {
 function merge(changes: Change[], places: Watched[], since: string, more: boolean): Item[] {
   const extras: Item[] = places.flatMap((p) => [
     ...p.gaps.map((g) => ({ key: `g${p.id}${g.from}`, at: g.to, gap: gapWords(p.name, g), why: g.why })),
-    ...(Date.parse(p.first) > Date.parse(since) ? [{ key: `f${p.id}`, at: p.first, first: firstWords(p) }] : []),
+    ...(p.why !== NOT_REPORTED && Date.parse(p.first) > Date.parse(since) ? [{ key: `f${p.id}`, at: p.first, first: firstWords(p) }] : []),
   ]);
   const floor = more && changes.length ? Date.parse(changes[changes.length - 1].at) : -Infinity;
   return [...changes.map((c) => ({ key: c.id, at: c.at, change: c })), ...extras.filter((e) => Date.parse(e.at) >= floor)]
@@ -47,18 +47,18 @@ function merge(changes: Change[], places: Watched[], since: string, more: boolea
 
 /** What an empty list may claim: "no change" only for places watched the whole window. */
 function emptyWords(places: Watched[], since: string): string {
-  const unsure = places.filter((p) => p.gaps.length > 0 || Date.parse(p.first) > Date.parse(since)).map((p) => p.name);
+  const unsure = places.filter((p) => p.gaps.length > 0 || p.blind.length > 0 || Date.parse(p.first) > Date.parse(since)).map((p) => p.name);
   return unsure.length === 0 ? "No change seen in this time." : `No change seen, but OmniKrux cannot tell for all of this time about ${unsure.join(", ")}.`;
 }
 
-export function ChangeTimeline({ since, until, place, limit = 50, seeMore, older }: Omit<ChangesAsk, "limit"> & {
+export function ChangeTimeline({ since, span, until, place, limit = 50, seeMore, older }: Omit<ChangesAsk, "limit"> & {
   limit?: number;
   /** Where "See more" goes; without it the list reads further pages itself. */
   seeMore?: string;
   /** Shown when this hub is too old to keep a timeline (404). */
   older?: ReactNode;
 }) {
-  const q = useChanges({ since, until, place, limit });
+  const q = useChanges({ since, span, until, place, limit });
   const data = q.data;
   if (older !== undefined && q.error instanceof HttpError && q.error.status === 404) return <>{older}</>;
   const retry = <button type="button" className="okx-btn okx-btn--sm" onClick={() => void q.refetch()}>Try again</button>;
@@ -69,7 +69,8 @@ export function ChangeTimeline({ since, until, place, limit = 50, seeMore, older
   }
   const first = data.pages[0];
   const changes = data.pages.flatMap((p) => p.changes);
-  const items = merge(changes, first.places, since, q.hasNextPage);
+  const from = span ? new Date(Date.now() - span).toISOString() : since;
+  const items = merge(changes, first.places, from, q.hasNextPage);
   const Day = seeMore ? "h4" : "h2";
   const days: { day: string; items: Item[] }[] = [];
   for (const item of items) {
@@ -82,8 +83,9 @@ export function ChangeTimeline({ since, until, place, limit = 50, seeMore, older
       {q.isError && <p className={s.problem} role="alert">Couldn't read the changes again. {retry}</p>}
       {first.places.length === 0 && <p className={s.note}>{NOTHING_WATCHED}</p>}
       {first.audit === "not_allowed" && <p className={s.note}>{NAMES_FOR_AUDITORS}</p>}
-      {first.places.filter((p) => p.blind.length > 0).map((p) => <p key={p.id} className={s.note}>In {p.name} OmniKrux cannot watch: {p.blind.join(", ")}.</p>)}
-      {changes.length === 0 && first.places.length > 0 && <p className={s.note}>{emptyWords(first.places, since)}</p>}
+      {first.places.filter((p) => p.blind.length > 0).map((p) => <p key={p.id} className={s.note}>In {p.name}, OmniKrux could not read these for some or all of this time: {p.blind.join(", ")}.</p>)}
+      {first.places.filter((p) => p.why === NOT_REPORTED).map((p) => <p key={p.id} className={s.note}>{p.name}: {p.why}</p>)}
+      {changes.length === 0 && first.places.length > 0 && <p className={s.note}>{emptyWords(first.places, from)}</p>}
       {days.map(({ day, items: rows }) => (
         <section key={day} aria-label={day}>
           <Day className={s.day}>{day}</Day>

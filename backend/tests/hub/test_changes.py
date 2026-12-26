@@ -596,3 +596,12 @@ def test_a_cloud_record_is_found_by_its_environment(hub):
     (found,) = read(hub, place="e1")["changes"]
     assert found["place"] == {"kind": "environment", "id": "e1", "name": "name of e1"}
     assert read(hub, place="e2")["changes"] == []
+
+
+def test_a_failed_action_does_not_take_over_somebody_elses_change(hub, clusters):
+    here = clusters[0]
+    record(hub, ago(minutes=2), cluster_id=here, action="scale", outcome="failed")
+    stored(hub, change(at=ago(minutes=2)), place=here)
+    failed, seen = sorted(read(hub)["changes"], key=lambda c: c["source"])
+    assert (failed["source"], failed["what"]) == ("omnikrux", [])
+    assert (seen["source"], seen["by"]) == ("seen", "kubectl")

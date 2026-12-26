@@ -1,13 +1,14 @@
 """What Cloud tells the hub's change timeline: the writes the drift watcher matched to an
 environment, without OmniKrux's own applies, and since when each environment has been watched.
-It lives in memory: after a restart the watch starts a new stretch."""
+It lives in memory: after a restart the watch starts a new stretch. Only the names of the
+environments it told the hub about are kept, so one removed meanwhile is still told."""
 
 import logging
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
-from omnikrux.appkit import HubAnswered, HubUnreachable
+from omnikrux.appkit import HubAnswered, HubUnreachable, RememberedNames
 from omnikrux.infra.models import History, utc
 
 SKEW = timedelta(seconds=30)  # between the cloud's clock and the app's, around an apply
@@ -24,7 +25,10 @@ class Changes:
         self.state = state
         self.found: dict[str, dict[str, dict]] = {}  # environment id to its unsent changes
         self.sent: dict[tuple[str, str], datetime] = {}
-        self.stretch: dict[str, tuple] = {}  # environment id to (name, why, since)
+        self.told = RememberedNames(state.settings.data_dir / "timeline-environments.json")
+        self.stretch: dict[str, tuple] = {  # environment id to (name, why, since)
+            i: (name, "", None) for i, name in self.told.saved.items()
+        }
 
     def add(self, environment_id: str, at: datetime, name: str, kind: str) -> None:
         key = f"{at.isoformat()} {name}"[:200]
@@ -60,6 +64,7 @@ class Changes:
             reason = REMOVED if gone else why.get(environment_id)
             since = old[2] if old and old[1] == reason and environment_id not in cut else now
             self.stretch[environment_id] = (name, reason, since)
+            self._remember()
             # an apply that is running has no history yet: its writes wait for it
             busy = environment_id in self.state.runs.busy
             changes = [] if busy else await self.outside(environment_id)
@@ -86,11 +91,18 @@ class Changes:
                 if isinstance(err, HubAnswered) and err.status == 422:  # never accepted later
                     self.found.pop(environment_id, None)
                     self.stretch.pop(environment_id, None)
-                log.warning("The hub did not take the changes of the environments: %s", err)
-                return  # the rest wait for the next round
+                    self._remember()
+                log.warning("The hub did not take the changes of an environment: %s", err)
+                if isinstance(err, HubAnswered) and err.status != 404:
+                    continue  # only this one failed: it waits, the others go
+                return  # no hub, or one without the route: all wait for the next round
             if gone:
                 del self.stretch[environment_id]
                 self.found.pop(environment_id, None)
+                self._remember()
+
+    def _remember(self) -> None:
+        self.told.save({i: name for i, (name, _, _) in self.stretch.items()})
 
     async def outside(self, environment_id: str) -> list[dict]:
         """The environment's unsent changes, without those made by one of OmniKrux's own applies."""

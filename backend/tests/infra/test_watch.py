@@ -547,3 +547,37 @@ async def test_an_environment_that_held_nothing_for_a_while_starts_a_new_stretch
     later(t, 60)
     await t.state.watcher.tick()
     assert reports(t, "b")[-1]["watch"]["since"] == (NOW + timedelta(minutes=60)).isoformat()
+
+
+async def test_an_environment_removed_before_a_restart_is_still_told(infra):
+    t = await setup(infra)
+    await t.state.watcher.tick()
+    async with t.state.sessionmaker() as session:
+        await session.delete(await session.get(Environment, "b"))
+        await session.commit()
+    t.state.watcher = watch.Watcher(t.state)  # the app starts again
+    later(t, 5)
+    await t.state.watcher.tick()
+    removed = reports(t, "b")[-1]
+    assert removed["place"]["name"] == "shop/b"
+    assert (removed["watch"]["state"], removed["watch"]["why"]) == (
+        "not_watching",
+        "It was removed from OmniKrux.",
+    )
+    count = len(reports(t, "b"))
+    t.state.watcher = watch.Watcher(t.state)
+    await t.state.watcher.tick()
+    assert len(reports(t, "b")) == count  # told once, then forgotten
+
+
+async def test_one_environment_the_hub_fails_on_does_not_hold_up_the_others(infra):
+    t = await setup(infra)
+    t.infra.hub.changes_fail = {"a"}
+    t.logs["aws"].events = [(NOW - timedelta(minutes=2), ["i-web"])]
+    await t.state.watcher.tick()
+    assert reports(t, "a") == [] and reports(t, "b") and reports(t, "m") and reports(t, "z")
+    t.infra.hub.changes_fail = set()
+    t.logs["aws"].events = []
+    later(t, 5)
+    await t.state.watcher.tick()
+    assert arrived(t, "a") == [("Resource", "i-web")]

@@ -11,6 +11,7 @@ import math
 import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -140,10 +141,12 @@ def _bucket(moment: datetime) -> datetime:
 
 
 class ServerStore:
-    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]):
+    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], data_dir: Path):
         self._sessionmaker = sessionmaker
         self._lock = asyncio.Lock()  # names stay unique, a report and a new key never cross
-        self.changes = ServerChanges()  # told to the hub by the incident watch
+        self.changes = ServerChanges(
+            data_dir / "timeline-servers.json"
+        )  # told to the hub by the incident watch
 
     async def list(self) -> list[ServerRow]:
         async with self._sessionmaker() as session:

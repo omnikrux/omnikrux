@@ -67,7 +67,7 @@ describe("the change timeline", () => {
     expect(await screen.findByText(/^OmniKrux did not see prod-eu from .+ to /)).toBeTruthy();
     expect(screen.getByText("The cluster did not answer.")).toBeTruthy();
     expect(screen.getByText(`Watching prod-eu since ${dateTime(first)}. Earlier changes are not known.`)).toBeTruthy();
-    expect(screen.getByText("In prod-eu OmniKrux cannot watch: Secrets, Routes.")).toBeTruthy();
+    expect(screen.getByText("In prod-eu, OmniKrux could not read these for some or all of this time: Secrets, Routes.")).toBeTruthy();
     const rows = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
     expect(rows.findIndex((t) => t.startsWith("Deployment"))).toBeLessThan(rows.findIndex((t) => t.startsWith("OmniKrux did not see")));
     expect(rows.findIndex((t) => t.startsWith("OmniKrux did not see"))).toBeLessThan(rows.findIndex((t) => t.startsWith("Watching")));
@@ -82,6 +82,18 @@ describe("the change timeline", () => {
     list({ places: [watched(), watched({ id: "c2", name: "staging", gaps: [{ from: mins(60), to: mins(50), why: null }] })] });
     expect(await screen.findByText("No change seen, but OmniKrux cannot tell for all of this time about staging.")).toBeTruthy();
     expect(screen.queryByText("No change seen in this time.")).toBeNull();
+  });
+
+  it("does not call a place quiet when some of it could not be read", async () => {
+    list({ places: [watched({ blind: ["Secrets"] })] });
+    expect(await screen.findByText("No change seen, but OmniKrux cannot tell for all of this time about prod-eu.")).toBeTruthy();
+  });
+
+  it("never says it watches a cluster that nothing has reported on", async () => {
+    const why = "The Kubernetes app has not reported on this cluster yet.";
+    list({ places: [watched({ state: "not_watching", why, first: mins(0) })] });
+    expect(await screen.findByText(`prod-eu: ${why}`)).toBeTruthy();
+    expect(screen.queryByText(/^Watching prod-eu since/)).toBeNull();
   });
 
   it("with no places says what gets watched", async () => {
@@ -111,6 +123,21 @@ describe("the What changed page", () => {
     expect(await screen.findByText(/Deployment api in shop/)).toBeTruthy();
     expect(calls.some((u) => u.includes("before=n1"))).toBe(true);
     expect(screen.getByRole("heading", { name: "What changed" })).toBeTruthy();
+  });
+
+  it("moves the last hour along with every read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      history.replaceState(null, "", "/#/changes?range=hour");
+      const calls = show(<ChangesView />, () => reply());
+      await screen.findByRole("option", { name: "prod-eu" });
+      const asked = () => calls.filter((u) => u.includes("limit=50")).map((u) => Date.parse(new URL(u, "http://x").searchParams.get("since")!));
+      const first = asked()[0];
+      await vi.advanceTimersByTimeAsync(61_000);
+      await vi.waitFor(() => expect(asked().at(-1)! - first).toBeGreaterThanOrEqual(60_000));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the filters in the address", async () => {

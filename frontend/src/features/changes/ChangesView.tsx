@@ -40,7 +40,8 @@ export function ChangesView() {
     return () => { window.removeEventListener("hashchange", onAddress); window.removeEventListener("popstate", onAddress); };
   }, []);
   // Read without the place filter, so the list of places does not shrink to the chosen one.
-  const all = useChanges({ since: filters.since, until: filters.until, limit: 1 });
+  const span = filters.range === "own" ? undefined : SPANS[filters.range];
+  const all = useChanges({ since: filters.since, span, until: filters.until, limit: 1 });
   const places = all.data?.pages[0].places ?? [];
   const go = (hash: string) => {
     history.replaceState(history.state, "", hash);
@@ -93,7 +94,7 @@ export function ChangesView() {
           )}
         </div>
         {problem && <p className={s.problem} role="alert">{problem}</p>}
-        <ChangeTimeline since={filters.since} until={filters.until} place={filters.place} />
+        <ChangeTimeline since={filters.since} span={span} until={filters.until} place={filters.place} />
       </div>
     </div>
   );

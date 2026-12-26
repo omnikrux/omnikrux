@@ -5,6 +5,7 @@ An app never keeps a cluster's credentials anywhere but in memory: the hub lends
 (`HubClusters`), and they are fetched again before they expire."""
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
@@ -58,6 +59,29 @@ class HubAnswered(Exception):
         super().__init__(f"HTTP {status}")
         self.status = status
         self.detail = detail
+
+
+class RememberedNames:
+    """An id to name list in a file of the app's data, so it survives a restart."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        try:
+            self.saved = dict(json.loads(path.read_text("utf-8")))
+        except (OSError, ValueError, TypeError):  # none yet, or unreadable: start empty
+            self.saved = {}
+
+    def save(self, names: dict[str, str]) -> None:
+        if names == self.saved:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_suffix(".tmp")
+            temp.write_text(json.dumps(names), "utf-8")
+            temp.replace(self.path)
+            self.saved = dict(names)
+        except OSError as exc:  # tried again with the next report
+            log.warning("Could not save %s (%s)", self.path.name, type(exc).__name__)
 
 
 class HubClient:

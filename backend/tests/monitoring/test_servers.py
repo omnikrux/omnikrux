@@ -10,12 +10,13 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from omnikrux.appkit import HubUnreachable
+from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.hub_share import ServerReport, server_report
 from omnikrux.monitoring.incidents.store import IncidentSettings
 from omnikrux.monitoring.incidents.watch import over
 from omnikrux.monitoring.models import ServerSampleRow
 from omnikrux.monitoring.quiet import Ask, quiet_answer
+from omnikrux.monitoring.servers.changes import ServerChanges
 from omnikrux.monitoring.servers.store import MINUTE, TEN, clean
 from tests.monitoring.test_checks import T0
 from tests.monitoring.test_hub_share import asked
@@ -474,11 +475,14 @@ class Timeline:
     def __init__(self) -> None:
         self.bodies: list[dict] = []
         self.down = False
+        self.fail: set[str] = set()  # server names answered with a 500
 
     async def call(self, method, path, body=None, *, person=None):
         assert (method, path) == ("POST", "/internal/changes")
         if self.down:
             raise HubUnreachable("down")
+        if body["place"]["name"] in self.fail:
+            raise HubAnswered(500, "broken")
         self.bodies.append(body)
         return {"stored": len(body["changes"])}
 
@@ -555,3 +559,32 @@ async def test_a_hub_that_does_not_answer_keeps_the_report_and_the_change(monito
     hub.down = False
     (change,) = (await told(services, hub, 2))["changes"]
     assert change["what"] == [{"field": "processor cores", "before": "4", "after": "8"}]
+
+
+async def test_a_server_removed_before_a_restart_is_still_told(monitoring_app):
+    _, app = monitoring_app
+    services, hub = app.state.monitoring, Timeline()
+    row = await add(services)
+    await send_reports(services, (0, {}))
+    await told(services, hub, 0)
+    await services.servers.remove(row.id)
+    path = services.servers.changes.path
+    services.servers.changes = ServerChanges(path)  # the app starts again
+    removed = await told(services, hub, 1)
+    assert removed["place"] == {"kind": "server", "id": row.id, "name": "shop-1"}
+    assert removed["watch"]["why"] == "It was removed from OmniKrux."
+    count = len(hub.bodies)
+    await ServerChanges(path).send(hub, [], after(2))
+    assert len(hub.bodies) == count  # told once, then forgotten
+
+
+async def test_one_server_the_hub_fails_on_does_not_hold_up_the_others(monitoring_app):
+    _, app = monitoring_app
+    services, hub = app.state.monitoring, Timeline()
+    await add(services)
+    await add(services, name="shop-2", key="k2")
+    await send_reports(services, (0, {}))
+    assert await services.servers.report(digest("k2"), report(), after(0))
+    hub.fail = {"shop-1"}
+    await services.servers.changes.send(hub, await services.servers.list(), after(0))
+    assert [b["place"]["name"] for b in hub.bodies] == ["shop-2"]

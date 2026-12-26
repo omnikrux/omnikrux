@@ -1,13 +1,15 @@
 """What servers tell the hub's change timeline: a restart and changed facts, taken from the
-reports they already send, and since when each one has been reporting. It lives in memory."""
+reports they already send, and since when each one has been reporting. It lives in memory; only
+the names the hub was told about are kept, so a server removed meanwhile is still told."""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from omnikrux.appkit import HubAnswered, HubUnreachable
+from omnikrux.appkit import HubAnswered, HubUnreachable, RememberedNames
 from omnikrux.monitoring.models import ServerRow, utc
 
 QUIET = timedelta(minutes=5)  # no report for longer: a gap
@@ -60,11 +62,13 @@ def compare(old: dict, new: dict, last: datetime, at: datetime) -> list[dict]:
 
 
 class ServerChanges:
-    def __init__(self) -> None:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.told = RememberedNames(path)
         self.waiting: dict[str, list[dict]] = {}  # server id to its unsent changes
         self.watching: dict[str, datetime] = {}  # since when it reports without a gap
         self.quiet: dict[str, datetime] = {}  # since when it does not
-        self.names: dict[str, str] = {}  # the ones the hub was told about
+        self.names: dict[str, str] = dict(self.told.saved)  # the ones the hub was told about
 
     def reported(self, id: str, old: dict, new: dict, last: datetime | None, at: datetime) -> None:
         if last is None:  # the first report is the baseline
@@ -111,11 +115,14 @@ class ServerChanges:
             except (HubUnreachable, HubAnswered) as err:
                 if isinstance(err, HubAnswered) and err.status == 422:  # never accepted later
                     self.waiting.pop(id, None)
-                log.warning("The hub did not take the changes of the servers: %s", err)
-                return  # the rest wait for the next round
+                log.warning("The hub did not take the changes of a server: %s", err)
+                if isinstance(err, HubAnswered) and err.status != 404:
+                    continue  # only this one failed: it waits, the others go
+                return  # no hub, or one without the route: all wait for the next round
             if row is None:
                 for kept in (self.names, self.quiet, self.waiting):
                     kept.pop(id, None)
-                continue
-            self.names[id] = name
-            del self.waiting.get(id, [])[: len(changes)]
+            else:
+                self.names[id] = name
+                del self.waiting.get(id, [])[: len(changes)]
+            self.told.save(self.names)

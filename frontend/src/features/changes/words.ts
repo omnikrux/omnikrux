@@ -13,6 +13,8 @@ export interface Gap { from: string; to: string; why: string | null }
 export interface Watched extends Place { state: string; why: string | null; blind: string[]; first: string; gaps: Gap[] }
 export interface ChangesReply { changes: Change[]; next_before: string | null; places: Watched[]; audit: "included" | "not_allowed"; keep_days: number }
 
+/** The hub's words for a cluster nothing was ever reported on: its `first` is not a watched moment. */
+export const NOT_REPORTED = "The Kubernetes app has not reported on this cluster yet.";
 export const NAMES_FOR_AUDITORS = "Changes made through OmniKrux are listed with names only for people with the Auditor role.";
 export const NOTHING_WATCHED = "Nothing is watched yet. OmniKrux watches clusters, cloud environments and servers once they are added. Changes made through OmniKrux show here already.";
 
