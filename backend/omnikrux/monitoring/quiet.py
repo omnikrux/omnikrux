@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 internal = APIRouter(prefix="/internal")
 FRESH = timedelta(seconds=10)  # one read of Calendar serves a round of checks
+RETRY = timedelta(seconds=30)  # after a failed read, the next try waits this long
 STALE = timedelta(minutes=5)  # how long Calendar's last good answer counts when it is not answering
 
 
@@ -77,7 +78,9 @@ class QuietWindows:
     async def current(self, at: datetime) -> list[Quiet]:
         """The windows that quiet things at `at`."""
         async with self._lock:
-            if self._read_at is None or not (self._read_at <= at < self._read_at + FRESH):
+            # rounds come with slightly older times, out of order: a time near the last read reuses it
+            gap = RETRY if self._failed else FRESH
+            if self._read_at is None or abs(at - self._read_at) >= gap:
                 self._read_at = at
                 await self._read(at)
         found = []

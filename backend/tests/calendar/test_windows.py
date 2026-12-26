@@ -45,6 +45,16 @@ async def test_window_audit_has_no_notes(cal):
     assert all("SECRET" not in str(a) for a in mine) and mine[0]["kind"] == "maintenance"
 
 
+async def test_the_audit_says_whether_alerts_were_kept_quiet(cal):
+    made = (await post(cal, **QUIET)).json()
+    await cal.client.put(
+        f"/api/calendar/windows/{made['id']}",
+        json={**QUIET, "quiet": False, "version": made["version"]},
+    )
+    mine = [a for a in cal.hub.audits if a["action"].startswith("calendar_window_")]
+    assert [a["details"] for a in mine] == [{"quiet": True}, {"quiet": False}]
+
+
 async def test_freeze_audit_kind_is_freeze(cal):
     await post(
         cal, kind="code_freeze", title="Holiday", start_date="2026-12-21", end_date="2026-12-22"

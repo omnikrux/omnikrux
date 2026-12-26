@@ -30,13 +30,13 @@ async def instructions_for(services: MonitoringServices, row: IncidentRow) -> st
 
 
 def with_instructions(title: str, url: str | None) -> str:
-    """The notice title with a last line `Instructions: <link>`. A link too long for the title
+    """The notice title with ` Instructions: <link>` at its end, on one line (the title is a mail subject). A link too long for the title
     is left out (shortcut: the hub takes 200 characters, raise it with a hub that takes more);
     the incident page still shows it."""
     title = title[:ROOM]
     if not url:
         return title
-    tail = f"\nInstructions: {url}"
+    tail = f" Instructions: {url}"
     if ROOM - len(tail) < LEAST:
         return title
     return title[: ROOM - len(tail)] + tail

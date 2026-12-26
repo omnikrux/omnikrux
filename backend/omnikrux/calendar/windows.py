@@ -229,6 +229,11 @@ async def quiet_now(request: Request) -> dict:
     }
 
 
+def quiet_detail(w: Window) -> dict | None:
+    """Whether alerts are kept quiet in Monitoring: a yes or no, so the log shows who hid them."""
+    return {"quiet": w.quiet} if w.kind == "maintenance" else None
+
+
 @router.post("/windows")
 async def create_window(body: WindowIn, request: Request, session: Session) -> dict:
     await may_quiet(request, body)
@@ -241,7 +246,7 @@ async def create_window(body: WindowIn, request: Request, session: Session) -> d
         return window_out(w)
 
     return await run_audited(
-        request, session, "calendar_window_add", audit_kind(w), w.title, None, work
+        request, session, "calendar_window_add", audit_kind(w), w.title, quiet_detail(w), work
     )
 
 
@@ -261,7 +266,13 @@ async def change_window(window_id: str, body: WindowIn, request: Request, sessio
             return window_out(w)
 
         return await run_audited(
-            request, session, "calendar_window_change", audit_kind(w), w.title, None, work
+            request,
+            session,
+            "calendar_window_change",
+            audit_kind(w),
+            w.title,
+            quiet_detail(w),
+            work,
         )
 
 

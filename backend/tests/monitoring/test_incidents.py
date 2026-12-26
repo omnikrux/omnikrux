@@ -680,7 +680,7 @@ async def test_the_instructions_link_is_on_the_incident_and_in_every_message(
     await w.tick(t0 + timedelta(minutes=5))
     await w.tick(t0 + timedelta(minutes=10))
     for notice in hub.notices():
-        assert notice["title"].endswith(f"\nInstructions: {GUIDE}")
+        assert notice["title"].endswith(f" Instructions: {GUIDE}")
         assert len(notice["title"]) <= 200
 
 
@@ -689,7 +689,7 @@ async def test_a_link_too_long_for_a_notice_title_stays_on_the_incident_page():
 
     long = "https://wiki.example.org/" + "a" * 300
     assert with_instructions("Incident: x", long) == "Incident: x"
-    assert with_instructions("x" * 300, GUIDE).endswith(f"\nInstructions: {GUIDE}")
+    assert with_instructions("x" * 300, GUIDE).endswith(f" Instructions: {GUIDE}")
     assert len(with_instructions("x" * 300, GUIDE)) == 200
 
 

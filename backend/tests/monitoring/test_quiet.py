@@ -19,11 +19,13 @@ class Calendar(FakeHub):
 
     def __init__(self):
         super().__init__()
+        self.reads = 0
         self.windows: list[dict] = []
         self.down: Exception | None = None
 
     async def call(self, method, path, body=None, **kw):
         if path == "/internal/relay/calendar/windows":
+            self.reads += 1
             if self.down is not None:
                 raise self.down
             return {"windows": self.windows}
@@ -146,6 +148,22 @@ async def test_two_callers_at_once_both_see_the_window(monitoring_app):
         services.quiet.for_check(at, "site"), services.quiet.for_check(at, "site")
     )
     assert one and two
+
+
+async def test_out_of_order_times_and_a_failing_calendar_cause_one_read(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    hub = services.hub = Calendar()
+    hub.windows = [window(["site"], T0, T0 + timedelta(hours=2))]
+    hub.down = HubUnreachable("ClientConnectorError")
+    for seconds in (5, 2, 4, 1, 3):
+        await services.quiet.for_check(T0 + timedelta(seconds=seconds), "site")
+    assert hub.reads == 1
+    await services.quiet.for_check(T0 + timedelta(seconds=20), "site")  # too soon to try again
+    assert hub.reads == 1
+    hub.down = None
+    assert await services.quiet.for_check(T0 + timedelta(seconds=40), "site")
+    assert hub.reads == 2
 
 
 async def test_an_older_calendar_quiets_nothing(monitoring_app):
