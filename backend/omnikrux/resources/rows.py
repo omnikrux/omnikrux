@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from omnikrux.resources.quantity import parse_bytes, parse_cpu_m
+from omnikrux.resources.why import why_pod
 
 StatusClass = Literal["ok", "warn", "bad", "done"]
 
@@ -237,4 +238,6 @@ def pod_row(pod: dict, cluster_id: str) -> ResourceRow:
     )
     if (why := unscheduled_reason(pod)) is not None:
         row.columns.update(status_reason=why[0], status_title=why[1])
+    if cause := why_pod(pod, []):  # from the list alone: no events, no extra read per pod
+        row.columns.update(cause=cause.label, cause_text=cause.sentence)
     return row
