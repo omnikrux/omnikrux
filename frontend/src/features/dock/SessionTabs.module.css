@@ -36,6 +36,12 @@
   color: var(--ink-2);
 }
 
+/* The production sign comes on top of the badge and the ten letters. */
+.sess[data-production] {
+  min-width: 236px;
+  max-width: 328px;
+}
+
 .sess:hover {
   color: var(--ink);
 }

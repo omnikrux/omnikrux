@@ -52,6 +52,14 @@ it("a CronJob offers the one of Suspend and Resume that applies, then Run now", 
   expect(toolsFor("cronjobs.batch", verbs, { ...cron, columns: { status: "Suspended" } })).toEqual(["edit", "resume", "run_now", "delete"]);
 });
 
+it("Argo CD apps and Flux objects offer their own tools only to someone who may patch them", () => {
+  const verbs = ["get", "patch"];
+  expect(toolsFor("applications.argoproj.io", verbs, pod)).toEqual(["argo_refresh", "argo_sync"]);
+  expect(toolsFor("applications.argoproj.io", ["get"], pod)).toEqual([]);
+  expect(toolsFor("gitrepositories.source.toolkit.fluxcd.io", verbs, pod)).toEqual(["flux_reconcile"]);
+  expect(toolsFor("kustomizations.kustomize.config.k8s.io", verbs, pod)).toEqual([]);
+});
+
 it("reads the revisions again when the deployment changes, so Roll back comes on", async () => {
   const revision = (n: number, current = false) => ({ revision: n, current, images: ["web:1"], created_at: null, replicas: 1, change_cause: null, name: `web-${n}` });
   let list = [revision(1, true)];

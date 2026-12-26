@@ -1,8 +1,10 @@
 import { GhostNote } from "../territories/ghost";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useOperatorDenied } from "../actions/access";
+import { ClusterLock, ProductionChip } from "../actions/ClusterLock";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { failure } from "../../api/http";
+import { useClusters } from "../../api/useClusters";
 import type { Link, OwnerRef, Provider, ResourceDescribe, ResourceRow } from "../../api/types";
 import { capsOf, isEditable, shortcutsFor } from "../chrome/shortcuts";
 import { useGoTo } from "../navigation/navigation";
@@ -372,6 +374,7 @@ function Frame({
 }) {
   // Said in plain sight: a greyed button only carries its reason in a tooltip.
   const denied = useOperatorDenied()(row.cluster_id, row.namespace);
+  const cluster = useClusters(false).data?.find((c) => c.id === row.cluster_id);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const id = useId();
   const sectionRef = useRef<HTMLElement>(null);
@@ -463,6 +466,7 @@ function Frame({
             </button>
           ))}
         </div>
+        {cluster?.environment === "production" && <ProductionChip />}
         <div className={s.tools} role="toolbar" aria-label="Tools">
           {tools}
           {onClose && <span className={s.sep} aria-hidden="true" />}
@@ -473,6 +477,7 @@ function Frame({
           )}
         </div>
       </div>
+      {cluster?.read_only && <div className={s.roleNote}><ClusterLock cluster={cluster} /></div>}
       {denied && row.kind !== "Event" && <p className={s.roleNote} role="note">{denied}</p>}
       {strip}
       <div

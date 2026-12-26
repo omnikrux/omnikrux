@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import type { BadgeProvider, Cluster } from "../../api/types";
 import { removeCluster } from "../../api/useClusters";
+import { ProductionChip } from "../actions/ClusterLock";
 import { DialogShell } from "../dock/ConfirmDialog";
 import c from "../dock/ConfirmDialog.module.css";
 import { ClusterUses } from "./ClusterUses";
@@ -53,7 +54,7 @@ export function RemoveClusterDialog({ cluster, location, onClose, focusAfterRemo
   const client = useQueryClient();
   return <SettingsRemovalDialog provider={cluster.provider} title={`Remove ${cluster.name} from OmniKrux?`}
     onRemove={() => removeCluster(client, cluster.id)} onClose={onClose} focusAfterRemoval={focusAfterRemoval}>
-    <p>{location}</p>
+    <p>{location} {cluster.environment === "production" && <ProductionChip />}</p>
     <ClusterUses clusterId={cluster.id} />
     <p>This doesn't change the cluster. Its port-forwards stop and its sessions close.</p>
     {cluster.source === "file" && <p>It's in your kubeconfig file, so it comes back on the next start unless you remove its context there.</p>}

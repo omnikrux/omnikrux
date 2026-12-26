@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ResourceRow } from "../../api/types";
 import { useKindCounts } from "../../api/useKindCounts";
+import { ClusterLock, ProductionChip } from "../actions/ClusterLock";
 import { bandLocation } from "../territories/ClusterBand";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import { clusterPoolSummary, countFilters, rowKey, statusClass, textColumn, type Territory } from "../territories/model";
@@ -100,8 +101,9 @@ export function ClusterTile({ territory: t, now, go }: { territory: Territory; n
   return <article aria-label={cluster.name} className={`${s.tile} ${pc[provider]}${down ? ` ${s.unhealthy}` : ""}`}>
     <header><b className={s.name}>{cluster.name}</b><ProviderBadge provider={provider} /></header>
     <p className={`${s.muted} ${s.meta}`}>
-      {cluster.environment !== "unknown" && <span className={cluster.environment === "production" ? s.prod : undefined}>{cluster.environment === "production" ? "Production" : "Development"}</span>}
+      {cluster.environment === "production" ? <ProductionChip /> : cluster.environment === "development" && <span>Development</span>}
       {version && <span>{version}</span>}{pools && <span>{pools}</span>}{where && <span>{where}</span>}
+      <ClusterLock cluster={cluster} />
     </p>
     {t.state === "ready" ? <Vitals t={t} now={now} go={go} nodes={nodes} events={counts["events"]} /> : down ? <Unreachable t={t} go={go} />
       : <><p role="status" className={s.muted}>{t.state === "unknown" ? "Not checked yet" : "Connecting…"}</p>

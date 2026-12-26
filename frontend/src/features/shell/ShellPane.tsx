@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { ShellSession } from "../../api/types";
+import { ProductionChip, UnlockButton } from "../actions/ClusterLock";
 import { ReasonField } from "../actions/ReasonField";
 import { pressed } from "../chrome/shortcuts";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
@@ -122,6 +123,7 @@ export function ShellPane({
         <ProviderBadge provider={session.provider} />
         <span className={s.path}>{target}</span>
         {session.container && <span className={s.one}>({session.container})</span>}
+        {session.environment === "production" && <ProductionChip />}
       </header>
 
       <div className={s.termWrap}>
@@ -176,6 +178,10 @@ export function ShellPane({
           <span>{exec.message ?? "The shell failed."}</span>
           {isNotRunning(exec.message) && onStartDebug && (
             <button type="button" className={s.btn} onClick={onStartDebug}>Start a debug container</button>
+          )}
+          {exec.locked && (
+            <UnlockButton cluster={{ id: session.clusterId, name: session.clusterName, provider: session.provider, environment: session.environment }}
+              className={s.btn} onUnlocked={() => { fresh(); termRef.current?.focus(); }} />
           )}
           {exec.canRetry && (
             <button type="button" className={s.btn} onClick={() => fresh()}>Reconnect</button>

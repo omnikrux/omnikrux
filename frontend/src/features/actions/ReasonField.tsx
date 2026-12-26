@@ -1,14 +1,15 @@
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import s from "./ReasonField.module.css";
 
-/** Compliance mode's "why", kept in the audit record. The server refuses a blank one. */
-export function ReasonField({ value, onChange, onEnter, disabled, action }: {
+/** The "why" of a change (compliance mode) or of an unlock, kept in the audit record. The server refuses a blank one. */
+export function ReasonField({ value, onChange, onEnter, disabled, action, hint = "Compliance mode is on. The audit log keeps this." }: {
   value: string;
   onChange: (value: string) => void;
   onEnter?: () => void;
   disabled?: boolean;
   /** A button that belongs beside the input. */
   action?: ReactNode;
+  hint?: string;
 }) {
   const id = useId();
   return (
@@ -33,7 +34,7 @@ export function ReasonField({ value, onChange, onEnter, disabled, action }: {
         />
         {action}
       </div>
-      <small>Compliance mode is on. The audit log keeps this.</small>
+      <small>{hint}</small>
     </div>
   );
 }

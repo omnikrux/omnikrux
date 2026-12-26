@@ -25,6 +25,10 @@ export interface Cluster {
   node_count: number | null;
   cloud: CloudLink | null;
   cloud_note: string | null;
+  /** Refuses every change until the person making it unlocks the cluster for themselves. */
+  read_only?: boolean;
+  /** When the signed-in person's own unlock ends; null while it is locked for them. */
+  unlocked_until?: string | null;
 }
 
 export interface NodePool {
@@ -458,6 +462,7 @@ export interface ShellSession {
   /** For the pane header, which names the cluster as "cluster / namespace / pod (container)". */
   clusterName: string;
   provider: Provider;
+  environment?: Cluster["environment"];
   namespace: string;
   pod: string;
   /** Null lets the server pick the pod's first container. */
@@ -536,7 +541,7 @@ export interface NodeMetrics {
 
 /* Actions — mirrors backend/omnikrux/actions (pipeline.py PlanIn / PlanOut / ApplyOut, jobs.py JobOut, workloads.py Revision). */
 
-export type ActionName = "create" | "edit" | "scale" | "restart" | "rollback" | "delete" | "cordon" | "uncordon" | "drain" | "evict" | "suspend" | "resume" | "run_now" | "install" | "uninstall";
+export type ActionName = "create" | "edit" | "scale" | "restart" | "rollback" | "delete" | "cordon" | "uncordon" | "drain" | "evict" | "suspend" | "resume" | "run_now" | "argo_refresh" | "argo_sync" | "flux_reconcile" | "install" | "uninstall";
 
 /** What a change acts on; a null namespace is a cluster-scoped kind. */
 export interface ActionTarget {
@@ -675,6 +680,9 @@ export type AuditAction =
   | "suspend"
   | "resume"
   | "run_now"
+  | "argo_refresh"
+  | "argo_sync"
+  | "flux_reconcile"
   | "delete"
   | "cordon"
   | "uncordon"
@@ -689,6 +697,8 @@ export type AuditAction =
   | "cluster_remove"
   | "cluster_dismiss"
   | "cluster_environment"
+  | "cluster_read_only"
+  | "cluster_unlock"
   | "cloud_account_add"
   | "cloud_account_remove"
   | "cloud_account_edit"

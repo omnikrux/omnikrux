@@ -3,16 +3,23 @@ import { NO_DELETE, shortcutsFor, type ShortcutId } from "../chrome/shortcuts";
 import { textColumn } from "../territories/model";
 
 /** The change tools the details offer. Rollback and eviction have no shortcut. */
-export type ToolId = Extract<ShortcutId, "edit" | "scale" | "restart" | "cordon" | "uncordon" | "drain" | "nodeShell" | "portForward" | "delete"> | "rollback" | "evict" | "suspend" | "resume" | "run_now";
+export type ToolId = Extract<ShortcutId, "edit" | "scale" | "restart" | "cordon" | "uncordon" | "drain" | "nodeShell" | "portForward" | "delete"> | "rollback" | "evict" | "suspend" | "resume" | "run_now" | "argo_refresh" | "argo_sync" | "flux_reconcile";
 
 /** Tools with no key of their own. */
-export const KEYLESS: ReadonlySet<string> = new Set(["rollback", "evict", "suspend", "resume", "run_now"]);
+export const KEYLESS: ReadonlySet<string> = new Set(["rollback", "evict", "suspend", "resume", "run_now", "argo_refresh", "argo_sync", "flux_reconcile"]);
 export const isKeyed = <T extends string>(tool: T): tool is Extract<T, ShortcutId> => !KEYLESS.has(tool);
 
 const SCALABLE = new Set(["deployments.apps", "statefulsets.apps", "replicasets.apps"]);
 const RESTARTABLE = new Set(["deployments.apps", "statefulsets.apps", "daemonsets.apps"]);
 /** Helm releases are Helm's Secrets: read-only in OmniKrux (Ruling R10). */
 const READ_ONLY = new Set(["helm-releases"]);
+
+/** What Flux reconciles on request: its appliers and their sources. */
+const FLUX = new Set([
+  "kustomizations.kustomize.toolkit.fluxcd.io",
+  "helmreleases.helm.toolkit.fluxcd.io",
+  ...["gitrepositories", "ocirepositories", "helmrepositories", "helmcharts", "buckets"].map((k) => `${k}.source.toolkit.fluxcd.io`),
+]);
 
 export const TOOL_LABEL: Record<ToolId, string> = {
   edit: "Edit",
@@ -29,6 +36,9 @@ export const TOOL_LABEL: Record<ToolId, string> = {
   suspend: "Suspend",
   resume: "Resume",
   run_now: "Run now",
+  argo_refresh: "Refresh",
+  argo_sync: "Sync",
+  flux_reconcile: "Reconcile now",
 };
 
 /**
@@ -72,6 +82,8 @@ export function toolsFor(kindKey: string, verbs: readonly string[], row?: Resour
     if (state !== false) tools.push("uncordon");
     tools.push("drain", "nodeShell");
   }
+  if (kindKey === "applications.argoproj.io" && verbs.includes("patch")) tools.push("argo_refresh", "argo_sync");
+  if (FLUX.has(kindKey) && verbs.includes("patch")) tools.push("flux_reconcile");
   // A pod with no node yet (Pending) has nothing to evict.
   if (kindKey === "pods" && (row === undefined || textColumn(row, "node"))) tools.push("evict");
   if (canDelete(kindKey, verbs)) tools.push("delete");

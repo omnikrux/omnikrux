@@ -32,6 +32,7 @@
 
 .path {
   min-width: 0;
+  margin-right: auto;
   overflow: hidden;
   text-overflow: ellipsis;
 }
