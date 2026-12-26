@@ -21,7 +21,7 @@ export interface EditorKeys {
 
 export interface CodeMirrorKit {
   /** A read-only side-by-side diff, before on the left, after on the right. */
-  mergeView: (parent: HTMLElement, before: string, after: string) => MountedView;
+  mergeView: (parent: HTMLElement, before: string, after: string, wrap?: boolean) => MountedView;
   /** A YAML editor; `onChange` gets the whole text after every change. */
   editor: (parent: HTMLElement, doc: string, onChange: (text: string) => void, label: string, keys: EditorKeys) => MountedEditor;
 }

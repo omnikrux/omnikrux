@@ -49,7 +49,7 @@ export function gridTemplate(columns: readonly ColumnSpec[], titleKey: string = 
       if (fixed !== undefined) return `${fixed}px`;
       if (c.key === titleKey) return "minmax(200px, 2fr)";
       if (c.key === "name") return "1fr";
-      if (podColumns && c.key === "status") return "minmax(180px, 1fr)";
+      if (podColumns && c.key === "status") return "minmax(180px, 2fr)"; // room for the cause
       return c.width === "s" ? `${shortWidth(c)}px` : c.width === "l" ? "2fr" : "1fr";
     })
     .join(" ");

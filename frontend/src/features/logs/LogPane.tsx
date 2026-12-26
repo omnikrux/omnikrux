@@ -162,7 +162,7 @@ const JsonRow = memo(function JsonRow({ item, object, timestamps, showPod, field
       {showPod && <span className={s.pod} title={item.pod}>{item.pod}</span>}
       <span className={`${s.level}${/^(err|fatal|crit|panic)/i.test(level) ? ` ${s.lvlErr}` : /^warn/i.test(level) ? ` ${s.lvlWarn}` : ""}`}>{mark(level)}</span>
       <span className={`${s.text} ${s.msg}`}>{mark(messageOf(object, item.text))}</span>
-      {fields.map((field) => <span key={field} className={`${s.text} ${s.field}`} title={field}>{mark(shown(object[field]))}</span>)}
+      {fields.map((field) => <span key={field} className={`${s.text} ${s.field}`} title={`${field}: ${shown(object[field])}`}>{mark(shown(object[field]))}</span>)}
     </button>
   );
 });

@@ -10,6 +10,7 @@ export const DIFF_UNAVAILABLE = "Couldn't load the diff. Reload the page to see 
  */
 export function DiffView({ before, after, heads }: { before: string; after: string; heads?: [string, string] }) {
   const host = useRef<HTMLDivElement>(null);
+  const wrap = heads !== undefined;
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
 
   useEffect(() => {
@@ -19,7 +20,8 @@ export function DiffView({ before, after, heads }: { before: string; after: stri
     loadCodeMirror().then(
       (cm) => {
         if (gone || !host.current) return;
-        mounted = cm.mergeView(host.current, before, after);
+        // Two whole objects side by side wrap, so a narrow screen shows every value.
+        mounted = cm.mergeView(host.current, before, after, wrap);
         setState("ready");
       },
       () => {
@@ -30,7 +32,7 @@ export function DiffView({ before, after, heads }: { before: string; after: stri
       gone = true;
       mounted?.destroy();
     };
-  }, [before, after]);
+  }, [before, after, wrap]);
 
   // One side only (a delete, a create): the object itself, folded, with no empty pane beside it.
   const one = before === "" ? after : after === "" ? before : null;
