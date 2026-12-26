@@ -121,3 +121,14 @@ async def test_a_person_without_the_mailbox_gets_the_plain_404(shared):
 async def test_a_viewer_may_take_it(shared):
     viewer = as_person("email", "viewer", "u-bo")
     assert (await shared.put(URL, json={}, headers=viewer)).status_code == 200
+
+
+async def test_a_token_made_by_a_person_stands_for_that_person(shared):
+    from omnikrux.security.identity import HEADER, Grant, Identity
+
+    assert (await shared.put(URL, json={}, headers=ANA)).status_code == 200
+    token = Identity(
+        "token", "tok-7", "laptop", "laptop", "token", (Grant("operator", "email"),), owner="u-ana"
+    )
+    rows = (await shared.get("/api/email/conversations", headers={HEADER: token.encode()})).json()
+    assert rows["conversations"][0]["claim"]["mine"] is True

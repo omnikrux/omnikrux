@@ -102,7 +102,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const showImages = useCallback((id: string) => setImages((cur) => new Set(cur).add(id)), []);
   if (!thread.data) return !thread.isError ? <p className={s.empty} role="status">Opening the conversation…</p> : <div className={s.error} role="alert"><p>{thread.error.message}</p><button type="button" className={s.ghost} onClick={() => void thread.refetch()}>Try again</button></div>;
   const { subject } = thread.data;
-  const claim = claimed !== undefined ? claimed : thread.data.claim !== undefined ? thread.data.claim : conversation.claim ?? null;
+  const claim = claimed !== undefined ? claimed : conversation.claim !== undefined ? conversation.claim : thread.data.claim ?? null;
   // someone else got there first: show who, and ask nothing more
   const claimWith = (work: Promise<Claim | null>) => {
     setClaiming(true);

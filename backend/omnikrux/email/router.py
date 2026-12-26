@@ -454,7 +454,7 @@ async def conversations(
 async def add_claims(request: Request, shown: list[dict]) -> None:
     """The name on each conversation: one query for the page, none for an unshared mailbox."""
     mine = {a["id"]: a for a in await hub_accounts(request) if claims.sharing(a)}
-    me = identity_of(request).id
+    me = identity_of(request).person
     async with request.app.state.sessionmaker() as session:
         held = await claims.of_threads(
             session, {(c["account_id"], c["thread_id"]) for c in shown if c["account_id"] in mine}
@@ -709,7 +709,7 @@ class ClaimIn(BaseModel):
 async def claim_ground(request: Request, account_id: str, thread_id: str) -> tuple[dict, str]:
     """The shared mailbox and the person, or the plain refusal."""
     account = await account_of(request, account_id)
-    me = identity_of(request)
+    me = identity_of(request).person
     async with request.app.state.sessionmaker() as session:
         known = await session.scalar(
             select(HeaderRow.thread_id).where(
@@ -718,9 +718,9 @@ async def claim_ground(request: Request, account_id: str, thread_id: str) -> tup
         )
     if known is None:
         raise fail(404, "not_found", "That conversation is no longer here.")
-    if me.id not in claims.sharing(account):
+    if me not in claims.sharing(account):
         raise fail(409, "not_shared", "Only a mailbox that other people use can be claimed.")
-    return account, me.id
+    return account, me
 
 
 def claim_taken(held: dict | None) -> HTTPException:
@@ -739,6 +739,7 @@ async def claim(account_id: str, thread_id: str, body: ClaimIn, request: Request
     """I have this: a free conversation, or the one `instead_of` names, becomes the person's."""
     state = request.app.state
     account, me = await claim_ground(request, account_id, thread_id)
+    # shortcut: a token call shows the token's name, the identity has no maker name, when tokens claim mail
     who = identity_of(request).name[:100]
     async with state.sessionmaker() as session:
         row = await session.get(ClaimRow, (account_id, thread_id))

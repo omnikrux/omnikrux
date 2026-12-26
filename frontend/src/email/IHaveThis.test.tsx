@@ -62,4 +62,30 @@ describe("I have this", () => {
     expect(await within(list).findByText("You have this")).toBeTruthy();
     expect(within(list).getByText("Alex has this")).toBeTruthy();
   });
+  it("the list's claim wins over the thread answer read before it: 'You have this' stays after a poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fake = installFakeEmailApi({ accounts: [account({ shared: true })], conversations: [conversation(1, { claim: null })] });
+    show();
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "I have this" }));
+    await within(await screen.findByRole("group", { name: "Who has this" })).findByText("You have this");
+    fake.conversations = [conversation(1, { claim: mine })];
+    await vi.advanceTimersByTimeAsync(40000);
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Conversations" })).getByText("You have this")).toBeTruthy());
+    const bar = screen.getByRole("group", { name: "Who has this" });
+    expect(within(bar).getByText("You have this")).toBeTruthy();
+    expect(within(bar).queryByRole("button", { name: "I have this" })).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("a colleague's claim arriving with the list shows while the mail is open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fake = installFakeEmailApi({ accounts: [account({ shared: true })], conversations: [conversation(1, { claim: null })] });
+    show();
+    await open();
+    fake.conversations = [conversation(1, { claim: alex })];
+    await vi.advanceTimersByTimeAsync(40000);
+    expect(await within(screen.getByRole("group", { name: "Who has this" })).findByText("Alex has this")).toBeTruthy();
+    vi.useRealTimers();
+  });
 });
