@@ -139,7 +139,7 @@ def first_step(settings: IncidentSettings, at: datetime, tell: bool = True) -> t
 
 
 def hm(moment: datetime) -> str:
-    return f"{moment:%H:%M}"
+    return f"{moment:%H:%M} UTC"  # the text is written once for everybody: say the zone
 
 
 class IncidentWatch:
@@ -416,7 +416,7 @@ class IncidentWatch:
     async def _also_down(self, id: str, found: list[CheckRow], at: datetime) -> None:
         """One line on the incident: who else is down behind it. A new line only on a change."""
         found = sorted(found, key=lambda c: (c.name, c.id))
-        names = "; ".join(f"{c.name}, since {utc(c.state_since):%H:%M}" for c in found[:ALSO_MOST])  # type: ignore[str-format]
+        names = "; ".join(f"{c.name}, since {hm(utc(c.state_since))}" for c in found[:ALSO_MOST])  # type: ignore[str-format]
         more = f" and {len(found) - ALSO_MOST} more" if len(found) > ALSO_MOST else ""
         text = f"Also down: {names}{more}"
         last = [e for e in await self._store.events(id) if e.kind == "also_down"]
