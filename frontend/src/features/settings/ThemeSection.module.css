@@ -1,6 +1,6 @@
 .head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
 .head h2 { margin: 0; font-size: 20px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr)); gap: 14px; margin: 0 0 4px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 14px; margin: 0 0 4px; }
 .tiles button.tile { all: unset; box-sizing: border-box; min-width: 0; display: grid; gap: 10px; cursor: pointer; padding: 8px; border-radius: 14px; border: 2px solid var(--okx-border); background: var(--okx-surface-1); color: var(--okx-text); }
 .tiles button.tile:hover { border-color: var(--okx-border-strong); }
 .tiles button.tile:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 3px; }
