@@ -13,6 +13,7 @@ import { ServerPage } from "./ServerPage";
 import { NO_SERVERS_YET, SELF, byTrouble, load, ownRow, percent, promRow, type Row } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "../incidents/Incidents.module.css";
+import c from "./Servers.module.css";
 
 export default function ServersPage({ view, nav }: MonitoringPageProps) {
   const here = view as ServersView;
@@ -78,10 +79,10 @@ function List({ go, nav }: { go(v: ServersView): void; nav: MonitoringPageProps[
         </div>
       ) : (
         <>
-          <div className={v.form} style={{ gap: 8, display: "flex", flexWrap: "wrap" }}>
-            <input className={v.input} type="search" aria-label="Search servers" placeholder="Search by name" value={typed} onChange={(e) => setTyped(e.target.value)} style={{ flex: "1 1 14rem" }} />
+          <div className={c.bar}>
+            <input className={v.input} type="search" aria-label="Search servers" placeholder="Search by name" value={typed} onChange={(e) => setTyped(e.target.value)} />
             {names.length > 2 && (
-              <select className={v.input} aria-label="Where it comes from" value={from} onChange={(e) => setFrom(e.target.value)} style={{ flex: "0 1 14rem" }}>
+              <select className={v.input} aria-label="Where it comes from" value={from} onChange={(e) => setFrom(e.target.value)}>
                 <option value="">All sources</option>
                 {names.map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
