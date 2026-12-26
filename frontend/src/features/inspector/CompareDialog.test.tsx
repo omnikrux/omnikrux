@@ -28,7 +28,7 @@ afterEach(() => {
 
 describe("CompareDialog", () => {
   it("picks the same name elsewhere and never calls hidden Secret values the same", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => answer(200, { yaml: "data:\n  p: •••••• (3 bytes)\n" })));
+    vi.stubGlobal("fetch", vi.fn(async () => answer(200, { yaml: "data:\n  p: ••••••\n    (3 bytes)\n" })));
     show();
     expect(await screen.findByText("one / a / db | one / b / db")).toBeTruthy();
     expect(screen.getByText("Secret values are hidden, so they can't be compared.")).toBeTruthy();

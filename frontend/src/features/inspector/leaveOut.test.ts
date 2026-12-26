@@ -50,6 +50,12 @@ spec:
 `);
   });
 
+  it("leaves a list called annotations alone, and drops the revision number", () => {
+    const list = "spec:\n  annotations:\n  - a\n";
+    expect(leaveOut(list)).toBe(list);
+    expect(leaveOut("metadata:\n  annotations:\n    deployment.kubernetes.io/revision: '2'\n  name: x\n")).toBe("metadata:\n  name: x\n");
+  });
+
   it("keeps the other annotations, and data keys that look like the dropped fields", () => {
     const yaml = "data:\n  uid: a\n  status: b\nmetadata:\n  annotations:\n    note: kept\n  name: x\n";
     expect(leaveOut(yaml)).toBe(yaml);

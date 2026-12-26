@@ -17,7 +17,7 @@ import { resourcePath } from "./useResourceDescribe";
 import s from "./CompareDialog.module.css";
 
 /** What every Secret value reads as in the server's YAML: two of them can't be told apart. */
-const HIDDEN = "•••••• (";
+const HIDDEN = "••••••";
 
 function useYaml(kindKey: string, cluster: string, ns: string | null, name: string) {
   return useQuery({

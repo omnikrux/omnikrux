@@ -3,6 +3,12 @@ import { fieldsOf, levelOf, messageOf, mostlyJson, parseLine, timeOf } from "./j
 
 const line = (text: string) => ({ pod: "p", container: "c", ts: "2026-12-26T10:00:00.5Z", text });
 
+describe("timeOf offsets", () => {
+  it("moves another offset to UTC", () => {
+    expect(timeOf({ time: "2026-12-26T11:00:00+01:00" }, null)).toBe(timeOf({ time: "2026-12-26T10:00:00Z" }, null));
+  });
+});
+
 describe("json log lines", () => {
   it("reads only JSON objects", () => {
     expect(parseLine(line('{"a":1}'))).toEqual({ a: 1 });

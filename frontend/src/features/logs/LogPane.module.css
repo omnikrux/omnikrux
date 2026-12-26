@@ -376,6 +376,15 @@
   min-width: 0;
 }
 
+/* A message with line breaks stays on its own row while rows have one height. */
+.cells > .text {
+  white-space: nowrap;
+}
+
+.wrapped .cells > .text {
+  white-space: pre-wrap;
+}
+
 .wrapped .line {
   width: 100%;
 }

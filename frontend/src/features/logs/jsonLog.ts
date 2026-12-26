@@ -44,7 +44,11 @@ export function timeOf(o: JsonLine, stamped: string | null): string {
     const at = new Date(v < 1e11 ? v * 1000 : v);
     if (!Number.isNaN(at.getTime())) return formatTs(at.toISOString());
   }
-  if (typeof v === "string") return formatTs(v);
+  if (typeof v === "string") {
+    // The column says UTC, so a time written with another offset is moved there first.
+    const at = /[+-]\d\d:?\d\d$/.test(v) ? new Date(v) : null;
+    return formatTs(at && !Number.isNaN(at.getTime()) ? at.toISOString() : v);
+  }
   return stamped === null ? "" : formatTs(stamped);
 }
 

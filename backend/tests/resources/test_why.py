@@ -100,7 +100,10 @@ def test_ready_check_with_its_message():
 
 
 def test_live_check():
-    events = [event("Unhealthy", "Liveness probe failed: connection refused")]
+    events = [
+        event("Unhealthy", "Liveness probe failed: connection refused"),
+        event("Killing", "Container api failed liveness probe, will be restarted"),
+    ]
     why = why_pod(pod(waiting("CrashLoopBackOff"), last=ended(137), restarts=4), events)
     assert why.key == "live_check" and "connection refused" in why.sentence
 
@@ -160,3 +163,29 @@ def test_no_rule_says_what_kubernetes_says():
 def test_healthy_and_done_say_nothing():
     assert why_pod(pod({"running": {}}, ready=True, last=ended(1), restarts=2), []) is None
     assert why_pod(pod({"terminated": ended(0, "Completed")}, phase="Succeeded"), []) is None
+
+
+def test_a_pod_being_deleted_says_nothing():
+    going = pod({"terminated": ended(137)})
+    going["metadata"] = {"deletionTimestamp": "2026-12-26T10:00:00Z"}
+    assert why_pod(going, []) is None
+
+
+def test_an_old_probe_failure_does_not_take_the_blame_for_a_crash():
+    crashed = pod(waiting("CrashLoopBackOff"), last=ended(1), restarts=3)
+    events = [event("Unhealthy", "Liveness probe failed: connection refused")]
+    assert why_pod(crashed, events).key == "crash"
+
+
+def test_a_deadline_is_said_before_the_exit_code():
+    late = pod({"terminated": ended(137)}, phase="Failed")
+    late["status"]["reason"] = "DeadlineExceeded"
+    assert why_pod(late, []).sentence == "Kubernetes says: DeadlineExceeded."
+
+
+def test_an_extended_resource_keeps_its_whole_name():
+    full = {"status": {"phase": "Pending", "conditions": [{
+        "type": "PodScheduled", "status": "False",
+        "message": "0/1 nodes are available: 1 Insufficient nvidia.com/gpu.",
+    }]}}  # fmt: skip
+    assert why_pod(full, []).label == "no room: nvidia.com/gpu"

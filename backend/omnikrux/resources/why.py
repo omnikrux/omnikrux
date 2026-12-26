@@ -35,7 +35,8 @@ def why_pod(pod: dict, events: list[dict]) -> Why | None:
     status = pod.get("status") or {}
     spec = pod.get("spec") or {}
     phase = status.get("phase")
-    if phase == "Succeeded":
+    # A Pod on its way out ends its containers on purpose.
+    if phase == "Succeeded" or (pod.get("metadata") or {}).get("deletionTimestamp"):
         return None
     if phase == "Failed" and status.get("reason") == "Evicted":
         said = status.get("message")
@@ -44,6 +45,9 @@ def why_pod(pod: dict, events: list[dict]) -> Why | None:
             label="evicted",
             sentence=_said("The node evicted this Pod", said),
         )
+    # Failed by Kubernetes itself (a deadline, a node shutting down): the containers' exit says less.
+    if phase == "Failed" and status.get("reason"):
+        return _from_status(status)
     if phase == "Pending" and (found := _unscheduled(status)):
         return found
     sidecars = {
@@ -69,13 +73,17 @@ def why_pod(pod: dict, events: list[dict]) -> Why | None:
     if said_nothing:
         return said_nothing
     if phase in ("Failed", "Pending") and (status.get("reason") or status.get("message")):
-        words = ": ".join(w for w in (status.get("reason"), status.get("message")) if w)
-        return Why(
-            key="other",
-            label=status.get("reason") or "failed",
-            sentence=_said("Kubernetes says", words),
-        )
+        return _from_status(status)
     return None
+
+
+def _from_status(status: dict) -> Why:
+    words = ": ".join(w for w in (status.get("reason"), status.get("message")) if w)
+    return Why(
+        key="other",
+        label=status.get("reason") or "failed",
+        sentence=_said("Kubernetes says", words),
+    )
 
 
 def _said(lead: str, words: str | None) -> str:
@@ -97,7 +105,7 @@ def _unscheduled(status: dict) -> Why | None:
     message = condition.get("message") or ""
     if found := MISSING.search(message):
         return _missing(found.group(1), found.group(2), None, "main")
-    short = sorted(set(re.findall(r"Insufficient ([\w./-]+?)(?=[,.;]|\s|$)", message)))
+    short = sorted(set(re.findall(r"Insufficient ([\w./-]*\w)", message)))
     if "too many pods" in message.lower():
         short.append("pod slots")
     if short:
@@ -132,6 +140,9 @@ def _missing(kind: str, target: str, name: str | None, role: str) -> Why:
 
 
 def _missing_volume(events: list[dict]) -> Why | None:
+    # An image being pulled means the volumes did mount: an older mount error has passed.
+    if any(e.get("reason") in ("Pulling", "Pulled") for e in events):
+        return None
     for event in events:
         if event.get("reason") in ("FailedMount", "FailedAttachVolume"):
             message = event.get("message") or ""
@@ -176,14 +187,14 @@ def _image(cs: dict, spec: dict, role: str, events: list[dict]) -> Why:
     ):
         return Why(
             key="image_access",
-            label="no right to pull image",
+            label="image cannot be pulled",
             container=name,
             sentence=f"{who} cannot pull {image}: the registry refused access, or the image does not exist.",
         )
     if "not found" in lower or "manifest unknown" in lower:
         return Why(
             key="image_not_found",
-            label="image not found",
+            label="image cannot be pulled",
             container=name,
             sentence=f"{who} cannot start: the image {image} was not found.",
         )
@@ -263,7 +274,7 @@ def _container(cs: dict, spec: dict, role: str, events: list[dict]) -> Why | Non
         run = run or last
     if run is None:
         return None
-    crashed_log = "previous" if reason == "CrashLoopBackOff" or "running" in state else "current"
+    crashed_log = "previous" if reason == "CrashLoopBackOff" else "current"
     key = {"init": "init_failed", "sidecar": "sidecar_failed"}.get(role)
     code = run.get("exitCode", 0)
 
@@ -284,7 +295,11 @@ def _container(cs: dict, spec: dict, role: str, events: list[dict]) -> Why | Non
             container=name,
             sentence=_said(f"{who} cannot be started", run.get("message")),
         )
-    if message := _event_about(events, name, "Liveness probe failed"):
+    # Only the kubelet's own restart note blames the check: a failed probe alone lingers for an hour.
+    if code in (0, 137, 143) and _event_about(
+        events, name, f"Container {name} failed liveness probe"
+    ):
+        message = _event_about(events, name, "Liveness probe failed") or ""
         return Why(
             key=key or "live_check",
             label="live check fails",

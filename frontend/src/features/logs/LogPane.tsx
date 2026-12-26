@@ -361,6 +361,9 @@ export function LogPane({ session, active = true, visible = true, note = null }:
     toBottom();
   };
 
+  // Another run's lines: the one that was open is not among them.
+  useEffect(() => setOpened(null), [container, previous]);
+
   const openLine = useCallback((line: LogLine, from: HTMLElement) => {
     setFollow(false); // the line being read mustn't run off
     setOpened({ line, from });

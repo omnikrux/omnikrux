@@ -10,12 +10,12 @@ const LINES = 5;
  * The last lines of a crashed run, read once through the log socket. No right to read logs, no
  * lines or any error: nothing is shown, the sentence above already stands on its own.
  */
-function useCrashTail(cluster: string, namespace: string, pod: string, container: string | null): string[] {
+function useCrashTail(cluster: string, namespace: string, pod: string, container: string | null, previous: boolean): string[] {
   const [lines, setLines] = useState<string[]>([]);
   useEffect(() => {
     setLines([]);
     if (container === null) return;
-    const ws = new WebSocket(`${logsUrl({ cluster, namespace, pod, container, previous: true, follow: false }, null)}&tail_lines=${LINES}`);
+    const ws = new WebSocket(`${logsUrl({ cluster, namespace, pod, container, previous, follow: false }, null)}&tail_lines=${LINES}`);
     let got: string[] = [];
     ws.onmessage = (ev: MessageEvent) => {
       let msg: LogMessage;
@@ -35,7 +35,7 @@ function useCrashTail(cluster: string, namespace: string, pod: string, container
       ws.onmessage = null;
       ws.close();
     };
-  }, [cluster, namespace, pod, container]);
+  }, [cluster, namespace, pod, container, previous]);
   return lines;
 }
 
@@ -49,7 +49,9 @@ export function WhyBanner({ why, clusterId, namespace, pod, onLogs, onEvents }: 
   onEvents?: () => void;
 }) {
   const crashed = why.log === "previous";
-  const tail = useCrashTail(clusterId, namespace, pod, crashed ? why.container : null);
+  // A run that ended has last lines worth showing; a failing check's container is still running.
+  const ran = why.log !== null && why.key !== "ready_check" && why.key !== "start_check";
+  const tail = useCrashTail(clusterId, namespace, pod, ran ? why.container : null, crashed);
   const { container } = why;
   return (
     <section className={s.why} aria-label="Why it fails">
