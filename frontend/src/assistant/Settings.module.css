@@ -7,6 +7,8 @@
 .sel { min-height: 32px; max-width: 100%; padding: 4px 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: 400 13px var(--okx-font-ui); }
 .num:focus-visible, .sel:focus-visible, .more:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 .more { min-width: 32px; }
+.price { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.price .num { width: 84px; }
 
 /* Rows that hold a status line under the hint, and a switch row inside a padded card. */
 .prov [role="status"] { display: block; margin-top: 2px; }

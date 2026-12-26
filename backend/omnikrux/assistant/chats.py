@@ -117,12 +117,12 @@ async def summarise(conversation_id: str, body: ShortenIn, request: Request, me)
         raise fail(413, "too_large", "This chat is too long for this model to summarise.")
     messages = [{"role": "system", "content": SUMMARY_RULES},
                 {"role": "user", "content": _block("conversation", "", _dump({"conversation": text}))}]  # fmt: skip
-    summary, tokens, guessed, stopped = "", None, False, False
+    summary, tokens, out, guessed, stopped = "", None, 0, False, False
 
-    async def spend(count: int, guess: bool) -> None:
+    async def spend(count: int, guess: bool, written: int) -> None:
         async with state.writing, state.sessionmaker() as session:
             await usage.record(session, p.id, me.person, usage.month_of(state.clock()), count,
-                               guessed=guess)  # fmt: skip
+                               guessed=guess, model_id=model.model_id, out=written)  # fmt: skip
             await session.commit()
 
     try:
@@ -135,14 +135,18 @@ async def summarise(conversation_id: str, body: ShortenIn, request: Request, me)
             if kind == "text":
                 summary += value
             else:
-                tokens, stopped = value.tokens, value.stopped
+                tokens, out, stopped = value.tokens, value.tokens_out, value.stopped
     except chat.ProviderDown as exc:
         if summary:
-            await spend(usage.estimate(text, SUMMARY_RULES, summary), True)
+            await spend(usage.estimate(text, SUMMARY_RULES, summary), True, usage.estimate(summary))
         raise fail(502, "provider_failed", str(exc.args[0])) from None
     if tokens is None:
-        tokens, guessed = usage.estimate(text, SUMMARY_RULES, summary), True
-    await spend(tokens, guessed)
+        tokens, out, guessed = (
+            usage.estimate(text, SUMMARY_RULES, summary),
+            usage.estimate(summary),
+            True,
+        )
+    await spend(tokens, guessed, out)
     summary = summary.strip()[: chat.MAX_ANSWER]
     if stopped or not summary:
         raise fail(502, "provider_failed", "The model did not finish a summary.")

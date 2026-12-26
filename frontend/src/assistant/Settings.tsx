@@ -26,7 +26,9 @@ const USAGE = "https://chatgpt.com/settings/usage";
 /** Sign-in with ChatGPT only works when this page was opened on the same computer. */
 const onThisComputer = () => ["localhost", "127.0.0.1"].includes(location.hostname);
 interface Rules { personal_keys: boolean; team_instructions: string; retention_days: number; version?: string | null; oldest_chat?: string | null }
-interface Used { month: string; usage: { provider_id: string; person?: string; tokens: number; estimated: boolean }[] }
+interface Used { month: string; usage: { provider_id: string; person?: string; tokens: number; estimated: boolean; cost_micros?: number; unpriced_tokens?: number }[] }
+/** Millionths of a dollar as a person reads them; always "about": a price is typed and some tokens are guessed. */
+const dollars = (micros: number) => micros > 0 && micros < 5000 ? "under $0.01" : `about $${(micros / 1e6).toFixed(2)}`;
 /** Where it runs: the server's `reach` (machine, network or remote) when it sends one, else from the address: a loopback address is this machine whatever the boxes say. */
 export const whereIs = (p: { base_url: string; local: boolean; on_network: boolean; reach?: string }) => {
   if (p.reach) return p.reach === "machine" ? "This machine" : p.reach === "network" ? "Your own network" : "Remote service";
@@ -193,7 +195,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
         <button type="button" className={h.btn} onClick={() => void run(() => postJson(`${api}/check`))}>Check again</button>
         <button type="button" className={`${h.btn} ${x.more}`} aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={e => setMenu(menu ? null : menuAnchor(e.currentTarget))}>⋯</button></>}
     </SettingsRow>
-    {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} note={loaded.data?.notes[m.id]} />)}
+    {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} priced={!gpt} note={loaded.data?.notes[m.id]} />)}
     {(!bad || p.mail_consent) && <SettingsRow title="May read mail and calendar" hint={<>The text it quotes goes to {p.name}.{p.mail_consent && ` Allowed by ${p.mail_consent.by} ${ago(p.mail_consent.at, Date.now())}.`}</>}>
       <input type="checkbox" role="switch" className="okx-switch" aria-label={`May read mail and calendar for ${p.name}`} checked={p.mail_consent !== null} disabled={!mayEdit} onChange={e => void consent(e.target.checked)} /></SettingsRow>}
     {mayEdit && p.scope === "team" && <form onSubmit={e => { e.preventDefault(); void run(() => patchJson(api, cap ? { cap_tokens: Number(cap), cap_per: per } : { clear_cap: true, cap_per: per })).then(ok => setCapSaved(ok)); }}>
@@ -212,11 +214,19 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
 }
 
 const TOOLS: Record<string, string> = { native: "Uses tools", prompted: "Uses tools by prompt", none: "No tools" };
-function Model({ p, m, edit, note }: { p: Prov; m: ModelInfo; edit: boolean; note?: string }) {
-  const { run, note: problem } = useDo();
-  return <><SettingsRow title={m.id} hint={`${TOOLS[m.tools]}${m.context ? `. ${tokens(m.context)} context` : ""}${m.overridden ? ". Set by you" : ""}.${note ? ` ${note}` : ""}`}>
-    {edit && <select className={x.sel} aria-label={`Tools for ${m.id}`} value={m.tools} onChange={e => void run(() => putJson(`/api/assistant/providers/${encodeURIComponent(p.id)}/models/${encodeURIComponent(m.id)}/override`, { tools: e.target.value }))}>
-      <option value="native">Native tools</option><option value="prompted">Tools by prompt</option><option value="none">No tools</option></select>}</SettingsRow>{problem}</>;
+const shown = (v?: number | null) => v == null ? "" : String(v);
+const priceOf = (m: ModelInfo) => m.price_in == null || m.price_out == null ? "No price, so its cost is not counted" : `$${m.price_in} in, $${m.price_out} out per million tokens`;
+function Model({ p, m, edit, priced, note }: { p: Prov; m: ModelInfo; edit: boolean; priced: boolean; note?: string }) {
+  const { run, note: problem } = useDo(), url = `/api/assistant/providers/${encodeURIComponent(p.id)}/models/${encodeURIComponent(m.id)}`;
+  const [pin, setIn] = useState(shown(m.price_in)), [pout, setOut] = useState(shown(m.price_out));
+  const dirty = pin !== shown(m.price_in) || pout !== shown(m.price_out), num = (v: string) => v === "" ? null : Number(v);
+  return <><SettingsRow title={m.id} hint={`${TOOLS[m.tools]}${m.context ? `. ${tokens(m.context)} context` : ""}${m.overridden ? ". Set by you" : ""}.${priced ? ` ${priceOf(m)}.` : ""}${note ? ` ${note}` : ""}`}>
+    {edit && <select className={x.sel} aria-label={`Tools for ${m.id}`} value={m.tools} onChange={e => void run(() => putJson(`${url}/override`, { tools: e.target.value }))}>
+      <option value="native">Native tools</option><option value="prompted">Tools by prompt</option><option value="none">No tools</option></select>}
+    {edit && priced && <form className={x.price} onSubmit={e => { e.preventDefault(); void run(() => putJson(`${url}/price`, { price_in: num(pin), price_out: num(pout) })); }}>
+      <span className={pg.unit}>$<input type="number" min={0} max={10000} step="any" className={x.num} aria-label={`Price in, US dollars per million tokens, for ${m.id}`} placeholder="in" value={pin} onChange={e => setIn(e.target.value)} /></span>
+      <span className={pg.unit}>$<input type="number" min={0} max={10000} step="any" className={x.num} aria-label={`Price out, US dollars per million tokens, for ${m.id}`} placeholder="out" value={pout} onChange={e => setOut(e.target.value)} /></span>
+      <button type="submit" className={h.btn} disabled={!dirty}>Save price</button></form>}</SettingsRow>{problem}</>;
 }
 
 function Usage({ admin, list }: { admin: boolean; list: Prov[] }) {
@@ -229,7 +239,11 @@ function Usage({ admin, list }: { admin: boolean; list: Prov[] }) {
   if (!q.isPending && !q.isError && rows.length === 0) return <p className={h.sm} role="status">Usage this month: nothing used yet. It is counted per provider and person.</p>;
   return <SettingsSection title="Usage this month" hint="Counted per provider and person.">
     <SettingsCard padded={false}>{q.isError ? <p role="alert" className={`${h.err} ${x.pad}`}>Usage could not be read.</p> : q.isPending ? <p className={`${h.sm} ${x.pad}`} role="status">Reading the usage…</p> : rows.length === 0 ? <p className={`${h.sm} ${x.pad}`}>Nothing used yet this month.</p>
-      : rows.map((r, i) => <SettingsRow key={i} title={name(r.provider_id)} hint={r.person ? who(r.person) : undefined}>{r.estimated ? "about " : ""}{tokens(r.tokens)} tokens</SettingsRow>)}</SettingsCard>
+      : rows.map((r, i) => {
+        const unpriced = r.unpriced_tokens ?? r.tokens, priced = unpriced < r.tokens;
+        const hint = [r.person && who(r.person), unpriced > 0 && `${unpriced.toLocaleString("en-US")} tokens had no price`].filter(Boolean).join(". ");
+        return <SettingsRow key={i} title={name(r.provider_id)} hint={hint || undefined}>{r.estimated ? "about " : ""}{tokens(r.tokens)} tokens{priced && <>, {dollars(r.cost_micros ?? 0)}</>}</SettingsRow>;
+      })}</SettingsCard>
   </SettingsSection>;
 }
 

@@ -56,7 +56,9 @@ async def test_each_kept_address_answers_a_read_token(tmp_path, fake_api, monkey
                 for item in body if isinstance(body, list) else [body]:
                     assert fields <= item.keys(), (address, fields - item.keys())
             status, pods = await call(
-                http, "GET", s.public + f"/api/clusters/{cluster}/assistant/resources/pods",
+                http,
+                "GET",
+                s.public + f"/api/clusters/{cluster}/assistant/resources/pods",
                 headers=bearer,
             )
             assert {"namespace", "name", "status", "ready"} <= pods["items"][0].keys()

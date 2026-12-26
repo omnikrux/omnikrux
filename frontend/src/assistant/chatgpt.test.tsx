@@ -62,3 +62,12 @@ it("shows a plain sentence when the sign-in could not finish", async () => {
   page();
   expect(await screen.findByText("The sign-in was cancelled.")).toBeTruthy();
 });
+
+it("offers no price on a ChatGPT plan sign-in", async () => {
+  vi.stubGlobal("location", { ...window.location, hostname: "localhost", assign: vi.fn() });
+  seen.providers = [row({ models: [{ id: "gpt-x", tools: "native", context: null, overridden: false, price_in: null, price_out: null }] })];
+  page();
+  expect(await screen.findByText("gpt-x")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save price" })).toBeNull();
+  expect(screen.queryByText(/No price/)).toBeNull();
+});

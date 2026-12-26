@@ -248,6 +248,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["assistant_provider_change", "Changed an OmniKrux assistant model provider"],
   ["assistant_provider_remove", "Removed an OmniKrux assistant model provider"],
   ["assistant_consent_change", "Changed the OmniKrux assistant's consent"],
+  ["assistant_price_change", "Changed a model's price in the OmniKrux assistant"],
   ["assistant_setting_change", "Changed an OmniKrux assistant setting"],
   ["assistant_connection_change", "Changed an OmniKrux assistant connection"],
   ["agents_unlock", "Unlocked the agent terminal"],

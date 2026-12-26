@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getJson, HttpError } from "../api/http";
 import type { Proposal } from "../features/shell/assistant";
 
-export interface ModelInfo { id: string; tools: "native" | "prompted" | "none"; context: number | null; found_tools: string; found_context: number | null; overridden: boolean; pictures?: boolean | null }
+export interface ModelInfo { id: string; tools: "native" | "prompted" | "none"; context: number | null; found_tools: string; found_context: number | null; overridden: boolean; pictures?: boolean | null; price_in?: number | null; price_out?: number | null }
 export interface Usage { used: number; cap: number | null; level: string }
 export interface Prov {
   id: string; kind: string; name: string; base_url: string; scope: "team" | "personal"; owner: string | null; roles: string[] | null;

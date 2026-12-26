@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from omnikrux.assistant.models import Provider, Usage
+from omnikrux.assistant.models import Provider, ProviderModel, Usage
 
 WARN_AT = 0.8
 
@@ -24,18 +24,39 @@ def estimate(*texts: str | int) -> int:
     return -(-sum(t if isinstance(t, int) else len(t) for t in texts) // 4)
 
 
+def cost_micros(model: ProviderModel | None, tokens: int, out: int) -> int | None:
+    """Millionths of a dollar for `tokens`, `out` of them written by the model, at the model's
+    price now (a price per million tokens is millionths of a dollar per token); None: no price."""
+    if model is None or model.price_in is None or model.price_out is None:
+        return None
+    out = min(out, tokens)
+    return round((tokens - out) * model.price_in + out * model.price_out)
+
+
 async def record(
-    session: AsyncSession, provider_id: str, person: str, month: str, tokens: int, *, guessed: bool
+    session: AsyncSession,
+    provider_id: str,
+    person: str,
+    month: str,
+    tokens: int,
+    *,
+    guessed: bool,
+    model_id: str,
+    out: int,
 ) -> None:
-    """Add one turn's tokens in one statement, so two turns at once both count (the caller
-    commits)."""
+    """Add one turn's tokens and their cost in one statement, so two turns at once both count
+    (the caller commits). The price is the one at this turn: a change later counts from then."""
+    cost = cost_micros(await session.get(ProviderModel, (provider_id, model_id)), tokens, out)
     row = {"provider_id": provider_id, "person": person, "month": month, "tokens": tokens,
-           "estimated": tokens if guessed else 0}  # fmt: skip
+           "estimated": tokens if guessed else 0, "cost_micros": cost or 0,
+           "unpriced_tokens": tokens if cost is None else 0}  # fmt: skip
     add = insert(Usage).values(**row)
     await session.execute(add.on_conflict_do_update(
         index_elements=["provider_id", "person", "month"],
         set_={"tokens": Usage.tokens + add.excluded.tokens,
-              "estimated": Usage.estimated + add.excluded.estimated},
+              "estimated": Usage.estimated + add.excluded.estimated,
+              "cost_micros": Usage.cost_micros + add.excluded.cost_micros,
+              "unpriced_tokens": Usage.unpriced_tokens + add.excluded.unpriced_tokens},
     ))  # fmt: skip
 
 

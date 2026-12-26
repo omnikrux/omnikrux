@@ -387,3 +387,18 @@ it("says why a model's tool setting was not saved", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe("The provider is not reachable.");
   (provider.models as unknown[]).length = 0;
 });
+
+it("saves a model's price in dollars per million tokens, and an empty box as no price", async () => {
+  (provider.models as unknown[]).push({ id: "m-1", tools: "native", context: null, overridden: false, price_in: 2, price_out: null });
+  put.mockResolvedValue({});
+  page();
+  expect(await screen.findByText(/No price, so its cost is not counted/)).toBeTruthy();
+  const out = screen.getByRole("spinbutton", { name: "Price out, US dollars per million tokens, for m-1" });
+  const save = screen.getByRole("button", { name: "Save price" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.change(out, { target: { value: "0" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Price in, US dollars per million tokens, for m-1" }), { target: { value: "" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/assistant/providers/p1/models/m-1/price", { price_in: null, price_out: 0 }));
+  (provider.models as unknown[]).length = 0;
+});

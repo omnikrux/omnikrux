@@ -11,6 +11,7 @@ DELETE /providers/{id}
 POST   /providers/{id}/check          probe again
 GET    /providers/{id}/loaded         Ollama: a sentence per loaded model whose context is off
 PUT    /providers/{id}/models/{model}/override {tools?, context?}   a person's own word
+PUT    /providers/{id}/models/{model}/price {price_in, price_out}   USD per million tokens
 PUT    /providers/{id}/consent {given}   admin: Email and Calendar contents may go to it
 GET    /usage                         this person's month
 GET    /usage/all                     admin: everyone's month
@@ -170,6 +171,7 @@ def out(p: Provider, found: list[ProviderModel], standing: dict | None = None) -
                 "context": m.override_context or m.context, "found_tools": m.tools,
                 "found_context": m.context, "pictures": m.pictures,
                 "overridden": bool(m.override_tools or m.override_context),
+                "price_in": m.price_in, "price_out": m.price_out,
             }
             for m in found
         ],
@@ -501,6 +503,33 @@ async def override_model(provider_id: str, model_id: str, body: Override, reques
         return out(p, await models_of(session, p.id))
 
 
+class Price(BaseModel):
+    """USD per million tokens, typed by a person; null: no price (never counted as free)."""
+
+    price_in: float | None = Field(ge=0, le=10_000)
+    price_out: float | None = Field(ge=0, le=10_000)
+
+
+@router.put("/providers/{provider_id}/models/{model_id:path}/price", dependencies=WRITE)
+async def set_price(provider_id: str, model_id: str, body: Price, request: Request):
+    """Turns from now on are counted at this price; earlier ones keep theirs."""
+    async with request.app.state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=True)
+        if p.kind == "chatgpt":
+            raise fail(409, "no_price", "A ChatGPT plan has no price per token.")
+        row = await session.get(ProviderModel, (p.id, model_id))
+        if row is None:
+            raise fail(404, "not_found", "The provider doesn't list that model.")
+
+        async def work():
+            row.price_in, row.price_out = body.price_in, body.price_out
+            await session.commit()
+
+        await audited(request, "assistant_price_change", "provider", audit_name(p),
+                      {"model": model_id, **body.model_dump()}, work)  # fmt: skip
+        return out(p, await models_of(session, p.id))
+
+
 class Consent(BaseModel):
     given: bool
 
@@ -534,7 +563,8 @@ async def my_usage(request: Request):
             select(Usage).where(Usage.person == me.person, Usage.month == month)
         )).scalars()  # fmt: skip
         return {"month": month, "usage": [
-            {"provider_id": u.provider_id, "tokens": u.tokens, "estimated": u.estimated}
+            {"provider_id": u.provider_id, "tokens": u.tokens, "estimated": u.estimated,
+             "cost_micros": u.cost_micros, "unpriced_tokens": u.unpriced_tokens}
             for u in rows]}  # fmt: skip
 
 
@@ -549,7 +579,8 @@ async def all_usage(request: Request):
         ).scalars()
         return {"month": month, "usage": [
             {"provider_id": u.provider_id, "person": u.person, "tokens": u.tokens,
-             "estimated": u.estimated} for u in rows]}  # fmt: skip
+             "estimated": u.estimated, "cost_micros": u.cost_micros,
+             "unpriced_tokens": u.unpriced_tokens} for u in rows]}  # fmt: skip
 
 
 TEAM_INSTRUCTIONS = 4000

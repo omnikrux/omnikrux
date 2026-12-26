@@ -3,7 +3,18 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, LargeBinary, String, Text, false, true
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    false,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
@@ -55,6 +66,9 @@ class ProviderModel(Base):
     override_tools: Mapped[str | None] = mapped_column(String, nullable=True)
     override_context: Mapped[int | None] = mapped_column(Integer, nullable=True)
     pictures: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # null: not known
+    # USD per million tokens, typed by a person (X230); null: no price, never counted as free.
+    price_in: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price_out: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class Usage(Base):
@@ -66,6 +80,8 @@ class Usage(Base):
     month: Mapped[str] = mapped_column(String, primary_key=True)  # 2026-12
     tokens: Mapped[int] = mapped_column(Integer, default=0)
     estimated: Mapped[int] = mapped_column(Integer, default=0)
+    cost_micros: Mapped[int] = mapped_column(Integer, default=0)  # millionths of a dollar
+    unpriced_tokens: Mapped[int] = mapped_column(Integer, default=0)  # the model had no price
 
 
 class Setting(Base):
