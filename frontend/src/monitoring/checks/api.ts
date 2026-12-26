@@ -133,7 +133,7 @@ export interface Uptime {
   percent: number | null;
   down_seconds: number;
   planned_seconds: number;
-  measured_percent: number;
+  measured_percent: number | null;
   /** The first day counted, when that is inside the month: before it nothing was measured. */
   since: string | null;
   incidents: number;

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.checks.report import span
-from omnikrux.monitoring.checks.store import cut, overdue
+from omnikrux.monitoring.checks.store import cut, overdue, watched_percent
 from omnikrux.monitoring.models import CheckDayRow, CheckRow, StatusPageRow, now, utc
 
 if TYPE_CHECKING:
@@ -118,25 +118,11 @@ def _window(
     mine = [d for d in days if d.day >= f"{start:%Y-%m-%d}"]
     up, down, planned = (sum(getattr(d, k) for d in mine) for k in ("up", "down", "planned"))
     began = datetime.strptime(first, "%Y-%m-%d").replace(tzinfo=UTC) if first else None
-    measured = None
-    if began:
-        whole = mine
-        if began >= start:  # counting began partway through that day: nothing was missed before
-            began_at = began + timedelta(days=1)
-            whole = [d for d in mine if d.day > first]
-        else:
-            began_at = start
-        watched = (at - began_at).total_seconds()
-        if row.last_at is not None and row.state != "new":  # the look not made yet is not missed
-            waiting = max(0.0, (at - utc(row.last_at)).total_seconds())
-            watched -= min(waiting, 2 * row.every_minutes * 60)
-        if watched >= 1:
-            measured = cut(sum(d.up + d.down + d.planned for d in whole), int(watched))
     return Window(
         days=n,
         percent=cut(up, up + down) if up + down else None,
         since=began if began and began > start else None,
-        measured=measured,
+        measured=watched_percent(row, first, mine, start, at),
         planned=planned,
     )
 

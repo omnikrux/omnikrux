@@ -178,19 +178,33 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
   );
 }
 
+const published = (i: IncidentDetail) => ({ show: i.on_status_page ?? false, text: i.public_text ?? null });
+
 /** M25: whether strangers read about this incident, and in which words. Off by default. */
 function OnStatusPage({ i }: { i: IncidentDetail }) {
   const save = useSetPublic();
-  const [show, setShow] = useState(i.on_status_page ?? false);
-  const [text, setText] = useState(i.public_text ?? "");
+  const now = published(i);
+  // What this form's choice started from: a save says so, and is refused if it says something else by now.
+  const [base, setBase] = useState(now);
+  const [show, setShow] = useState(now.show);
+  const [text, setText] = useState(now.text ?? "");
   const [saved, setSaved] = useState(false);
-  // Somebody else changed it: show what it says now, never keep an old choice to save over it.
-  useEffect(() => { setShow(i.on_status_page ?? false); setText(i.public_text ?? ""); }, [i.on_status_page, i.public_text]);
+  const changed = now.show !== base.show || now.text !== base.text;
+  const take = () => { setBase(now); setShow(now.show); setText(now.text ?? ""); };
+  // Somebody else changed it: show what it says now, unless that would drop what this person changed.
+  if (changed && ((show === base.show && text === (base.text ?? "")) || (show === now.show && text === (now.text ?? "")))) take();
   const ok = !show || text.trim().length > 0;
   return (
     <form className={`${s.section} ${s.noteForm}`} aria-label="Status page" onSubmit={(e) => {
       e.preventDefault();
-      if (ok && !save.isPending) save.mutate({ id: i.id, show, text, was_show: i.on_status_page ?? false, was_text: i.public_text ?? null }, { onSuccess: () => setSaved(true) });
+      if (ok && !save.isPending) save.mutate({ id: i.id, show, text, was_show: base.show, was_text: base.text }, {
+        onSuccess: (data, sent) => {
+          const stored = published(data);
+          setSaved(true);
+          setBase(stored);
+          setText((t) => (t === sent.text ? (stored.text ?? "") : t));
+        },
+      });
     }}>
       <h3 className={s.sectionTitle}>Status page</h3>
       <label className={s.check}>
@@ -204,6 +218,18 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
       </label>
       {!ok && <p className={v.fieldError}>Write what the public reads before you show it.</p>}
       {save.isError && <p className={v.formError} role="alert">{save.error.message}</p>}
+      {changed && !save.isPending && (
+        <>
+          <p className={v.hint} role="status">
+            Somebody else changed this while you were editing. {now.show ? "It is on the status page" : "It is not on the status page"}
+            {now.text ? `, and the public text is: “${now.text}”` : ", with no public text"}.
+          </p>
+          <div className={s.buttons}>
+            <button type="button" className={v.secondary} onClick={() => { take(); save.reset(); }}>Use theirs</button>
+            <button type="button" className={v.secondary} onClick={() => { setBase(now); save.reset(); }}>Keep mine</button>
+          </div>
+        </>
+      )}
       <div className={s.buttons}>
         <button type="submit" className={v.secondary} aria-disabled={!ok || save.isPending || undefined}>{save.isPending ? "Saving…" : "Save for the status page"}</button>
         {saved && <span className={v.keyHint} role="status">Saved.</span>}

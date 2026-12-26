@@ -375,6 +375,16 @@ async def test_a_deleted_rule_writes_a_line_then_closes_after_30_minutes(
     assert (await http.get(f"{API}/{row.id}")).json()["recovered"] is False
 
 
+async def test_an_open_incident_by_hand_does_not_stop_the_round(monitoring_app, linked_project):
+    hub = FakeHub()
+    http, app, services, rule = await setup(monitoring_app, linked_project, hub=hub)
+    made = await http.post(API, json={"title": "Checkout down", "severity": "warning"})
+    assert made.status_code == 201, made.text
+    await fire(app, rule)
+    await watch(services).tick(now())
+    assert "For Fay Lin: Incident: API latency high" in [n["title"] for n in hub.notices()]
+
+
 async def test_by_hand_notes_severity_close_and_the_audit(monitoring_app, linked_project):
     http, _app, services, _rule = await setup(monitoring_app, linked_project, hub=FakeHub())
     made = await http.post(API, json={"title": "  Checkout down ", "severity": "warning"})

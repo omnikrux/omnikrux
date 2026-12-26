@@ -373,7 +373,7 @@ class UptimeOut(BaseModel):
     percent: float | None  # cut to two decimals; null when nothing was measured
     down_seconds: int
     planned_seconds: int
-    measured_percent: float
+    measured_percent: float | None  # null: nothing to say yet
     since: str | None  # the first day counted, when that is inside this month
     incidents: int
     longest_seconds: int

@@ -82,6 +82,26 @@ def cut(part: int, whole: int) -> float:
     return min(part, whole) * 10000 // whole / 100
 
 
+def watched_percent(
+    row: CheckRow, first: str | None, days: list[CheckDayRow], start: datetime, end: datetime
+) -> float | None:
+    """How much of the time from `start` to `end` was watched, from the day rows in it; `first`
+    is the day counting began. None when there is nothing to say yet."""
+    if not first:
+        return None
+    began = datetime.strptime(first, "%Y-%m-%d").replace(tzinfo=UTC)
+    if began >= start:  # counting began partway through that day: nothing was missed before
+        start = began + timedelta(days=1)
+        days = [d for d in days if d.day > first]
+    watched = (end - start).total_seconds()
+    if row.last_at is not None and row.state != "new":  # the look not made yet is not missed
+        waiting = max(0.0, (end - utc(row.last_at)).total_seconds())
+        watched -= min(waiting, 2 * row.every_minutes * 60)
+    if watched < 1:
+        return None
+    return cut(sum(d.up + d.down + d.planned for d in days), int(watched))
+
+
 async def _count(session: AsyncSession, id: str, start: datetime, end: datetime, **seconds) -> None:
     """Adds `seconds` (up, down, planned, ms_sum, ms_count) to the days between start and end,
     cut at UTC midnight (shortcut: days are UTC, the hub's time zone is not known here)."""
@@ -540,21 +560,11 @@ class CheckStore:
                     )
                 ).all()
             )
-            sums = {
-                r[0]: r[1:]
-                for r in (
-                    await session.execute(
-                        select(
-                            CheckDayRow.check_id,
-                            func.sum(CheckDayRow.up),
-                            func.sum(CheckDayRow.down),
-                            func.sum(CheckDayRow.planned),
-                        )
-                        .where(CheckDayRow.day >= first, CheckDayRow.day <= last)
-                        .group_by(CheckDayRow.check_id)
-                    )
-                ).all()
-            }
+            rows = list(
+                await session.scalars(
+                    select(CheckDayRow).where(CheckDayRow.day >= first, CheckDayRow.day <= last)
+                )
+            )
             changes = list(
                 await session.scalars(
                     select(CheckChangeRow)
@@ -565,25 +575,20 @@ class CheckStore:
                     .order_by(CheckChangeRow.check_id, CheckChangeRow.at, CheckChangeRow.id)
                 )
             )
+        by_day: dict[str, list[CheckDayRow]] = {}
+        for d in rows:
+            by_day.setdefault(d.check_id, []).append(d)
         by_check: dict[str, list[CheckChangeRow]] = {}
         for c in changes:
             by_check.setdefault(c.check_id, []).append(c)
         out = []
         for row in checks:
-            up, down, planned = sums.get(row.id, (0, 0, 0))
+            mine = by_day.get(row.id, [])
+            up, down, planned = (
+                sum(getattr(d, k) for d in mine) for k in ("up", "down", "planned")
+            )
             day = began.get(row.id)
             since = day if day and first < day <= last else None
-            counted_from = (
-                max(start, datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC)) if day else end
-            )
-            window = (min(end, at) - counted_from).total_seconds()
-            if (
-                row.last_at is not None and row.state != "new"
-            ):  # the look not made yet is not missed
-                window -= min(
-                    max(0.0, (min(end, at) - utc(row.last_at)).total_seconds()),
-                    2 * row.every_minutes * 60,
-                )
             runs, longest = _down_runs(by_check.get(row.id, []), start, min(end, at))
             out.append(
                 {
@@ -592,9 +597,7 @@ class CheckStore:
                     "percent": cut(up, up + down) if up + down else None,
                     "down_seconds": down,
                     "planned_seconds": planned,
-                    "measured_percent": cut(up + down + planned, int(window))
-                    if window >= 1
-                    else 0.0,
+                    "measured_percent": watched_percent(row, day, mine, start, min(end, at)),
                     "since": since,
                     "incidents": runs,
                     "longest_seconds": longest,
