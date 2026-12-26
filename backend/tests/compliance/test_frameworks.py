@@ -19,7 +19,7 @@ async def made(client, text=LIST, title="Customer contract"):
 
 
 def test_a_german_excel_and_pasted_cells_with_line_breaks_are_read():
-    german = "ref;title;text;controls\r\nA1;Sicherheit für Größe;Zeile;5.1\r\nA2;Zweite;x;A.5.2; CC1.3\r\n"
+    german = 'ref;title;text;controls\r\nA1;Sicherheit für Größe;Zeile;5.1\r\nA2;Zweite;x;"A.5.2; CC1.3"\r\n'
     rows, problems = frameworks.parse(german)
     assert problems == [] and rows[0]["title"] == "Sicherheit für Größe"
     assert rows[0]["controls"] == ["GOV-1"] and "GOV-2" in rows[1]["controls"]
@@ -119,3 +119,15 @@ async def test_rights_limits_and_the_audit_trail(comp, app_for):
     comp.hub.audit_down = True
     assert (await admin.delete(f"{P}/{fw['id']}")).status_code == 503
     assert len((await admin.get(P)).json()) == 10  # no audit, no change
+
+
+def test_trailing_separators_blank_lines_and_extra_cells():
+    text = "\n\nref;title;text;controls;\nA1;One;;ACC-1\n\nA2;Two;;ACC-1; ACC-2\n"
+    _, problems = frameworks.parse(text)
+    # the blank line counts as a row, as in the spreadsheet
+    assert problems == [
+        {
+            "row": 4,
+            "reason": "Has more cells than the header, put control lists with commas in quotes.",
+        }
+    ]

@@ -54,13 +54,14 @@ def parse(text: str) -> tuple[list[dict], list[dict]]:
     problems: list[dict] = []
     if len(text.encode()) > MAX_BYTES:
         return [], [{"row": 0, "reason": "The text is over 1 MB. Split it into smaller lists."}]
-    text = text.lstrip("\ufeff")
+    text = text.lstrip("\ufeff\r\n ")
     first = text.split("\n", 1)[0]
     sep = max("\t;,", key=lambda c: (first.count(c), c == ","))  # a header line has no quotes
     try:
+        # the number is the spreadsheet row, blank rows included
         records = [
-            r
-            for r in csv.reader(io.StringIO(text, newline=""), delimiter=sep)
+            (n, r)
+            for n, r in enumerate(csv.reader(io.StringIO(text, newline=""), delimiter=sep), 1)
             if any(c.strip() for c in r)
         ]
     except csv.Error as exc:
@@ -69,7 +70,9 @@ def parse(text: str) -> tuple[list[dict], list[dict]]:
         return [], [
             {"row": 0, "reason": "There is nothing to read. Paste the header line and the rows."}
         ]
-    header = [h.strip().lower() for h in records[0]]
+    header = [h.strip().lower() for h in records[0][1]]
+    while header and not header[-1]:  # Excel often ends each line with a separator
+        header.pop()
     for name in ("ref", "title"):
         if name not in header:
             problems.append({"row": 1, "reason": f'The header has no "{name}" column.'})
@@ -90,9 +93,11 @@ def parse(text: str) -> tuple[list[dict], list[dict]]:
             {"row": 0, "reason": f"There are {len(records) - 1} rows. The limit is {MAX_ROWS}."}
         ]
     rows, seen = [], {}
-    for n, record in enumerate(records[1:], start=2):
+    for n, record in records[1:]:
         cell = {h: (record[i].strip() if i < len(record) else "") for i, h in enumerate(header)}
         found = []
+        if any(c.strip() for c in record[len(header) :]):
+            found.append("has more cells than the header, put control lists with commas in quotes")
         for field in ("ref", "title", "text"):
             value = cell.get(field, "")
             if field != "text" and not value:
@@ -143,7 +148,8 @@ class FrameworkIn(TextIn):
 
 
 @router.post("/preview")
-async def preview(body: TextIn) -> dict:
+async def preview(body: TextIn, request: Request) -> dict:
+    require(request, "compliance", "operator")
     rows, problems = parse(body.text)
     return {"rows": rows, "problems": problems}
 
@@ -215,7 +221,7 @@ async def add(body: FrameworkIn, request: Request) -> dict:
 
 class MapIn(BaseModel):
     controls: list[str] = Field(max_length=60)
-    version: str | None = None  # what the form was opened from
+    version: str  # what the form was opened from
 
 
 @router.put("/{framework_id}/items/{item_id}", dependencies=WRITE)

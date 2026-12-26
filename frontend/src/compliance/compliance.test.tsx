@@ -1161,7 +1161,7 @@ describe("Own frameworks", () => {
     location.hash = "#/compliance/frameworks/f-1";
     show();
     expect(await screen.findByText("1 of 3 covered, 1 not mapped")).toBeTruthy();
-    expect(screen.getByText("Not mapped, not checked")).toBeTruthy();
+    expect(screen.getByText("Not mapped")).toBeTruthy();
   });
 });
 

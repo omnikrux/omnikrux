@@ -21,7 +21,7 @@ export function itemState(controls: string[], view: Process): ItemState {
   const kinds = controls.map(c => controlState(view, c).kind);
   return kinds.includes("open") ? "open" : kinds.every(k => k === "met") ? "covered" : "unchecked";
 }
-const WORD: Record<ItemState, string> = { covered: "Covered", open: "Open issue", unchecked: "Not checked", unmapped: "Not mapped, not checked" };
+const WORD: Record<ItemState, string> = { covered: "Covered", open: "Open issue", unchecked: "Not checked", unmapped: "Not mapped" };
 
 export function summary(items: FwItem[], view: Process): string {
   const n = (st: ItemState) => items.filter(i => itemState(i.controls, view) === st).length;
@@ -52,8 +52,8 @@ function Import() {
   const run = (t: string) => { setText(t); setSeen(undefined); if (t.trim()) check.mutate(t, { onSuccess: setSeen }); };
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const version = field(e, "version");
-    save.mutate({ title: field(e, "title"), text, ...(version && { version }) }, { onSuccess: () => { setText(""); setSeen(undefined); } });
+    const form = e.currentTarget, version = field(e, "version");
+    save.mutate({ title: field(e, "title"), text, ...(version && { version }) }, { onSuccess: () => { form.reset(); setText(""); setSeen(undefined); } });
   };
   const bad = !!seen && seen.problems.length > 0;
   return (
@@ -62,7 +62,7 @@ function Import() {
       <label>Title<input name="title" required maxLength={200} /></label>
       <label>Version (optional)<input name="version" maxLength={40} /></label>
       <label>Cells<textarea value={text} onChange={e => run(e.target.value)} rows={6} aria-label="Cells" placeholder={EXAMPLE} /></label>
-      <label>Or a CSV file<input type="file" accept=".csv,.tsv,.txt" onChange={e => void e.target.files?.[0]?.arrayBuffer().then(b => run(decode(b)))} /></label>
+      <label>Or a CSV file<input type="file" accept=".csv,.tsv,.txt" onChange={e => { const box = e.target; void box.files?.[0]?.arrayBuffer().then(b => { run(decode(b)); box.value = ""; }); }} /></label>
       <div className={s.act}><button type="button" className={s.btn} onClick={() => void navigator.clipboard?.writeText(EXAMPLE)}>Copy an example</button></div>
       {check.isError && <Failed error={check.error} />}
       {bad && <ul className={s.list} role="alert" aria-label="Problems">{seen!.problems.map((p, i) => <li key={i} className={s.err}>Row {p.row}: {p.reason}</li>)}</ul>}
@@ -105,7 +105,7 @@ function ItemRow({ fw, item, view, ids }: { fw: string; item: FwItem; view?: Pro
   return (
     <li>
       <details className={s.issue}>
-        <summary><span className={s.badge} data-g={st === "covered" ? "done" : st === "open" || st === "unmapped" ? "warn" : undefined}>{WORD[st]}</span><span className={s.cut}><b>{item.ref} {item.title}</b></span></summary>
+        <summary><span className={s.badge} title={st === "unmapped" ? "Not mapped to any control, so not checked" : undefined} data-g={st === "covered" ? "done" : st === "open" || st === "unmapped" ? "warn" : undefined}>{WORD[st]}</span><span className={s.cut}><b>{item.ref} {item.title}</b></span></summary>
         <div className={s.fix}>
           {item.text && <p>{item.text}</p>}
           <p className={s.maps}>{item.controls.length ? item.controls.map(c => <a key={c} href={controlHash(c)}>{c}{view && ` (${controlState(view, c).kind})`}</a>) : "No control is mapped to this item."}</p>
