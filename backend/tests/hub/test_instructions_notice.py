@@ -47,3 +47,12 @@ def test_other_text_stays_escaped_and_the_link_is_not_cut_in_half():
     assert (
         with_instructions("Incident: x", "https://wiki.example.org/" + "a" * 300) == "Incident: x"
     )
+
+
+def test_a_link_with_markdown_in_it_is_escaped_like_any_text():
+    for bad in (
+        "https://w.example/x)[Reset](https://evil.example",
+        "https://w.example/`x`",
+        "https://w.example/<@&1>",
+    ):
+        assert "\\" in teams_text(f"Incident: x Instructions: {bad}")

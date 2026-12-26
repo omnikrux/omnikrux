@@ -80,7 +80,7 @@ class QuietWindows:
         async with self._lock:
             # rounds come with slightly older times, out of order: a time near the last read reuses it
             gap = RETRY if self._failed else FRESH
-            if self._read_at is None or abs(at - self._read_at) >= gap:
+            if self._read_at is None or at - self._read_at >= gap:  # older times reuse the read
                 self._read_at = at
                 await self._read(at)
         found = []

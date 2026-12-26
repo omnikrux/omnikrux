@@ -256,3 +256,13 @@ async def test_the_alert_list_says_which_window_keeps_it_quiet(monitoring_app, l
     await fire_in(app, rule, name)
     [firing] = (await http.get("/api/monitoring/alerts/overview")).json()["firing"]
     assert firing["silenced"] == 1 and firing["quiet"].startswith("Quiet: Patch night until ")
+
+
+async def test_an_older_time_far_from_the_last_read_does_not_read_again(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    hub = services.hub = Calendar()
+    hub.windows = [window(["site"], T0, T0 + timedelta(hours=2))]
+    for minutes in (30, 5, 20, 1):
+        assert await services.quiet.for_check(T0 + timedelta(minutes=minutes), "site")
+    assert hub.reads == 1

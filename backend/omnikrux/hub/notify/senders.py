@@ -65,7 +65,7 @@ def teams_text(text: str) -> str:
         return re.sub(r"[\\`*_{}\[\]()<>#+!|~@-]", lambda m: "\\" + m.group(), part)
 
     # Monitoring ends a title with its rule's instructions link: kept whole, an escaped link would not open
-    m = re.search(r" Instructions: (https?://[^\s\\]+)((?: \(late\))?)\Z", text)
+    m = re.search(r" Instructions: (https?://[\w./:?=&%#~+,;-]+)((?: \(late\))?)\Z", text)
     if m:
         return esc(text[: m.start()]) + " Instructions: " + m.group(1) + esc(m.group(2))
     return esc(text)
