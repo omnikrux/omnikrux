@@ -30,7 +30,32 @@ async def test_a_check_made_on_the_20th_says_since_and_is_not_a_full_month(monit
     await s.checks.record(c.id, GOOD, t(20, 10, 5))
     [r] = await s.checks.uptime(JAN, t(31, 23, 59))
     assert (r["percent"], r["since"], r["incidents"]) == (100.0, "2027-01-20", 0)
-    assert r["measured_percent"] < 1  # five minutes of the twelve days it has existed
+    assert r["measured_percent"] < 1  # five minutes of the eleven whole days it has existed
+
+
+async def test_the_day_counting_began_is_not_missed_time(monitoring_app):
+    _, app = monitoring_app
+    s = app.state.monitoring
+    c = await made(s, every_minutes=60)
+    await s.checks.record(c.id, GOOD, t(30, 23))
+    [r] = await s.checks.uptime(JAN, t(30, 23, 30))
+    assert (r["percent"], r["measured_percent"]) == (None, None)  # nothing whole to speak of yet
+    at = t(30, 23)
+    while at <= t(31, 12):
+        await s.checks.record(c.id, GOOD, at)
+        at += timedelta(hours=1)
+    [r] = await s.checks.uptime(JAN, t(31, 12))
+    assert r["measured_percent"] == 100.0  # not the 23 hours before the first look
+
+
+async def test_a_check_made_on_the_first_says_since(monitoring_app):
+    _, app = monitoring_app
+    s = app.state.monitoring
+    c = await made(s)
+    await s.checks.record(c.id, GOOD, t(1, 20))
+    await s.checks.record(c.id, GOOD, t(1, 20, 5))
+    [r] = await s.checks.uptime(JAN, t(3, 0))
+    assert r["since"] == "2027-01-01"  # the hours before 20:00 are not counted, so say it
 
 
 async def test_time_over_midnight_is_shared_between_the_two_days(monitoring_app):
@@ -124,10 +149,10 @@ async def test_a_day_without_a_stop_is_measured_100(monitoring_app):
     s = app.state.monitoring
     c = await made(s)
     at = t(1, 0)
-    while at <= t(2, 0):  # the runner looks a little after next_at each time
+    while at <= t(3, 0):  # the runner looks a little after next_at each time
         await s.checks.record(c.id, GOOD, at)
         at += timedelta(seconds=300.4)
-    [r] = await s.checks.uptime(JAN, t(2, 0))
+    [r] = await s.checks.uptime(JAN, t(3, 0))
     assert r["measured_percent"] == 100.0
 
 
@@ -135,9 +160,11 @@ async def test_the_hour_not_looked_at_yet_is_not_missed(monitoring_app):
     _, app = monitoring_app
     s = app.state.monitoring
     c = await made(s, every_minutes=60)
-    await s.checks.record(c.id, GOOD, t(1, 0))
-    await s.checks.record(c.id, GOOD, t(1, 1))
-    [r] = await s.checks.uptime(JAN, t(1, 1, 59))
+    at = t(1, 0)
+    while at <= t(2, 1):
+        await s.checks.record(c.id, GOOD, at)
+        at += timedelta(hours=1)
+    [r] = await s.checks.uptime(JAN, t(2, 1, 59))
     assert r["measured_percent"] == 100.0
 
 

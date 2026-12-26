@@ -409,7 +409,11 @@ class IncidentWatch:
         for row in (
             () if stood else await self._store.watched()
         ):  # the children came back: the last line is old
-            if row.closed_at is None and row.target_id.startswith(CHECK) and row.id not in inside:
+            if (
+                row.closed_at is None
+                and (row.target_id or "").startswith(CHECK)
+                and row.id not in inside
+            ):
                 last = [e for e in await self._store.events(row.id) if e.kind == "also_down"]
                 if last and last[-1].text != ALSO_BACK:
                     await self._store.add(line(row.id, at, "also_down", ALSO_BACK))
