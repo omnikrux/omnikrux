@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AccessSettings from "./AccessSettings";
 import { grantsFixture } from "../../../test/grants";
-import { SignedIn, type Me } from "../../../api/session";
+import { SignedIn, SignedInGrants, type Me } from "../../../api/session";
 
 const grant = { id: "g1", subject_kind: "group", subject: "platform", role: "operator", app: "monitoring", scope: null };
 
@@ -261,4 +261,57 @@ describe("A refresh that fails", () => {
     await screen.findByRole("button", { name: "Reading…" });
     expect(await screen.findByRole("button", { name: "Read now" }, { timeout: 5000 })).toHaveProperty("disabled", false);
   }, 10000);
+});
+
+describe("Read tokens", () => {
+  const me = { id: "u", kind: "user", name: "Me", email: null, method: "sso", actor: "me" } as Me["user"];
+  const held = [{ app: "monitoring", role: "viewer", scope: {} }, { app: "secops", role: "operator", scope: {} }, { app: "email", role: "admin", scope: {} }] as never[];
+  const mine = [{ id: "r1", name: "weekly report", expires_at: "2099-01-01T00:00:00Z", revoked_at: null, last_used_at: null, read_only: true, grants: [{ app: "monitoring" }] },
+    { id: "a1", name: "Claude Code", expires_at: "2099-01-01T00:00:00Z", revoked_at: null, last_used_at: null, read_only: false, grants: [{ app: "assistant" }] }];
+  function account(more: Record<string, unknown> = {}) {
+    const sent = serve("viewer", false, me, { "/api/hub/my-tokens": mine, ...more });
+    cleanup(); // the same answers, on My account alone with this person's own grants
+    render(<QueryClientProvider client={new QueryClient()}><SignedIn.Provider value={me}><SignedInGrants.Provider value={held}><AccessSettings page="account" /></SignedInGrants.Provider></SignedIn.Provider></QueryClientProvider>);
+    return sent;
+  }
+
+  it("lists only read tokens and offers only the apps the person can read", async () => {
+    account();
+    expect(await screen.findByText("weekly report")).toBeTruthy();
+    expect(screen.queryByText("Claude Code")).toBeNull(); // an agent token stays on the Assistant page
+    fireEvent.click(screen.getByRole("button", { name: "Create read token" }));
+    const apps = within(screen.getByRole("group", { name: "Apps it reads" })).getAllByRole("checkbox").map(b => b.closest("label")!.textContent);
+    expect(apps).toEqual(["Monitoring", "Security"]); // no Email, no Kubernetes
+  });
+
+  it("shows the secret once with an example that does not hold it", async () => {
+    const sent = account({ "POST /api/hub/my-tokens": { id: "r2", token: "okx_read_secret" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Create read token" }));
+    const dialog = screen.getByRole("dialog");
+    const create = within(dialog).getByRole("button", { name: "Create read token" }) as HTMLButtonElement;
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "sheet" } });
+    expect(create.disabled).toBe(true); // no app picked yet
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Security" }));
+    fireEvent.click(create);
+    expect(((await screen.findByLabelText("Token")) as HTMLInputElement).value).toBe("okx_read_secret");
+    const curl = (screen.getByLabelText("Example command") as HTMLInputElement).value;
+    expect(curl).toContain("$OMNIKRUX_TOKEN");
+    expect(curl).toContain("/api/secops/findings");
+    expect(curl).not.toContain("okx_read_secret");
+    expect(sent).toContainEqual(["POST", "/api/hub/my-tokens", { name: "sheet", expires_in_days: 90, apps: ["secops"] }]);
+  });
+
+  it("asks before it revokes one", async () => {
+    const sent = account();
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    expect(await screen.findByText("Revoke weekly report?")).toBeTruthy();
+    expect(sent.filter(([m]) => m === "DELETE")).toEqual([]);
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Revoke weekly report?" })).getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(sent).toContainEqual(["DELETE", "/api/hub/my-tokens/r1", null]));
+  });
+
+  it("shows read only on a read token in the admin list", async () => {
+    serve("admin", false, null, { "/api/hub/tokens": [{ ...mine[0], created_by: "Me", created_at: "2026-12-01T00:00:00Z", grants: [{ role: "viewer", app: "monitoring", scope: null }] }] });
+    expect(await screen.findByText("Read only")).toBeTruthy();
+  });
 });
