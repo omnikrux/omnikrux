@@ -16,7 +16,8 @@ export interface ChangesReply { changes: Change[]; next_before: string | null; p
 /** The hub's words for a cluster nothing was ever reported on: its `first` is not a watched moment. */
 export const NOT_REPORTED = "The Kubernetes app has not reported on this cluster yet.";
 export const NAMES_FOR_AUDITORS = "Changes made through OmniKrux are listed with names only for people with the Auditor role.";
-export const NOTHING_WATCHED = "Nothing is watched yet. OmniKrux watches clusters, cloud environments and servers once they are added. Changes made through OmniKrux show here already.";
+/** True for both: nothing added yet, and nothing this person may see. */
+export const NOTHING_WATCHED = "There is no cluster, cloud environment or server to show you. OmniKrux watches them once they are added, and you see the ones you have access to.";
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 export const dayWords = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
