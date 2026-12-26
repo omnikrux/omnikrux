@@ -74,6 +74,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["check_add", "Added a website check"],
   ["check_change", "Changed a website check"],
   ["check_remove", "Removed a website check"],
+  ["check_report", "Changed the monthly uptime mail"],
+  ["check_import", "Imported website checks"],
   ["server_add", "Added a server"],
   ["server_change", "Changed a server"],
   ["server_remove", "Removed a server"],

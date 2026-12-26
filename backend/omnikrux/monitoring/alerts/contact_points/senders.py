@@ -358,16 +358,21 @@ def webhook_payload(notice: Notice, sent_at: datetime) -> dict:
     }
 
 
-def email_message(cp: ContactPoint, notice: Notice) -> EmailMessage:
+def email_envelope(cp: ContactPoint, subject: str) -> EmailMessage:
     settings = cp.settings
     from_address = str(settings["from_address"])
     to = [str(a) for a in settings["to"]]  # type: ignore[attr-defined]
     message = EmailMessage()
-    message["Subject"] = _one_line(title_of(notice))
+    message["Subject"] = _one_line(subject)
     message["From"] = from_address
     message["To"] = ", ".join(to)
     message["Date"] = formatdate(usegmt=True)
     message["Message-ID"] = make_msgid(domain=from_address.rpartition("@")[2] or "omnikrux")
+    return message
+
+
+def email_message(cp: ContactPoint, notice: Notice) -> EmailMessage:
+    message = email_envelope(cp, title_of(notice))
     lines = [title_of(notice), ""]
     if notice.summary:
         lines += [notice.summary, ""]
@@ -595,7 +600,9 @@ class EmailSender:
         self._senders = senders
 
     async def send(self, cp: ContactPoint, notice: Notice) -> None:
-        message = email_message(cp, notice)
+        await self.deliver(cp, email_message(cp, notice))
+
+    async def deliver(self, cp: ContactPoint, message: EmailMessage) -> None:
         context = self._senders.ssl_context()
         password = cp.secrets.get("password")
         # Not abandoned on a timer: the thread keeps its own deadline (`_Bounded`), so no
@@ -713,6 +720,17 @@ class SenderSet:
             raise DeliveryFailed(SECRET_UNREADABLE.format(name=cp.name), retry=False)
         try:
             await self.senders[cp.type].send(cp, notice)
+        except DeliveryFailed:
+            raise
+        except Exception:  # noqa: BLE001 (said in words; its own text may hold the address)
+            raise DeliveryFailed(DROPPED.format(name=cp.name)) from None
+
+    async def send_email(self, cp: ContactPoint, message: EmailMessage) -> None:
+        """A mail that is not an alert (the monthly report): the same checks and copy as `send`."""
+        if cp.type != "email" or cp.secrets_unreadable or not _has_required(cp):
+            raise DeliveryFailed(SECRET_UNREADABLE.format(name=cp.name), retry=False)
+        try:
+            await self.senders["email"].deliver(cp, message)  # type: ignore[attr-defined]
         except DeliveryFailed:
             raise
         except Exception:  # noqa: BLE001 (said in words; its own text may hold the address)

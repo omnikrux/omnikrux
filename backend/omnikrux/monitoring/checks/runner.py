@@ -157,6 +157,9 @@ class CheckRunner:
                 await self.tick(self._clock(), wait=False)
             except Exception:
                 log.exception("The check runner failed this round; it tries again")
+            task = asyncio.create_task(self._services.uptime_report.tick(self._clock()))
+            self._running.add(task)  # a mail that is tried again must not hold the checks
+            task.add_done_callback(self._running.discard)
             await asyncio.sleep(EVERY_SECONDS)
 
     async def tick(self, at: datetime, *, wait: bool = True) -> None:
@@ -218,4 +221,7 @@ class CheckRunner:
             except Exception:
                 log.exception("A check failed in a way that was not expected")
                 result = Result(False, error="The check could not be made")
-            await self._store.record(row.id, result, self._clock())
+            at = self._clock()
+            # time down inside a quiet window is planned, not down (the uptime numbers)
+            quiet = row.state == "failing" and await self._services.quiet.for_check(at, row.name)
+            await self._store.record(row.id, result, at, quiet=bool(quiet))

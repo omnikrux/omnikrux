@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from omnikrux.monitoring.alerts.tool.loki_ruler import LokiRuler
     from omnikrux.monitoring.alerts.tool.prometheus_rule import PrometheusRuleAction
     from omnikrux.monitoring.alerts.tool.state_reader import ToolStateReader
+    from omnikrux.monitoring.checks.report import UptimeReport
     from omnikrux.monitoring.checks.runner import CheckRunner
     from omnikrux.monitoring.incidents.watch import IncidentWatch
 
@@ -151,6 +152,7 @@ class MonitoringServices:
     tool_state: ToolStateReader = field(init=False)
     incident_watch: IncidentWatch = field(init=False)
     check_runner: CheckRunner = field(init=False)
+    uptime_report: UptimeReport = field(init=False)
     # Quiet maintenance windows from Calendar (M24).
     quiet: QuietWindows = field(init=False)
     # The startup pass of `alert_sync.reconcile_all` (`start_alerts`), while it runs.
@@ -231,6 +233,7 @@ def build_services(
     from omnikrux.monitoring.alerts.tool.loki_ruler import LokiRuler
     from omnikrux.monitoring.alerts.tool.prometheus_rule import PrometheusRuleAction
     from omnikrux.monitoring.alerts.tool.state_reader import ToolStateReader
+    from omnikrux.monitoring.checks.report import UptimeReport
     from omnikrux.monitoring.checks.runner import CheckRunner
     from omnikrux.monitoring.incidents.watch import IncidentWatch
 
@@ -280,4 +283,5 @@ def build_services(
     services.tool_state = ToolStateReader(services)
     services.incident_watch = IncidentWatch(services, services.incidents, enabled=alert_engine)
     services.check_runner = CheckRunner(services, services.checks, enabled=alert_engine)
+    services.uptime_report = UptimeReport(services)
     return services
