@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
-from omnikrux.email import assistant_pack, audit, cache, compose, invites, mail, templates
+from omnikrux.email import assistant_pack, audit, cache, compose, invites, mail, senders, templates
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.jobs import TimeInPast
 from omnikrux.email.models import (
@@ -69,6 +69,11 @@ async def address_of(request: Request, account_id: str) -> str:
         if account["id"] == account_id:
             return account["address"]
     raise fail(404, "account_not_found", "This account is no longer in OmniKrux.")
+
+
+async def account_of(request: Request, account_id: str) -> dict:
+    await address_of(request, account_id)
+    return next(a for a in await hub_accounts(request) if a["id"] == account_id)
 
 
 async def account_in_reach(request: Request) -> None:
@@ -1004,6 +1009,9 @@ class DraftFields(BaseModel):
     draft_id: str | None = None
     tz: str | None = None
     keep: list[str] | None = None
+    from_address: str | None = Field(
+        None, max_length=320
+    )  # one of the account's send-from addresses
 
 
 async def draft_form(request: Request) -> tuple[DraftFields, list[UploadFile]]:
@@ -1044,7 +1052,16 @@ async def save_draft(
         fields.keep,
     )
     state = request.app.state
-    address = await address_of(request, account_id)
+    account = await account_of(request, account_id)
+    address = account["address"]
+    list_ = await senders.listed(state, account_id, account["provider"], address, account["name"])
+    used = address
+    if fields.from_address and fields.from_address.lower() != address.lower():
+        used = next(
+            (s["address"] for s in list_ if s["address"].lower() == fields.from_address.lower()), ""
+        )
+        if not used:
+            raise fail(422, "sender_not_yours", senders.NOT_YOURS)
     uploads: list[compose.Upload] = []
     left = compose.LIMIT
     for f in files:
@@ -1115,7 +1132,8 @@ async def save_draft(
                 raise fail(422, "too_complex", str(problem)) from None
         message = compose.build_message(
             compose.DraftIn(to, cc, bcc, subject, body),
-            from_addr=address,
+            from_addr=used,
+            mine=[s["address"] for s in list_],
             signature=signature.text if signature and signature.text else None,
             original=original,
             mode=mode,
@@ -1187,6 +1205,8 @@ async def send(body: SendIn, request: Request) -> Response:
         raise fail(409, "already_sending", "This mail is already being sent.") from None
     except NoRecipient:
         raise fail(422, "no_recipient", "Add at least one recipient before sending.") from None
+    except senders.SenderNotYours as error:
+        raise fail(422, "sender_not_yours", error.message) from None
     except AuditUnavailable:
         raise fail(
             503,
@@ -1247,6 +1267,63 @@ async def put_signature(account_id: str, body: SignatureIn, request: Request) ->
         raise
     await audit.finish(request, record, True)
     return {"text": body.text, "version": stamp(body.text)}
+
+
+class SendersIn(BaseModel):
+    senders: list[dict[str, str]] = Field(max_length=senders.MAX)
+    version: str | None = None
+
+
+async def senders_out(request: Request, account_id: str) -> dict:
+    account = await account_of(request, account_id)
+    found = await senders.listed(
+        request.app.state, account_id, account["provider"], account["address"], account["name"]
+    )
+    me = identity_of(request)
+    editable = account["provider"] != "google" and (
+        bool(account.get("mine")) or (me is not None and can(me, "email", "admin"))
+    )
+    return {"senders": found, "editable": editable, "version": stamp(found[1:])}
+
+
+@router.get("/senders/{account_id}")
+async def get_senders(account_id: str, request: Request) -> dict:
+    return await senders_out(request, account_id)
+
+
+@router.put("/senders/{account_id}")
+async def put_senders(account_id: str, body: SendersIn, request: Request) -> dict:
+    """The typed list of an account that is not Google's. Only its owner or an Email Admin."""
+    now = await senders_out(request, account_id)
+    if not now["editable"]:
+        raise fail(403, "not_editable", "These addresses can't be changed here.")
+    account = await account_of(request, account_id)
+    if any(set(i) != {"address", "name"} for i in body.senders):
+        raise fail(422, "invalid_sender", "Each address needs an address and a name.")
+    items = senders.clean(body.senders, account["address"])
+    if items is None:
+        raise fail(
+            422,
+            "invalid_sender",
+            "One address or name is not valid. Use one plain address and no line breaks.",
+        )
+    record = await audit.begin(
+        request,
+        "mail_sender_change",
+        "sender",
+        account["address"],
+        {"account": account["address"], "count": len(items)},
+    )
+    try:
+        async with guard(f"senders:{account_id}"):
+            check(body.version, (await senders_out(request, account_id))["version"])
+            async with request.app.state.sessionmaker() as session, session.begin():
+                await senders.replace(session, account_id, items)
+    except BaseException:
+        await audit.finish(request, record, False)
+        raise
+    await audit.finish(request, record, True)
+    return await senders_out(request, account_id)
 
 
 SHORTCUT_TAKEN = ("shortcut_taken", "Another template already uses that shortcut.")
