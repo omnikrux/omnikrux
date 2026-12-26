@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserZone } from "../api/hooks";
 import CalendarApp from "../CalendarApp";
-import { label, readValue } from "../picker/when";
+import { label, readValue } from "../../design/when";
 import { FOUR_COLUMNS } from "../testColumns";
 import { addDays, dayOf } from "../time";
 import { grantsFixture } from "../../test/grants";

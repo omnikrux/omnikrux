@@ -9,7 +9,7 @@ import { KIND_HINTS, KIND_NAMES, isFreeze, isFreezeWin } from "../api/kinds";
 import type { ChannelsOut, ReminderIn, ShiftOut, TaskOut, WindowIn, WindowKind, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
-import { readValue, writeValue } from "../picker/when";
+import { readValue, writeValue } from "../../design/when";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { realDay } from "../route";

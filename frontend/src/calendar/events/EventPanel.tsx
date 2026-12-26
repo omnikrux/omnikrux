@@ -7,7 +7,7 @@ import { useNeeds } from "../../api/useNeeds";
 import type { Answer, CalendarOut, ChannelsOut, EventIn, EventOut, EventsOut, ReminderIn, Repeat, Scope } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
-import { addMinutes, readValue, writeValue } from "../picker/when";
+import { addMinutes, readValue, writeValue } from "../../design/when";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { NoteBox } from "../notes/DayNotes";

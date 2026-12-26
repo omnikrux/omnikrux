@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import { browserZone } from "./api/hooks";
 import CalendarApp from "./CalendarApp";
-import { label, readValue } from "./picker/when";
+import { label, readValue } from "../design/when";
 import { FOUR_COLUMNS } from "./testColumns";
 import { dayOf, fromZoned, zonedParts } from "./time";
 
