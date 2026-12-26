@@ -283,3 +283,26 @@ async def test_a_failed_fact_write_does_not_stop_a_sync_step(start_email, fake_h
         server = Server({mid: ics(uid="a")})
         await client.email.state.sync._invite_facts(server, "acc_1", ADDRESS)  # no error
         assert await today(client) == []
+
+
+async def test_hostile_mails_and_a_failed_fact_write_still_open(start_email, fake_hub, monkeypatch):
+    async def broken(*args, **kwargs):
+        raise RuntimeError("database is locked")
+
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url)) as client,
+    ):
+        fake_hub.accounts.append(account("acc_1", "microsoft", ADDRESS))
+        fake_hub.credentials["acc_1"] = oauth_creds("microsoft", ADDRESS)
+        far = graph.add(_raw=ics(uid="far", seq=99999999999999999999999))
+        long = graph.add(
+            _raw=ics(uid="long", start="99991231T100000Z").replace(
+                b"DTEND:20990101T110000Z", b"DURATION:P2D"
+            )
+        )
+        await client.email.state.sync.sync_account("acc_1")
+        for mid in (far, long):
+            assert (await client.get(f"/api/email/threads/acc_1/t?ids={mid}")).status_code == 200
+        monkeypatch.setattr(invites, "save_facts", broken)
+        assert (await client.get(f"/api/email/threads/acc_1/t?ids={far}")).status_code == 200

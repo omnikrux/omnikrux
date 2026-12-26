@@ -43,6 +43,14 @@ describe("Compose", () => {
     expect(saves.every((c) => !(c.body as { from_address?: string }).from_address)).toBe(true);
   });
 
+  it("a list that is only the own address because the provider did not answer leaves the From alone", async () => {
+    installFakeEmailApi({ sendersPartial: true });
+    render(<Compose init={{ account_id: "acc_1", mode: "new", from: "alias@northwind.example.com", draft_id: "d9", to: "a@x.test" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText("Message")).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByText(/This draft was written from/)).toBeNull();
+  });
+
   it("a reply to a mail sent to another address of the mailbox starts from that address", async () => {
     installFakeEmailApi({ senders: [{ address: "ops@northwind.example.com", name: "" }, { address: "help@northwind.example.com", name: "" }] });
     render(<Compose init={{ account_id: "acc_1", mode: "reply", to: "a@x.test", subject: "Re: Hi", sentTo: ["Help@northwind.example.com"] }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);

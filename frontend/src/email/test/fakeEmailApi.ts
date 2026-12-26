@@ -12,6 +12,7 @@ export interface FakeState {
   syncing?: boolean;  // /conversations says the server is still reading the folder
   holdThread?: Promise<void>; holdRead?: Promise<void>; holdList?: Promise<void>; holdSearch?: Promise<void>;  // those answers wait for it
   signature?: string;  // GET /signatures answers it
+  sendersPartial?: boolean;  // GET /senders says the list is only the own address because the provider did not answer
   senders?: { address: string; name: string }[];  // GET /senders answers them (own address first)
   sendFails?: boolean;  // POST /send is refused
   down?: boolean;  // accounts and lists answer 502
@@ -70,7 +71,7 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     if (path === "/threads-read") return json({ done: 1 });
     // like the server: a thread the cache does not know (a scheduled draft asked by its own id) has no subject
     if (path.startsWith("/threads/")) return json({ subject: state.jobs?.some((j) => path.endsWith(`/${j.draft_id}`)) ? "" : "Subject 1", messages: state.messages });
-    if (path.startsWith("/senders/")) return json({ senders: state.senders ?? [{ address: "ops@northwind.example.com", name: "" }], editable: true, version: "v1" });
+    if (path.startsWith("/senders/")) return json({ senders: state.senders ?? [{ address: "ops@northwind.example.com", name: "" }], editable: true, version: "v1", partial: state.sendersPartial });
     if (path.startsWith("/signatures/")) return json({ text: state.signature ?? "" });
     if (method === "DELETE" && path.startsWith("/drafts/")) return new Response(null, { status: 204 });
     if (path === "/drafts") return json({ account_id: "acc_1", draft_id: `d${++state.draftCount}`, saved_at: new Date().toISOString() });

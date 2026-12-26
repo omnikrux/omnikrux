@@ -121,7 +121,7 @@ def read_invite(message: EmailMessage, own_addr: str) -> Invite | None:
             "cancelled": request_event(ics, ("CANCEL",)) is not None,
             "sequence": int(str(event.get("SEQUENCE", 0))),
         }
-    except (AttributeError, ValueError, TypeError, KeyError):
+    except (AttributeError, ValueError, TypeError, KeyError, OverflowError):
         return None
 
 
@@ -255,7 +255,7 @@ def _utc_naive(text: str) -> datetime:
     """UTC time without a zone from an invitation's start or end text; a time with no
     zone is read as UTC. shortcut: a floating time is off by the zone, upgrade if Today needs it."""
     moment_ = datetime.fromisoformat(text)
-    if "T" not in text or not moment_.tzinfo:
+    if not moment_.tzinfo:
         return moment_
     return moment_.astimezone(UTC).replace(tzinfo=None)
 

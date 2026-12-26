@@ -110,7 +110,7 @@ export const api = {
     await call<void>("POST", "/send", { account_id, draft_id, thread_id }, (h) => { kept = h.get("X-Sent-Copy") !== "missing"; });
     return kept;
   },
-  senders: (account: string) => call<{ senders: { address: string; name: string }[]; editable: boolean; version: string }>("GET", `/senders/${enc(account)}`),
+  senders: (account: string) => call<{ senders: { address: string; name: string }[]; editable: boolean; version: string; partial?: boolean }>("GET", `/senders/${enc(account)}`),
   setSenders: (account: string, senders: { address: string; name: string }[], version?: string) => call<{ senders: { address: string; name: string }[]; editable: boolean; version: string }>("PUT", `/senders/${enc(account)}`, { senders, version }),
   signature: (account: string) => call<{ text: string; version: string }>("GET", `/signatures/${enc(account)}`),
   setSignature: (account: string, text: string, version?: string) => call<{ text: string; version: string }>("PUT", `/signatures/${enc(account)}`, { text, version }),

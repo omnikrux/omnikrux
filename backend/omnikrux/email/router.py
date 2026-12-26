@@ -633,7 +633,7 @@ async def thread(
                 )
             )
         )
-    try:  # the facts only help Today: a failed write never stops a mail from opening
+    try:
         await invites.save_facts(
             state.sessionmaker,
             account_id,
@@ -1294,14 +1294,18 @@ class SendersIn(BaseModel):
 
 async def senders_out(request: Request, account_id: str) -> dict:
     account = await account_of(request, account_id)
-    found = await senders.listed(
-        request.app.state, account_id, account["provider"], account["address"], account["name"]
-    )
+    args = (request.app.state, account_id, account["provider"], account["address"], account["name"])
+    try:
+        found, partial = await senders.listed(*args, soft=False), False
+    except (
+        ProviderError
+    ):  # Google did not answer: only the own address, and the page is told it is not the whole list
+        found, partial = await senders.listed(*args), True
     me = identity_of(request)
     editable = account["provider"] != "google" and (
         bool(account.get("mine")) or (me is not None and can(me, "email", "admin"))
     )
-    return {"senders": found, "editable": editable, "version": stamp(found[1:])}
+    return {"senders": found, "editable": editable, "version": stamp(found[1:]), "partial": partial}
 
 
 @router.get("/senders/{account_id}")

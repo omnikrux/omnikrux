@@ -114,10 +114,10 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   const address = accounts.find((a) => a.id === account)?.address ?? "";
   const [gone, setGone] = useState("");  // the From a reopened draft had, no longer one of the mailbox's addresses
   useEffect(() => {
-    if (!from || !senders.data || senders.data.senders.some((x) => x.address.toLowerCase() === from.toLowerCase())) return;
+    if (!from || !senders.data || senders.data.partial || !senders.isFetchedAfterMount || senders.data.senders.some((x) => x.address.toLowerCase() === from.toLowerCase())) return;
     setGone(from); setFrom(""); touch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [senders.data, from]);
+  }, [senders.data, senders.isFetchedAfterMount, from]);
 
   const save = (): Promise<string> => {
     window.clearTimeout(timer.current);
@@ -274,7 +274,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
         <label className={s.field}>Subject<textarea rows={1} className={s.line} name="subject" aria-label="Subject" value={subject} spellCheck onChange={(e) => { setSubject(e.target.value.replace(/[\r\n]+/g, " ")); touch(); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.preventDefault(); }}
           ref={(t) => { if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`; } }} /></label>
         {init.note && <p className={s.dim} role="note">{init.note}</p>}
-        {gone && <p className={s.dim} role="note">This draft was written from {gone}, which is not one of this mailbox's addresses any more. It will go out from {address}.</p>}
+        {gone && !from && <p className={s.dim} role="note">This draft was written from {gone}, which is not one of this mailbox's addresses any more. It will go out from {address}.</p>}
         <div className={s.writeBox}>
           <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" || init.mode === "forward" ? undefined : ""} value={body}
             aria-autocomplete="list" aria-controls={menu ? "compose-slash" : undefined}
