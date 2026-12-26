@@ -1777,10 +1777,10 @@ async def overview(request: Request) -> OverviewOut:
     return await read_overview(_services(request))
 
 
-async def read_overview(services: MonitoringServices) -> OverviewOut:
+async def read_overview(services: MonitoringServices, at: datetime | None = None) -> OverviewOut:
     """The overview's read, without a request (the incident watch reads it too)."""
     alerts = services.alerts
-    moment = now_utc()
+    moment = at or now_utc()  # the watch passes its round's time: one clock for quiet windows
     rules = await alerts.list_rules()
     by_rule: dict[str, list[TargetRecord]] = {}
     for target in await alerts.targets():

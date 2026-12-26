@@ -300,7 +300,7 @@ class IncidentWatch:
         """Each target's state for incidents: firing, silenced (every firing series muted), ok,
         cant_check, gone (its rule deleted or leaving), or None (pending: no change)."""
         alerts = self._services.alerts
-        overview = await read_overview(self._services)
+        overview = await read_overview(self._services, at)
         firing = {f.target_id: f for f in overview.firing}
         rules = {r.id: r for r in await alerts.list_rules()}
         states: dict[str, str | None] = {}

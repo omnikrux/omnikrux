@@ -11,7 +11,21 @@ export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar", "
 /** Every page of Settings, in menu order; the app pages are SETTINGS_TABS. */
 export type SettingsTab = "account" | "look" | "people" | "tokens" | "sessions" | "clusters" | "cloud-accounts" | "mail-accounts" | "channels"
   | "address" | "sign-in" | "encryption" | "audit" | "compliance" | "apps" | (typeof SETTINGS_TABS)[number];
-export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; missing?: string; rule?: string; incident?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string; select?: KindSelect } | null;
+export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; missing?: string; rule?: string; incident?: string; newIncident?: IncidentDraft; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string; select?: KindSelect } | null;
+/** The New incident form, filled from an address: anyone can write one, so each part is read on its own. */
+export interface IncidentDraft { title?: string; severity?: "critical" | "warning" | "info"; link?: string }
+/** An address inside this OmniKrux, as the server accepts it for an incident. */
+const IN_APP = /^#(\/|kind=)[A-Za-z0-9_.~%&=?/:+-]*$/;
+export function incidentDraft(x: { title?: unknown; severity?: unknown; link?: unknown }): IncidentDraft {
+  const out: IncidentDraft = {};
+  if (typeof x.title === "string" && x.title.trim() && x.title.length <= 200) out.title = x.title;
+  if (x.severity === "critical" || x.severity === "warning" || x.severity === "info") out.severity = x.severity;
+  if (typeof x.link === "string" && x.link.length <= 500 && IN_APP.test(x.link)) out.link = x.link;
+  return out;
+}
+export function incidentDraftHash(d: IncidentDraft): string {
+  return `#/monitoring/incidents?${new URLSearchParams({ ...d })}`;
+}
 /** One object in a kind's list (#kind=<kind>?cluster=&namespace=&name=&uid=): filtered to it, opened by uid. */
 export interface KindSelect { cluster: string; namespace?: string; name?: string; uid?: string }
 /** What a dashboard address carries over the saved dashboard: only the parts that read. */
@@ -126,6 +140,8 @@ export function parseHash(hash: string): HashTarget {
   // An incident's notice or Today row: #/monitoring/incidents/<id> opens it in Alerts, Incidents.
   const incident = /^#\/monitoring\/incidents\/([^/?]+)$/.exec(hash);
   if (incident) { try { return { app: "monitoring", incident: decodeURIComponent(incident[1]) }; } catch { return null; } }
+  const draft = /^#\/monitoring\/incidents\?(.*)$/.exec(hash);
+  if (draft) return { app: "monitoring", newIncident: incidentDraft(Object.fromEntries(new URLSearchParams(draft[1]))) };
   const dashboard = /^#\/monitoring\/dashboard\/([^/?]+)(?:\?(.*))?$/.exec(hash);
   if (dashboard) { try { return { app: "monitoring", dashboard: dashboardLink(decodeURIComponent(dashboard[1]), dashboard[2] ?? "") }; } catch { return null; } }
   // Email, Calendar, Cloud, Compliance and Security read their own part of the address (#/email/folder/<path>); the shell accepts any of them.
