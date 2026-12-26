@@ -80,6 +80,8 @@ services:
       OMNIKRUX_JOIN_KEY_SECOPS: *key-secops
       OMNIKRUX_JOIN_KEY_ASSISTANT: *key-assistant
       OMNIKRUX_JOIN_KEY_AGENTS: *key-agents
+      # Which kubeconfig files to read; scripts/sample-cluster.sh adds its own.
+      OMNIKRUX_KUBECONFIG: ${OMNIKRUX_KUBECONFIG:-/kube/config}
       # Proxmox or vCenter on your own network: its host names or IPs, comma-separated.
       OMNIKRUX_ONPREM_HOSTS: ${OMNIKRUX_ONPREM_HOSTS:-}
       # A TLS proxy in front of the hub: its IPs or networks, comma-separated. Only these may

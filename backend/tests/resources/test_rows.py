@@ -408,3 +408,30 @@ def test_a_sidecar_that_is_not_ready_counts():
     ).columns
     assert (columns["status"], columns["status_class"]) == ("Not ready", "warn")
     assert (columns["ready"], columns["restarts"]) == ("1/2", 7)
+
+
+def test_pod_row_counts_sidecars_and_names_the_workload():
+    p = pod()
+    p["spec"]["containers"] = [
+        {"name": "a", "image": "x", "resources": {"requests": {"cpu": "100m"}}}
+    ]
+    p["spec"]["initContainers"] = [
+        {"name": "s", "restartPolicy": "Always", "resources": {"requests": {"cpu": "50m"}}},
+        {"name": "i", "resources": {"requests": {"cpu": "4"}}},
+    ]
+    assert pod_row(p, "c1").columns["cpu_request_m"] == 150
+
+    def workload(kind, name, labels=None):
+        p["metadata"]["labels"] = labels or {}
+        p["metadata"]["ownerReferences"] = [{"kind": kind, "name": name, "controller": True}]
+        columns = pod_row(p, "c1").columns
+        return columns["workload_kind"], columns["workload"]
+
+    hashed = {"pod-template-hash": "7f9"}
+    assert workload("ReplicaSet", "web-7f9", hashed) == ("Deployment", "web")
+    assert workload("ReplicaSet", "lone") == ("ReplicaSet", "lone")
+    assert workload("StatefulSet", "db") == ("StatefulSet", "db")
+    assert workload("Node", "n1") == ("Pod", "p")
+    assert pod_row(pod(), "c1").columns["workload"] == "p"
+    assert not pod_row(pod(), "c1").columns["finished"]
+    assert pod_row(pod(phase="Succeeded"), "c1").columns["finished"]

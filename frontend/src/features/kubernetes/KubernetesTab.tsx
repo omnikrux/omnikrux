@@ -82,13 +82,15 @@ export interface KubernetesTabProps {
 }
 
 const NewFromYamlDialog = lazy(() => import("../actions/NewFromYamlDialog").then(m => ({ default: m.NewFromYamlDialog })));
+const UsagePage = lazy(() => import("../usage/UsagePage").then(m => ({ default: m.UsagePage })));
 const TerritoryTable = lazy(() => import("../territories/TerritoryTable").then(m => ({ default: m.TerritoryTable })));
 
 export function KubernetesTab({ nav, dock, closed, onReopen, loadProblem, onDismissLoadProblem, onEditPinned, onOpenView, paneActive = true }: KubernetesTabProps) {
   // Keep the shared Pods watch alive across the Home/Pods component handoff.
   // Otherwise the outgoing subscriber closes it between render and subscription,
   // briefly publishing retained rows before the new empty watch takes over.
-  useWatch(nav.view.page === "home" || nav.view.kind === "pods" ? "pods" : null);
+  useWatch(nav.view.page !== "kind" || nav.view.kind === "pods" ? "pods" : null);
+  if (nav.view.page === "usage") return <ViewBoundary label="Requested against used"><UsagePage /></ViewBoundary>;
   return nav.view.page === "home"
     ? <KubernetesHome nav={nav} closed={closed} onReopen={onReopen} loadProblem={loadProblem} onDismissLoadProblem={onDismissLoadProblem} paneActive={paneActive} />
     : <KindView nav={nav} dock={dock} onEditPinned={onEditPinned} onOpenView={onOpenView} paneActive={paneActive} />;

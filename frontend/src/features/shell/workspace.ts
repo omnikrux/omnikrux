@@ -4,7 +4,7 @@ import { defaultMonitoringTabs, monitoringTabsReducer, type MonitoringTabAction,
 
 export type AppId = "today" | "kubernetes" | "monitoring" | "email" | "calendar" | "infra" | "compliance" | "secops" | "agents" | "assistant" | "audit" | "settings" | "incidents";
 /** Home return controls are page-session history; storage deliberately omits them. */
-export type KubeView = { page: "home"; section?: "discovered"; attention?: { expanded: boolean; target: string; clusterId: string } } | { page: "kind"; kind: string; clusters: string[] | null; filters: Filters; selected: RowRef | null; open: boolean; fromAttention?: { clusterId: string; uid: string; namespace: string | null } };
+export type KubeView = { page: "home"; section?: "discovered"; attention?: { expanded: boolean; target: string; clusterId: string } } | { page: "usage" } | { page: "kind"; kind: string; clusters: string[] | null; filters: Filters; selected: RowRef | null; open: boolean; fromAttention?: { clusterId: string; uid: string; namespace: string | null } };
 export function kindView(from: KubeView, kind: string, clusters?: string[] | null): Extract<KubeView, { page: "kind" }> {
   return { page:"kind", kind, clusters: clusters ?? (from.page === "kind" ? from.clusters : null), filters:{...(from.page === "kind" ? from.filters : NO_FILTER),status:"all",columns:[],sort:null},selected:null,open:false };
 }
@@ -34,6 +34,7 @@ export function defaultWorkspace(): Workspace { const tab = newTab(newTabId()); 
 export function sameView(a: KubeView, b: KubeView): boolean {
   if (a.page !== b.page) return false;
   if (a.page === "home" || b.page === "home") return a.page === "home" && b.page === "home" && a.section === b.section && a.attention?.expanded === b.attention?.expanded && a.attention?.target === b.attention?.target && a.attention?.clusterId === b.attention?.clusterId;
+  if (a.page === "usage" || b.page === "usage") return a.page === b.page;
   const sameArray = (x: string[] | null, y: string[] | null) => x === y || (x !== null && y !== null && x.length === y.length && x.every((v,i)=>v===y[i]));
   return a.fromAttention===b.fromAttention && a.kind===b.kind && sameArray(a.clusters,b.clusters) && a.open===b.open && (a.selected === b.selected || (a.selected !== null && b.selected !== null && a.selected.clusterId===b.selected.clusterId && a.selected.uid===b.selected.uid)) && a.filters.status===b.filters.status && a.filters.text===b.filters.text && a.filters.namespace===b.filters.namespace && a.filters.columns.length===b.filters.columns.length && a.filters.columns.every((x,i)=>{ const y=b.filters.columns[i]; if (x.key!==y.key || x.op!==y.op) return false; if (x.op==="contains" && y.op==="contains") return x.text===y.text; if (x.op==="oneOf" && y.op==="oneOf") return sameArray(x.values,y.values); if (x.op==="between" && y.op==="between") return x.min===y.min && x.max===y.max; return "seconds" in x && "seconds" in y && x.seconds===y.seconds; }) && a.filters.sort?.key===b.filters.sort?.key && a.filters.sort?.dir===b.filters.sort?.dir;
 }
