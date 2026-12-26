@@ -8,7 +8,7 @@ export const DIFF_UNAVAILABLE = "Couldn't load the diff. Reload the page to see 
  * The change as the server rendered it (a Secret's values already masked there), before on the
  * left and after on the right, read-only. CodeMirror loads with the first diff.
  */
-export function DiffView({ before, after }: { before: string; after: string }) {
+export function DiffView({ before, after, heads }: { before: string; after: string; heads?: [string, string] }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
 
@@ -44,9 +44,9 @@ export function DiffView({ before, after }: { before: string; after: string }) {
   }
   return (
     <figure className={s.diff} aria-label="Changes">
-      <div className={s.heads} aria-hidden="true">
-        <span>Now</span>
-        <span>After the change</span>
+      <div className={heads ? `${s.heads} ${s.named}` : s.heads} aria-hidden={heads ? undefined : true}>
+        <span>{heads?.[0] ?? "Now"}</span>
+        <span>{heads?.[1] ?? "After the change"}</span>
       </div>
       {state === "loading" && <p className={s.note} role="status">Loading the diff…</p>}
       {state === "failed" && <p className={`${s.note} ${s.bad}`} role="alert">{DIFF_UNAVAILABLE}</p>}

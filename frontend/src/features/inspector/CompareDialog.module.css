@@ -1,0 +1,31 @@
+.dialog.dialog {
+  width: min(960px, 100%);
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.fields label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--ink-2);
+}
+
+.note {
+  margin: 12px 0 0;
+  color: var(--ink-2);
+}
