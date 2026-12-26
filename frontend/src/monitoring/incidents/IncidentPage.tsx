@@ -188,9 +188,9 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
   const [base, setBase] = useState(now);
   const [show, setShow] = useState(now.show);
   const [text, setText] = useState(now.text ?? "");
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<ReturnType<typeof published> | null>(null);
   const changed = now.show !== base.show || now.text !== base.text;
-  const take = () => { setBase(now); setShow(now.show); setText(now.text ?? ""); setSaved(false); };
+  const take = () => { setBase(now); setShow(now.show); setText(now.text ?? ""); };
   const box = useRef<HTMLTextAreaElement>(null);
   // The two buttons go away once pressed: focus moves to the words.
   const settle = (choose: () => void) => { choose(); save.reset(); box.current?.focus(); };
@@ -203,7 +203,7 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
       if (ok && !save.isPending) save.mutate({ id: i.id, show, text, was_show: base.show, was_text: base.text }, {
         onSuccess: (data, sent) => {
           const stored = published(data);
-          setSaved(true);
+          setSaved(stored);
           setBase(stored);
           setText((t) => (t === sent.text ? (stored.text ?? "") : t));
         },
@@ -211,12 +211,12 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
     }}>
       <h3 className={s.sectionTitle}>Status page</h3>
       <label className={s.check}>
-        <input type="checkbox" checked={show} onChange={(e) => { setSaved(false); setShow(e.target.checked); }} />
+        <input type="checkbox" checked={show} onChange={(e) => { setSaved(null); setShow(e.target.checked); }} />
         <span>Show on the status page</span>
       </label>
       <label className={v.field}>
         <span className={v.label}>What the public reads</span>
-        <textarea ref={box} className={v.input} rows={3} maxLength={PUBLIC_MAX} value={text} onChange={(e) => { setSaved(false); setText(e.target.value); }} />
+        <textarea ref={box} className={v.input} rows={3} maxLength={PUBLIC_MAX} value={text} onChange={(e) => { setSaved(null); setText(e.target.value); }} />
         <span className={v.hint}>Only this text and when the incident began and ended go into the file. Nothing else about it does.</span>
       </label>
       {!ok && <p className={v.fieldError}>Write what the public reads before you show it.</p>}
@@ -235,7 +235,7 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
       )}
       <div className={s.buttons}>
         <button type="submit" className={v.secondary} aria-disabled={!ok || save.isPending || undefined}>{save.isPending ? "Saving…" : "Save for the status page"}</button>
-        {saved && <span className={v.keyHint} role="status">Saved.</span>}
+        {saved && saved.show === now.show && saved.text === now.text && <span className={v.keyHint} role="status">Saved.</span>}
       </div>
     </form>
   );
