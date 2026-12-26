@@ -54,6 +54,7 @@ export const describeBody = (over: Partial<PodDescribe> = {}): PodDescribe => ({
   annotations: {},
   events: [],
   events_error: null,
+  why: null,
   ...over,
 });
 

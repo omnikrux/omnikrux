@@ -290,7 +290,19 @@ export interface EventInfo {
   last_seen: string | null;
 }
 
+/** Why a pod is not healthy, worked out by rules in `resources/why.py`. */
+export interface Why {
+  key: string;
+  /** A few words, for the pods list. */
+  label: string;
+  sentence: string;
+  container: string | null;
+  /** Which run's log may say more. */
+  log: "previous" | "current" | null;
+}
+
 export interface PodDescribe {
+  why: Why | null;
   pod: PodInfo;
   containers: ContainerInfo[];
   init_containers: ContainerInfo[];

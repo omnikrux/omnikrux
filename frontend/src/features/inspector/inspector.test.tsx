@@ -63,7 +63,7 @@ function eventWidths(byRow: Record<string, number>, column = 80) {
 
 describe("describe view", () => {
   it("describe shows OOMKilled last state in bad style", () => {
-    render(<DescribeView data={describeBody()} />);
+    render(<DescribeView clusterId="c1" data={describeBody()} />);
     const last = screen.getByText("Terminated: OOMKilled (exit 137)");
     expect(last.getAttribute("data-tone")).toBe("bad");
     // The memory limit the container ran into is highlighted; the CPU limit is not.
@@ -72,12 +72,12 @@ describe("describe view", () => {
   });
 
   it("a clean exit is not shown as bad", () => {
-    render(<DescribeView data={describeBody({ containers: [container({ last_state: "Terminated: Completed (exit 0)", limit_hit: [] })] })} />);
+    render(<DescribeView clusterId="c1" data={describeBody({ containers: [container({ last_state: "Terminated: Completed (exit 0)", limit_hit: [] })] })} />);
     expect(screen.getByText("Terminated: Completed (exit 0)").getAttribute("data-tone")).toBeNull();
   });
 
   it("a failed exit without a reason from Kubernetes is still shown as bad", () => {
-    render(<DescribeView data={describeBody({ containers: [container({ last_state: "Terminated (exit 2)", limit_hit: [] })] })} />);
+    render(<DescribeView clusterId="c1" data={describeBody({ containers: [container({ last_state: "Terminated (exit 2)", limit_hit: [] })] })} />);
     expect(screen.getByText("Terminated (exit 2)").getAttribute("data-tone")).toBe("bad");
   });
 
@@ -95,7 +95,7 @@ describe("describe view", () => {
     ];
     const onLink = vi.fn<(link: Link) => void>();
     const empty = container({ name: "sidecar", state_class: "ok", restarts: 0, limit_hit: [] });
-    render(<DescribeView data={describeBody({ containers: [container({ env }), empty] })} onLink={onLink} />);
+    render(<DescribeView clusterId="c1" data={describeBody({ containers: [container({ env }), empty] })} onLink={onLink} />);
     const main = within(screen.getByRole("article", { name: "Container payments-api" }));
     const namespace = within(main.getByTestId("env-POD_NAMESPACE"));
     expect(namespace.getByTestId("env-value").textContent).toBe("payments");
@@ -124,7 +124,7 @@ describe("describe view", () => {
     const shell = vi.fn<(c: string) => void>();
     const crashed = container({ name: "web", state: "Running", state_class: "bad", restarts: 3 });
     const fresh = container({ name: "side", state: "Running", state_class: "bad", restarts: 0 });
-    render(<DescribeView data={describeBody({ containers: [crashed, fresh] })} onContainerLogs={logs} onContainerShell={shell} />);
+    render(<DescribeView clusterId="c1" data={describeBody({ containers: [crashed, fresh] })} onContainerLogs={logs} onContainerShell={shell} />);
     const web = within(screen.getByRole("article", { name: "Container web" }));
     fireEvent.click(web.getByRole("button", { name: "Previous logs of web" }));
     expect(logs).toHaveBeenLastCalledWith("web", true);
@@ -137,7 +137,7 @@ describe("describe view", () => {
 
   it("marks init and ephemeral containers and shows their own environment", () => {
     render(
-      <DescribeView
+      <DescribeView clusterId="c1"
         data={describeBody({
           init_containers: [container({
             name: "migrate", state: "Terminated: Completed (exit 0)", state_class: "done",
@@ -161,7 +161,7 @@ describe("describe view", () => {
   });
 
   it("shows conditions as true and false chips and labels as tags", () => {
-    render(<DescribeView data={describeBody()} />);
+    render(<DescribeView clusterId="c1" data={describeBody()} />);
     const conds = within(screen.getByRole("list", { name: "Conditions" }));
     expect(conds.getByText("Pod scheduled").getAttribute("data-status")).toBe("True");
     expect(conds.getByText("Ready").getAttribute("data-status")).toBe("False");
@@ -172,7 +172,7 @@ describe("describe view", () => {
 describe("events", () => {
   it("in the pod's details the events are newest first, the ones without a time last", () => {
     const ev = (reason: string, last_seen: string | null) => ({ type: "Warning", reason, message: reason, count: 1, last_seen });
-    render(<DescribeView data={describeBody({ events: [ev("Old", "2026-12-26T10:00:00Z"), ev("NoTime", null), ev("New", "2026-12-26T12:00:00Z")] })} />);
+    render(<DescribeView clusterId="c1" data={describeBody({ events: [ev("Old", "2026-12-26T10:00:00Z"), ev("NoTime", null), ev("New", "2026-12-26T12:00:00Z")] })} />);
     const text = within(screen.getByRole("region", { name: "Events" })).getAllByRole("row").map((r) => r.textContent ?? "").join("|");
     expect(text.indexOf("New")).toBeLessThan(text.indexOf("Old"));
     expect(text.indexOf("Old")).toBeLessThan(text.indexOf("NoTime"));
@@ -414,7 +414,7 @@ describe("pod describe links", () => {
       { name: "config", type: "configMap", link: { kind_key: "configmaps", namespace: "payments", name: "payments-config" } },
       { name: "scratch", type: "emptyDir", link: null },
     ];
-    render(<DescribeView data={describeBody({ containers: [container({ env })], volumes })} onLink={onLink} />);
+    render(<DescribeView clusterId="c1" data={describeBody({ containers: [container({ env })], volumes })} onLink={onLink} />);
     fireEvent.click(screen.getByRole("button", { name: "ReplicaSet payments-api-7f9c4" }));
     fireEvent.click(screen.getByRole("button", { name: "aks-np1-03" }));
     fireEvent.click(screen.getByRole("button", { name: "payments-api" }));

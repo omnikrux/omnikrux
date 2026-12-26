@@ -14,6 +14,7 @@ import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
 import type { Target } from "../navigation/navigation";
 import { KindTabs } from "../../features/chrome/KindTabs";
 import { chipLabel } from "../territories/columnFilters";
+import { WhyGroups } from "../territories/WhyGroups";
 import { NavigationNotice, NavigationProvider, useNavigator } from "../../features/navigation/navigation";
 import {
   buildTerritories,
@@ -34,6 +35,7 @@ import {
   type Filters,
   type Selection,
   rowDeleted,
+  filterColumns,
 } from "../../features/territories/model";
 import { ViewBoundary } from "../shell/lazyView";
 import type { RowRequest } from "../../features/territories/TerritoryTable";
@@ -422,13 +424,14 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
           onAllKinds={onAllKinds}
           onOpenKind={onOpenView && ((key, split) => onOpenView(kindView(HOME, key, view.clusters), split))}
         />
-        <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} namespaceCounts={nsCounts} columns={kind.columns} pickSource={all} action={kindKey === "nodes" || kindKey === "events" ? undefined : (
+        <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} namespaceCounts={nsCounts} columns={filterColumns(kind)} pickSource={all} action={kindKey === "nodes" || kindKey === "events" ? undefined : (
           <>{noNew && <span className={s.noNew} data-testid="no-new-why">{noNew}</span>}<button type="button" className={`${s.btn} ${s.newButton}`} aria-disabled={noNew !== null} title={noNew ?? `New ${kind.label} from a template (${capsOf("newYaml")[0]} opens an empty one)`}
             aria-label={noNew ? `New. ${noNew}` : undefined}
             onClick={() => { if (!noNew) setNewYaml(kind); }}>New</button></>
         )} />
         <NavigationNotice text={attention && landing.state === "missing" ? "This Pod is no longer available" : attention && landing.state === "error" ? "Could not verify this Pod. Try again." : attention && !landing.ready ? "Opening Pod… Waiting for live pod status" : nav.notice ?? scopeNoticeText} waiting={nav.waiting || (!!attention && landing.state === "waiting")} />
         {attention && landing.state === "error" && <button type="button" className={s.btn} onClick={landing.retry}>Try Pod again</button>}
+        {kindKey === "pods" && <WhyGroups territories={all} filters={effective} kind={kind} onColumnFilter={onColumnFilter} />}
         <div ref={landing.root} tabIndex={-1} className={s.main} data-kind-row-keys>
           <ViewBoundary label="resources">
             <div ref={tableMount} style={{ display: "contents" }}>
@@ -438,7 +441,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
                     filters.status !== "all" && (chips.find(c => c.status === filters.status)?.label ?? filters.status),
                     filters.text.trim() !== "" && `search "${filters.text.trim()}"`,
                     filters.namespace !== null && `namespace ${filters.namespace}`,
-                    ...filters.columns.map(f => { const col = kind.columns.find(c => c.key === f.key); return col ? chipLabel(f, col) : f.key; }),
+                    ...filters.columns.map(f => { const col = filterColumns(kind).find(c => c.key === f.key); return col ? chipLabel(f, col) : f.key; }),
                   ].filter(Boolean).join(", "),
                   clear: () => onFilters({ ...NO_FILTER, sort: filters.sort }),
                 }}

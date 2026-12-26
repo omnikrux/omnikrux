@@ -134,10 +134,12 @@ export function Cell({
         ? row.columns.containers : null;
       // A Normal event is routine: plain muted text, no green dot among the warnings.
       if (row.kind === "Event" && label === "Normal") return <span role="gridcell" className={`${s.cell} ${s.dim}`}>Normal</span>;
+      const cause = podStatus ? textColumn(row, "cause") : null;
+      const why = cause || (podStatus && label === "Pending" ? textColumn(row, "status_reason") : null);
       return (
-        <span role="gridcell" className={`${s.cell} ${s.status}`} title={podStatus ? detail : undefined}>
+        <span role="gridcell" className={`${s.cell} ${s.status}`} title={podStatus ? textColumn(row, "cause_text") || detail : undefined}>
           {containers && <ContainerBullets containers={containers} />}
-          <Status label={podStatus && label === "Pending" && typeof row.columns.status_reason === "string" ? `Pending: ${row.columns.status_reason}` : label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
+          <Status label={why ? `${label ?? "Unknown"}: ${why}` : label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
         </span>
       );
     }

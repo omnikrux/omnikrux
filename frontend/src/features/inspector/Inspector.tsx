@@ -214,6 +214,8 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
         <>
           <DescribeView
             data={d}
+            clusterId={row.cluster_id}
+            onEvents={() => setTab("Events")}
             onLink={onLink}
             onNodeShell={onNodeShell && ((node) => onNodeShell(row, node))}
             onOwnerLogs={onOwnerLogs && ((owner) => onOwnerLogs(row, owner))}
