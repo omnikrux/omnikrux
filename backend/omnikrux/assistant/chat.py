@@ -43,6 +43,7 @@ class Round:
     text: str = ""
     calls: list[Call] = field(default_factory=list)
     tokens: int | None = None  # reported by the provider; None: estimate
+    tokens_out: int = 0  # of those, the ones the model wrote (priced apart, X230)
     stopped: bool = False  # the stream ended before the model finished
     raw: list = field(default_factory=list)  # the provider's own blocks, sent back whole next round
 
@@ -157,9 +158,8 @@ async def _openai(egress, p, key, model, messages, tools, held, seconds) -> Roun
             if chunk.get("error"):
                 raise ProviderDown(f"{p.name} stopped with an error.")
             if isinstance(usage := chunk.get("usage"), dict):
-                out.tokens = int(usage.get("prompt_tokens") or 0) + int(
-                    usage.get("completion_tokens") or 0
-                )
+                out.tokens_out = int(usage.get("completion_tokens") or 0)
+                out.tokens = int(usage.get("prompt_tokens") or 0) + out.tokens_out
             for choice in chunk.get("choices") or []:
                 delta = choice.get("delta") or {}
                 if isinstance(delta.get("content"), str) and (piece := held.add(delta["content"])):
@@ -274,6 +274,7 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
             if len(held.text) > MAX_ANSWER:
                 break
     out.stopped, out.tokens = not finished or cut, sum(seen.values()) or None
+    out.tokens_out = seen.get("output_tokens", 0)
     uses = [(i, b) for i, b in sorted(blocks.items()) if b.get("type") == "tool_use"]
     out.calls = [Call(b.get("id") or f"call_{i}", b.get("name") or "",
                       _json_or_none(args.get(i, "")), args.get(i, "")) for i, b in uses]  # fmt: skip
@@ -350,6 +351,7 @@ async def _chatgpt(egress, p, key, model, messages, tools, held, seconds) -> Rou
                     int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
                 )
                 out.tokens = total or None
+                out.tokens_out = int(usage.get("output_tokens") or 0)
                 done = True
                 break
             elif kind == "response.incomplete":

@@ -20,7 +20,18 @@ afterEach(cleanup);
 
 it("shows a person's name in the admin usage list, and the id when the person is gone", async () => {
   render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
-  expect(await screen.findByText("Ada Lovelace")).toBeTruthy();
-  expect(screen.getByText("gone")).toBeTruthy();
+  expect(await screen.findByText(/^Ada Lovelace\./)).toBeTruthy();
+  expect(screen.getByText(/^gone\./)).toBeTruthy();
   expect(screen.queryByText("u1")).toBeNull();
+});
+
+it("shows the cost per provider and person in dollars and says how many tokens had no price", async () => {
+  used.splice(0, used.length, { provider_id: "p1", person: "u1", tokens: 130000, estimated: false, cost_micros: 1_200_000, unpriced_tokens: 30000 } as never,
+    { provider_id: "p1", person: "gone", tokens: 500, estimated: false, cost_micros: 0, unpriced_tokens: 500 } as never);
+  render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
+  expect(await screen.findByText(/about \$1\.20/)).toBeTruthy();
+  expect(screen.getByText(/Ada Lovelace\. 30,000 tokens had no price/)).toBeTruthy();
+  // nothing priced: no dollar amount at all, never $0.00
+  expect(screen.getByText(/gone\. 500 tokens had no price/)).toBeTruthy();
+  expect(screen.queryByText(/\$0\.00/)).toBeNull();
 });

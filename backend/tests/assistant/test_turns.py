@@ -440,7 +440,7 @@ async def test_usage_upsert_counts_two_turns_at_once(asst, as_role):
 
     async def one():
         async with asst.state.sessionmaker() as s:
-            await usage.record(s, pid, "u-ada", month, 5, guessed=False)
+            await usage.record(s, pid, "u-ada", month, 5, guessed=False, model_id="m", out=0)
             await s.commit()
 
     await asyncio.gather(one(), one(), one())
@@ -701,7 +701,7 @@ async def test_cap_stops_between_rounds(asst, as_role):
     read = {"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1", "name": "web"}}
     async with asst.state.sessionmaker() as s:  # 900 of 1,000 tokens are already spent
         month = usage.month_of(asst.state.clock())
-        await usage.record(s, pid, "u-ada", month, 900, guessed=False)
+        await usage.record(s, pid, "u-ada", month, 900, guessed=False, model_id="m", out=0)
         await s.commit()
     asst.llm.script = [{"calls": [read]}, {"text": "Never asked."}]
     before = len(asst.llm.seen)
@@ -927,3 +927,76 @@ async def test_undo_hands_the_model_the_old_values_as_data_never_as_the_persons_
     asst.hub.answers[("kubernetes", "GET", "/api/kubernetes/assistant/pack")] = (403, {})
     asst.state.assistant_hub.packs.clear()
     assert "<data " not in await undone(conversation_id=conv)
+
+
+# --- cost (X230) --------------------------------------------------------------------------------
+
+
+async def test_cost_is_counted_at_each_turns_price_and_says_what_had_none(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    price = f"/api/assistant/providers/{pid}/models/fake-big/price"
+
+    async def mine():
+        return (await admin.get("/api/assistant/usage")).json()["usage"][0]
+
+    await turn(admin, f"{pid}/fake-big")  # no price yet: 12 in, 7 out
+    assert (await mine())["cost_micros"] == 0 and (await mine())["unpriced_tokens"] == 19
+    got = await admin.put(price, json={"price_in": 2, "price_out": 10})
+    big = next(m for m in got.json()["models"] if m["id"] == "fake-big")
+    assert (big["price_in"], big["price_out"]) == (2, 10)
+    await turn(admin, f"{pid}/fake-big")
+    assert (await mine())["cost_micros"] == 12 * 2 + 7 * 10
+    # changed mid-month: earlier turns keep their price; 0 is a price, not a missing one
+    await admin.put(price, json={"price_in": 0, "price_out": 0})
+    await turn(admin, f"{pid}/fake-big")
+    now = await mine()
+    assert (now["tokens"], now["cost_micros"], now["unpriced_tokens"]) == (57, 94, 19)
+    await admin.put(price, json={"price_in": 1, "price_out": None})  # half a price is none
+    await turn(admin, f"{pid}/fake-big")
+    assert (await mine())["unpriced_tokens"] == 38
+    everyone = (await admin.get("/api/assistant/usage/all")).json()["usage"]
+    assert everyone[0]["cost_micros"] == 94 and everyone[0]["unpriced_tokens"] == 38
+    changes = [a for a in asst.hub.audit if a["action"] == "assistant_price_change"]
+    assert len(changes) == 3
+
+
+async def test_a_price_is_checked_and_needs_the_right_to_change_the_provider(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    price = f"/api/assistant/providers/{pid}/models/fake-big/price"
+    for bad in ({"price_in": -1, "price_out": 1}, {"price_in": 1, "price_out": 10_001},
+                {"price_in": "free", "price_out": 1}):  # fmt: skip
+        assert (await admin.put(price, json=bad)).status_code == 422
+    member = await as_role("viewer", "u-bob")
+    assert (await member.put(price, json={"price_in": 1, "price_out": 1})).status_code in (
+        403, 404,
+    )  # fmt: skip
+    missing = f"/api/assistant/providers/{pid}/models/nope/price"
+    assert (await admin.put(missing, json={"price_in": 1, "price_out": 1})).status_code == 404
+
+
+async def test_a0007_counts_older_usage_as_without_a_price(tmp_path):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect, text
+
+    from omnikrux.db import ASSISTANT_CHAIN, upgrade_chain
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'a.db'}")
+    with engine.begin() as conn:
+        upgrade_chain(conn, ASSISTANT_CHAIN, "a0006")
+        conn.execute(text("INSERT INTO assistant_usage (provider_id, person, month, tokens, "
+                          "estimated) VALUES ('p', 'u', '2026-12', 300, 0)"))  # fmt: skip
+        upgrade_chain(conn, ASSISTANT_CHAIN)
+        assert conn.execute(text(
+            "SELECT tokens, cost_micros, unpriced_tokens FROM assistant_usage"
+        )).one() == (300, 0, 300)  # fmt: skip
+        config = Config()
+        config.set_main_option("script_location", str(ASSISTANT_CHAIN))
+        config.attributes["connection"] = conn
+        command.downgrade(config, "a0006")
+        assert "cost_micros" not in {
+            c["name"] for c in inspect(conn).get_columns("assistant_usage")
+        }
+    engine.dispose()

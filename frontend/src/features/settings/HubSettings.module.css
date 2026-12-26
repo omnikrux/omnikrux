@@ -77,7 +77,9 @@
 .steps h3 { margin: 2px 0 4px; font-size: 14px; }
 .steps p { margin: 0 0 8px; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
 .copy { display: flex; gap: 8px; }
-.copy input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); color: var(--ink); font-family: var(--okx-font-code); font-size: 12px; }
+.copy input, .copy textarea { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); color: var(--ink); font-family: var(--okx-font-code); font-size: 12px; }
+.copy textarea { resize: none; overflow-wrap: anywhere; }
+.copy:has(textarea) { align-items: flex-start; }
 .side { position: sticky; top: 0; display: grid; gap: 12px; padding: 14px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surf); }
 .side h3 { margin: 0; font-size: 14px; }
 .check { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }

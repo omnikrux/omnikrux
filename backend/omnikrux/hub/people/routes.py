@@ -10,6 +10,7 @@ import re
 import time
 from collections import deque
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from html import escape
 from typing import Any, Literal
@@ -36,7 +37,7 @@ from omnikrux.hub.people.credentials import (
     setup_code_matches,
     totp_step,
 )
-from omnikrux.hub.people.gate import SESSION_COOKIE, SIGNIN_COOKIE, cookie_of
+from omnikrux.hub.people.gate import READ_APPS, SESSION_COOKIE, SIGNIN_COOKIE, cookie_of
 from omnikrux.hub.people.oidc import FLOW_SECONDS, OidcError, person_of
 from omnikrux.hub.people.store import (
     LOCAL_ISSUER,
@@ -53,6 +54,7 @@ from omnikrux.security.identity import (
     APP_TITLES,
     HUB_APP,
     ROLES,
+    SATISFIES,
     Grant,
     Identity,
     can,
@@ -1104,6 +1106,8 @@ class TokenIn(BaseModel):
 class MyTokenIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     expires_in_days: int = Field(ge=1, le=MAX_TOKEN_DAYS)
+    # Given: a read token on these apps (X230); empty: an agent token for the Assistant.
+    apps: list[Literal[READ_APPS]] = Field(default=[], max_length=len(READ_APPS))
 
 
 def _within(maker: Identity, grant: Grant) -> bool:
@@ -1121,10 +1125,17 @@ MY_TOKEN_LIMIT = 10
 
 
 async def _issue(
-    request: Request, maker: Identity, name: str, days: int, grants: list[Grant], *, limit: int = 0
+    request: Request,
+    maker: Identity,
+    name: str,
+    days: int,
+    grants: list[Grant],
+    *,
+    limit: int = 0,
+    read_only: bool = False,
 ) -> dict[str, Any]:
-    """Makes and audits a token (`limit` caps the maker's live assistant ones); the answer holds
-    the secret once."""
+    """Makes and audits a token (`limit` caps the maker's own live ones, agent and read tokens
+    together); the answer holds the secret once."""
     people = _people(request)
     async with people.switching:  # turning on caps tokens: none made meanwhile may escape it
         strict = await people.strict()
@@ -1138,7 +1149,7 @@ async def _issue(
             raise _fail(
                 409,
                 "too_many_tokens",
-                f"You have {limit} connected agents. Remove one first.",
+                f"You have {limit} tokens and connected agents. Remove one first.",
             )
         expires = utcnow() + timedelta(days=days)
         async with audited_change(
@@ -1146,9 +1157,15 @@ async def _issue(
             "token_create",
             "Token",
             name,
-            {"expires_at": expires.isoformat(), "grants": [g.out() for g in grants]},
+            {
+                "expires_at": expires.isoformat(),
+                "grants": [g.out() for g in grants],
+                "read_only": read_only,
+            },
         ):
-            secret, out = await people.create_token(name, maker, expires, grants)
+            secret, out = await people.create_token(
+                name, maker, expires, grants, read_only=read_only
+            )
     if strict and any(g.role == "admin" for g in grants):
         await security_event(
             request.app.state, f"Token {name} was made with Admin", bell_when_off=False
@@ -1211,12 +1228,13 @@ def _person(request: Request) -> Identity:
 
 
 async def _my_tokens(people: People, who: Identity) -> list[dict[str, Any]]:
+    """Their own live agent tokens and read tokens (an administrator's service tokens are not)."""
     now = utcnow()
     return [
         t
         for t in await people.tokens(who.id)
         if t["grants"]
-        and all(g["app"] == "assistant" for g in t["grants"])
+        and (t["read_only"] or all(g["app"] == "assistant" for g in t["grants"]))
         and not t["revoked_at"]
         and datetime.fromisoformat(t["expires_at"]) > now
     ]
@@ -1230,6 +1248,8 @@ async def list_my_tokens(request: Request) -> list[dict[str, Any]]:
 @router.post("/api/hub/my-tokens", status_code=201)
 async def create_my_token(body: MyTokenIn, request: Request) -> dict[str, Any]:
     maker = _person(request)
+    if body.apps:
+        return await _issue_read(request, maker, body)
     if not can(maker, "assistant", "viewer"):
         raise _fail(
             403, "no_assistant", "You need access to the OmniKrux assistant to connect an agent."
@@ -1238,6 +1258,28 @@ async def create_my_token(body: MyTokenIn, request: Request) -> dict[str, Any]:
     return await _issue(
         request, maker, body.name, body.expires_in_days, [Grant(role, "assistant")],
         limit=MY_TOKEN_LIMIT,
+    )  # fmt: skip
+
+
+async def _issue_read(request: Request, maker: Identity, body: MyTokenIn) -> dict[str, Any]:
+    """A read token: Viewer on each app picked, inside the maker's own limits (clusters,
+    environments); the gate holds it to reads, and each use cuts it to what the maker holds."""
+    grants = list(
+        dict.fromkeys(
+            replace(g, role="viewer")
+            for g in maker.grants
+            if g.app in body.apps and "viewer" in SATISFIES[g.role]
+        )
+    )
+    if missing := [a for a in body.apps if not any(g.app == a for g in grants)]:
+        raise _fail(
+            403,
+            "beyond_your_grants",
+            f"You can't read {APP_TITLES.get(missing[0], missing[0])}, so a token can't either.",
+        )
+    return await _issue(
+        request, maker, body.name, body.expires_in_days, grants,
+        limit=MY_TOKEN_LIMIT, read_only=True,
     )  # fmt: skip
 
 
@@ -1260,7 +1302,8 @@ async def set_my_token_asks(token_id: str, body: AsksIn, request: Request) -> di
     their own browser session, never a token or the Assistant; every turn is audited."""
     who, _ = _session_caller(request)
     people = _people(request)
-    token = next((t for t in await _my_tokens(people, who) if t["id"] == token_id), None)
+    mine = await _my_tokens(people, who)
+    token = next((t for t in mine if t["id"] == token_id and not t["read_only"]), None)
     if token is None:
         raise _fail(404, "not_found", "No such agent connection.")
     details = {"token": token_id, "asks_apply": body.apply, "asks_delete": body.delete}

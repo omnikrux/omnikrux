@@ -131,7 +131,9 @@ def test_at_most_ten_live_agents_per_person(hub):
     ids = [hub.post("/api/hub/my-tokens", json=BODY).json()["id"] for _ in range(10)]
     full = hub.post("/api/hub/my-tokens", json=BODY)
     assert full.status_code == 409 and full.json()["detail"]["code"] == "too_many_tokens"
-    assert full.json()["detail"]["message"] == "You have 10 connected agents. Remove one first."
+    assert full.json()["detail"]["message"] == (
+        "You have 10 tokens and connected agents. Remove one first."
+    )
     person(hub, "bo", Grant("operator", "assistant"))  # the cap is per person
     assert hub.post("/api/hub/my-tokens", json=BODY).status_code == 201
     person_ada = hub.run(hub.app.state.people.sso_user(ISSUER, "ada", "ada@example.com", "Ada", []))

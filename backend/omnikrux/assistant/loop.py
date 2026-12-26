@@ -299,6 +299,7 @@ class Turn:
         self.operator = can(self.me, "assistant", "operator") and not body.private
         self.uses_apps = body.uses_apps
         self.sees = model.pictures
+        self.model_id = model.model_id  # for its price (X230)
         self.context = model.override_context or model.context
         self.history: list[history.Item] = []  # what is sent, after fitting
         self.since: list[history.Item] = []  # every message since the summary, for the meter
@@ -1001,7 +1002,7 @@ async def run_call(t: Turn, tools: dict, call: chat.Call):
 
 
 async def save(t: Turn, answer: str, stopped: bool, error: str | None, tokens: int,
-               estimated: bool) -> dict:  # fmt: skip
+               estimated: bool, out: int) -> dict:  # fmt: skip
     """The answer (when kept) and the turn's tokens, even when the person closed the window."""
     state = t.state
     async with state.sessionmaker() as session:
@@ -1016,7 +1017,8 @@ async def save(t: Turn, answer: str, stopped: bool, error: str | None, tokens: i
             t.assistant_message_id = reply.id
         month = usage.month_of(state.clock())
         if tokens:
-            await usage.record(session, t.p.id, t.me.person, month, tokens, guessed=estimated)
+            await usage.record(session, t.p.id, t.me.person, month, tokens, guessed=estimated,
+                               model_id=t.model_id, out=out)  # fmt: skip
         await session.commit()
         return await usage.standing(session, t.p, t.me.person, month)
 
@@ -1025,6 +1027,7 @@ async def events(t: Turn, earlier: list[history.Item], key: str | None, model: s
     state = t.state
     round_start = 0
     answer, sent, reported, estimated, error, stopped = "", 0, 0, False, None, False
+    reported_out = 0  # the model's own tokens, priced apart
     pending = False  # a round under way: if it is cut, its tokens are estimated
     mode = t.mode if t.uses_apps else "none"
     try:
@@ -1067,6 +1070,7 @@ async def events(t: Turn, earlier: list[history.Item], key: str | None, model: s
                 estimated = True
             else:
                 reported += result.tokens
+                reported_out += result.tokens_out
             if result.stopped or not result.calls:
                 stopped = result.stopped
                 break
@@ -1105,10 +1109,11 @@ async def events(t: Turn, earlier: list[history.Item], key: str | None, model: s
         estimated = estimated or pending
         # A provider that reports none for some round: the whole turn counts as characters/4.
         tokens = usage.estimate(sent, answer) if estimated else reported
+        out = usage.estimate(answer) if estimated else reported_out
         spent: dict = {}
 
         async def saving() -> None:
-            spent.update(await save(t, answer, stopped, error, tokens, estimated))
+            spent.update(await save(t, answer, stopped, error, tokens, estimated, out))
 
         try:
             await finish_even_if_cancelled(saving())  # also when the window was closed

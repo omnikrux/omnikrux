@@ -14,7 +14,7 @@ import { Chips, GrantPicker } from "./GrantPicker";
 import { emptyChoice, specs, type Choice, type Held } from "./model";
 import { madeBy } from "../../people/OwnerPicker";
 
-type Token = { id: string; name: string; created_by: string; created_at: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; grants: Held[] };
+type Token = { id: string; name: string; created_by: string; created_at: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; read_only?: boolean; grants: Held[] };
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -52,6 +52,7 @@ export function TokensSection({ admin }: { admin: boolean }) {
           return <div key={t.id} className={ps.row}>
             <div className={ps.label}>{t.name}<small>Made by {madeBy(t.created_by)}. {words === "Expired" ? "Expired" : "Expires"} {day(t.expires_at)}. {t.last_used_at ? `Last used ${clock(t.last_used_at)}.` : "Never used."}</small><Chips grants={t.grants} names={scopes.names} /></div>
             <span className={ps.control}>
+              {t.read_only && <span className={h.chip}>Read only</span>}
               <span className={`${h.chip} ${tone}`}>{words}</span>
               {admin && words === "Active" && <RowMenu name={t.name} items={[{ id: "revoke", label: "Revoke", danger: true, onSelect: () => void revoke(t) }]} />}
             </span>
