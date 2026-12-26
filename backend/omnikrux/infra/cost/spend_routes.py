@@ -212,7 +212,9 @@ async def spend_change(
     today = state.clock().date().isoformat()
     sources = {s.account_id: s for s in await session.scalars(select(SpendSource))}
     held: dict[str, list[Spend]] = defaultdict(list)
-    for r in await session.scalars(select(Spend)):
+    # the longest period used is the month so far against the same days of last month, at most 62 days back
+    recent = (date.fromisoformat(today) - timedelta(days=70)).isoformat()
+    for r in await session.scalars(select(Spend).where(Spend.day >= recent)):
         held[r.account_id].append(r)
     skipped, ready = [], {}
     for a in accounts:

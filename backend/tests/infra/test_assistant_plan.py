@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from omnikrux.infra.models import Base, Environment
-from tests.infra.conftest import found, signed_in
+from tests.infra.conftest import NOW, found, signed_in
 from tests.infra.test_drift_decisions import SIZE, checked, listed, setup
 from tests.infra.test_environments import new_env
 from tests.infra.test_grade import _aws, _findings, aws
@@ -190,3 +190,20 @@ async def test_accepting_a_drift_says_it_is_committed_to_a_linked_repo(infra):
         await session.commit()
     linked = (await planned(infra, path, {"choice": "accept"})).json()
     assert any(said in w for w in linked["warnings"])
+
+
+async def test_a_finding_past_its_day_can_be_planned_for_dismissal_again(infra):
+    from datetime import timedelta
+
+    await _aws(infra, [aws("db-open", "rds:db", {"PubliclyAccessible": True})])
+    [finding] = await _findings(infra)
+    first = await infra.client.post(
+        f"/api/infra/grade/findings/{finding['id']}/dismiss",
+        json={"reason": "Later", "until": "2026-12-09"},
+    )
+    assert first.status_code == 200
+    infra.app.state.clock = lambda: NOW + timedelta(days=5)  # past the day, shown as open
+    plan = (
+        await planned(infra, f"/grade/findings/{finding['id']}/dismiss/plan", {"reason": "x"})
+    ).json()
+    assert plan["kind"] == "cloud_finding_dismiss"

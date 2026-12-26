@@ -244,8 +244,8 @@ async def plan_dismiss(
 ) -> dict:
     """What `POST /grade/findings/{id}/dismiss` would do."""
     f, r = await grade._finding(request, session, finding_id)
-    if f.status != "open":
-        return _blocked(f"This finding is {f.status}; only an open one can be dismissed.")
+    if (shown := grade.shown_status(f, request.app.state.clock().date())) != "open":
+        return _blocked(f"This finding is {shown}; only an open one can be dismissed.")
     target = _finding_target(f, r)
     reason = body.reason.strip()
     if not reason:
