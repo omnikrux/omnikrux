@@ -57,7 +57,7 @@ Windows PowerShell:
 irm https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.ps1 | iex
 ```
 
-The script makes a folder `omnikrux` where you run it, gets `docker-compose.yml`, writes a random join key for every app into `.env` (only you can read it), starts the hub and Kubernetes and prints the address, `http://localhost:8080`, with the command that reads the setup code. The script builds from the newest code, so the first run takes several minutes; to skip the build, use the [ready images](#ready-images).
+The script makes a folder `omnikrux` where you run it, gets `docker-compose.yml`, writes a random join key for every app into `.env` (only you can read it), starts the hub and Kubernetes and prints the address, `http://localhost:8080`, with the command that reads the setup code. The script builds from the newest code, so the first run takes several minutes; on a new install, to skip the build, use the [ready images](#ready-images).
 
 **Read it first**, if you prefer:
 
@@ -108,7 +108,9 @@ The chart has an image for the hub and one for each of the eight apps. It expect
 
 The hub, Kubernetes, Email, Calendar, Compliance, the Assistant and the agent terminal have public, signed images (amd64 and arm64). **Monitoring, Cloud and Security have none yet**: [build those from source](https://omnikrux.com/docs/user/getting-started#ready-images). The images are a release, so `main` can be ahead of them. There is no `latest` tag; to update, change `OMNIKRUX_TAG`.
 
-In a new, empty folder, on Linux and macOS (not tried on macOS yet):
+They are for a new install: do not switch an install built from `main` to them, its database is newer and the apps will not start.
+
+In a new, empty folder (not named like an older install's folder, or Compose reuses its data), on Linux and macOS (not tried on macOS yet; there, also add the line `OMNIKRUX_PORT_FORWARD_HOST=127.0.0.1` to `.env` before `up`, see above):
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/omnikrux/omnikrux/main/docker-compose.yml

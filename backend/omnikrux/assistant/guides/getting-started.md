@@ -121,7 +121,7 @@ The hub reads your kubeconfig from `~/.kube` and keeps its state in the `hub-dat
 
 ### Ready images
 
-The hub, Kubernetes, Email, Calendar, Compliance, the Assistant and the agent terminal (two images) have public, signed images for amd64 and arm64, under `ghcr.io/omnikrux/`. **Monitoring, Cloud and Security have none yet.** There is no `latest` tag: you name the release. `main` can be ahead of the images, so some of what this guide describes may be only in a build from source.
+The hub, Kubernetes, Email, Calendar, Compliance, the Assistant and the agent terminal (two images) have public, signed images for amd64 and arm64, under `ghcr.io/omnikrux/`. **Monitoring, Cloud and Security have none yet.** There is no `latest` tag: you name the release. `main` can be ahead of the images, so some of what this guide describes may be only in a build from source. The images are for a new install: do not switch an install built from `main` to them, its database is newer and the apps will not start.
 
 To use them, you need only `docker-compose.yml` in a folder, no clone. Put these two lines in `.env` next to the join keys:
 
@@ -155,7 +155,7 @@ Cloud (`infra`, key `OMNIKRUX_JOIN_KEY_INFRA`) and Security (`secops`, key `OMNI
 To check that an image was built by the OmniKrux publish workflow, with the [GitHub CLI](https://cli.github.com) signed in:
 
 ```bash
-gh attestation verify oci://ghcr.io/omnikrux/omnikrux-hub:0.1.0-alpha.4 --repo omnikrux/omnikrux
+gh attestation verify oci://ghcr.io/omnikrux/omnikrux-hub:0.1.0-alpha.4 --repo omnikrux/omnikrux --signer-workflow omnikrux/omnikrux/.github/workflows/publish.yml
 ```
 
 ### Choose your apps
@@ -211,7 +211,7 @@ Clusters, cloud accounts and the audit log go to the hub's volume and the Monito
 
 ## Install with Helm
 
-The chart in `deploy/helm/omnikrux` runs the hub and the apps you choose in a cluster. It needs the image of the hub and of each app you turn on (`omnikrux-hub`, `omnikrux-kubernetes`, `omnikrux-monitoring`, and so on) in a registry the cluster can pull from; set `hub.image`, `kubernetes.image`, `monitoring.image` and the others to match. For the [ready images](#ready-images), set each one's `repository` (`ghcr.io/omnikrux/omnikrux-hub`, `...-kubernetes` and so on) and `tag` (`0.1.0-alpha.4`), for example `--set hub.image.tag=0.1.0-alpha.4`; keep Monitoring off (`monitoring.enabled=false`), or push your own build of it to your registry.
+The chart in `deploy/helm/omnikrux` runs the hub and the apps you choose in a cluster. It needs the image of the hub and of each app you turn on (`omnikrux-hub`, `omnikrux-kubernetes`, `omnikrux-monitoring`, and so on) in a registry the cluster can pull from; set `hub.image`, `kubernetes.image`, `monitoring.image` and the others to match. For the [ready images](#ready-images), set each one's `repository` (`ghcr.io/omnikrux/omnikrux-hub`, `...-kubernetes` and so on) and `tag` (`0.1.0-alpha.4`), for example `--set hub.image.tag=0.1.0-alpha.4` (the agent terminal's shell image is `agents.shell.image`); keep Monitoring off (`monitoring.enabled=false`), or push your own build of it to your registry.
 
 ```bash
 helm install omnikrux deploy/helm/omnikrux -n omnikrux --create-namespace --set monitoring.enabled=false
