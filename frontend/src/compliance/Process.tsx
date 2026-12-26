@@ -17,7 +17,7 @@ export const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateStri
 export const inDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 /** Where a task stands against its due date: overdue, due within a week, later, or without a date. */
 export const dueGroup = (due: string | null, today = inDays(0)): "overdue" | "soon" | "later" | "none" => !due ? "none" : due < today ? "overdue" : due <= inDays(7) ? "soon" : "later";
-export const since = (due: string) => `Overdue since ${new Date(`${due}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+export const since = (due: string) => `Overdue since ${new Date(`${due}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(due.slice(0, 4) !== String(new Date().getFullYear()) && { year: "numeric" }) })}`;
 export const NEEDS: Record<"operator" | "admin", string> = { operator: "Needs Operator on Compliance.", admin: "Needs Admin on Compliance." };
 /** A button the role may not press: it stays, says why in text, and can be reached with the keyboard. */
 export function Denied({ label, need, primary }: { label: string; need: keyof typeof NEEDS; primary?: boolean }) {
@@ -187,7 +187,7 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           {admin && i.attest && i.task && <AttestForm id={i.task.id} />}
           {(canGive || canRisk || deniedGive || deniedRisk) && <div className={s.act}>
             {canGive && <button type="button" className={s.btn} aria-expanded={asked === "task"} onClick={() => setAsked(asked === "task" ? undefined : "task")}>Give to…</button>}
-            {canRisk && <button type="button" className={s.btn} aria-expanded={asked === "risk"} onClick={() => setAsked(asked === "risk" ? undefined : "risk")}>Accept as a risk</button>}
+            {canRisk && <button type="button" className={s.btn} aria-expanded={asked === "risk"} aria-label={`Accept as a risk: ${i.title}`} onClick={() => setAsked(asked === "risk" ? undefined : "risk")}>Accept as a risk</button>}
             {deniedGive && <Denied label="Give to…" need="operator" />}
             {deniedRisk && <Denied label="Accept as a risk" need="admin" />}
           </div>}
@@ -261,7 +261,7 @@ function RiskForm({ issue }: { issue: Issue }) {
       <label className={s.wide}>Why the company accepts it<textarea name="reason" required maxLength={2000} rows={2} /></label>
       <OwnerPicker name="risk-owner" />
       <label>Ends<input name="expires" type="date" required defaultValue={inDays(90)} /></label>
-      <button className={s.btn} disabled={m.isPending}>Accept as a risk</button>
+      <button className={s.btn} disabled={m.isPending}>Save accepted risk</button>
       <Failed error={m.error} />
     </form>
   );

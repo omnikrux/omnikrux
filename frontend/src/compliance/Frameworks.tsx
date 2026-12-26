@@ -94,7 +94,7 @@ export function FrameworkPage({ id }: { id: string }) {
           <p className={s.lede}>{f.version && `${f.version}. `}{view ? summary(f.items, view) : `${f.items.length} items. Run a scan to see which are covered.`}</p>
           <ul className={s.list}>{f.items.map(i => <ItemRow key={i.id} fw={id} item={i} view={view} ids={library.data?.controls.map(c => c.id) ?? []} />)}</ul>
           {admin && <div className={s.act}><button type="button" className={s.btn} onClick={() => { remove.reset(); setAsked(true); }}>Remove framework</button>
-            {asked && <ReviewSheet title={`Remove “${f.title}”?`} busy={remove.isPending} confirmLabel="Remove it" cancelLabel="Keep it" danger
+            {asked && <ReviewSheet title={`Remove “${f.title}”?`} busy={remove.isPending} confirmLabel="Remove" cancelLabel="Cancel" danger
               onConfirm={() => remove.mutate(id, { onSuccess: () => { setAsked(false); location.hash = "#/compliance/frameworks"; } })} onCancel={() => setAsked(false)} error={remove.error && failure(remove.error)}
               facts={[["What changes", "The framework and its mapping are removed."], ["What stays", "Controls, answers and evidence."]]} />}</div>}
         </>;

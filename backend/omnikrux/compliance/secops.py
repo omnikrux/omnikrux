@@ -37,7 +37,7 @@ SECRETS = _check(
 )  # fmt: skip
 SCANNED = _check(
     "SEC3", "Every connected code platform was scanned in the last 7 days", ("OPS-3", "OPS-10"),
-    "Open Security, Connections, and connect a code platform if none is.",
+    "If none is connected, open Security, Connections and add one.",
     "Scan each platform that is listed, and check its token still works.",
 )  # fmt: skip
 REASONS = _check(
