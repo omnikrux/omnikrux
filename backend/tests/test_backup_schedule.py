@@ -5,9 +5,9 @@ import json
 import os
 import sqlite3
 import time
-from pathlib import Path
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 

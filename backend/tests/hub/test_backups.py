@@ -6,7 +6,7 @@ import json
 from sqlalchemy import delete
 
 from omnikrux.audit.store import AppAuditEntry
-from omnikrux.hub.backups import _settled, record
+from omnikrux.hub.backups import record
 from omnikrux.hub.models import HubSetting
 from omnikrux.security.identity import Grant
 from tests.hub.test_account_owners import _as, _person
@@ -160,20 +160,18 @@ def test_a_copy_made_while_a_record_was_open_and_then_restored_is_not_a_failure(
     assert row["failed_at"]
 
 
-def test_two_settles_at_once_tell_once(hub):
+def test_two_failures_at_once_tell_once(hub):
     hub.register("email")
-    entry = {"by": "email", "scope": "app", "actor": "schedule", "action": "backup", "app": "email"}
-    hub.internal("POST", "/internal/audit", app="email", json=entry | {"kind": "Backup"})
     state = hub.app.state
-    hub.run(state.audit.mark_interrupted())
-    hub.run(_clear_failure(state))  # mark_interrupted may have told already: start from nothing
-    before = _titles(hub).count("A scheduled backup failed: email")
 
     async def both():
-        await asyncio.gather(_settled(state, "email"), _settled(state, "email"))
+        await asyncio.gather(
+            record(state, "email", "backup", False, "a"),
+            record(state, "email", "backup", False, "b"),
+        )
 
     hub.run(both())
-    assert _titles(hub).count("A scheduled backup failed: email") - before <= 1
+    assert _titles(hub).count("A scheduled backup failed: email") == 1
 
 
 async def _clear_failure(state):

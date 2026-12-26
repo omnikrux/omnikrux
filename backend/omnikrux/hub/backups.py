@@ -73,9 +73,7 @@ async def record(state: Any, app: str, kind: str, ok: bool, message: str) -> Non
             row = HubSetting(key=key, value=json.dumps(value))
             # One writer wins the insert and tells: two tabs settling at once tell once.
             made = await session.execute(
-                sqlite_insert(HubSetting)
-                .values(key=key, value=row.value)
-                .on_conflict_do_nothing()
+                sqlite_insert(HubSetting).values(key=key, value=row.value).on_conflict_do_nothing()
             )
             first = made.rowcount == 1
             if not first:
@@ -95,7 +93,11 @@ async def _settled(state: Any, app: str) -> dict[str, Any]:
         # Nothing at or before the last told result matters: the rule below skips it anyway,
         # and the bound keeps the scan off the whole table.
         told = [datetime.fromisoformat(t) for t in (now["last_backup"], now["failed_at"]) if t]
-        later = [AuditRecord.started_at > max(told).astimezone(UTC).replace(tzinfo=None)] if told else []
+        later = (
+            [AuditRecord.started_at > max(told).astimezone(UTC).replace(tzinfo=None)]
+            if told
+            else []
+        )
         cut = await session.scalar(
             select(AuditRecord)
             .where(

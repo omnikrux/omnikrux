@@ -113,8 +113,12 @@ async def _open(secret: str, kind: str, request: Request) -> tuple[Response | No
         got = await _ask_calendar(state, {"digest": digest(secret), "kind": kind})
         if got is None:
             return _text("OmniKrux cannot answer now. Try again later.", 503), None
-    if not got or not got["known"] or not await _may_use_calendar(
-        state, got.get("person"), "admin" if kind == "board" else "viewer"
+    if (
+        not got
+        or not got["known"]
+        or not await _may_use_calendar(
+            state, got.get("person"), "admin" if kind == "board" else "viewer"
+        )
     ):
         if locked:
             return _text(TOO_MANY, 429), None

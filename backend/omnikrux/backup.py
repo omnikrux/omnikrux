@@ -569,16 +569,19 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
                     "DELETE FROM hub_invites WHERE id NOT IN (SELECT id FROM now.hub_invites)"
                 )
                 if {r[1] for r in con.execute("PRAGMA now.table_info(hub_users)")}:
-                    # Whoever the running database no longer has comes back with this backup.
-                    back = [
-                        f"{email or name} ({role or 'no hub role'})"
-                        for name, email, role in con.execute(
-                            "SELECT u.name, u.email, (SELECT group_concat(g.role) FROM hub_grants g "
-                            "WHERE g.subject_kind = 'user' AND g.subject = u.id AND g.app = 'hub') "
-                            "FROM hub_users u WHERE u.id NOT IN (SELECT id FROM now.hub_users) "
-                            "ORDER BY u.created_at"
-                        )
-                    ]
+                    try:
+                        # Whoever the running database no longer has comes back with this backup.
+                        back = [
+                            f"{email or name} ({role or 'no hub role'})"
+                            for name, email, role in con.execute(
+                                "SELECT u.name, u.email, (SELECT group_concat(g.role) FROM hub_grants g "
+                                "WHERE g.subject_kind = 'user' AND g.subject = u.id AND g.app = 'hub') "
+                                "FROM hub_users u WHERE u.id NOT IN (SELECT id FROM now.hub_users) "
+                                "ORDER BY u.created_at"
+                            )
+                        ]
+                    except sqlite3.Error:  # only the message is lost: the restore goes on
+                        back = []
                 columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
                 if {"applies_since", "asks_delete"} <= columns:
                     con.execute(
