@@ -38,6 +38,8 @@ class TaskIn(BaseModel):
     version: int | None = None  # the version the form was opened on; only a change checks it
     # Left out: keep. Never in an assistant plan's `apply`, which does not show it.
     owner_id: str | None = Field(default=None, max_length=64, exclude=True)
+    # Left out: keep. Only a link back into Email, set when the task is made from a mail.
+    link: str | None = Field(default=None, pattern=r"^#/email/\S{1,500}$", exclude=True)
 
 
 class MoveIn(BaseModel):
@@ -59,6 +61,7 @@ def task_out(
         "steps": task.steps,
         "checklist": {"id": task.checklist_id} if task.checklist_id else None,
         "reminder": reminder,
+        "link": task.link,
         "owner": {"id": task.owner_id, "name": task.owner} if task.owner_id else None,
         "key_date": key_date,  # set while this task waits for Kept or Cancelled
         "version": task.version,
@@ -92,6 +95,8 @@ def fill(task: Task, body: TaskIn) -> None:
     task.notes = body.notes
     task.steps = [s.model_dump() for s in body.steps]
     task.updated_at = now()
+    if "link" in body.model_fields_set:
+        task.link = body.link
 
 
 async def out(session: AsyncSession, task: Task) -> dict:
