@@ -10,6 +10,8 @@ import s from "./EmailApp.module.css";
 
 export interface ComposeInit {
   account_id: string; mode: Draft["mode"]; reply_to?: string; to?: string; cc?: string; subject?: string; body?: string;
+  sentTo?: string[];  // where the replied mail was sent: a reply goes out from that address when it is one of the mailbox's
+  from?: string;  // the address to send from, when it is not the mailbox's own
   draft_id?: string; replyName?: string; thread_id?: string; bcc?: string; files?: File[];
   note?: string;  // said above the text, for what a reopened draft cannot carry
   kept?: string[];  // names of the attachments the reopened draft already holds
@@ -60,6 +62,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   onSending(work: Promise<string>, mail: OutgoingMail): void;
 }) {
   const [account, setAccount] = useState(init.account_id);
+  const [from, setFrom] = useState(init.from ?? "");
   const [to, setTo] = useState(init.to ?? "");
   const [cc, setCc] = useState(init.cc ?? "");
   const [bcc, setBcc] = useState(init.bcc ?? "");
@@ -79,6 +82,13 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   const errorBox = useRef<HTMLParagraphElement>(null);
   const [wrong, setWrong] = useState<{ field: "to" | "cc" | "bcc"; text: string } | null>(null);
   const signature = useQuery({ queryKey: ["email", "signature", account], queryFn: () => api.signature(account), retry: false });
+  const senders = useQuery({ queryKey: ["email", "senders", account], queryFn: () => api.senders(account), retry: false });
+  useEffect(() => {
+    if (from || !init.sentTo || !senders.data) return;
+    const hit = senders.data.senders.slice(1).find((x) => init.sentTo!.some((t) => t.toLowerCase() === x.address.toLowerCase()));
+    if (hit) setFrom(hit.address);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [senders.data]);
   const signed = Boolean(signature.data?.text.trim());
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(false);
@@ -95,13 +105,19 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   const edits = useRef(0);
   const savedEdits = useRef(0);
   const [saveFailed, setSaveFailed] = useState(false);
-  const latest = useRef({ account, to, cc, bcc, subject, body, files, kept });
-  latest.current = { account, to, cc, bcc, subject, body, files, kept };
+  const latest = useRef({ account, from, to, cc, bcc, subject, body, files, kept });
+  latest.current = { account, from, to, cc, bcc, subject, body, files, kept };
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const changeRef = useRef(false);
   changeRef.current = changed;
   useEffect(() => { if (error || changed) errorBox.current?.scrollIntoView?.({ block: "nearest" }); }, [error, changed]);
   const address = accounts.find((a) => a.id === account)?.address ?? "";
+  const [gone, setGone] = useState("");  // the From a reopened draft had, no longer one of the mailbox's addresses
+  useEffect(() => {
+    if (!from || !senders.data || senders.data.partial || !senders.isFetchedAfterMount || senders.data.senders.some((x) => x.address.toLowerCase() === from.toLowerCase())) return;
+    setGone(from); setFrom(""); touch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [senders.data, senders.isFetchedAfterMount, from]);
 
   const save = (): Promise<string> => {
     window.clearTimeout(timer.current);
@@ -110,7 +126,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
       const at = edits.current;
       const first = !draft.current;
       let out: Awaited<ReturnType<typeof api.saveDraft>>;
-      try { out = await api.saveDraft({ ...v, keep: v.kept, account_id: v.account, mode: init.mode, reply_to: init.reply_to, draft_id: draft.current }); }
+      try { out = await api.saveDraft({ ...v, from_address: v.from, keep: v.kept, account_id: v.account, mode: init.mode, reply_to: init.reply_to, draft_id: draft.current }); }
       catch (e) { if (e instanceof EmailError && e.code === "draft_changed") setChanged(true); throw e; }
       draft.current = out.draft_id; savedEdits.current = at; setSaveFailed(false);
       if (first) onSaved?.();  // the draft count only changes when a draft is created or deleted
@@ -172,7 +188,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   const send = () => {
     ended.current = true; setBusy(true); setError(null);
     const v = latest.current;
-    const reopen: ComposeInit = { ...init, account_id: v.account, to: v.to, cc: v.cc, bcc: v.bcc, subject: v.subject, body: v.body, files: v.files, kept: v.kept, draft_id: draft.current };
+    const reopen: ComposeInit = { ...init, account_id: v.account, from: v.from, to: v.to, cc: v.cc, bcc: v.bcc, subject: v.subject, body: v.body, files: v.files, kept: v.kept, draft_id: draft.current };
     onSending(save().then(
       (id) => api.send(v.account, id, init.thread_id).then(
         (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
@@ -238,10 +254,15 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
       {(error || changed) && <p ref={errorBox} className={s.errorTop} role="alert">{changed ? `This draft was changed in another tab.${kept.length ? " A new draft keeps your text but not the files saved with the old one." : ""}` : error}{changed && <> <button type="button" className={s.link} onClick={() => void keepMine()}>Keep mine as a new draft</button></>}</p>}
       <div className={s.form}>
         <label className={s.field}>From
-          <select value={account} disabled={Boolean(draft.current)} onChange={(e) => { setAccount(e.target.value); touch(); }}>
+          <select value={account} disabled={Boolean(draft.current)} onChange={(e) => { setAccount(e.target.value); setFrom(""); touch(); }}>
             {accounts.filter((a) => !a.missing.includes("mail.send")).map((a) => <option key={a.id} value={a.id}>{a.address}</option>)}
           </select>
         </label>
+        {(senders.data?.senders.length ?? 0) > 1 && <label className={s.field}>Send as
+          <select value={from || senders.data!.senders[0].address} onChange={(e) => { setFrom(e.target.value === senders.data!.senders[0].address ? "" : e.target.value); touch(); }}>
+            {senders.data!.senders.map((x) => <option key={x.address} value={x.address}>{x.name ? `${x.name} <${x.address}>` : x.address}</option>)}
+          </select>
+        </label>}
         <Line name="to" label="To" value={to} onChange={(v) => { setTo(v); setWrong(null); touch(); }} first={init.mode === "new" || init.mode === "forward"} bad={wrong?.field === "to"} note={wrong?.field === "to" ? "compose-address" : undefined} />
         {wrong?.field === "to" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
         {showCc ? <>
@@ -253,6 +274,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
         <label className={s.field}>Subject<textarea rows={1} className={s.line} name="subject" aria-label="Subject" value={subject} spellCheck onChange={(e) => { setSubject(e.target.value.replace(/[\r\n]+/g, " ")); touch(); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.preventDefault(); }}
           ref={(t) => { if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`; } }} /></label>
         {init.note && <p className={s.dim} role="note">{init.note}</p>}
+        {gone && !from && <p className={s.dim} role="note">This draft was written from {gone}, which is not one of this mailbox's addresses any more. It will go out from {address}.</p>}
         <div className={s.writeBox}>
           <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" || init.mode === "forward" ? undefined : ""} value={body}
             aria-autocomplete="list" aria-controls={menu ? "compose-slash" : undefined}

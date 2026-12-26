@@ -70,7 +70,7 @@ async def test_send_audited_without_content(graph_app, fake_hub):
     await send(graph_app, await draft(graph_app))
     (record,) = fake_hub.audits
     assert record["action"] == "mail_send"
-    assert record["details"] == {"account": ADDRESS, "recipients": 3}
+    assert record["details"] == {"account": ADDRESS, "recipients": 3, "from": ADDRESS}
     assert record["name"] is None and "Secret subject" not in str(record)
     assert "Secret body" not in str(record)
     assert "a@example.com" not in str(record)  # who, never the addresses

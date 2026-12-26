@@ -110,18 +110,20 @@ def forwarded(original: EmailMessage, tz: str | None = None) -> str:
     )
 
 
-def recipients(draft: DraftIn, from_addr: str, original, mode: Mode) -> tuple[list, list]:
+def recipients(
+    draft: DraftIn, from_addr: str, original, mode: Mode, mine: list[str] | None = None
+) -> tuple[list, list]:
     to, cc = addresses(draft.to), addresses(draft.cc)
     if to or original is None or mode not in ("reply", "reply_all"):
         return to, cc
     reply_to = original["Reply-To"] or original["From"]
-    if getaddresses([str(original["From"] or "")])[0][1].lower() == from_addr.lower():
+    own = {a.lower() for a in [from_addr, *(mine or [])]}  # every address of the account
+    if getaddresses([str(original["From"] or "")])[0][1].lower() in own:
         reply_to = original["To"]  # answering a mail you sent goes to its recipients
     to = addresses(str(reply_to or ""))
     if mode == "reply_all":
         others = addresses(f"{original['To'] or ''}, {original['Cc'] or ''}")
-        mine = from_addr.lower()
-        cc = [a for a in others if getaddresses([a])[0][1].lower() != mine and a not in to]
+        cc = [a for a in others if getaddresses([a])[0][1].lower() not in own and a not in to]
     return to, cc
 
 
@@ -136,10 +138,12 @@ def build_message(
     now: datetime | None = None,
     tz: str | None = None,
     thread: tuple[str, str] | None = None,
+    mine: list[str] | None = None,
+    from_name: str = "",
 ) -> EmailMessage:
     message = EmailMessage()
-    to, cc = recipients(draft, from_addr, original, mode)
-    message["From"] = from_addr
+    to, cc = recipients(draft, from_addr, original, mode, mine)
+    message["From"] = formataddr((from_name, from_addr)) if from_name else from_addr
     if to:
         message["To"] = ", ".join(to)
     if cc:

@@ -17,7 +17,7 @@ import aiohttp
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from omnikrux.email import cache
+from omnikrux.email import cache, invites
 from omnikrux.email.accounts import AccountProblem, HubAccounts
 from omnikrux.email.mail import update_cache
 from omnikrux.email.models import FolderRow, HeaderRow, SyncRow, utc
@@ -356,6 +356,7 @@ class Sync:
                     await self._folder(provider, account_id, folder, generation)
                 if not owned:
                     await self._prefetch(provider, account_id, folders)
+                    await self._invite_facts(provider, account_id, creds["address"])
                 return
             except ProviderError as error:
                 if error.code == "auth_failed" and creds["kind"] == "oauth" and attempt == 1:
@@ -365,6 +366,16 @@ class Sync:
             finally:
                 if owned:
                     await provider.close()
+
+    async def _invite_facts(self, provider, account_id: str, own_addr: str) -> None:
+        try:
+            await invites.read_missing_facts(
+                self.sessions, self.now(), provider, account_id, own_addr
+            )
+        except ProviderError as error:  # this account's round ends; the next pass tries again
+            log.info("Invitation facts skipped: %s", error.code)
+        except Exception as error:  # noqa: BLE001 the facts only help Today: a sync pass finishes without them
+            log.warning("Invitation facts not stored: %s", type(error).__name__)
 
     async def _prefetch(self, provider, account_id: str, folders: list[Folder]) -> None:
         """Reads the newest inbox mails ahead, so opening one needs no round trip to the server."""

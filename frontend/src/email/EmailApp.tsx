@@ -309,7 +309,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const last = t.messages.at(-1);
       if (!last) throw new Error("empty");
       select({ account_id: account, thread_id: thread, message_ids: t.messages.map((m) => m.message_id), from_name: last.from_name, from_addr: last.from_addr, subject: t.subject, sent_at: last.sent_at ?? new Date().toISOString(), count: t.messages.length, unread: false, flagged: false, has_attachment: t.messages.some((m) => m.attachments.length > 0), invite: false, labels: [], back_from_snooze: false, back_at: null });
-    } catch { say("That mail could not be found here. Its address is kept."); }
+    } catch { say("That mail is not in your mailboxes, or it is gone. Its address is kept."); }
   };
   useEffect(() => {
     if (!want || (view.kind !== "scheduled" && !list.data)) return;
@@ -413,6 +413,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       // shortcut: Reply goes to the From address, not Reply-To; return reply_to from read_message and use it here.
       account_id: c.account_id, mode, reply_to: message.message_id, replyName: mine ? message.to[0] ?? message.from_addr : message.from_name || message.from_addr, thread_id: mode === "forward" ? undefined : c.thread_id,
       to: mode === "forward" ? "" : mine ? message.to.join(", ") : message.from_addr, cc: mode === "reply_all" ? others.join(", ") : "",
+      sentTo: mode === "forward" || mine ? undefined : [...message.to, ...message.cc],
       subject: prefix(mode === "forward" ? "Fwd:" : "Re:", subject),
       forwarded: mode === "forward" ? message.attachments.map((f) => f.filename) : undefined,
       quote: { who: mine ? message.to[0] ?? message.from_addr : message.from_name || message.from_addr, at: message.sent_at, text: message.text ?? "" },
@@ -433,7 +434,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length).replace(/\n-- \n$/, "");  // signature after a quote: its line goes too
       body = body.trimEnd();
       const note = await take?.();  // read first: a mail that cannot be opened stays scheduled
-      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject: subject || c.subject, body, kept: m.attachments.map((a) => a.filename), ...extra });
+      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, from: m.from_addr || undefined, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject: subject || c.subject, body, kept: m.attachments.map((a) => a.filename), ...extra });
     } catch (e) { say(words(e), true); }
   };
   const newMail = () => {

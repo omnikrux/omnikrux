@@ -43,6 +43,44 @@ function SignatureEditor({ account }: { account: MailAccount }) {
   );
 }
 
+function SendFromEditor({ account }: { account: MailAccount }) {
+  const [rows, setRows] = useState<{ address: string; name: string }[] | null>(null);
+  const [base, setBase] = useState("");
+  const [editable, setEditable] = useState(false);
+  const [version, setVersion] = useState<string | undefined>();
+  const [refused, setRefused] = useState<unknown>(null);
+  const [note, setNote] = useState("");
+  const [failed, setFailed] = useState(false);
+  const sending = useRef(false);
+  const take = (r: Awaited<ReturnType<typeof api.senders>>) => { setRows(r.senders.slice(1)); setBase(JSON.stringify(r.senders.slice(1))); setEditable(r.editable); setVersion(r.version); };
+  useEffect(() => {
+    let live = true;
+    void api.senders(account.id).then((r) => { if (live) { if (r.senders) take(r); else setFailed(true); } }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [account.id]);
+  if (failed) return <SettingsCard><p className={a.note} role="alert">Could not load the send-from addresses for {account.address}.</p></SettingsCard>;
+  if (rows === null) return <SettingsCard><p className={a.note}>Loading…</p></SettingsCard>;
+  const save = (v = version) => { if (sending.current) return; sending.current = true; setRefused(null); return api.setSenders(account.id, rows.filter((r) => r.address.trim()), v).then((r) => { take(r); setNote("Saved"); }, (e) => { if (isChanged(e)) setRefused(e); else setNote(words(e, "That did not work. Try again.")); }).finally(() => { sending.current = false; }); };
+  const load = () => { void api.senders(account.id).then((r) => { setRefused(null); take(r); setNote(""); }, () => setNote("That did not work. Try again.")); };
+  const set = (i: number, k: "address" | "name", v: string) => { setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r))); setNote(""); };
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <SettingsCard footer={editable ? <SaveFooter label="Save addresses" name={`Save send-from addresses for ${account.address}`} dirty={JSON.stringify(rows) !== base} done={note === "Saved"} problem={note && note !== "Saved" ? note : null} /> : undefined}>
+        <SettingsField label={`Send from, ${account.address}`} hint={account.provider === "google" ? "Read from Google. Add or remove them in Gmail." : "Your mail server decides if it lets you send from an address. Microsoft may put the main address back."}>
+          <div>
+            {rows.length === 0 && <p className={a.note}>Only {account.address}.</p>}
+            {rows.map((r, i) => editable
+              ? <div key={i}><input aria-label={`Address ${i + 1}`} value={r.address} maxLength={320} onChange={(e) => set(i, "address", e.target.value)} /> <input aria-label={`Name ${i + 1}`} value={r.name} maxLength={100} onChange={(e) => set(i, "name", e.target.value)} /> <button type="button" aria-label={`Remove address ${i + 1}`} className={a.link} onClick={() => { setRows(rows.filter((_, j) => j !== i)); setNote(""); }}>Remove</button></div>
+              : <p key={i} className={a.note}>{r.name ? `${r.name} <${r.address}>` : r.address}</p>)}
+            {editable && rows.length < 19 && <button type="button" aria-label="Add an address" className={a.link} onClick={() => setRows([...rows, { address: "", name: "" }])}>Add an address</button>}
+          </div>
+        </SettingsField>
+        <ChangedNotice error={refused} onLoad={load} onKeep={() => void api.senders(account.id).then((r) => save(r.version), () => setNote("That did not work. Try again."))} />
+      </SettingsCard>
+    </form>
+  );
+}
+
 /** Email's tab in Settings: reply templates and signatures. Mail accounts are shown below them. */
 export function EmailSettings() {
   const client = useQueryClient();
@@ -122,6 +160,9 @@ export function EmailSettings() {
       {accountsQ.isSuccess && <SettingsSection title="Signatures" hint="One per mail account.">
         {accounts.length === 0 && <SettingsCard><p className={a.note}>Signatures belong to an account. Connect one first, then write its signature here.</p></SettingsCard>}
         {accounts.map((acc) => <SignatureEditor key={acc.id} account={acc} />)}
+      </SettingsSection>}
+      {accountsQ.isSuccess && accounts.length > 0 && <SettingsSection title="Send from" hint="Other addresses a mailbox can send from. Whoever writes from the mailbox can pick one.">
+        {accounts.map((acc) => <SendFromEditor key={acc.id} account={acc} />)}
       </SettingsSection>}
     </SettingsPage>
   );

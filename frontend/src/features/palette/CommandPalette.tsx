@@ -10,7 +10,10 @@ import { useInstalled } from "../shell/installedApps";
 import { settingsHash } from "../../route";
 import { rowTitle } from "../territories/model";
 import { ProviderBadge } from "../territories/ProviderBadge";
+import { useSignedIn } from "../../api/session";
+import { postJson, failure } from "../../api/http";
 import { useAcrossSearch } from "./acrossSearch";
+import { TASK_EXAMPLE, TASK_WORDS, loadWhen, readTask, type WhenReader } from "./quickTask";
 import { KIND_GROUPS, MAX_RESULTS, buildCommands, rankCommands, type Command, type CommandGroup, type Place } from "./commands";
 import k from "../chrome/key.module.css";
 import s from "./CommandPalette.module.css";
@@ -89,7 +92,7 @@ export function CommandPalette({
   onAudit, onSettings, onNewTab, onCloseTab,
   onForwards,
   onNewYaml,
-  places, pageOk,
+  places, pageOk, taskOk = false,
   placesOnly = false,
   onClose,
   onFocusLost,
@@ -111,6 +114,8 @@ export function CommandPalette({
   places?: readonly Place[];
   /** Which Settings pages are listed for this person and install. */
   pageOk?: (tab: string) => boolean;
+  /** Calendar is installed and the person may change it: `task …` adds a task. */
+  taskOk?: boolean;
   /** Outside Kubernetes: apps, clusters and views only, no kinds. */
   placesOnly?: boolean;
   onClose: () => void;
@@ -128,6 +133,13 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const canChange = useStartAction() !== null;
+  const me = useSignedIn();
+  const [when, setWhen] = useState<WhenReader | null>(null);
+  const [noReader, setNoReader] = useState(false); // the date reader did not load
+  const [wholeFor, setWholeFor] = useState<string | null>(null); // Tab: keep every word as the title
+  const [saved, setSaved] = useState<{ id: string } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const saving = useRef(false);
 
   const commands = useMemo(() => {
     const selected = selection && {
@@ -146,11 +158,22 @@ export function CommandPalette({
 
   const split = splitQuery(query);
   const kindsOnly = mode === "kinds" || split.kindsOnly;
+  const taskWords = taskOk && !kindsOnly && TASK_WORDS.test(query);
+  useEffect(() => { if (taskWords && !when) loadWhen().then(setWhen, () => setNoReader(true)); }, [taskWords, when]);
+  const quick = useMemo(() => taskWords && (when || noReader) ? readTask(query, new Date(), when, wholeFor === query) : null, [taskWords, when, noReader, query, wholeFor]);
+  const quickCommand = useMemo<Command[]>(() => quick ? [{ id: "quick:task", group: "Create", keywords: [], label: `Add task: ${quick.title}, ${quick.label}`, run: () => {
+    if (saving.current) return; // Enter pressed twice saves one task
+    saving.current = true;
+    setProblem(null);
+    postJson<{ id: string }>("/api/calendar/tasks", { title: quick.title, due_date: quick.due, label: null, notes: "", steps: [], ...(me?.kind === "user" && me.method !== "break_glass" && { owner_id: me.id }) })
+      .then((t) => { setSaved({ id: t.id }); setQuery((now) => (now === query ? "" : now)); }, (e) => setProblem(`The task was not saved: ${failure(e)}`))
+      .finally(() => { saving.current = false; });
+  } }] : [], [quick, me, query]);
   const pool = useMemo(() => (kindsOnly ? commands.filter((c) => KIND_GROUPS.has(c.group)) : commands), [kindsOnly, commands]);
   const ranked = useMemo(() => rankCommands(split.q, pool), [split.q, pool]);
   // What the other apps found is already matched by them; it follows the palette's own matches.
-  const across = useAcrossSearch(split.q, !kindsOnly);
-  const sections = useMemo(() => inGroups([...ranked, ...across.commands]), [ranked, across.commands]);
+  const across = useAcrossSearch(split.q, !kindsOnly && !taskWords);
+  const sections = useMemo(() => inGroups([...quickCommand, ...ranked, ...across.commands]), [quickCommand, ranked, across.commands]);
   const ordered = useMemo(() => sections.flatMap(([, cmds]) => cmds), [sections]);
   const at = ordered.length === 0 ? -1 : Math.min(active, ordered.length - 1);
   const suggestion = kindsOnly && split.q.trim() ? ordered[at] : undefined;
@@ -182,6 +205,7 @@ export function CommandPalette({
 
   const run = (c: Command | undefined) => {
     if (!c) return;
+    if (c.id === "quick:task") { c.run(); return; } // stays open: the words stay if saving fails
     changedView.current = c.id.startsWith("view:") || c.id.startsWith("kind:");
     onClose();
     c.run();
@@ -199,10 +223,12 @@ export function CommandPalette({
     } else if (e.key === "Enter") {
       if (e.nativeEvent.isComposing) return; // Enter confirms an IME composition, it is not "run"
       e.preventDefault();
+      if ((saved && query === "") || (taskWords && !quick)) return; // a task was just added, or its date reader is not here yet
       run(ordered[at]);
     } else if (e.key === "Tab") {
       e.preventDefault();
-      if (suggestion && !e.shiftKey && !e.nativeEvent.isComposing) {
+      if (quick && !e.shiftKey) setWholeFor(query);
+      else if (suggestion && !e.shiftKey && !e.nativeEvent.isComposing) {
         const ambiguous = pool.some(c => c.id !== suggestion.id && c.label.toLowerCase() === suggestion.label.toLowerCase());
         const completed = (ambiguous ? suggestion.hint ?? suggestion.label : suggestion.label).toLowerCase();
         setQuery(split.kindsOnly ? `:${completed}` : completed);
@@ -248,6 +274,7 @@ export function CommandPalette({
             autoComplete="off"
             value={query}
             onChange={(e) => {
+              setSaved(null); setProblem(null); setWholeFor(null);
               setQuery(e.target.value);
               setActive(0);
             }}
@@ -297,6 +324,10 @@ export function CommandPalette({
               </div>
             );
           })}
+          {noReader && taskWords && <p className={s.empty} role="alert">The date reader did not load, so the task is saved without a date. Close the search box and try again to add one.</p>}
+          {problem && <p className={s.empty} role="alert">{problem}</p>}
+          {saved && <p className={s.empty} role="status">Task added. <a href={`#/calendar/task/${encodeURIComponent(saved.id)}`} onClick={onClose}>Open it</a></p>}
+          {!saved && query === "" && taskOk && <p className={s.empty}>{`Add a task: ${TASK_EXAMPLE}`}</p>}
           {across.reading && <p className={s.empty}>Asking the other apps…</p>}
           {(across.missed.length > 0 || across.partly.length > 0) && (
             <p className={s.empty} role="status">

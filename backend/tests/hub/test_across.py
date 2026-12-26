@@ -68,6 +68,7 @@ async def test_answers_gaps_and_bad_answers_are_each_said(tmp_path, monkeypatch)
     answers = {
         "monitoring": {"items": [ITEM], "partial": [{"name": "eu-1", "why": "Not reachable."}]},
         "infra": 404,
+        "email": 404,  # an older Email without the attention route
         "secops": {"items": [ITEM | {"link": "javascript:alert(1)"}]},
         "compliance": {"items": [ITEM | {"secret": "x"}]},
         "kubernetes": "slow",
@@ -92,6 +93,7 @@ async def test_answers_gaps_and_bad_answers_are_each_said(tmp_path, monkeypatch)
     assert apps["monitoring"]["partial"] == [{"name": "eu-1", "why": "Not reachable."}]
     assert apps["infra"]["state"] == "not_answered"
     assert "does not share this yet" in apps["infra"]["why"]
+    assert apps["email"]["state"] == "not_answered" and apps["email"]["items"] == []
     assert apps["secops"]["state"] == "failed" and apps["secops"]["items"] == []
     assert apps["compliance"]["state"] == "failed"
     assert apps["kubernetes"]["state"] == "not_answered"

@@ -281,6 +281,17 @@ class GmailProvider:
                 self._snoozed = Folder(item["id"], SNOOZED, "snoozed")
         return self._snoozed
 
+    async def send_as(self) -> list[dict]:
+        """The "send mail as" addresses Google has accepted, besides the account's own."""
+        found = (await self._call("GET", "/settings/sendAs")).get("sendAs", [])
+        return [
+            {"address": i["sendAsEmail"], "name": i.get("displayName", "")}
+            for i in found
+            if i.get("sendAsEmail")
+            and not i.get("isPrimary")
+            and i.get("verificationStatus", "accepted") == "accepted"
+        ]
+
     async def save_draft(self, message: EmailMessage, replace_id: str | None) -> str:
         raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
         body = {"message": {"raw": raw}}

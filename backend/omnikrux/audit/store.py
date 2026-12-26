@@ -124,6 +124,7 @@ Action = Literal[
     "mail_schedule_change",
     "mail_schedule_discard",
     "signature_change",
+    "mail_sender_change",
     "mail_trash",
     "mail_delete",
     "mail_folder_add",
