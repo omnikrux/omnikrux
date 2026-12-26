@@ -376,3 +376,61 @@ describe("search across the apps", () => {
     expect(within(palette()!).queryByRole("option", { name: /first hit/ })).toBeNull();
   });
 });
+
+describe("a task from the search box", () => {
+  const posts: { url: string; body: unknown }[] = [];
+  const open = (taskOk = true) => render(<CommandPalette mode="all" kinds={[]} selection={null} placesOnly taskOk={taskOk} onKind={() => {}} onRowAction={() => {}} onAudit={() => {}} onClose={() => {}} />);
+  const type = (v: string) => fireEvent.change(input(), { target: { value: v } });
+  const answer = (post: () => Promise<Response>) => {
+    posts.length = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { posts.push({ url, body: JSON.parse(String(init.body)) }); return post(); }
+      return json({ read_at: "2026-12-26T08:00:00Z", apps: [] });
+    }));
+  };
+  it("shows what will be saved, saves it once on Enter, and links to it", async () => {
+    answer(() => json({ id: "t_1" }));
+    open();
+    type("task call bank fri");
+    expect(await screen.findByText(/^Add task: call bank, \w+day \d+ \w+$/)).toBeTruthy();
+    fireEvent.keyDown(input(), { key: "Enter" });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(await screen.findByText(/Task added/)).toBeTruthy();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe("/api/calendar/tasks");
+    expect(posts[0].body).toMatchObject({ title: "call bank", due_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+    expect(screen.getByRole("link", { name: "Open it" }).getAttribute("href")).toBe("#/calendar/task/t_1");
+  });
+  it("says No date, and Tab keeps every word as the title", async () => {
+    answer(() => json({ id: "t_2" }));
+    open();
+    type("task call bank fri");
+    await screen.findByText(/^Add task: call bank,/);
+    fireEvent.keyDown(input(), { key: "Tab" });
+    expect(await screen.findByText("Add task: call bank fri, No date")).toBeTruthy();
+    fireEvent.keyDown(input(), { key: "Enter" });
+    await screen.findByText(/Task added/);
+    expect(posts[0].body).toMatchObject({ title: "call bank fri", due_date: null });
+  });
+  it("keeps the words and says why when saving fails", async () => {
+    answer(() => Promise.resolve(new Response(JSON.stringify({ detail: { code: "x", message: "Calendar is not answering." } }), { status: 502, headers: { "content-type": "application/json" } })));
+    open();
+    type("task call bank");
+    await screen.findByText("Add task: call bank, No date");
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(await screen.findByText(/The task was not saved: Calendar is not answering/)).toBeTruthy();
+    expect((input() as HTMLInputElement).value).toBe("task call bank");
+  });
+  it("is not offered when Calendar is missing or read only", async () => {
+    answer(() => json({ id: "t_3" }));
+    open(false);
+    type("task call bank");
+    expect(screen.queryByText(/^Add task:/)).toBeNull();
+    expect(screen.queryByText(/Add a task: task call bank fri/)).toBeNull();
+  });
+  it("hints at the command when the box is empty", () => {
+    answer(() => json({}));
+    open();
+    expect(screen.getByText("Add a task: task call bank fri")).toBeTruthy();
+  });
+});

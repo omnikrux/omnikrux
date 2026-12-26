@@ -90,8 +90,10 @@ for (const path of deferredModules) {
 
 // Each app's screens ship with the app: the hub holds only Monitoring's tab state, never an app entry.
 const EAGER_MONITORING = "/src/monitoring/shell/tabState.ts";
+// The palette reads `task call bank fri` with the picker's date reader, a pure file loaded only when someone types `task `.
+const EAGER_WHEN = "/src/calendar/picker/when.ts";
 const inHub = [...graphs.hub.values()].flatMap(chunk => chunk.modules);
-const strayInHub = inHub.filter(id => id.includes("/src/email/") || id.includes("/src/calendar/") || id.includes("/src/infra/") || id.includes("/src/compliance/") || id.includes("/src/secops/") || id.includes("/src/agents/") || (id.includes("/src/monitoring/") && !id.endsWith(EAGER_MONITORING))
+const strayInHub = inHub.filter(id => id.includes("/src/email/") || (id.includes("/src/calendar/") && !id.endsWith(EAGER_WHEN)) || id.includes("/src/infra/") || id.includes("/src/compliance/") || id.includes("/src/secops/") || id.includes("/src/agents/") || (id.includes("/src/monitoring/") && !id.endsWith(EAGER_MONITORING))
   || id.includes("/src/features/kubernetes/KubernetesTab"));
 if (strayInHub.length) errors.push("app modules in the hub: " + strayInHub.join(", "));
 

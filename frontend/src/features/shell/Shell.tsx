@@ -491,7 +491,7 @@ export function Shell() {
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
       {help && <Suspense fallback={null}><AllShortcuts kind={kind} app={current} installed={hubApps?.map(a => a.id)} onClose={() => setHelp(false)} /></Suspense>}
       {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
-        places={places} placesOnly={placesOnly} pageOk={pageOk}
+        places={places} placesOnly={placesOnly} pageOk={pageOk} taskOk={listedApp("calendar") && !!grants && canDo(grants, "calendar", "operator")}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={canAudit ? () => switchApp("audit") : undefined} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}

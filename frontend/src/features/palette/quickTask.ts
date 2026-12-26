@@ -1,0 +1,30 @@
+// "task call bank fri": the words after `task`, split into a title and an optional date.
+// The date reader is the Calendar picker's own, loaded only when somebody types `task `.
+import type * as When from "../../calendar/picker/when";
+
+export type WhenReader = typeof When;
+export const TASK_WORDS = /^\s*task\s+(\S[\s\S]*)$/i;
+export const TASK_TITLE_MAX = 200; // what the task form allows
+export const TASK_EXAMPLE = "task call bank fri";
+export const loadWhen = (): Promise<WhenReader> => import("../../calendar/picker/when");
+
+export interface QuickTask { title: string; due: string | null; label: string }
+
+/**
+ * The last four, three, two, then one word are tried as a date, and only a whole tail counts; the title keeps at
+ * least one word. `now` is the person's own wall clock, so `fri` is the Friday of their own day.
+ */
+export function readTask(text: string, now: Date, when: WhenReader, keepWords = false): QuickTask | null {
+  const words = TASK_WORDS.exec(text)?.[1].trim().split(/\s+/);
+  if (!words) return null;
+  const wall = when.wall(now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes());
+  for (let n = keepWords ? 0 : Math.min(4, words.length - 1); n > 0; n--) {
+    const day = when.parseWhen(words.slice(-n).join(" "), wall, wall, "date");
+    if (day) {
+      const d = when.startOfDay(day);
+      return { title: words.slice(0, -n).join(" ").slice(0, TASK_TITLE_MAX), due: when.dayValue(d),
+        label: `${when.DAY_NAMES[d.getUTCDay()]} ${d.getUTCDate()} ${when.MONTH_NAMES[d.getUTCMonth()]}` };
+    }
+  }
+  return { title: words.join(" ").slice(0, TASK_TITLE_MAX), due: null, label: "No date" };
+}
