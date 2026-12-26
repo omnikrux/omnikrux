@@ -98,15 +98,17 @@ def test_every_image_ships_licences():
     base = dockerfile[dockerfile.index("AS python\n") :].split("\nFROM ")[0]
     shell = dockerfile[dockerfile.index("AS agents-shell") :].split("\nFROM ")[0]
     assert notices in base and notices in shell
-    # A tool's own licence from its archive, copied into the image that holds the tool.
+    # A tool's own licence from its source, copied into the image that holds the tool.
+    assert 'install -Dm644 LICENSE "/out/licenses/$name/LICENSE"' in dockerfile
     for tool in ("helm", "tofu", "trivy", "kyverno"):
-        assert f"/out/licenses/{tool}/LICENSE" in dockerfile
+        assert re.search(rf"build-go-tool \S+ .* {tool} \\$", dockerfile, re.MULTILINE), tool
     for name in ("monitoring", "infra", "secops"):
         part = dockerfile[dockerfile.index(f"AS {name}\n") :].split("\nFROM ")[0]
         assert "/out/licenses/ /usr/share/licenses/" in part, name
     # pip in the agent shell: one release pinned by hash, the bundled copy replaced too.
     assert "PIP_SHA256=" in dockerfile and "ensurepip" in shell and "_PIP_VERSION" in shell
-    # cosign is downloaded as a bare binary, so its licence is kept here
+    # cosign's licence is kept here, so the one from its source is left out
+    assert "rm -r /out/licenses/cosign" in dockerfile
     assert (REPO / "licenses" / "cosign" / "LICENSE").is_file()
     # A version bump without a notices update fails here.
     text = (REPO / "licenses" / "THIRD_PARTY.md").read_text(encoding="utf-8")

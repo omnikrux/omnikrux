@@ -1,8 +1,7 @@
-# Findings scripts/scan.sh leaves out. Most: no release to move to had the fix on 2026-12-14.
-# Checked then: OpenTofu 1.13.11 (same module versions as the pinned 1.13.10).
-# Each entry names the binary it covers and expires: then the scan fails until it is rechecked.
-# One entry is there for another reason: CVE-2025-47273 in the agent shell. The code with the hole
-# is not in the image (see its statement), so no release is needed.
+# Findings scripts/scan.sh leaves out. Each entry names what it covers and expires: then the scan
+# fails until it is rechecked.
+# CVE-2025-47273 in the agent shell: the code with the hole is not in the image (see its
+# statement), so no release is needed.
 vulnerabilities:
   - id: CVE-2025-47273
     paths:
@@ -11,38 +10,3 @@ vulnerabilities:
       - pkg:pypi/setuptools@70.3.0
     expired_at: 2027-01-15
     statement: "pip lists setuptools 70.3.0 in its bundled bill of materials but vendors only pkg_resources; the vulnerable PackageIndex download code is not in the image"
-  - id: CVE-2026-116587
-    paths:
-      - usr/local/bin/tofu
-    expired_at: 2027-01-15
-    statement: "go-jose: no OpenTofu release at least two weeks old has the fix"
-  - id: CVE-2026-116591
-    paths:
-      - usr/local/bin/tofu
-    expired_at: 2027-01-15
-    statement: "klauspost/compress: no OpenTofu release at least two weeks old has the fix"
-  - id: CVE-2026-56864
-    paths:
-      - usr/local/bin/tofu
-    expired_at: 2027-01-15
-    statement: "x/mod: no OpenTofu release at least two weeks old has the fix"
-  - id: CVE-2026-56865
-    paths:
-      - usr/local/bin/tofu
-    expired_at: 2027-01-15
-    statement: "x/mod: no OpenTofu release at least two weeks old has the fix"
-  - id: CVE-2026-84445
-    paths:
-      - usr/local/bin/tofu
-    expired_at: 2027-01-15
-    statement: "grpc: no OpenTofu release at least two weeks old has the fix"
-  - id: CVE-2026-78661
-    paths:
-      - usr/local/bin/tofu
-    expired_at: 2027-01-15
-    statement: "x/net: no OpenTofu release at least two weeks old has the fix"
-  - id: CVE-2026-78669
-    paths:
-      - usr/local/bin/tofu
-    expired_at: 2027-01-15
-    statement: "x/net http2: no OpenTofu release at least two weeks old has the fix"

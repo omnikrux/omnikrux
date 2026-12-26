@@ -38,13 +38,79 @@ RUN set -eu; mkdir /out; \
         "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-${PIP_VERSION}-py3-none-any.whl"; \
     echo "${PIP_SHA256}  /out/pip-${PIP_VERSION}-py3-none-any.whl" | sha256sum -c --strict -
 
-FROM fetch AS monitoring-tools
+# The five Go tools (Helm, OpenTofu, Trivy, cosign, Kyverno CLI) are built here from their official
+# source: on 2026-12-26 no official build had every fix (35 HIGH findings). Same tool versions,
+# Go 1.27.5, and only the flagged libraries raised. Go back to the official files as soon as an
+# official release at least two weeks old scans clean.
+FROM fetch AS go-toolchain
+ARG BUILDARCH
+# Go 1.27.5 (2026-12-08), the archive sums at https://go.dev/dl/
+ARG GO_VERSION=1.27.5
+ARG GO_AMD64_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_ARM64_SHA256=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+# Fixed library versions, shared by more than one tool.
+ARG GO_XNET=golang.org/x/net@v0.64.0
+ARG GO_COMPRESS=github.com/klauspost/compress@v1.20.2
+ARG GO_JOSE=github.com/go-jose/go-jose/v4@v4.1.6
+WORKDIR /tmp
+RUN set -eu; \
+    case "${BUILDARCH}" in \
+        amd64) go_sha="$GO_AMD64_SHA256" ;; \
+        arm64) go_sha="$GO_ARM64_SHA256" ;; \
+        *) echo "Unsupported Go build architecture: ${BUILDARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${BUILDARCH}.tar.gz"; \
+    printf '%s  %s\n' "$go_sha" go.tar.gz | sha256sum --strict -c -; \
+    tar -xzf go.tar.gz -C /usr/local; \
+    rm go.tar.gz; \
+    apk add --no-cache git
+ENV PATH="/usr/local/go/bin:$PATH" GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux
+# build-go-tool REPOSITORY TAG COMMIT PACKAGE NAME LDFLAGS [MODULE@VERSION ...]
+# Clones the tag, refuses any other commit than the pinned one, raises the named libraries when
+# older (never lowers one), builds /out/NAME for $GOARCH and leaves no source or cache behind.
+# In LDFLAGS, @TREE@ is git's clean or dirty and @DATE@ the commit's date.
+COPY --chmod=755 <<'EOF' /usr/local/bin/build-go-tool
+#!/bin/sh
+set -eu
+repository=$1 tag=$2 commit=$3 package=$4 name=$5 ldflags=$6
+shift 6
+case "${GOARCH:-}" in
+    amd64 | arm64) ;;
+    *) echo "Unsupported architecture: ${GOARCH:-unset}" >&2; exit 1 ;;
+esac
+export GOMODCACHE=/tmp/go/mod GOCACHE=/tmp/go/build
+started=$(date +%s)
+git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "https://github.com/$repository" /tmp/go/src
+cd /tmp/go/src
+if [ "$(git rev-parse HEAD)" != "$commit" ]; then
+    echo "$repository $tag is not commit $commit" >&2
+    exit 1
+fi
+raise=""
+for want in "$@"; do
+    have=$(go list -m -f '{{.Version}}' "${want%@*}")
+    lowest=$(printf '%s\n%s\n' "$have" "${want#*@}" | sort -V | head -n 1)
+    if [ "$have" != "${want#*@}" ] && [ "$lowest" = "$have" ]; then
+        raise="$raise $want"
+    fi
+done
+# shellcheck disable=SC2086
+[ -z "$raise" ] || go get $raise
+tree=clean
+[ -z "$(git status --porcelain)" ] || tree=dirty
+date=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)
+ldflags=$(printf '%s' "$ldflags" | sed "s/@TREE@/$tree/g; s/@DATE@/$date/g")
+go build -p 4 -trimpath -ldflags "$ldflags" -o "/out/$name" "$package"
+install -Dm644 LICENSE "/out/licenses/$name/LICENSE"
+cd /
+rm -rf /tmp/go
+echo "built $name $tag (raised:${raise:- nothing}) in $(($(date +%s) - started)) s"
+EOF
+
+FROM go-toolchain AS monitoring-tools
 ARG TARGETARCH
-# Helm 4.3.2, from the release's linux archive .sha256sum files:
-# https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum (and -linux-arm64)
 ARG HELM_VERSION=4.3.2
-ARG HELM_AMD64_SHA256=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
-ARG HELM_ARM64_SHA256=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0
+ARG HELM_COMMIT=8346aaa55e7161f7c547212d0a87f01367976727
 # kube-prometheus-stack 93.1.1 (app v0.95.1), the archive's digest in
 # https://prometheus-community.github.io/helm-charts/index.yaml
 ARG KPS_CHART_VERSION=93.1.1
@@ -57,87 +123,54 @@ ARG ALLOY_CHART_VERSION=1.15.0
 ARG ALLOY_CHART_SHA256=2ecc96c05004cc01a45ab23cb390194ad5259ec9d02b42bf148d4468d013aaa3
 WORKDIR /tmp/monitoring-tools
 RUN set -eu; \
-    case "${TARGETARCH}" in \
-        amd64) helm_sha="$HELM_AMD64_SHA256" ;; \
-        arm64) helm_sha="$HELM_ARM64_SHA256" ;; \
-        *) echo "Unsupported Helm architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
     kps="kube-prometheus-stack-${KPS_CHART_VERSION}.tgz"; \
     loki="loki-${LOKI_CHART_VERSION}.tgz"; \
     alloy="alloy-${ALLOY_CHART_VERSION}.tgz"; \
-    curl -fsSL --retry 3 -o helm.tar.gz \
-        "https://get.helm.sh/helm-v${HELM_VERSION}-linux-${TARGETARCH}.tar.gz"; \
     curl -fsSL --retry 3 -o "$kps" \
         "https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-${KPS_CHART_VERSION}/kube-prometheus-stack-${KPS_CHART_VERSION}.tgz"; \
     curl -fsSL --retry 3 -o "$loki" \
         "https://github.com/grafana/helm-charts/releases/download/helm-loki-${LOKI_CHART_VERSION}/loki-${LOKI_CHART_VERSION}.tgz"; \
     curl -fsSL --retry 3 -o "$alloy" \
         "https://github.com/grafana/helm-charts/releases/download/alloy-${ALLOY_CHART_VERSION}/alloy-${ALLOY_CHART_VERSION}.tgz"; \
-    printf '%s  %s\n' "$helm_sha" helm.tar.gz "$KPS_CHART_SHA256" "$kps" "$LOKI_CHART_SHA256" "$loki" "$ALLOY_CHART_SHA256" "$alloy" | sha256sum --strict -c -; \
-    tar -xzf helm.tar.gz "linux-${TARGETARCH}/helm" "linux-${TARGETARCH}/LICENSE"; \
-    install -Dm755 "linux-${TARGETARCH}/helm" /out/helm; \
-    install -Dm644 "linux-${TARGETARCH}/LICENSE" /out/licenses/helm/LICENSE; \
+    printf '%s  %s\n' "$KPS_CHART_SHA256" "$kps" "$LOKI_CHART_SHA256" "$loki" "$ALLOY_CHART_SHA256" "$alloy" | sha256sum --strict -c -; \
     install -Dm644 -t /out/charts "$kps" "$loki" "$alloy"
+# The flags of Helm's Makefile.
+RUN GOARCH="$TARGETARCH" build-go-tool helm/helm "v${HELM_VERSION}" "$HELM_COMMIT" ./cmd/helm helm \
+    "-w -s -X helm.sh/helm/v4/internal/version.version=v${HELM_VERSION} -X helm.sh/helm/v4/internal/version.metadata= -X helm.sh/helm/v4/internal/version.gitCommit=${HELM_COMMIT} -X helm.sh/helm/v4/internal/version.gitTreeState=@TREE@" \
+    "$GO_XNET"
 
-FROM fetch AS cloud-tools
+FROM go-toolchain AS cloud-tools
 ARG TARGETARCH
-# OpenTofu 1.13.10, from the release's SHA256SUMS file:
-# https://github.com/opentofu/opentofu/releases/tag/v1.13.10
 ARG TOFU_VERSION=1.13.10
-ARG TOFU_AMD64_SHA256=f606b6117ee03177374806d56d580bde7b512aff69f86d2b9f3148dced4ca375
-ARG TOFU_ARM64_SHA256=9dcdabf93c5209feaa35a7bb6d41f4d71b0880c4c4dfaf275d612f5b6facc28a
-WORKDIR /tmp/cloud-tools
-RUN set -eu; \
-    case "${TARGETARCH}" in \
-        amd64) tofu_sha="$TOFU_AMD64_SHA256" ;; \
-        arm64) tofu_sha="$TOFU_ARM64_SHA256" ;; \
-        *) echo "Unsupported OpenTofu architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL --retry 3 -o tofu.tar.gz \
-        "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${TARGETARCH}.tar.gz"; \
-    printf '%s  %s\n' "$tofu_sha" tofu.tar.gz | sha256sum --strict -c -; \
-    tar -xzf tofu.tar.gz tofu LICENSE; \
-    install -Dm755 tofu /out/tofu; \
-    install -Dm644 LICENSE /out/licenses/tofu/LICENSE
+ARG TOFU_COMMIT=4dcfb2efaaf7d3e95a92d1c10b7fd000e82bc51f
+# The flags of OpenTofu's scripts/build.sh for a release (version.dev=no: not a -dev build).
+# x/mod is flagged too: x/net brings 0.42.0, past the fixed 0.40.0.
+RUN GOARCH="$TARGETARCH" build-go-tool opentofu/opentofu "v${TOFU_VERSION}" "$TOFU_COMMIT" ./cmd/tofu tofu \
+    "-s -w -X github.com/opentofu/opentofu/version.dev=no" \
+    "$GO_XNET" "$GO_COMPRESS" "$GO_JOSE" google.golang.org/grpc@v1.83.2
 
-FROM fetch AS security-tools
+FROM go-toolchain AS security-tools
 ARG TARGETARCH
-# Trivy 0.76.2 (2026-11-05) and cosign 3.1.6 (2026-11-25), from the releases' checksum files:
-# https://github.com/aquasecurity/trivy/releases/tag/v0.76.2 (trivy_0.76.2_checksums.txt)
-# https://github.com/sigstore/cosign/releases/tag/v3.1.6 (cosign_checksums.txt)
-# Kyverno CLI 1.19.2 (2026-10-20), the last that runs both ClusterPolicy and ValidatingPolicy: https://github.com/kyverno/kyverno/releases/tag/v1.19.2 (checksums.txt)
 ARG TRIVY_VERSION=0.76.2
-ARG TRIVY_AMD64_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-ARG TRIVY_ARM64_SHA256=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+ARG TRIVY_COMMIT=3f6334d223b52188324af3b9923b4249cd206652
 ARG COSIGN_VERSION=3.1.6
-ARG COSIGN_AMD64_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
-ARG COSIGN_ARM64_SHA256=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+ARG COSIGN_COMMIT=252f10a80ba871152a12e5ee324ad1e02c85d079
+# Kyverno CLI 1.19.2 is the last that runs both ClusterPolicy and ValidatingPolicy.
 ARG KYVERNO_VERSION=1.19.2
-ARG KYVERNO_AMD64_SHA256=357eaf1df8bc24ddd5a73979fadeaae6a032e8710f11af264229756e4956bf4a
-ARG KYVERNO_ARM64_SHA256=250f2a02f143d5c6425e686b13c130d3a3ba7372dba6a7210d599d1b0dd12e92
-WORKDIR /tmp/security-tools
-RUN set -eu; \
-    case "${TARGETARCH}" in \
-        amd64) trivy_sha="$TRIVY_AMD64_SHA256"; trivy_os="Linux-64bit"; cosign_sha="$COSIGN_AMD64_SHA256"; \
-            kyverno_sha="$KYVERNO_AMD64_SHA256"; kyverno_os="x86_64" ;; \
-        arm64) trivy_sha="$TRIVY_ARM64_SHA256"; trivy_os="Linux-ARM64"; cosign_sha="$COSIGN_ARM64_SHA256"; \
-            kyverno_sha="$KYVERNO_ARM64_SHA256"; kyverno_os="arm64" ;; \
-        *) echo "Unsupported Trivy architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL --retry 3 -o trivy.tar.gz \
-        "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_${trivy_os}.tar.gz"; \
-    curl -fsSL --retry 3 -o cosign \
-        "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-${TARGETARCH}"; \
-    curl -fsSL --retry 3 -o kyverno.tar.gz \
-        "https://github.com/kyverno/kyverno/releases/download/v${KYVERNO_VERSION}/kyverno-cli_v${KYVERNO_VERSION}_linux_${kyverno_os}.tar.gz"; \
-    printf '%s  %s\n' "$trivy_sha" trivy.tar.gz "$cosign_sha" cosign "$kyverno_sha" kyverno.tar.gz | sha256sum --strict -c -; \
-    tar -xzf trivy.tar.gz trivy LICENSE; \
-    install -Dm755 trivy /out/trivy; \
-    install -Dm644 LICENSE /out/licenses/trivy/LICENSE; \
-    install -Dm755 cosign /out/cosign; \
-    tar -xzf kyverno.tar.gz kyverno LICENSE; \
-    install -Dm755 kyverno /out/kyverno; \
-    install -Dm644 LICENSE /out/licenses/kyverno/LICENSE
+ARG KYVERNO_COMMIT=e63308f1e16c05cd009ac4864be6ec25c66b49be
+# One tool after another (separate stages would build at once), each with its release's flags.
+# cosign's licence text already ships in licenses/cosign.
+RUN set -eu; export GOARCH="$TARGETARCH"; \
+    build-go-tool aquasecurity/trivy "v${TRIVY_VERSION}" "$TRIVY_COMMIT" ./cmd/trivy trivy \
+        "-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=${TRIVY_VERSION}" \
+        "$GO_XNET" "$GO_COMPRESS"; \
+    build-go-tool sigstore/cosign "v${COSIGN_VERSION}" "$COSIGN_COMMIT" ./cmd/cosign cosign \
+        "-buildid= -X sigs.k8s.io/release-utils/version.gitVersion=v${COSIGN_VERSION} -X sigs.k8s.io/release-utils/version.gitCommit=${COSIGN_COMMIT} -X sigs.k8s.io/release-utils/version.gitTreeState=@TREE@ -X sigs.k8s.io/release-utils/version.buildDate=@DATE@" \
+        "$GO_XNET" "$GO_COMPRESS"; \
+    rm -r /out/licenses/cosign; \
+    build-go-tool kyverno/kyverno "v${KYVERNO_VERSION}" "$KYVERNO_COMMIT" ./cmd/cli/kubectl-kyverno kyverno \
+        "-s -w -X github.com/kyverno/kyverno/pkg/version.BuildVersion=${KYVERNO_VERSION}" \
+        "$GO_XNET" "$GO_COMPRESS" "$GO_JOSE"
 
 # The Python dependencies, built once for all the images. uv and its cache never reach them.
 # shortcut: one venv for all apps, split it when an app's dependencies bring a CVE the others do not need.
