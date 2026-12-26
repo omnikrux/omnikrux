@@ -3,7 +3,7 @@ server sends is shown once, in the answers to "add" and "new key", and kept only
 
 import ipaddress
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -16,7 +16,14 @@ from omnikrux.monitoring.checks.api import _new_secret
 from omnikrux.monitoring.made import who_of
 from omnikrux.monitoring.models import ServerRow, now, utc
 from omnikrux.monitoring.servers.prometheus import from_sources
-from omnikrux.monitoring.servers.store import DEFAULT_LIMITS, KEY, KINDS, MOST, ServerStore
+from omnikrux.monitoring.servers.store import (
+    DEFAULT_LIMITS,
+    KEY,
+    KINDS,
+    MOST,
+    ServerStore,
+    silent,
+)
 
 router = APIRouter()
 
@@ -77,12 +84,16 @@ def _store(request: Request) -> ServerStore:
     return request.app.state.monitoring.servers
 
 
-def _out(row: ServerRow) -> ServerOut:
+def _out(row: ServerRow, judged: bool = True) -> ServerOut:
+    # with the alert engine off nobody judges the silence, so the list reads it from the time
+    quiet = (
+        not judged and row.state == "ok" and silent(row, now(), datetime.min.replace(tzinfo=UTC))
+    )
     return ServerOut(
         id=row.id,
         name=row.name,
-        state=row.state,  # type: ignore[arg-type]
-        state_since=utc(row.state_since),
+        state="silent" if quiet else row.state,  # type: ignore[arg-type]
+        state_since=utc(row.last_at if quiet else row.state_since),
         last_at=utc(row.last_at),
         paused=row.paused,
         limits=Limits(**json.loads(row.limits)),
@@ -170,7 +181,8 @@ def _details(body: ServerIn) -> dict:
 
 @router.get("/servers")
 async def list_servers(request: Request) -> list[ServerOut]:
-    return [_out(r) for r in await _store(request).list()]
+    judged = request.app.state.monitoring.incident_watch.enabled
+    return [_out(r, judged) for r in await _store(request).list()]
 
 
 @router.get("/servers/from-sources")
@@ -200,8 +212,10 @@ async def get_server(id: str, request: Request) -> ServerDetail:
     row = await _found(request, id)
     incidents = request.app.state.monitoring.incidents
     held = {k: await incidents.holding(f"{KEY}{id}:{k}") for k in KINDS}
+    judged = request.app.state.monitoring.incident_watch.enabled
     return ServerDetail(
-        **_out(row).model_dump(), incidents={k: i.id for k, i in held.items() if i is not None}
+        **_out(row, judged).model_dump(),
+        incidents={k: i.id for k, i in held.items() if i is not None},
     )
 
 

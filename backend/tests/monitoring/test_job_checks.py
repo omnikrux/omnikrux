@@ -178,6 +178,37 @@ async def test_a_job_that_was_late_before_the_gap_stays_late(monitoring_app):
 # The runner and the incidents
 
 
+async def test_a_restart_inside_a_short_grace_is_not_late(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    c = await job(services, every_minutes=5, grace_minutes=1)
+    await services.checks.ping(digest("s1"), False, T0)
+    for m in (1, 3.5, 4.5):
+        await services.checks.listening(after(m))
+    # Monitoring stops here, 2 minutes before the tick
+    services.hub = FakeHub()
+    runner = services.check_runner  # a restart: its first answer comes after the call was lost
+    runner._judged_once = False
+    await runner.tick(after(6.5))
+    assert (await services.checks.get(c.id)).state == "ok"
+    assert (await services.checks.changes(c.id))[0].text.startswith("Not listening from ")
+
+
+async def test_a_restart_before_a_call_is_expected_changes_nothing(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    c = await job(services, every_minutes=1440, grace_minutes=30)
+    await services.checks.ping(digest("s1"), False, T0)
+    before = (await services.checks.get(c.id)).next_at
+    for m in (1, 2, 3):
+        await services.checks.listening(after(m))
+    await services.checks.listening(after(4), restarted=True)  # a restart 1 minute later
+    assert (await services.checks.get(c.id)).next_at == before
+    assert not [
+        x for x in await services.checks.changes(c.id) if x.text.startswith("Not listening")
+    ]
+
+
 async def test_jobs_are_judged_only_while_the_hub_answers_and_the_gap_comes_first(monitoring_app):
     _, app = monitoring_app
     services = app.state.monitoring

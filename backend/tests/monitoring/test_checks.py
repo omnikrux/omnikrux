@@ -490,7 +490,7 @@ async def test_an_incident_keeps_the_proof_and_a_second_error_only_adds_a_line(m
     done = await services.incidents.get(inc.id)
     assert incident_out(done).down_seconds == 14 * 60 + 30
     assert any(
-        t.startswith("Closed by itself") and "Down for 14 minutes" in t
+        t.startswith("Closed by itself") and "From the first failure to the end: 14 minutes" in t
         for t in await events(services, inc)
     )
 
@@ -520,6 +520,61 @@ async def test_a_site_behind_a_down_router_joins_its_incident_and_sends_nothing(
     assert inc.target_id == f"check:{router.id}"
     assert any(t.startswith("Also down: Site A, since") for t in await events(services, inc))
     assert (await services.checks.behind(router.id)) == ["Site A"]
+
+
+async def test_the_also_down_line_says_when_the_others_are_back(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await services.checks.record(site.id, GOOD, T0)
+    await fail(services, router, T0 + timedelta(minutes=1))
+    await fail(services, site, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    await services.checks.record(site.id, GOOD, T0 + timedelta(minutes=3))
+    await watch.tick(T0 + timedelta(minutes=4))
+    [inc] = await services.incidents.watched()
+    assert (await events(services, inc))[-1] == "The others are back"
+
+
+async def test_no_others_are_back_line_while_the_router_still_stands(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await services.checks.record(site.id, GOOD, T0)
+    await fail(services, router, T0 + timedelta(minutes=1))
+    await fail(services, site, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    await watch.tick(T0 + timedelta(minutes=4))
+    for inc in await services.incidents.watched():
+        assert "The others are back" not in await events(services, inc)
+
+
+async def test_the_check_page_ignores_a_parent_incident_inside_a_quiet_window(
+    monitoring_app, monkeypatch
+):
+    http, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await services.checks.record(site.id, GOOD, T0)
+    await fail(services, router, T0 + timedelta(minutes=1))
+    await fail(services, site, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    assert (await http.get(f"{API}/{site.id}")).json()["behind"] == "Router"
+
+    async def quiet(at, name):
+        return "window"
+
+    monkeypatch.setattr(services.quiet, "for_check", quiet)  # the watch would not link it
+    assert (await http.get(f"{API}/{site.id}")).json()["behind"] is None
 
 
 async def test_the_first_site_failure_makes_the_router_run_now(monitoring_app):
@@ -717,7 +772,7 @@ async def test_a_check_paused_while_failing_has_no_down_time_to_state(monitoring
     await watch.tick(T0 + timedelta(minutes=1) + SETTLE)
     done = await services.incidents.get(inc.id)
     assert done.closed_at is not None and incident_out(done).down_seconds is None
-    assert not any("Down for" in t for t in await events(services, inc))
+    assert not any("first failure to the end" in t for t in await events(services, inc))
 
 
 async def test_an_import_adds_checks_once_and_the_same_file_twice_adds_nothing(monitoring_app):
@@ -751,6 +806,7 @@ async def test_an_import_is_all_or_nothing(monitoring_app):
         json={"checks": [body(name="Fine"), body(name="Bad", url="http://169.254.169.254/x")]},
     )
     assert refused.status_code == 422
+    assert "Bad" in refused.json()["detail"]["message"]  # it says which row
     assert (await http.get(API)).json() == []
     for i in range(199):
         await made(app.state.monitoring, name=f"c{i}")
@@ -773,3 +829,12 @@ async def test_an_import_refuses_a_row_that_names_a_check_to_go_through(monitori
     refused = await http.post(f"{API}/import", json={"checks": [row]})
     assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "no_through")
     assert (await http.get(API)).json() == []
+
+
+async def test_an_answer_for_an_old_address_is_dropped(monitoring_app):
+    _, app = monitoring_app
+    store = app.state.monitoring.checks
+    c = await made(app.state.monitoring)
+    await store.change(c.id, {"url": "https://new.test/"}, T0)
+    await store.record(c.id, GOOD, T0, url="https://site.test/")  # the call that was out
+    assert (await store.get(c.id)).state == "new"

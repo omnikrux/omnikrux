@@ -7,7 +7,7 @@ import asyncio
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
@@ -85,13 +85,20 @@ def cut(part: int, whole: int) -> float:
 async def _count(session: AsyncSession, id: str, start: datetime, end: datetime, **seconds) -> None:
     """Adds `seconds` (up, down, planned, ms_sum, ms_count) to the days between start and end,
     cut at UTC midnight (shortcut: days are UTC, the hub's time zone is not known here)."""
-    total = (end - start).total_seconds()
+    total = int((end - start).total_seconds())
+    left = dict(seconds)  # whole seconds: the pieces add up to the span, never a second less
+    done = 0
     while start < end:
         stop = min(
             end, start.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         )
-        share = (stop - start).total_seconds() / total
-        values = {k: round(v * share) for k, v in seconds.items()}
+        done += int((stop - start).total_seconds())
+        last = stop == end
+        values = {
+            k: left[k] if last else v * done // total - (v - left[k]) for k, v in seconds.items()
+        }
+        for k in left:
+            left[k] -= values[k]
         row = insert(CheckDayRow).values(check_id=id, day=f"{start:%Y-%m-%d}", **values)
         await session.execute(
             row.on_conflict_do_update(
@@ -138,6 +145,7 @@ class CheckStore:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]):
         self._sessionmaker = sessionmaker
         self._lock = asyncio.Lock()
+        self._pruned: date | None = None
 
     async def list(self) -> list[CheckRow]:
         async with self._sessionmaker() as session:
@@ -150,20 +158,11 @@ class CheckStore:
             return await session.get(CheckRow, id)
 
     async def add(self, values: dict, at: datetime) -> CheckRow:
-        job = values.get("kind") == "job"
-        # a job is judged only after its first call; `listened_at` starts the gap watch
-        row = CheckRow(
-            id=uuid.uuid4().hex,
-            next_at=None if job else at,
-            listened_at=at if job else None,
-            **values,
-        )
-        async with self._sessionmaker.begin() as session:
-            session.add(row)
-        return row
+        return (await self.add_many([values], at))[0]
 
     async def add_many(self, rows: list[dict], at: datetime) -> list[CheckRow]:
-        """All in one transaction: a failure on any row saves none."""
+        """All in one transaction: a failure on any row saves none. A job is judged only after its
+        first call; `listened_at` starts the gap watch."""
         made = [
             CheckRow(
                 id=uuid.uuid4().hex,
@@ -314,10 +313,14 @@ class CheckStore:
             )
             return list(found)
 
-    async def record(self, id: str, result: Result, at: datetime, quiet: bool = False) -> None:
+    async def record(
+        self, id: str, result: Result, at: datetime, quiet: bool = False, url: str | None = None
+    ) -> None:
         async with self._sessionmaker.begin() as session:
             row = await session.get(CheckRow, id)
             if row is None or row.paused:  # deleted or paused while the call was out
+                return
+            if url is not None and row.url != url:  # the address changed: that answer is not its
                 return
             added: list[CheckChangeRow] = []
 
@@ -334,7 +337,9 @@ class CheckStore:
             if last is not None and row.state != "new":
                 # the time since the look before is the state it was in; past two intervals the
                 # rest was not measured (OmniKrux was off) and is counted nowhere
-                span = min(at - last, 2 * every).total_seconds()
+                span = min(
+                    int(at.timestamp()) - int(last.timestamp()), int(2 * every.total_seconds())
+                )
                 down = row.state == "failing"
                 await _count(
                     session,
@@ -390,7 +395,8 @@ class CheckStore:
             if not result.ok and row.through_id and row.fails <= 2:  # is its parent down too?
                 await session.execute(_wake(at, id=row.through_id))
             session.add_all(added)
-            if at.day == 1 and at.hour == 0 and at.minute < 5:  # once a month is enough
+            if self._pruned != at.date():  # one delete a day
+                self._pruned = at.date()
                 old = f"{at - timedelta(days=KEEP_DAYS):%Y-%m-%d}"
                 await session.execute(delete(CheckDayRow).where(CheckDayRow.day < old))
             if added:
@@ -458,7 +464,7 @@ class CheckStore:
                 await self._trim(session, row.id)
 
     @_locked
-    async def listening(self, at: datetime) -> None:
+    async def listening(self, at: datetime, restarted: bool = False) -> None:
         """Called while the hub answers. If OmniKrux was not listening for a while, a call may
         have been lost: every job that is not failing gets a fresh time and one change that says
         so (a job may have called early, so no window of "expected" is trusted). Then everyone's `listened_at` moves on."""
@@ -468,9 +474,15 @@ class CheckStore:
             )
             for row in rows:
                 began, due = utc(row.listened_at), utc(row.next_at)
-                if began is None or due is None or at - began < GAP or row.state == "failing":
-                    continue
                 grace = timedelta(minutes=row.grace_minutes or 0)
+                # a short gap (a restart) only matters for a call that was already expected
+                short = (
+                    at - began < GAP and not (restarted and due - grace <= at)
+                    if began and due
+                    else False
+                )
+                if began is None or due is None or short or row.state == "failing":
+                    continue
                 row.next_at = at + timedelta(minutes=row.every_minutes) + grace
                 text = f"Not listening from {clock(began)} to {clock(at)}: OmniKrux could not be reached"
                 session.add(CheckChangeRow(check_id=row.id, at=at, state=row.state, text=text))
@@ -556,6 +568,13 @@ class CheckStore:
                 max(start, datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC)) if day else end
             )
             window = (min(end, at) - counted_from).total_seconds()
+            if (
+                row.last_at is not None and row.state != "new"
+            ):  # the look not made yet is not missed
+                window -= min(
+                    max(0.0, (min(end, at) - utc(row.last_at)).total_seconds()),
+                    2 * row.every_minutes * 60,
+                )
             runs, longest = _down_runs(by_check.get(row.id, []), start, min(end, at))
             out.append(
                 {

@@ -52,6 +52,8 @@ describe("server words", () => {
     expect(stateWords(own({ paused: true }))).toBe("Paused");
     expect(stateWords(own({ state: "silent", state_since: "2026-12-26T14:02:00Z" }))).toMatch(/^Silent since /);
     expect(ownRow(own()).disk).toBe(70);
+    const old = ownRow(own({ state: "silent", state_since: "2026-12-26T14:02:00Z" }));
+    expect([old.cpu, old.memory, old.disk, old.load]).toEqual([null, null, null, null]);
   });
 });
 
@@ -115,6 +117,14 @@ describe("Add a server and its key", () => {
     expect(await screen.findByText(/No report has arrived yet/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Make a new key" }));
     expect(await screen.findByText("k-new")).toBeTruthy();
+  });
+
+  it("a new key waits for a report made with it, not the old one", async () => {
+    const old = "2026-12-26T10:00:00Z";
+    setup("operator", { servers: [own({ last_at: old })], view: { page: "servers", server: "s1" }, routes: { "POST /api/monitoring/servers/s1/key": () => json({ ...own({ last_at: old }), key: "k-new", commands: ["c1"] }) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Make a new key" }));
+    expect(await screen.findByText("k-new")).toBeTruthy();
+    expect(screen.getByText("Waiting for the first report…")).toBeTruthy();
   });
 
   it("an empty limit is saved as off, and a word in a field says so and sends nothing", async () => {

@@ -61,7 +61,7 @@ export function ImportKuma({ done }: { done(): void }) {
         <p>Run this on the Kuma host. It only reads, and prints the list as JSON; save the output as a .json file and pick it here.</p>
         <pre style={{ overflowX: "auto", margin: 0 }}><code>{KUMA2_COMMAND}</code></pre>
       </details>
-      <p><input type="file" accept=".json,application/json" aria-label="Kuma file" onChange={(e) => void pick(e.target.files?.[0])} /></p>
+      <p><input type="file" className={v.input} accept=".json,application/json" aria-label="Kuma file" onChange={(e) => void pick(e.target.files?.[0])} /></p>
       {problem && <p className={v.formError} role="alert">{problem}</p>}
       {rows && (
         <ul className={s.rows} aria-label="What would be imported">

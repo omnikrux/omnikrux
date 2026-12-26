@@ -687,6 +687,8 @@ def secrets(c: ClusterRead, now: datetime) -> list[Hit]:
         )
 
     cm = _d(certs.get("cert_manager"))
+    # shortcut: a failed read looks like "not installed" here, so only a cut list is caught
+    partial = bool(cm.get("truncated"))
     # By the Certificates that exist, never by annotation: anyone who can edit a Secret can add one.
     managed = {(_d(t).get("namespace"), _d(t).get("secret")) for t in _l(cm.get("items"))}
     managed.add(("cert-manager", "cert-manager-webhook-ca"))  # cert-manager rotates its own
@@ -722,6 +724,7 @@ def secrets(c: ClusterRead, now: datetime) -> list[Hit]:
             and (s.get("namespace"), s.get("name")) not in rotated
             and now - born > timedelta(days=365)
             and s.get("type") != "kubernetes.io/service-account-token"
+            and not (partial and s.get("type") == "kubernetes.io/tls")
         ):
             o = Obj("v1", "Secret", str(s.get("namespace") or ""), str(s.get("name")), cluster=c.id)
             out.append(

@@ -310,6 +310,17 @@ def test_an_annotation_does_not_hide_a_secret_only_a_real_certificate_does():
     ]
 
 
+def test_a_cut_certificate_list_never_calls_a_tls_secret_old():
+    sec_items = [
+        {"namespace": "a", "name": n, "type": t, "created": "2024-01-01T00:00:00Z"}
+        for n, t in (("tls", "kubernetes.io/tls"), ("plain", "Opaque"))
+    ]
+    cm = {"installed": True, "items": [], "truncated": True}
+    security = {"certificates": {"cert_manager": cm}, "secrets": {"items": sec_items}}
+    hits = rc.check_live(live(security=security), NOW)
+    assert [(h.check, h.target["name"]) for h in hits] == [("clusters.secrets.old", "plain")]
+
+
 def ext(name, ready, refreshed, **spec):
     return obj("ExternalSecret", name, "a", {"refreshInterval": "1h", **spec},
                {"conditions": [{"type": "Ready", "status": ready}], "refreshTime": refreshed})  # fmt: skip

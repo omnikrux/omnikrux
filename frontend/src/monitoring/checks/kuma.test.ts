@@ -32,6 +32,19 @@ describe("kuma file", () => {
     expect(rows.slice(2).every((r) => r.reason)).toBe(true);
   });
 
+  it("refuses upside down, inverted keyword and ignore TLS in both versions", () => {
+    const rows = readKuma(file([
+      web({ name: "A", upsideDown: true }), web({ name: "B", type: "keyword", keyword: "x", invertKeyword: true }), web({ name: "C", ignoreTls: true }),
+      web({ name: "D", invert_keyword: 1 }), web({ name: "E", ignore_tls: 1 }), web({ name: "F", auth_method: "basic" }),
+    ]), []);
+    expect(rows.every((r) => r.kind === null && r.reason)).toBe(true);
+  });
+
+  it("refuses an address that is not valid or too long", () => {
+    const rows = readKuma(file([web({ url: "http://" }), web({ url: `https://a.example.com/${"x".repeat(2000)}` })]), []);
+    expect(rows.every((r) => r.kind === null && r.reason)).toBe(true);
+  });
+
   it("reads a plain v2 list and keeps paused paused", () => {
     const rows = readKuma(JSON.stringify([{ name: "S", type: "http", url: "https://a.example.com", interval: 60, active: 0, accepted_statuscodes_json: '["204"]', upside_down: 0 }]), []);
     expect(rows[0]?.input).toMatchObject({ paused: true, expect_status: 204 });

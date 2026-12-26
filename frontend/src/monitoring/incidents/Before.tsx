@@ -15,10 +15,11 @@ export const NONE_BEFORE = "No change made through OmniKrux in the hour before."
 export const ONLY_AUDITORS = "Only people with the Auditor role can see the changes made before an incident.";
 export const ONLY_OMNIKRUX = "This lists only changes made through OmniKrux. A change made anywhere else is not in it.";
 const HOUR = 3_600_000;
+const LIMIT = 20;
 
 async function read(openedAt: string, signal?: AbortSignal): Promise<AuditPage> {
   const end = new Date(openedAt).getTime();
-  const q = new URLSearchParams({ changes: "true", since: new Date(end - HOUR).toISOString(), until: new Date(end).toISOString(), limit: "20" });
+  const q = new URLSearchParams({ changes: "true", since: new Date(end - HOUR).toISOString(), until: new Date(end).toISOString(), limit: String(LIMIT) });
   const res = await fetch(`/api/audit?${q}`, signal ? { signal } : {});
   if (!res.ok) throw new Error(UNREADABLE_ANSWER);
   return (await res.json()) as AuditPage;
@@ -48,6 +49,7 @@ export function ChangesBefore({ openedAt }: { openedAt: string }) {
     <div className={s.section}>
       <h3 className={s.sectionTitle}>Changed just before</h3>
       {body}
+      {query.data?.next_before != null && <p className={s.reason}>The list stops at {LIMIT} changes. <a href="#/audit">More in the audit log</a>.</p>}
       <p className={s.reason}>{ONLY_OMNIKRUX}</p>
     </div>
   );

@@ -206,3 +206,16 @@ async def test_only_an_email_contact_point_can_be_picked_and_send_now_sends(moni
     assert (await http.put(REPORT, json={"on": False, "contact_point_id": cp})).status_code == 200
     assert (await http.post(f"{REPORT}/send")).status_code == 200
     assert len(sent) == 1
+
+
+async def test_sending_by_hand_counts_as_sent_and_the_mail_says_incidents_include_planned_time(
+    monitoring_app, sent
+):
+    http, app = monitoring_app
+    await one_check(app)
+    cp = (await http.post(BASE, json=email_body())).json()["id"]
+    await http.put(REPORT, json={"on": True, "contact_point_id": cp})
+    await app.state.monitoring.uptime_report._save(last_sent="2000-01")
+    assert (await http.post(f"{REPORT}/send")).status_code == 200
+    assert (await http.get(REPORT)).json()["last_sent"] == report.previous_month(datetime.now(UTC))
+    assert "Incidents include planned time." in sent[0].get_body(("plain",)).get_content()

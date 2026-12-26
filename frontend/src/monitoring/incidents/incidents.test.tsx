@@ -20,7 +20,7 @@ const inc = (over: Partial<IncidentDetail> = {}): IncidentDetail => ({
 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const auditAnswer = { current: { records: [] as unknown[], next_before: null } };
+const auditAnswer = { current: { records: [] as unknown[], next_before: null as number | null } };
 const auditor = { current: false };
 function setup(role: "viewer" | "operator" | "admin", routes: Record<string, (init?: RequestInit) => Response> = {}, one = inc()) {
   const calls: { method: string; url: string; body: unknown }[] = [];
@@ -80,8 +80,8 @@ describe("the incident page", () => {
     const proof = { error: "x", status: null, last_ok_at: null, failing_since: mins(30), tries: null, ended_at: null };
     setup("viewer", {}, inc({ proof, down_seconds: null, closed_at: mins(1) }));
     await screen.findByText("Last worked");
-    expect(screen.queryByText("Was down for")).toBeNull();
-    expect(screen.queryByText("Down for")).toBeNull();
+    expect(screen.queryByText("From the first failure to the end")).toBeNull();
+    expect(screen.queryByText("Since the first failure")).toBeNull();
   });
 
   it("shows no proof for an old incident", async () => {
@@ -106,6 +106,16 @@ describe("the incident page", () => {
     const url = calls.find((c) => c.url.startsWith("/api/audit?"))!.url;
     expect(url).toContain("changes=true");
     expect(url).toContain("limit=20");
+    auditor.current = false;
+    auditAnswer.current = { records: [], next_before: null };
+  });
+
+  it("says when the list of changes was cut at 20", async () => {
+    auditor.current = true;
+    const rec = (id: number) => ({ id, started_at: mins(10), finished_at: mins(10), app: "kubernetes", actor: "Ann (password)", action: "scale", cluster_id: "c1", cluster_name: "dev", provider: "k", namespace: "demo", kind: "deployments.apps", name: `web${id}`, outcome: "succeeded" });
+    auditAnswer.current = { records: Array.from({ length: 20 }, (_, i) => rec(i + 1)), next_before: 7 };
+    setup("viewer");
+    expect(await screen.findByRole("link", { name: "More in the audit log" })).toBeTruthy();
     auditor.current = false;
     auditAnswer.current = { records: [], next_before: null };
   });

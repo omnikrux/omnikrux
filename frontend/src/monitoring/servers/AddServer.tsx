@@ -8,10 +8,10 @@ import { KeyWindow } from "./KeyWindow";
 import { NODE_EXPORTER_HELP } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 
-export function AddServer({ back, open, sources }: { back(): void; open(id: string): void; sources(): void }) {
+export function AddServer({ start, back, open, sources }: { start: "install" | null; back(): void; open(id: string): void; sources(): void }) {
   const operator = useCan("monitoring", "operator");
   const add = useAddServer();
-  const [way, setWay] = useState<"install" | "prom" | null>(null);
+  const [way, setWay] = useState<"install" | "prom" | null>(start);
   const [name, setName] = useState("");
   const [made, setMade] = useState<ServerCreated | null>(null);
   if (!operator) return <section className={v.view} aria-label="Add a server"><p className={v.empty}>Only someone who can change Monitoring can add a server.</p></section>;
@@ -34,6 +34,7 @@ export function AddServer({ back, open, sources }: { back(): void; open(id: stri
       )}
       {way === "install" && (
         <form className={v.form} onSubmit={submit}>
+          <p className={v.empty}>The commands download a program and run it. Open OmniKrux with https when you can: over plain http, someone on the same network could change the program on its way.</p>
           <label className={v.field}>
             <span className={v.label}>Name of the server</span>
             <input className={v.input} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />

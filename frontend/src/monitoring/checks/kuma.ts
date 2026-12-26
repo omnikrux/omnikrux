@@ -7,7 +7,7 @@ import type { Check, CheckInput } from "./api";
 export const MAX_BYTES = 5 * 1024 * 1024;
 export const MOST = 200;
 /** Kuma 2 has no file export: this read-only command prints the list as JSON. */
-export const KUMA2_COMMAND = `docker exec uptime-kuma sqlite3 -json /app/data/kuma.db "SELECT id, name, type, url, keyword, method, interval, active, upside_down, accepted_statuscodes_json, push_token, basic_auth_user, headers FROM monitor"`;
+export const KUMA2_COMMAND = `docker exec uptime-kuma sqlite3 -json /app/data/kuma.db "SELECT id, name, type, url, keyword, method, interval, active, upside_down, invert_keyword, ignore_tls, auth_method, accepted_statuscodes_json, push_token, basic_auth_user, headers FROM monitor"`;
 
 export interface KumaRow {
   key: string;
@@ -23,6 +23,7 @@ export interface KumaRow {
 
 type Raw = Record<string, unknown>;
 const str = (x: unknown): string => (typeof x === "string" ? x : "");
+const yes = (x: unknown) => x === true || x === 1 || x === "1";
 const WEB_EVERY = [1, 5, 15, 60] as const;
 
 /** 20 s becomes 1, 300 s 5, 2 h 60: the nearest of 1, 5, 15, 60 minutes, never zero. */
@@ -52,11 +53,13 @@ function one(m: Raw, i: number, existing: Check[]): KumaRow {
   const out = (reason: string): KumaRow => ({ ...base, kind: null, reason });
   const type_ok = type === "http" || type === "keyword" || type === "push";
   if (!type_ok) return out(`Type "${type || "unknown"}" is not taken over`);
-  if (m.upside_down === true || m.upside_down === 1) return out("Upside down mode is not taken over");
+  if (yes(m.upside_down) || yes(m.upsideDown)) return out("Upside down mode is not taken over");
+  if (yes(m.invert_keyword) || yes(m.invertKeyword)) return out("An inverted keyword is not taken over");
+  if (yes(m.ignore_tls) || yes(m.ignoreTls)) return out("Ignoring the certificate is not taken over");
   const method = str(m.method) || "GET";
   if (type !== "push") {
     if (method.toUpperCase() !== "GET") return out(`Method ${method} is not taken over, only GET`);
-    const auth = str(m.authMethod);
+    const auth = str(m.authMethod) || str(m.auth_method);
     if (str(m.basic_auth_user) || str(m.basicAuthUser) || (auth && auth !== "null")) return out("A check with a password is not taken over");
     const headers = str(m.headers).trim();
     if (headers && headers !== "{}" && headers !== "null") return out("A check with headers is not taken over");
@@ -68,6 +71,7 @@ function one(m: Raw, i: number, existing: Check[]): KumaRow {
     : { kind: "web", name, url: str(m.url).trim(), every_minutes: nearestMinutes(seconds), severity: "critical", paused };
   if (input.kind === "web") {
     if (!/^https?:\/\//i.test(input.url ?? "")) return out("It has no http or https address");
+    if ((input.url ?? "").length > 2000 || !URL.canParse(input.url ?? "")) return out("The address is not valid or too long");
     const codes = accepted(m);
     const single = codes.length === 1 && /^\d{3}$/.test(codes[0] ?? "") ? Number(codes[0]) : null;
     if (single !== null) input.expect_status = single;

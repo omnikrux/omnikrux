@@ -36,6 +36,7 @@ export function stateWords(s: Pick<Server, "state" | "paused" | "state_since">):
 const ratio = (pair: (number | null)[] | undefined) => (pair && pair[0] != null && pair[1] ? (100 * pair[0]) / pair[1] : null);
 
 export function ownRow(s: Server): Row {
+  const old = s.state === "silent"; // the last report is old: no figure of it is shown as now
   const disks = (s.latest.disks ?? []).map((d) => (d.used != null && d.total ? (100 * d.used) / d.total : null));
   const fullest = disks.reduce<number | null>((a, b) => (b == null ? a : a == null || b > a ? b : a), null);
   return {
@@ -44,10 +45,10 @@ export function ownRow(s: Server): Row {
     source: SELF,
     tone: s.paused ? "paused" : s.state === "ok" ? "ok" : s.state === "silent" ? "bad" : "wait",
     state: stateWords(s),
-    cpu: s.latest.cpu ?? null,
-    memory: ratio(s.latest.memory),
-    disk: fullest,
-    load: s.latest.load?.[0] ?? null,
+    cpu: old ? null : (s.latest.cpu ?? null),
+    memory: old ? null : ratio(s.latest.memory),
+    disk: old ? null : fullest,
+    load: old ? null : (s.latest.load?.[0] ?? null),
   };
 }
 

@@ -1,6 +1,8 @@
 // Add or change a website or a job: a name and an address (a website), or how often it runs (a job).
 
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getAddress } from "../../features/settings/api/hubAccounts";
 import { useAddCheck, useChangeCheck, useChecks, type Check, type CheckInput, type CheckKind } from "./api";
 import { OwnerPicker } from "../../features/people/OwnerPicker";
 import { useInstalled } from "../../features/shell/installedApps";
@@ -35,9 +37,13 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
   const secure = /^https:\/\//i.test(url.trim());
   const others = (useChecks().data ?? []).filter((c) => c.kind === "web" && c.id !== check?.id);
   const [problem, setProblem] = useState<string | null>(null);
+  // A job is called at the saved public address and OmniKrux never guesses one. Not readable (no hub role): the server still answers.
+  const addr = useQuery({ queryKey: ["hub", "address"], queryFn: getAddress, retry: false, enabled: job && !check });
+  const noAddress = job && !check && addr.data !== undefined && !addr.data.address;
   const busy = add.isPending || change.isPending;
 
   const submit = () => {
+    if (noAddress) return;
     if (job) return submitJob();
     const certDays = Number(cert);
     const code = status.trim() === "" ? null : Number(status);
@@ -93,6 +99,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
         <span className={v.label}>Name</span>
         <input className={v.input} maxLength={100} value={name} autoFocus onChange={(e) => setName(e.target.value)} />
       </label>
+      {noAddress && <p className={v.problem} role="status">A job calls an address saved in Settings, and none is saved yet. <a href="#/settings/address">Save the public address in Settings</a> first.</p>}
       {job ? (
         <>
           <label className={v.field}>
@@ -175,7 +182,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
       {problem && <p className={v.formError} role="alert">{problem}</p>}
       <div className={v.actions}>
         <button type="button" className={v.secondary} onClick={() => done()}>Cancel</button>
-        <button type="submit" className={v.primary} aria-disabled={busy || undefined}>{busy ? "Saving…" : check ? "Save" : title}</button>
+        <button type="submit" className={v.primary} aria-disabled={busy || noAddress || undefined} title={noAddress ? "Save the public address in Settings first" : undefined}>{busy ? "Saving…" : check ? "Save" : title}</button>
       </div>
     </form>
   );

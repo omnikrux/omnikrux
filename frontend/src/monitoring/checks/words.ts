@@ -43,7 +43,7 @@ export function stateWords(c: Check, now: number): string {
     if (c.state === "failing") return c.last_error === JOB_SAID ? JOB_SAID : `Late since ${clockTime(c.state_since ?? c.last_at ?? "")}`;
     return c.last_at ? `Called ${agoWords(c.last_at, now)}` : "Waiting for the first call";
   }
-  if (c.state === "new") return "Not checked yet";
+  if (c.state === "new") return c.last_at && c.last_error ? "The first look failed, it is tried again" : "Not checked yet";
   if (c.overdue) return `Not checked since ${clockTime(c.last_at ?? "")}`;
   if (c.state === "failing" && c.behind) return `Down, behind ${c.behind}`;
   if (c.state === "failing") return `Not answering since ${clockTime(c.state_since ?? c.last_at ?? "")}`;
