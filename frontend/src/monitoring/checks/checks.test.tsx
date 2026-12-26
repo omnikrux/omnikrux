@@ -269,7 +269,7 @@ describe("The certificate's end date in Calendar", () => {
     "POST /api/monitoring/checks": () => json(check(), 201),
     };
   };
-  const fill = async (calls: { method: string; body: unknown }[], address: string) => {
+  const fill = async (address: string) => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Add" }));
     await user.click(screen.getByRole("button", { name: "Watch a website" }));
@@ -280,7 +280,7 @@ describe("The certificate's end date in Calendar", () => {
 
   it("sends the owner picked for an https address", async () => {
     const { calls } = setup("admin", [], {}, hub(true));
-    const user = await fill(calls, "https://shop.test");
+    const user = await fill("https://shop.test");
     await user.selectOptions(await screen.findByLabelText(/end date in Calendar/), "u-ana");
     await user.click(document.querySelector("form button[type=submit]")!);
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
@@ -288,8 +288,8 @@ describe("The certificate's end date in Calendar", () => {
   });
 
   it("offers nothing for an http address or when Calendar is not installed", async () => {
-    const { calls } = setup("admin", [], {}, hub(false));
-    await fill(calls, "https://shop.test");
+    setup("admin", [], {}, hub(false));
+    await fill("https://shop.test");
     expect(screen.queryByLabelText(/end date in Calendar/)).toBeNull();
   });
 

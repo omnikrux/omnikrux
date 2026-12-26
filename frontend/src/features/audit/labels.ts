@@ -112,7 +112,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["calendar_key_date_add", "Added a key date"],
   ["calendar_key_date_change", "Changed a key date"],
   ["calendar_key_date_remove", "Removed a key date"],
-  ["calendar_key_date_sync", "Monitoring updated certificate dates"],
+  ["calendar_key_date_sync", "Updated the certificate dates Monitoring keeps"],
   ["calendar_checklist_add", "Added a checklist"],
   ["calendar_checklist_change", "Changed a checklist"],
   ["calendar_checklist_remove", "Removed a checklist"],
