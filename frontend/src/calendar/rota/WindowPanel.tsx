@@ -79,13 +79,13 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
   const [linked, setLinked] = useState(first.linked);
   const [quiet, setQuiet] = useState(first.quiet);
   // Which of the typed names Monitoring knows: null while unknown (not asked yet, or Monitoring did not answer).
-  const [known, setKnown] = useState<{ allowed: boolean; known: string[] } | null>(null);
+  const [known, setKnown] = useState<{ allowed: boolean; known: string[]; asked: string } | null>(null);
   const typed = systems.map(s => s.name.trim()).filter(Boolean).slice(0, 50);
   const typedKey = typed.join("\n");
   useEffect(() => {
     if (freeze || !quiet || !typed.length) { setKnown(null); return; }
     let live = true;
-    const t = setTimeout(() => { quietNames(typed).then(a => { if (live) setKnown(a); }, () => { if (live) setKnown(null); }); }, 400);
+    const t = setTimeout(() => { quietNames(typed).then(a => { if (live) setKnown({ ...a, asked: typedKey }); }, () => { if (live) setKnown(null); }); }, 400);
     return () => { live = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [freeze, quiet, typedKey]);
@@ -191,7 +191,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
               <label><input type="checkbox" checked={quiet} onChange={e => setQuiet(e.target.checked)} /> Keep alerts quiet in Monitoring</label>
               <span className={styles.hint}>Only the projects and checks named above are kept quiet, and only while the window runs. Alerts sent straight from Prometheus or Grafana are not quieted. Needs the Operator role in Monitoring.</span>
               {quiet && known && !known.allowed && <span className={styles.hint} role="status">You do not have the Operator role in Monitoring, so this cannot be saved.</span>}
-              {quiet && known?.allowed && systems.filter(s => s.name.trim()).map((s, i) => (
+              {quiet && known?.allowed && systems.filter(s => s.name.trim() && known.asked.split("\n").includes(s.name.trim())).map((s, i) => (
                 <span key={i} className={styles.hint} role="status">{s.name.trim()}: {found(s.name) ? "Found in Monitoring" : "Not found in Monitoring, nothing is kept quiet for it"}</span>
               ))}
             </div>
