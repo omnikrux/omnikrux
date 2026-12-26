@@ -4,15 +4,23 @@ shape, the size and the JSON, turns the key into its digest and passes digest an
 Monitoring, which cleans every value again. The key is never kept, logged or sent on."""
 
 import json
+import re
+import shlex
+from pathlib import Path
 
 from fastapi import APIRouter, Request, Response
 
 from omnikrux.appkit import limited_body
+from omnikrux.hub.address import saved_address
 from omnikrux.hub.people.credentials import digest
 from omnikrux.hub.people.routes import Failures
 from omnikrux.hub.ping import METHODS, SHAPE, TOO_MANY, _text, ask_monitoring
 
 router = APIRouter()
+PROGRAM = Path(__file__).parent / "server_program"
+# What the address may hold once it is written into a shell script and a systemd unit: no
+# space, quote, `$` or `%`. `checked()` in address.py already keeps only scheme, host and port.
+SAFE_ADDRESS = re.compile(r"https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?")
 MOST_BYTES = 64 * 1024
 WRONG_KEY = "This key is not known. Make a new key in OmniKrux and install again."
 
@@ -57,3 +65,20 @@ async def server_report(request: Request) -> Response:
     if not known:  # the tries only turn a wrong key away: a right one is never locked out
         return _refused_key(failures, who, locked)
     return _text("OK", 200)
+
+
+@router.get("/server/omnikrux-server.py", include_in_schema=False)
+async def program() -> Response:
+    return _text((PROGRAM / "omnikrux-server.py").read_text(encoding="utf-8"), 200)
+
+
+@router.get("/server/install.sh", include_in_schema=False)
+async def installer(request: Request) -> Response:
+    """The installer with this hub's saved public address written in: never a guessed one."""
+    address = (await saved_address(request.app.state.sessionmaker) or "").rstrip("/")
+    if not SAFE_ADDRESS.fullmatch(address):
+        return _text("Set the public address first, in OmniKrux Settings.\n", 409)
+    script = (PROGRAM / "install.sh").read_text(encoding="utf-8")
+    return _text(
+        script.replace("ADDRESS=__OMNIKRUX_ADDRESS__", "ADDRESS=" + shlex.quote(address), 1), 200
+    )
