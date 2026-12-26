@@ -391,3 +391,12 @@ def test_one_person_cannot_push_out_the_pending_sign_ins_of_others():
     for _ in range(chatgpt.MAX_PENDING + 3):
         ins.start(wire, "ada", "localhost", 9, chatgpt.DYNAMIC, "urn:uuid:h", None)
     assert ins.take(other.split("state=")[1].split("&")[0], "bob") is not None
+
+
+async def test_a_chatgpt_plan_has_no_price(asst, as_role, oa):
+    ada = await as_role()
+    row = await signed(ada, oa)
+    model = row["models"][0]["id"]
+    got = await ada.put(f"/api/assistant/providers/{row['id']}/models/{model}/price",
+                        json={"price_in": 1, "price_out": 1})  # fmt: skip
+    assert got.status_code == 409 and got.json()["detail"]["code"] == "no_price"

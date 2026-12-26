@@ -260,11 +260,11 @@ async def test_usage_counts_estimates_and_caps(asst, as_role):
     async with asst.state.sessionmaker() as s:
         p = await s.get(Provider, made["id"])
         assert (await usage.standing(s, p, "u-ada", month))["level"] == "ok"
-        await usage.record(s, p.id, "u-ada", month, 700, guessed=False)
-        await usage.record(s, p.id, "u-bob", month, 100, guessed=True)
+        await usage.record(s, p.id, "u-ada", month, 700, guessed=False, model_id="m", out=0)
+        await usage.record(s, p.id, "u-bob", month, 100, guessed=True, model_id="m", out=0)
         await s.commit()
         assert (await usage.standing(s, p, "u-ada", month))["level"] == "warn"  # 800 of 1000
-        await usage.record(s, p.id, "u-bob", month, 200, guessed=True)
+        await usage.record(s, p.id, "u-bob", month, 200, guessed=True, model_id="m", out=0)
         await s.commit()
         assert (await usage.standing(s, p, "u-ada", month))["level"] == "stop"  # estimates count
         p.cap_per = "person"

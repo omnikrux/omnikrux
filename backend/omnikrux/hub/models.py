@@ -207,6 +207,8 @@ class TokenRecord(Base):
     # since then, so only drafts made after it may apply; None is on, the default.
     applies_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     asks_delete: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # A person's own read token (X230): the sign-in gate lets it only read, in every app.
+    read_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class AgentApplyRecord(Base):

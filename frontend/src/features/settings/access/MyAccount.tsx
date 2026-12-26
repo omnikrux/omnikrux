@@ -4,6 +4,7 @@ import type { Section } from "../../chrome/AccountDrawer";
 import { roleWords } from "../../chrome/AccountMenu";
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "../page";
 import { AuthenticatorCard } from "./AuthenticatorCard";
+import { ReadTokens } from "./ReadTokens";
 
 const AccountDrawer = lazy(() => import("../../chrome/AccountDrawer"));
 
@@ -26,6 +27,7 @@ export function MyAccount() {
         </SettingsCard>
         <AuthenticatorCard />
       </SettingsSection>
+      <ReadTokens />
     </SettingsPage>
     {drawer && <Suspense fallback={null}><AccountDrawer section={drawer} onClose={() => setDrawer(null)} /></Suspense>}
   </div>;
