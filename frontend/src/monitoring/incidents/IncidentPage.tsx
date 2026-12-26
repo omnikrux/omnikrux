@@ -91,6 +91,8 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
       {i.what && <p className={s.reason}>{i.what}</p>}
       {i.instructions_url && <p className={s.reason}>What to do: <a className={s.link} href={i.instructions_url} target="_blank" rel="noreferrer">{i.instructions_url}</a></p>}
 
+      {i.link?.startsWith("#") && <p className={s.reason}>Where it happens: <a className={s.link} href={i.link}>{i.link.startsWith("#kind=") || i.link === "#/kubernetes" ? "Open in Kubernetes" : "Open in OmniKrux"}</a></p>}
+
       {i.proof && i.proof.failing_since && (
         <dl className={s.proof} aria-label="What failed">
           {i.proof.error && <><dt>What failed</dt><dd>{i.proof.error}{i.proof.status !== null && ` (code ${i.proof.status})`}</dd></>}

@@ -13,6 +13,7 @@ import { useInvites, usePeople } from "../settings/access/data";
 import { appName } from "../shell/apps";
 import { READERS, useInstalled } from "../shell/installedApps";
 import { ago } from "../shell/NoticeBell";
+import { incidentDraftHash } from "../../route";
 import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, incidentWords, myWork, setupOf, startOfDay, useAgenda, useAttention, useIncidentLines, useTakeIncident, useWork, type Severity } from "./today";
 import s from "./TodayView.module.css";
 import { madeBy } from "../people/OwnerPicker";
@@ -73,7 +74,9 @@ function Attention({ q, admin }: { q: ReturnType<typeof useAttention>; admin: bo
   const [lost, setLost] = useState<Record<string, string>>({});
   const take = useTakeIncident((id, message) => setLost((m) => ({ ...m, [id]: message })));
   const me = useMe().data?.user?.id;
+  const operator = useCan("monitoring", "operator");
   const reply = q.data;
+  const mayOpen = operator && !!reply?.apps.some((a) => a.id === "monitoring" && a.state === "answered");
   const rows = reply ? attentionRows(reply.apps) : [];
   const gaps = reply ? gapsOf(reply.apps) : [];
   return <Card title="Needs attention" wide>
@@ -93,6 +96,7 @@ function Attention({ q, admin }: { q: ReturnType<typeof useAttention>; admin: bo
               <span className={`okx-badge okx-badge--${SEVERITY[r.severity][1]}`}>{SEVERITY[r.severity][0]}</span>
               {r.at ? <time dateTime={r.at}>{ago(r.at)}</time> : <span className={s.noTime} />}
               {r.app === "monitoring" && r.id.startsWith("incident:") && r.detail?.startsWith("Nobody has it") && <IAmOnIt id={r.id.slice("incident:".length)} take={take} />}
+              {mayOpen && r.app === "kubernetes" && <a href={incidentDraftHash({ title: (r.id.startsWith("pod:") && r.detail ? `${r.title} (${r.detail})` : r.title).slice(0, 200), severity: r.severity, link: r.link })} aria-label={`Open an incident for ${r.title}`}>Open an incident</a>}
               <a href={r.link} aria-label={`Open ${r.title}`}>Open</a>
             </span>
           </li>)}</ul></section>)}

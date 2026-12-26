@@ -1,6 +1,7 @@
 """The incident routes (X196): read with Viewer; open, take, note, severity and close with
 Operator; settings with Admin (`roles.py`). Every write is audited before it is made."""
 
+import re
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -25,6 +26,9 @@ from omnikrux.monitoring.models import IncidentRow, now
 
 router = APIRouter()
 
+# A fragment of this console only: no host, scheme or path can be written after the "#".
+IN_APP = re.compile(r"#(/|kind=)[A-Za-z0-9_.~%&=?/:+-]*")
+
 
 class IncidentPage(BaseModel):
     items: list[Incident]
@@ -45,6 +49,14 @@ class OpenIn(_In):
     title: str = Field(min_length=1, max_length=200)
     severity: Severity
     tell: bool = True
+    link: str | None = Field(default=None, max_length=500)
+
+    @field_validator("link")
+    @classmethod
+    def _inside(cls, value: str | None) -> str | None:
+        if value and not IN_APP.fullmatch(value):
+            raise ValueError("The link must be an address inside this OmniKrux, starting with #.")
+        return value or None
 
     @field_validator("title")
     @classmethod
@@ -193,6 +205,7 @@ async def open_incident(body: OpenIn, request: Request) -> IncidentDetail:
         severity=body.severity,
         opened_at=at,
         by_hand=True,
+        link=body.link,
         tries=0,
         **telling,
     )

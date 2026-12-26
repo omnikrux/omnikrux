@@ -1,10 +1,11 @@
+import { parseHash } from "../../route";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TodayView } from "./TodayView";
 import { hubApp, hubFixture } from "../../test/hubApps";
 import { grantsFixture } from "../../test/grants";
-import { agendaParts, attentionRows, groupByApp, gapsOf, localIso, myWork, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem, type WorkItem } from "./today";
+import { agendaParts, attentionRows, incidentWords, groupByApp, gapsOf, localIso, myWork, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem, type WorkItem } from "./today";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({ id, severity: "warning", label: "Alert", title: `Item ${id}`, detail: null, link: `#/monitoring/alerts/${id}`, at: null, ...over });
 const answer = <T,>(id: string, items: T[], over: Partial<AppAnswer<T>> = {}): AppAnswer<T> => ({ id, title: id[0].toUpperCase() + id.slice(1), state: "answered", why: null, partial: [], items, ...over });
@@ -180,6 +181,33 @@ describe("the Today page", () => {
       await screen.findByRole("region", { name: "Needs attention" });
       expect(screen.queryByRole("region", { name: "Incidents" })).toBeNull();
       cleanup();
+    }
+  });
+
+  it("offers Open an incident on a Kubernetes problem, only with Monitoring running and the right", async () => {
+    const pod = item("pod:c1/shop/web-1", { label: "Pod", title: "web-1", detail: "shop, kind-dev", severity: "warning", link: "#kind=pods?cluster=c1&namespace=shop&name=web-1" });
+    const apps = (monitoring: boolean) => ({ "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [answer("kubernetes", [pod]), ...(monitoring ? [answer("monitoring", [])] : [])] } });
+    for (const [role, monitoring, shown] of [["operator", true, true], ["viewer", true, false], ["operator", false, false]] as const) {
+      grantsFixture.current = [{ app: "monitoring", role, scope: {} }];
+      serve({ ...quiet, ...apps(monitoring), "/api/hub/me": me([{ role, app: "monitoring" }]) });
+      show();
+      await screen.findByText("web-1");
+      const open = screen.queryByRole("link", { name: "Open an incident for web-1" });
+      expect(Boolean(open)).toBe(shown);
+      if (open) expect(parseHash(open.getAttribute("href")!)).toEqual({ app: "monitoring", newIncident: { title: "web-1 (shop, kind-dev)", severity: "warning", link: pod.link } });
+      cleanup();
+    }
+  });
+
+  it("says Fixed only when a check saw it work again", () => {
+    const shut = { id: "i1", title: "x", severity: "info" as const, state: "fixed" as const, since: "2026-01-01T00:00:00Z", until: "2026-01-01T00:05:00Z", who: null, what: null };
+    expect(incidentWords({ ...shut, recovered: true }, () => "now")).toMatch(/^Fixed/);
+    expect(incidentWords(shut, () => "now")).toMatch(/^Closed/);
+  });
+
+  it("drops wrong values that come in with the page address", () => {
+    for (const q of ["link=javascript:alert(1)", "link=https://evil.example/", "link=%2F%2Fevil.example", "severity=fatal", `title=${"x".repeat(201)}`, "title=%20"]) {
+      expect(parseHash(`#/monitoring/incidents?${q}`)).toEqual({ app: "monitoring", newIncident: {} });
     }
   });
 
