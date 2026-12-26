@@ -215,6 +215,8 @@ MAKERS = {
     "agents": "omnikrux.agents.app",
 }
 # Words in a GET's handler that may mean it writes or hands out a secret.
+# shortcut: reads only the handler's own body, not the helpers it calls; follow helpers one level
+# if a GET that writes through a helper ever slips past.
 RISK = re.compile(
     r"commit\(|audited|decrypt|secret|kubeconfig|set_cookie|\.delete\(|insert\(|token|password"
     r"|private_key|\.start\(|create_task",

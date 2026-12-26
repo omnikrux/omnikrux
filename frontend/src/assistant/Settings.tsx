@@ -195,7 +195,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
         <button type="button" className={h.btn} onClick={() => void run(() => postJson(`${api}/check`))}>Check again</button>
         <button type="button" className={`${h.btn} ${x.more}`} aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={e => setMenu(menu ? null : menuAnchor(e.currentTarget))}>⋯</button></>}
     </SettingsRow>
-    {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} priced={!gpt} note={loaded.data?.notes[m.id]} />)}
+    {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} priced={!gpt && m.price_in !== undefined /* an older Assistant has no price route */} note={loaded.data?.notes[m.id]} />)}
     {(!bad || p.mail_consent) && <SettingsRow title="May read mail and calendar" hint={<>The text it quotes goes to {p.name}.{p.mail_consent && ` Allowed by ${p.mail_consent.by} ${ago(p.mail_consent.at, Date.now())}.`}</>}>
       <input type="checkbox" role="switch" className="okx-switch" aria-label={`May read mail and calendar for ${p.name}`} checked={p.mail_consent !== null} disabled={!mayEdit} onChange={e => void consent(e.target.checked)} /></SettingsRow>}
     {mayEdit && p.scope === "team" && <form onSubmit={e => { e.preventDefault(); void run(() => patchJson(api, cap ? { cap_tokens: Number(cap), cap_per: per } : { clear_cap: true, cap_per: per })).then(ok => setCapSaved(ok)); }}>

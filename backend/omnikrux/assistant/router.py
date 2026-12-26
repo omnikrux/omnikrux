@@ -220,6 +220,8 @@ async def store_probe(session, p: Provider, result: tuple[tuple, list | str]) ->
     if isinstance(found, str):
         return
     old = {m.model_id: m for m in await models_of(session, p.id)}
+    # shortcut: a model gone from the list takes its typed price with it; keep priced rows
+    # if people often have to type a price again.
     for m in old.values():
         if m.model_id not in {f.id for f in found}:
             await session.delete(m)
