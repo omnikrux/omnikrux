@@ -65,7 +65,7 @@ export function UptimeView({ back, addContact }: { back(): void; addContact(): v
             <li key={u.id} className={s.row}>
               <span>{u.name}</span>
               <p className={s.meta}>
-                {u.percent === null ? "No data" : `${u.percent.toFixed(2)} %`}
+                {u.percent === null ? (u.incidents > 0 ? "Not measured" : "No data") : `${u.percent.toFixed(2)} %`}
                 {u.since && `, since ${new Date(`${u.since}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "long", timeZone: "UTC" })}`}
                 {u.percent !== null && u.measured_percent < 100 && `, measured ${u.measured_percent.toFixed(2)} % of the time`}
                 {u.down_seconds > 0 && `, down ${lengthWords(u.down_seconds)}`}

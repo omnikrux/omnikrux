@@ -49,7 +49,7 @@ describe("incident words", () => {
   it("says who has it, how long it lasted and who may press what", () => {
     expect(stateWords({ state: "nobody", taken_by: null })).toBe("Nobody has it yet");
     expect(stateWords({ state: "taken", taken_by: "Gus Hale" })).toBe("Gus Hale is on it");
-    expect(stateWords({ state: "fixed", taken_by: "Gus Hale" })).toBe("Fixed");
+    expect(stateWords({ state: "fixed", taken_by: "Gus Hale" })).toBe("Closed");
     expect(timeWords({ opened_at: mins(30), closed_at: mins(0) }, NOW)).toBe("Lasted 30 min");
     expect(timeWords({ opened_at: mins(28), closed_at: null }, NOW)).toBe("Open for 28 min");
     expect(takeAction({ state: "nobody", taken_by: null }, "Gus Hale", true)).toBe("take");

@@ -2,7 +2,7 @@
 // its project or group. Pure: the page renders these rows and moves through the rule rows.
 
 import type { OverviewOut, RuleOut, Severity, TargetState } from "../api";
-import { sinceShort, stateTone, type Tone } from "../format";
+import { clockWords, sinceShort, stateTone, type Tone } from "../format";
 
 /** A row's colour: a state's tone, or a severity's (info is the focus lavender). */
 export type RowTone = Tone | "focus";
@@ -75,14 +75,14 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
     silenced.set(f.rule_id, (silenced.get(f.rule_id) ?? true) && all);
   }
   const quietWhy = new Map<string, string>();
-  for (const f of overview?.firing ?? []) if (f.quiet) quietWhy.set(f.rule_id, f.quiet);
+  for (const f of overview?.firing ?? []) if (f.quiet) quietWhy.set(f.rule_id, f.quiet_until ? `${f.quiet} until ${clockWords(Date.parse(f.quiet_until), now)}` : f.quiet);
   if (pinned.size > 0) {
     rows.push({ key: "heading:firing", kind: "heading", label: "Firing" });
     for (const [id, p] of pinned) {
       const age = Number.isFinite(p.since) ? sinceShort((now - p.since) / 1000) : null;
       rows.push({
         key: `firing:${id}`, kind: "rule", label: p.name, ruleId: id, state: "firing",
-        right: age ?? "firing", say: age ? `firing for ${age}` : "firing", group: whose(known.get(id)!), tone: SEVERITY_TONE[p.severity], dot: true,
+        right: age ?? "firing", say: age ? `firing for ${age}` : "firing", group: whose(known.get(id)!), tone: silenced.get(id) && quietWhy.has(id) && p.severity !== "info" ? "warn" : SEVERITY_TONE[p.severity], dot: true,
         silenced: silenced.get(id) || undefined, quiet: quietWhy.get(id),
       });
     }
@@ -106,7 +106,7 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
     for (const r of [...owner.rules].sort((a, b) => byName(a.name, b.name) || byName(a.id, b.id))) {
       const state: TargetState = r.paused ? "paused" : r.state;
       const quiet = state === "firing" && silenced.get(r.id) ? true : undefined;
-      rows.push({ key: `rule:${key}:${r.id}`, kind: "rule", label: r.name, ruleId: r.id, state, right: LIST_STATE[state], say: LIST_STATE[state], group: whose(r), tone: stateTone(state), silenced: quiet, quiet: quiet ? quietWhy.get(r.id) : undefined });
+      rows.push({ key: `rule:${key}:${r.id}`, kind: "rule", label: r.name, ruleId: r.id, state, right: LIST_STATE[state], say: LIST_STATE[state], group: whose(r), tone: quiet && quietWhy.has(r.id) ? "warn" : stateTone(state), silenced: quiet, quiet: quiet ? quietWhy.get(r.id) : undefined });
     }
   }
   return rows;

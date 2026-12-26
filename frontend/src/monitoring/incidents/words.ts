@@ -12,7 +12,7 @@ export const SEVERITY_WORDS: Record<Severity, string> = { critical: "Critical", 
 
 /** The state as a short sentence: who has it, or that nobody does. */
 export function stateWords(i: Pick<Incident, "state" | "taken_by">): string {
-  if (i.state === "fixed") return "Fixed";
+  if (i.state === "fixed") return "Closed";
   return i.state === "taken" && i.taken_by ? `${i.taken_by} is on it` : "Nobody has it yet";
 }
 

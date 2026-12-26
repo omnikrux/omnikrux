@@ -179,8 +179,9 @@ export interface FiringOut {
   silenced: number;
   summary: string;
   where: string;
-  /** "Quiet: <window> until <time>" when a maintenance window in Calendar mutes it. */
+  /** "Quiet: <window>" (the end is in `quiet_until`) when a maintenance window in Calendar mutes it. */
   quiet?: string | null;
+  quiet_until?: string | null;
 }
 
 export interface EngineOut {

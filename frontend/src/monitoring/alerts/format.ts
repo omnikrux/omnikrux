@@ -160,7 +160,9 @@ export function clockWords(ms: number, now: number): string {
   const today = new Date(now);
   const clock = `${two(d.getHours())}:${two(d.getMinutes())}`;
   const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
-  return sameDay ? clock : `${d.getDate()} ${MONTHS[d.getMonth()]} ${clock}`;
+  if (sameDay) return clock;
+  const year = d.getFullYear() === today.getFullYear() ? "" : ` ${d.getFullYear()}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year} ${clock}`;
 }
 
 /** `HH:MM` today, `yesterday HH:MM`, else `D Mon HH:MM`, in local time. Seconds since the epoch. */

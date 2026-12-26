@@ -95,7 +95,7 @@ function List({ go, nav, direct }: { go(v: ServersView): void; nav: MonitoringPa
               <li key={row.key} className={s.row} data-state={row.tone === "bad" ? "nobody" : row.tone === "ok" ? "fixed" : "taken"}>
                 {id ? <button type="button" className={s.open} onClick={() => go({ page: "servers", server: id })}>{row.name}</button> : <span className={s.open} style={{ cursor: "default" }}>{row.name}</span>}
                 <p className={s.meta}>
-                  {row.source}, processor {percent(row.cpu)}, memory {percent(row.memory)}, fullest disk {percent(row.disk)}, load {load(row.load)}
+                  <span className={s.pill}>{row.source}</span> processor {percent(row.cpu)}, memory {percent(row.memory)}, fullest disk {percent(row.disk)}, load {load(row.load)}
                 </p>
                 <div className={s.side}>
                   {link && <Links p={link} nav={nav} />}

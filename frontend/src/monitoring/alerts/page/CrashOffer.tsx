@@ -1,6 +1,7 @@
 // One offer over the rules: a project whose metrics tell of crashing pods, and no rule that reads
 // them. It only opens the rule form, filled in; nothing is made until the person saves it.
 import { useQueries } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useCan } from "../../../api/useCan";
 import { useGroups, useProjects } from "../../api/hooks";
 import type { ProjectOut } from "../../api/types";
@@ -36,8 +37,10 @@ export function CrashOffer({ rules, preferred, onReview }: {
       // shortcut: the first 10 sources are asked, raise when an install has more unwatched ones than that
       .slice(0, 10)
     : [];
+  // One source at a time, the project in view first: the next is asked only when the last said no.
+  const [asked, setAsked] = useState(1);
   const found = useQueries({
-    queries: candidates.map(({ project, source }) => ({
+    queries: candidates.slice(0, asked).map(({ project, source }) => ({
       queryKey: ["monitoring", "crashMetrics", project.id, source],
       queryFn: ({ signal }: { signal: AbortSignal }) => {
         const end = Math.floor(Date.now() / 1000);
@@ -47,7 +50,10 @@ export function CrashOffer({ rules, preferred, onReview }: {
       retry: false,
     })),
   });
-  const hit = candidates.find((_, i) => (found[i].data?.values.length ?? 0) > 0);
+  const settled = found.length > 0 && found.every((q) => !q.isPending);
+  const more = settled && !found.some((q) => (q.data?.values.length ?? 0) > 0) && asked < candidates.length;
+  useEffect(() => { if (more) setAsked((n) => n + 1); }, [more, asked]);
+  const hit = candidates.find((_, i) => (found[i]?.data?.values.length ?? 0) > 0);
   if (!hit) return null;
   const { project, source } = hit;
 

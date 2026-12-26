@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SignedIn } from "../../api/session";
@@ -61,8 +61,9 @@ describe("Servers page", () => {
   it("lists the same machine from both ways as two rows, each with its source and no warning", async () => {
     setup("viewer", { servers: [own()], sources: [source("Prod", [prom("shop-1")]), source("Staging", [])] });
     expect(await screen.findAllByText("shop-1")).toHaveLength(2);
-    expect(screen.getByText(/^Reports itself,/)).toBeTruthy();
-    expect(screen.getByText(/^Prod,/)).toBeTruthy();
+    const list = within(screen.getByRole("list", { name: "Servers" }));
+    expect(list.getByText("Reports itself")).toBeTruthy();
+    expect(list.getByText("Prod")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -98,6 +99,15 @@ describe("Servers page", () => {
 });
 
 describe("Add a server and its key", () => {
+  it("says before the form that no public address is saved, and does not send", async () => {
+    const { calls } = setup("operator", { view: { page: "servers", add: true }, routes: { "GET /api/hub/address": () => json({ address: null, effective: "http://127.0.0.1:8091", needs_https: false }) } });
+    await userEvent.click(screen.getByRole("button", { name: "Install a small program" }));
+    expect((await screen.findByRole("link", { name: /Save the public address in Settings/ })).getAttribute("href")).toBe("#/settings/address");
+    await userEvent.type(screen.getByLabelText("Name of the server"), "shop-1");
+    await userEvent.click(screen.getByRole("button", { name: "Add and show the commands" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
   it("shows the key once and then goes to the server, which offers a new key", async () => {
     const created = { ...own({ state: "waiting", latest: {} }), key: "k-secret-1", commands: ["curl one", "run two"] };
     const { navigate, calls } = setup("operator", { view: { page: "servers", add: true }, routes: { "POST /api/monitoring/servers": () => json(created, 201) } });

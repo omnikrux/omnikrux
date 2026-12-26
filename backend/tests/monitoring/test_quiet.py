@@ -255,7 +255,11 @@ async def test_the_alert_list_says_which_window_keeps_it_quiet(monitoring_app, l
     http, app, _, rule = await setup(monitoring_app, linked_project, hub=hub)
     await fire_in(app, rule, name)
     [firing] = (await http.get("/api/monitoring/alerts/overview")).json()["firing"]
-    assert firing["silenced"] == 1 and firing["quiet"].startswith("Quiet: Patch night until ")
+    assert (
+        firing["silenced"] == 1
+        and firing["quiet"] == "Quiet: Patch night"
+        and firing["quiet_until"]
+    )
 
 
 async def test_an_older_time_far_from_the_last_read_does_not_read_again(monitoring_app):
