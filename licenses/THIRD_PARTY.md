@@ -2,9 +2,9 @@
 
 OmniKrux itself is AGPL-3.0-only. Each OmniKrux image also holds programs made by others. They are separate programs that sit in the same image, and each keeps its own licence. This file names them, says where their source is, and says where their licence text is in the image. It is installed in every image at `/usr/share/licenses/omnikrux/THIRD_PARTY.md`.
 
-## Downloaded tools and charts
+## Bundled tools and charts
 
-Each tool is downloaded from its upstream release at the exact version below and checked against a pinned SHA-256 (see the `Dockerfile`). Nothing is changed. The source of each is the tag named in the link.
+The charts and pip are downloaded from their upstream release at the exact version below and checked against a pinned SHA-256. Helm, OpenTofu, Trivy, cosign and the Kyverno CLI are built from their upstream source at the exact commit of the tag below (see the `Dockerfile`): their own code is not changed, and some of the Go libraries they use are raised to versions with security fixes. The source of each is the tag named in the link.
 
 | Tool | Version | Licence | Source at that version | Image | Licence text in the image |
 |---|---|---|---|---|---|
@@ -18,7 +18,7 @@ Each tool is downloaded from its upstream release at the exact version below and
 | cosign | 3.1.6 | Apache-2.0 | https://github.com/sigstore/cosign/tree/v3.1.6 | secops | `/usr/share/licenses/omnikrux/cosign/LICENSE` |
 | Kyverno CLI | 1.19.2 | Apache-2.0 | https://github.com/kyverno/kyverno/tree/v1.19.2 | secops | `/usr/share/licenses/kyverno/LICENSE` |
 
-The OpenTofu source above is the exact source of the binary in the image, for MPL-2.0 section 3.2.
+The OpenTofu source above is the source of the binary in the image, for MPL-2.0 section 3.2. The raised library versions are named in the `Dockerfile` of this OmniKrux release, at https://github.com/omnikrux/omnikrux, and their sources are in the Go module proxy, https://proxy.golang.org.
 
 The Security app also ships the Kyverno policy library with its own `LICENSE` and `NOTICE` files in `omnikrux/secops/kyverno/`.
 

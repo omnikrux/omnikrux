@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Put the pinned Helm and the monitoring chart archives in .tools/ for running OmniKrux outside
-# its image (the image ships them). The chart pins and the Linux Helm sums are read from the
-# Dockerfile's monitoring-tools stage; Helm for this host comes from get.helm.sh. Every file is
+# its image (the image ships them). The Helm version and the chart pins are read from the
+# Dockerfile's monitoring-tools stage; Helm for this host is the official build from get.helm.sh
+# (the image builds its own from source). Every file is
 # checked against its SHA-256 before anything is installed. Safe to re-run: files that already
 # match are kept.
 set -euo pipefail
@@ -34,13 +35,12 @@ KPS_CHART_SHA256="$(pin KPS_CHART_SHA256)"
 LOKI_CHART_SHA256="$(pin LOKI_CHART_SHA256)"
 ALLOY_CHART_SHA256="$(pin ALLOY_CHART_SHA256)"
 
-# Helm for the host. The Windows sum is from
-# https://get.helm.sh/helm-v4.3.2-windows-amd64.zip.sha256sum; the Linux sums are the image's.
+# Helm for the host, the sums from https://get.helm.sh/helm-v4.3.2-<os>-<arch>.<zip|tar.gz>.sha256sum.
 # A host without a sum here stops with a pointer to the release's .sha256sum file.
 HELM_DEV_VERSION="4.3.2"
 HELM_DEV_SHA256_windows_amd64=77c5c782aaef1abbfafe75b88412d2b6df8e4a36d14522273397f0d02c6ecc29
-HELM_DEV_SHA256_linux_amd64="$(pin HELM_AMD64_SHA256)"
-HELM_DEV_SHA256_linux_arm64="$(pin HELM_ARM64_SHA256)"
+HELM_DEV_SHA256_linux_amd64=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+HELM_DEV_SHA256_linux_arm64=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0
 HELM_DEV_SHA256_darwin_arm64=""
 
 case "$(uname -s)" in
@@ -63,7 +63,7 @@ else
 fi
 sum_var="HELM_DEV_SHA256_${os}_${arch}"
 helm_sha="${!sum_var:-}"
-if [ "$HELM_VERSION" != "$HELM_DEV_VERSION" ] && [ "$os" != linux ]; then
+if [ "$HELM_VERSION" != "$HELM_DEV_VERSION" ]; then
   echo "The Dockerfile pins Helm $HELM_VERSION and this script's $sum_var is for $HELM_DEV_VERSION. Update $sum_var from https://get.helm.sh/$helm_archive.sha256sum; nothing was installed." >&2
   exit 1
 fi
