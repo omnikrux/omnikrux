@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { useNow } from "../../hooks/useNow";
-import type { Condition, ContainerInfo, EnvVar, Link, OwnerRef, PodDescribe, Volume } from "../../api/types";
+import type { Condition, ContainerInfo, EnvVar, EventInfo, Link, OwnerRef, PodDescribe, Volume } from "../../api/types";
 import { LinkButton } from "../navigation/navigation";
 import { formatAge } from "../territories/model";
 import { Status } from "../territories/Status";
@@ -274,6 +274,9 @@ function ContainerCard({ c, kind, now, onLink, onContainerLogs, onContainerShell
  * `onNodeShell` / `onOwnerLogs` add "Node shell" by the node and "All pods' logs" by the owner;
  * `onLink` makes the owner, node, service account, env sources and volumes links.
  */
+/** In the pod's details the events read as a story: newest first, the ones without a time last. */
+const newestFirst = (events: EventInfo[]) => [...events].sort((a, b) => (b.last_seen ? Date.parse(b.last_seen) : -Infinity) - (a.last_seen ? Date.parse(a.last_seen) : -Infinity));
+
 export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink, onContainerLogs, onContainerShell, shellOff }: { data: PodDescribe } & Actions) {
   const now = useNow(60_000);
   const containers: [ContainerInfo, ContainerKind][] = [
@@ -294,7 +297,7 @@ export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink, onContain
       </section>
       <section className={s.col} aria-label="Events">
         <h5 className={s.h}>Events</h5>
-        <EventsTable events={data.events} error={data.events_error} view={JSON.stringify([data.pod.namespace, data.pod.name])} />
+        <EventsTable events={newestFirst(data.events)} error={data.events_error} view={JSON.stringify([data.pod.namespace, data.pod.name])} />
       </section>
     </div>
   );
