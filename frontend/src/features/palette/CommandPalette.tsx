@@ -164,14 +164,14 @@ export function CommandPalette({
     if (saving.current) return; // Enter pressed twice saves one task
     saving.current = true;
     setProblem(null);
-    postJson<{ id: string }>("/api/calendar/tasks", { title: quick.title, due_date: quick.due, label: null, notes: "", steps: [], ...(me?.kind === "user" && { owner_id: me.id }) })
-      .then((t) => { setSaved({ id: t.id }); setQuery(""); }, (e) => setProblem(`The task was not saved: ${failure(e)}`))
+    postJson<{ id: string }>("/api/calendar/tasks", { title: quick.title, due_date: quick.due, label: null, notes: "", steps: [], ...(me?.kind === "user" && me.method !== "break_glass" && { owner_id: me.id }) })
+      .then((t) => { setSaved({ id: t.id }); setQuery((now) => (now === query ? "" : now)); }, (e) => setProblem(`The task was not saved: ${failure(e)}`))
       .finally(() => { saving.current = false; });
-  } }] : [], [quick, me]);
+  } }] : [], [quick, me, query]);
   const pool = useMemo(() => (kindsOnly ? commands.filter((c) => KIND_GROUPS.has(c.group)) : commands), [kindsOnly, commands]);
   const ranked = useMemo(() => rankCommands(split.q, pool), [split.q, pool]);
   // What the other apps found is already matched by them; it follows the palette's own matches.
-  const across = useAcrossSearch(split.q, !kindsOnly);
+  const across = useAcrossSearch(split.q, !kindsOnly && !taskWords);
   const sections = useMemo(() => inGroups([...quickCommand, ...ranked, ...across.commands]), [quickCommand, ranked, across.commands]);
   const ordered = useMemo(() => sections.flatMap(([, cmds]) => cmds), [sections]);
   const at = ordered.length === 0 ? -1 : Math.min(active, ordered.length - 1);
@@ -222,6 +222,7 @@ export function CommandPalette({
     } else if (e.key === "Enter") {
       if (e.nativeEvent.isComposing) return; // Enter confirms an IME composition, it is not "run"
       e.preventDefault();
+      if (saved || (taskWords && !quick)) return; // a task was just added, or its date reader is not here yet
       run(ordered[at]);
     } else if (e.key === "Tab") {
       e.preventDefault();

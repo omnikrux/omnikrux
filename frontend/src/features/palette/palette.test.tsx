@@ -392,7 +392,7 @@ describe("a task from the search box", () => {
     answer(() => json({ id: "t_1" }));
     open();
     type("task call bank fri");
-    expect(await screen.findByText(/^Add task: call bank, \w+day \d+ \w+$/)).toBeTruthy();
+    expect(await screen.findByText(/^Add task: call bank, \w+day \d+ \w+( \d{4})?$/)).toBeTruthy();
     fireEvent.keyDown(input(), { key: "Enter" });
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(await screen.findByText(/Task added/)).toBeTruthy();
@@ -400,6 +400,17 @@ describe("a task from the search box", () => {
     expect(posts[0].url).toBe("/api/calendar/tasks");
     expect(posts[0].body).toMatchObject({ title: "call bank", due_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
     expect(screen.getByRole("link", { name: "Open it" }).getAttribute("href")).toBe("#/calendar/task/t_1");
+  });
+  it("does nothing on an Enter after the task was added", async () => {
+    answer(() => json({ id: "t_1" }));
+    open();
+    type("task call bank");
+    await screen.findByText("Add task: call bank, No date");
+    fireEvent.keyDown(input(), { key: "Enter" });
+    await screen.findByText(/Task added/);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(screen.getByText(/Task added/)).toBeTruthy();
+    expect(posts).toHaveLength(1);
   });
   it("says No date, and Tab keeps every word as the title", async () => {
     answer(() => json({ id: "t_2" }));

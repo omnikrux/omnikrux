@@ -21,9 +21,11 @@ export function readTask(text: string, now: Date, when: WhenReader, keepWords = 
   for (let n = keepWords ? 0 : Math.min(4, words.length - 1); n > 0; n--) {
     const day = when.parseWhen(words.slice(-n).join(" "), wall, wall, "date");
     if (day) {
-      const d = when.startOfDay(day);
+      let d = when.startOfDay(day);
+      // A day with no year that has passed is the next one's: typed in December, `3 jan` is next month.
+      if (d < when.startOfDay(wall) && !/\b\d{4}\b/.test(words.slice(-n).join(" "))) d = when.wall(d.getUTCFullYear() + 1, d.getUTCMonth() + 1, d.getUTCDate());
       return { title: words.slice(0, -n).join(" ").slice(0, TASK_TITLE_MAX), due: when.dayValue(d),
-        label: `${when.DAY_NAMES[d.getUTCDay()]} ${d.getUTCDate()} ${when.MONTH_NAMES[d.getUTCMonth()]}` };
+        label: `${when.DAY_NAMES[d.getUTCDay()]} ${d.getUTCDate()} ${when.MONTH_NAMES[d.getUTCMonth()]}${d.getUTCFullYear() === now.getFullYear() ? "" : ` ${d.getUTCFullYear()}`}` };
     }
   }
   return { title: words.join(" ").slice(0, TASK_TITLE_MAX), due: null, label: "No date" };

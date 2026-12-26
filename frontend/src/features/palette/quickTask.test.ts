@@ -7,7 +7,7 @@ const read = (t: string, keep = false) => readTask(t, NOW, when, keep);
 
 describe("readTask", () => {
   it("reads a date at the end, with its weekday", () => {
-    expect(read("task call bank fri")).toEqual({ title: "call bank", due: "2027-01-01", label: "Friday 1 January" });
+    expect(read("task call bank fri")).toEqual({ title: "call bank", due: "2027-01-01", label: "Friday 1 January 2027" });
   });
   it("saves no date when there is none", () => {
     expect(read("task call bank")).toEqual({ title: "call bank", due: null, label: "No date" });
@@ -15,7 +15,8 @@ describe("readTask", () => {
   it("reads only a tail that is one whole date", () => {
     expect(read("task buy sun cream")?.due).toBeNull();
     expect(read("task meet at 3 may street")?.due).toBeNull();
-    expect(read("task pay rent 3 jan")).toMatchObject({ title: "pay rent", due: "2026-01-03" });
+    expect(read("task pay rent 3 jan")).toMatchObject({ title: "pay rent", due: "2027-01-03", label: "Sunday 3 January 2027" });
+    expect(read("task pay rent 3 jan 2026")?.due).toBe("2026-01-03"); // a year typed is kept
   });
   it("keeps at least one word as the title, and Tab keeps them all", () => {
     expect(read("task fri")).toEqual({ title: "fri", due: null, label: "No date" });
