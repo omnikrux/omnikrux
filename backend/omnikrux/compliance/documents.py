@@ -296,6 +296,7 @@ RECORDS = (
         "supplier", "Supplier register", "SUP-1 SUP-2 SUP-3 SUP-4", "Who handles our data or systems.",
         _f("title*", "Supplier"), _f("service*:long", "What they do"), _f("data:long", "Data they get"),
         _f("owner:person", "Owner"), _level("risk", "Risk"), _f("reviewed:date", "Last reviewed"),
+        _f("review_due:date", "Next review"),
     ),
     _kind(
         "audit-period", "Audit periods", "GOV-1",

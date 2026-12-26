@@ -87,7 +87,9 @@ function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", title 
 }
 
 // What a row says about a record before it is opened.
-const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner"];
+const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner", "review_due"];
+/** Vendors: the soonest review first, those without a date last. */
+export const byReview = (a: Rec, b: Rec) => (a.fields.review_due || "9999").localeCompare(b.fields.review_due || "9999");
 
 /** A risk's rating is likelihood times impact, as the lede promises. */
 const LEVEL = ["low", "medium", "high"];
@@ -108,12 +110,12 @@ function RecordList({ kind }: { kind: RecordKind }) {
     <>
       <p className={s.lede}>{kind.hint}</p>
       <Load q={q} what={kind.title}>{() => kept.rows.length === 0 ? <p className={s.empty}>Nothing here yet.{operator && " Add the first one below."}</p> : (
-        <ul className={s.list}>{(kind.id === "risk" ? [...kept.rows].sort(byRating) : kept.rows).map(r => {
+        <ul className={s.list}>{(kind.id === "risk" ? [...kept.rows].sort(byRating) : kind.id === "supplier" ? [...kept.rows].sort(byReview) : kept.rows).map(r => {
           const status = r.fields.status ?? r.fields.result;
           const risk = kind.id === "risk";
           const glance = risk ? [status && cap(status), r.fields.owner && `Owner: ${r.fields.owner}`, r.fields.treatment && `Treatment: ${cap(r.fields.treatment)}`, r.fields.due && `Due ${day(r.fields.due)}`].filter(Boolean).join(", ")
             : kind.fields.filter(f => AT_A_GLANCE.includes(f.name) && r.fields[f.name]).map(f => `${f.label}: ${shown(f.type, r.fields[f.name])}`).join(", ");
-          const late = risk && status !== "closed" && !!r.fields.due && r.fields.due < inDays(0);
+          const late = (risk && status !== "closed" && !!r.fields.due && r.fields.due < inDays(0)) || (kind.id === "supplier" && !!r.fields.review_due && r.fields.review_due < inDays(0));
           const [word, tone] = RATING(score(r));
           return (
             <li key={r.id} onChange={() => kept.typed(r.id)}>
@@ -536,10 +538,11 @@ function Coverage({ id, framework, library }: { id: string; framework: string; l
 const DUE_GROUPS = [["overdue", "Overdue"], ["soon", "Due soon"], ["later", "Later"], ["none", "No date"]] as const;
 
 /** Training and the tasks with this person's name, grouped by how near the date is. Each says what kind it is. */
-function Work({ training, tasks, busy, done }: { training: MyTasks["training"]; tasks: MyTasks["tasks"]; busy: boolean; done: (id: string) => void }) {
+function Work({ training, tasks, late, busy, done }: { training: MyTasks["training"]; tasks: MyTasks["tasks"]; late: NonNullable<MyTasks["late"]>; busy: boolean; done: (id: string) => void }) {
   const viewer = useCan("compliance", "viewer");
   const rows = [
     ...training.filter(t => !t.done).map(t => ({ key: `t${t.id}`, kind: "Training" as const, title: t.title, due: t.due ?? null, note: t.link, id: t.id, check: null as string | null, target: null as string | null })),
+    ...late.map(t => ({ key: t.id, kind: "Review" as const, title: t.title, due: t.due, note: undefined, id: t.id, check: null as string | null, target: t.link as string | null })),
     ...tasks.map(t => ({ key: `k${t.id}`, kind: "Task" as const, title: t.title, due: t.due, note: undefined, id: t.id, check: t.check, target: t.target })),
   ];
   const finished = training.filter(t => t.done);
@@ -547,7 +550,7 @@ function Work({ training, tasks, busy, done }: { training: MyTasks["training"]; 
     {DUE_GROUPS.map(([g, name]) => { const list = rows.filter(x => dueGroup(x.due) === g).sort((a, b) => (a.due ?? "").localeCompare(b.due ?? "")); return list.length > 0 && (
       <div key={g} className={s.group}><h3>{name}<span>{list.length}</span></h3><ul className={s.list}>{list.map(x => (
         <li key={x.key} className={s.risk}>
-          <div><span className={s.kind}>{x.kind}</span> {x.kind === "Task" ? <a href={taskHash(x.id)}><b>{x.title}</b></a> : <b>{x.title}</b>}
+          <div><span className={s.kind}>{x.kind}</span> {x.kind === "Task" ? <a href={taskHash(x.id)}><b>{x.title}</b></a> : x.kind === "Review" ? <a href={x.target!}><b>{x.title}</b></a> : <b>{x.title}</b>}
             {x.note && <p>{/^https?:\/\//.test(x.note) ? <a href={x.note} target="_blank" rel="noreferrer">{x.note}</a> : x.note}</p>}
             <div className={s.hint} data-late={g === "overdue" || undefined}>{!x.due ? "No date." : g === "overdue" ? `${since(x.due)}.` : `Due ${day(x.due)}.`}</div></div>
           {x.kind === "Training" ? <button type="button" className={s.btn} disabled={busy} onClick={() => done(x.id)}>I did this training</button>
@@ -592,7 +595,8 @@ export function Mine() {
       {everyone && manage ? <Everyones /> : <>
       <Load q={q} what="Your tasks">{() => {
         const { policies, training, tasks } = q.data!;
-        const open = policies.filter(p => !p.accepted).length + training.filter(t => !t.done).length + tasks.length
+        const late = q.data!.late ?? [];
+        const open = policies.filter(p => !p.accepted).length + training.filter(t => !t.done).length + tasks.length + late.length
           + (reviews.data ?? []).reduce((n, r) => n + r.rows.filter(i => !i.decision && i.mine !== false).length, 0);
         return <>
           <p className={s.lede}>{open === 0 ? "Nothing is waiting for you." : `${open} ${open === 1 ? "thing is" : "things are"} waiting for you.`}</p>
@@ -606,7 +610,7 @@ export function Mine() {
               </div>
             </details></li>
           ))}</ul></div>}
-          <Work training={training} tasks={tasks} busy={accept.isPending} done={id => accept.mutate({ item: `training:${id}`, version: 1 })} />
+          <Work training={training} tasks={tasks} late={late} busy={accept.isPending} done={id => accept.mutate({ item: `training:${id}`, version: 1 })} />
           <Failed error={reviews.error} />
           <MyReviews />
         </>;

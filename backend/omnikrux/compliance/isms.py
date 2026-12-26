@@ -4,7 +4,7 @@ Admins publish and delete. No audit record, no change."""
 
 import hashlib
 import re
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Annotated
 from urllib.parse import quote
@@ -663,7 +663,7 @@ def record_date(r: Record) -> date:
     """The day a record speaks of: its kind's first date field (not a due date), else when it
     was made."""
     for f in KINDS[r.kind].fields:
-        if f.type == "date" and f.name != "due" and f.name in r.fields:
+        if f.type == "date" and f.name not in ("due", "review_due") and f.name in r.fields:
             return date.fromisoformat(r.fields[f.name])
     return utc(r.created_at).date()
 
@@ -721,6 +721,39 @@ async def coverage(period: str, request: Request) -> dict:
     return {"period": _record(row), "controls": counts}
 
 
+# Reviews that are late
+
+
+@dataclass
+class LateReview:
+    """A vendor or policy review past its date; `owner` and `owner_id` read like a task's."""
+
+    key: str
+    title: str
+    due: date
+    owner: str | None
+    owner_id: str | None
+    link: str
+
+
+async def late_reviews(session, today: date) -> list[LateReview]:
+    """Overdue vendor reviews and overdue policy reviews, oldest first."""
+    out = []
+    for r in await session.scalars(select(Record).where(Record.kind == "supplier")):
+        due = r.fields.get("review_due")
+        if due and due < today.isoformat():
+            out.append(LateReview(f"review-vendor:{r.id}", f"Review vendor {r.fields['title']}",
+                                  date.fromisoformat(due), r.fields.get("owner"), None,
+                                  "#/compliance/records"))  # fmt: skip
+    docs, rows = await all_policies(session)
+    for row in rows.values():
+        if row.review_due and row.review_due < today and row.id in docs:
+            out.append(LateReview(f"review-policy:{row.id}", f"Review policy {docs[row.id].title}",
+                                  row.review_due, row.owner, row.owner_id,
+                                  f"#/compliance/policies/{row.id}"))  # fmt: skip
+    return sorted(out, key=lambda x: x.due)
+
+
 # My tasks
 
 
@@ -771,6 +804,11 @@ async def my_tasks(request: Request) -> dict:
                 }
                 for t in open_tasks
                 if mine_task(t, who)
+            ],
+            "late": [
+                {"id": r.key, "title": r.title, "due": r.due.isoformat(), "link": r.link}
+                for r in await late_reviews(session, request.app.state.clock().date())
+                if mine_task(r, who)
             ],
         }
 

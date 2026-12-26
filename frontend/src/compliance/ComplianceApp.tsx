@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { failure } from "../api/http";
 import { useMe } from "../api/session";
 import { useCan } from "../api/useCan";
-import { useLibrary, useProcess, type Control, type Library } from "./api";
+import { useFrameworks, useLibrary, useProcess, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
 import { Audits, ControlDocuments, Evidence, ISO_THEMES, Mine, Policies, Records, Soa } from "./Isms";
 import { ControlEvidence, controlHash, Overview, ownerDue, Risks, ScanPage } from "./Process";
@@ -11,13 +11,14 @@ import { ControlStatus, controlState, stateWord } from "./Readiness";
 import { useInstalled } from "../features/shell/installedApps";
 import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
 import { Access, ACCESS, ACCESS_TITLE } from "./Access";
+import { FrameworkPage, Frameworks } from "./Frameworks";
 import { TaskPage } from "./TaskPage";
 import { PageTabs, type TabGroup, type TabPage } from "../design/PageTabs";
 
 type Framework = "all" | "iso" | "soc2";
 const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All controls" }, { id: "iso", label: "ISO 27001" }, { id: "soc2", label: "SOC 2" }];
 
-const PLAIN = ["mine", "task", "risks", "policies", "records", "soa", "evidence", "audits", ...SECURITY, SUMMARY, ...ACCESS] as const;
+const PLAIN = ["mine", "task", "risks", "policies", "records", "soa", "evidence", "audits", "frameworks", ...SECURITY, SUMMARY, ...ACCESS] as const;
 type Page = { page: "overview" | "controls" | (typeof PLAIN)[number]; id?: string } | { page: "control" | "scan"; id: string };
 function pageOf(hash: string): Page {
   const m = /^#\/compliance\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
@@ -73,7 +74,7 @@ function Full() {
   const groups: TabGroup[] = [
     { name: "Overview", pages: [link("overview", "Overview")] },
     { name: "Work", pages: [link("mine", "My tasks"), link("risks", "Risks"), link("records", "Records"), link("audits", "Audits")] },
-    { name: "Library", pages: [link("controls", "Controls", library.data?.controls.length), link("policies", "Policies"), link("soa", "Applicability"), link("evidence", "Evidence")] },
+    { name: "Library", pages: [link("controls", "Controls", library.data?.controls.length), link("policies", "Policies"), link("soa", "Applicability"), link("frameworks", "Own frameworks"), link("evidence", "Evidence")] },
     { name: "Security findings", pages: [...(summary ? [link(SUMMARY, "Summary")] : []), ...SECURITY.filter(p => p !== "cloud" || installed.has("infra")).map(p => link(p, SECURITY_TITLE[p]))] },
     ...(auditor || operator ? [{ name: "Who has access", pages: ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => link(p, ACCESS_TITLE[p])) }] : []),
   ];
@@ -84,7 +85,7 @@ function Full() {
         <PageTabs label="Compliance sections" current={at.page === "scan" ? "overview" : at.page === "control" ? "controls" : at.page === "task" ? "mine" : at.page} groups={groups} />
         <div className={s.main}>
           {at.page === "overview" ? <Overview /> : at.page === "risks" ? <><Records title="Risks" only={id => id === "risk"} /><Risks /></>
-            : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies key={at.id} open={at.id} /> : at.page === "mine" ? <Mine /> : at.page === "task" ? <TaskPage id={at.id ?? ""} />
+            : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies key={at.id} open={at.id} /> : at.page === "frameworks" ? (at.id ? <FrameworkPage key={at.id} id={at.id} /> : <Frameworks />) : at.page === "mine" ? <Mine /> : at.page === "task" ? <TaskPage id={at.id ?? ""} />
             : at.page === "scan" ? <ScanPage id={at.id} /> : isSecurity(at.page) ? <Security page={at.page} /> : isAccess(at.page) ? <Access page={at.page} /> : library.isError ? (
             <div className={s.alert} role="alert"><div><b>The controls could not be loaded</b>{failure(library.error)}</div><button type="button" className={s.btn} onClick={() => void library.refetch()}>Try again</button></div>
           ) : !library.data ? (
@@ -113,6 +114,7 @@ function Controls({ library }: { library: Library }) {
   const q = text.trim().toLowerCase().replace(/^a\.\s*/, "");
   const [open, setOpen] = useState(false);
   const process = useProcess();
+  const own = useFrameworks();
   const state = (id: string) => process.data?.scan ? controlState(process.data, id) : undefined;
   const { iso27001: iso, soc2 } = library.frameworks;
   // Which neutral controls cover each framework id.
@@ -149,6 +151,7 @@ function Controls({ library }: { library: Library }) {
         <h2 id="cmp-controls">Controls</h2>
         <div className={s.chips} role="group" aria-label="Framework">
           {FRAMEWORKS.map(f => <button key={f.id} type="button" className={s.chip} aria-pressed={fw === f.id} onClick={() => setFw(f.id)}>{f.label}</button>)}
+          {own.data?.map(f => <a key={f.id} className={s.chip} href={`#/compliance/frameworks/${f.id}`}>{f.title}</a>)}
         </div>
         {fw === "all" && !!process.data?.scan && <button type="button" className={s.btn} aria-pressed={open} onClick={() => setOpen(!open)}>With open issues</button>}
         <label className={s.search}><span className={s.sr}>Find a control</span>
