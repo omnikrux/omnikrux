@@ -36,6 +36,8 @@ internal = APIRouter(prefix="/internal", include_in_schema=False)
 KEEP_DAYS = 90
 KEEP_ROWS = 200_000
 KEEP_ROWS_PER_PLACE = 50_000
+KEEP_BYTES_PER_PLACE = 50_000_000  # of what changed: a row can hold 14 KB
+KEEP_SPANS_PER_PLACE = 5_000  # a cluster that comes and goes all day
 KEEP_EVERY = 3600  # seconds between two clean-ups
 SILENT = timedelta(minutes=5)  # a watched place not reported for longer has a gap up to now
 CLOCK_SLACK = timedelta(minutes=5)  # how far an app's clock may run ahead of the hub's
@@ -189,18 +191,25 @@ async def clean_changes(sessionmaker: async_sessionmaker[AsyncSession]) -> None:
     async with sessionmaker() as session:
         await session.execute(delete(SeenChange).where(SeenChange.at < oldest))
         await session.execute(delete(WatchSpan).where(WatchSpan.until < oldest))
-        full = await session.execute(
-            select(SeenChange.app, SeenChange.place_id)
-            .group_by(SeenChange.app, SeenChange.place_id)
-            .having(func.count() > KEEP_ROWS_PER_PLACE)
+        newest = func.row_number().over(
+            partition_by=(WatchSpan.app, WatchSpan.place_id),
+            order_by=(WatchSpan.until.desc(), WatchSpan.id.desc()),
         )
-        for app, place_id in full.all():
-            await _cut(
-                session,
-                KEEP_ROWS_PER_PLACE,
-                SeenChange.app == app,
-                SeenChange.place_id == place_id,
-            )
+        ranked = select(WatchSpan.id, newest.label("newest")).subquery()
+        spans = select(ranked.c.id).where(ranked.c.newest > KEEP_SPANS_PER_PLACE)
+        await session.execute(delete(WatchSpan).where(WatchSpan.id.in_(spans)))
+        sizes = await session.execute(
+            select(
+                SeenChange.app,
+                SeenChange.place_id,
+                func.count(),
+                func.sum(func.length(SeenChange.what)),
+            ).group_by(SeenChange.app, SeenChange.place_id)
+        )
+        for app, place_id, rows, size in sizes.all():
+            keep = min(KEEP_ROWS_PER_PLACE, rows * KEEP_BYTES_PER_PLACE // size)
+            if keep < rows:
+                await _cut(session, keep, SeenChange.app == app, SeenChange.place_id == place_id)
         await _cut(session, KEEP_ROWS)
         await session.commit()
 
@@ -322,7 +331,7 @@ def _owner(since: datetime, until: datetime) -> ColumnElement[int | None]:
             AuditRecord.action.in_(KUBE_CHANGES),
             AuditRecord.started_at >= since,
             AuditRecord.started_at < until,
-            # For the index only. shortcut: a record that ran for over a day does not take the
+            # For the index on name and time. shortcut: a record that ran for over a day does not take the
             # changes seen after its first day; raise it if an action ever runs that long.
             AuditRecord.started_at.between(
                 _shifted(SeenChange.at, "-1 day"), _shifted(SeenChange.at, "+6 seconds")
@@ -330,8 +339,7 @@ def _owner(since: datetime, until: datetime) -> ColumnElement[int | None]:
             _shifted(AuditRecord.started_at, "-5 seconds") <= _shifted(SeenChange.at, "+0 seconds"),
             _shifted(func.coalesce(AuditRecord.finished_at, AuditRecord.started_at), "+60 seconds")
             >= _shifted(SeenChange.at, "+0 seconds"),
-            # `|| ''`: read by the time index above, one day of records and not a whole cluster's.
-            AuditRecord.cluster_id.concat("") == SeenChange.place_id,
+            AuditRecord.cluster_id == SeenChange.place_id,
             AuditRecord.namespace.is_not_distinct_from(SeenChange.namespace),
             AuditRecord.name == SeenChange.name,
             case(KINDS, value=AuditRecord.kind) == SeenChange.kind,
@@ -390,7 +398,10 @@ async def _places(
         select(
             WatchSpan,
             func.row_number()
-            .over(**each, order_by=(WatchSpan.until.desc(), WatchSpan.id.desc()))
+            .over(
+                **each,
+                order_by=(WatchSpan.until.desc(), WatchSpan.since.desc(), WatchSpan.id.desc()),
+            )
             .label("newest"),
             func.min(WatchSpan.since).over(**each).label("first"),
             func.max(WatchSpan.known_from).over(**each).label("known"),

@@ -14,7 +14,13 @@ from tests.clusters.test_kubeconfig import kc
 from tests.hub.test_my_tokens import person
 from tests.hub.test_read_tokens import bearer, read_token, refused
 
-NOW = datetime.now(UTC).replace(microsecond=123456)
+NOW = datetime.now(UTC)
+
+
+@pytest.fixture(autouse=True)
+def _now(monkeypatch):
+    """Now for each test: the module can be read long before it, in a full run."""
+    monkeypatch.setitem(globals(), "NOW", datetime.now(UTC).replace(microsecond=123456))
 
 
 def ago(**delta) -> datetime:
@@ -355,6 +361,25 @@ def test_a_noisy_place_loses_its_oldest_and_says_so(hub, clusters, monkeypatch):
     assert first == {noisy: ago(hours=3), quiet: ago(days=2)}
     stored(hub, place=noisy, since=ago(minutes=5))  # a new watch does not forget it
     assert when(read(hub, place=noisy)["places"][0]["first"]) == ago(hours=3)
+
+
+def test_long_changes_and_very_many_watches_do_not_fill_the_disk(hub, clusters, monkeypatch):
+    here, there = clusters
+    monkeypatch.setattr(store, "KEEP_BYTES_PER_PLACE", 1_400)
+    monkeypatch.setattr(store, "KEEP_SPANS_PER_PLACE", 2)
+    for place in clusters:
+        for days in (4, 3, 2):
+            stored(hub, place=place, since=ago(days=days), at=ago(days=days, hours=-1))
+    long = [row(f"n{i}", ago(hours=i), here) for i in range(1, 5)]
+    for one in long:
+        one.what = [{"field": "image", "before": "x" * 300, "after": "y" * 300}]
+    add(hub, *long, *(row(f"s{i}", ago(hours=i), there) for i in range(1, 5)))
+    hub.run(store.clean_changes(hub.app.state.sessionmaker))
+    assert names(read(hub, place=here)) == ["n1", "n2"]
+    assert len(names(read(hub, place=there))) == 4
+    assert count(hub, WatchSpan) == 4
+    first = {p["id"]: when(p["first"]) for p in read(hub)["places"]}
+    assert first == {here: ago(hours=2), there: ago(days=3)}
 
 
 def test_the_whole_store_has_a_limit(hub, clusters, monkeypatch):

@@ -33,6 +33,8 @@ def upgrade() -> None:
     )
     op.create_index("ix_hub_seen_changes_at", "hub_seen_changes", ["at"])
     op.create_index("ix_hub_seen_changes_place_id_at", "hub_seen_changes", ["place_id", "at"])
+    # A seen change looks for the audit record of its object.
+    op.create_index("ix_audit_name_started_at", "audit", ["name", "started_at"])
     op.create_table(
         "hub_watch_spans",
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -52,4 +54,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("hub_watch_spans")
+    op.drop_index("ix_audit_name_started_at", "audit")
     op.drop_table("hub_seen_changes")
