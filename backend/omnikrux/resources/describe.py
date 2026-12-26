@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from omnikrux.resources.kind_rows import known_kind_key
 from omnikrux.resources.kinds import KINDS
 from omnikrux.resources.rows import BAD_WAITING, StatusClass, pod_status
+from omnikrux.resources.why import Why, why_pod
 
 DEFAULT_PROBE_PERIOD = 10
 PROBES = (
@@ -131,6 +132,7 @@ class PodDescribe(BaseModel):
     annotations: dict[str, str]
     events: list[EventInfo]
     events_error: str | None = None  # why `events` is empty when listing them failed
+    why: Why | None = None  # why it is not healthy; None for a healthy pod
 
 
 def conditions_of(obj: dict) -> list[Condition]:
@@ -168,6 +170,7 @@ def describe_pod(pod: dict, events: list[dict]) -> PodDescribe:
         labels=md.get("labels") or {},
         annotations=md.get("annotations") or {},
         events=group_events(events),
+        why=why_pod(pod, events),
     )
 
 

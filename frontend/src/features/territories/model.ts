@@ -271,8 +271,13 @@ function matchesText(row: ResourceRow, q: string): boolean {
   return false;
 }
 
+/** A Pod's cause is no column of the table, but it can be filtered on. */
+export function filterColumns(kind: Pick<KindInfo, "key" | "columns">): ColumnSpec[] {
+  return kind.key === "pods" ? [...kind.columns, { key: "cause", label: "Why", type: "status", width: "s" }] : kind.columns;
+}
+
 export function compileFilters(f: Filters, kind: Pick<KindInfo, "key" | "columns">, now: Date): (row: ResourceRow) => boolean {
-  const columns = compileColumnFilters(f.columns, kind.columns, now);
+  const columns = compileColumnFilters(f.columns, filterColumns(kind), now);
   const q = f.text.trim().toLowerCase();
   return row => matchesStatus(row, f.status, now, kind.key) && (f.namespace === null || row.namespace === f.namespace) && (q === "" || matchesText(row, q)) && columns(row);
 }
@@ -282,7 +287,7 @@ export function matchesFilter(row: ResourceRow, f: Filters, now: Date, kind: Pic
 
 /** Keep each independent filter that still shows a navigation target. */
 export function showingFilters(row: ResourceRow, f: Filters, kind: Pick<KindInfo, "key" | "columns">, now: Date): Filters {
-  const columns = compileColumnFilters(f.columns, kind.columns, now).matching(row);
+  const columns = compileColumnFilters(f.columns, filterColumns(kind), now).matching(row);
   const status = matchesStatus(row, f.status, now, kind.key) ? f.status : "all";
   const q = f.text.trim().toLowerCase();
   const text = q === "" || matchesText(row, q) ? f.text : "";

@@ -135,12 +135,13 @@ export function buildKit(): CodeMirrorKit {
   const base = [theme, highlight, yaml(), lineNumbers()];
 
   return {
-    mergeView(parent, before, after) {
+    mergeView(parent, before, after, wrap) {
       const side = (label: string) => [
         ...base,
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
         EditorView.contentAttributes.of({ "aria-label": label }),
+        ...(wrap ? [EditorView.lineWrapping] : []),
       ];
       const merge = new MergeView({
         a: { doc: before, extensions: side("Before") },

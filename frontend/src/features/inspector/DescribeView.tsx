@@ -5,6 +5,7 @@ import { LinkButton } from "../navigation/navigation";
 import { formatAge } from "../territories/model";
 import { Status } from "../territories/Status";
 import { EventsTable } from "./EventsTable";
+import { WhyBanner } from "./WhyBanner";
 import s from "./DescribeView.module.css";
 
 const UNKNOWN = "—";
@@ -277,7 +278,7 @@ function ContainerCard({ c, kind, now, onLink, onContainerLogs, onContainerShell
 /** In the pod's details the events read as a story: newest first, the ones without a time last. */
 const newestFirst = (events: EventInfo[]) => [...events].sort((a, b) => (b.last_seen ? Date.parse(b.last_seen) : -Infinity) - (a.last_seen ? Date.parse(a.last_seen) : -Infinity));
 
-export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink, onContainerLogs, onContainerShell, shellOff }: { data: PodDescribe } & Actions) {
+export function DescribeView({ data, clusterId, onEvents, onNodeShell, onOwnerLogs, onLink, onContainerLogs, onContainerShell, shellOff }: { data: PodDescribe; clusterId: string; onEvents?: () => void } & Actions) {
   const now = useNow(60_000);
   const containers: [ContainerInfo, ContainerKind][] = [
     ...data.init_containers.map((c): [ContainerInfo, ContainerKind] => [c, "init"]),
@@ -285,6 +286,8 @@ export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink, onContain
     ...data.ephemeral_containers.map((c): [ContainerInfo, ContainerKind] => [c, "ephemeral"]),
   ];
   return (
+    <>
+    {data.why && <WhyBanner why={data.why} clusterId={clusterId} namespace={data.pod.namespace} pod={data.pod.name} onLogs={onContainerLogs} onEvents={onEvents} />}
     <div className={s.desc}>
       <PodSection data={data} now={now} onNodeShell={onNodeShell} onOwnerLogs={onOwnerLogs} onLink={onLink} shellOff={shellOff} />
       <section className={s.col} aria-label="Containers">
@@ -300,5 +303,6 @@ export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink, onContain
         <EventsTable events={newestFirst(data.events)} error={data.events_error} view={JSON.stringify([data.pod.namespace, data.pod.name])} />
       </section>
     </div>
+    </>
   );
 }
