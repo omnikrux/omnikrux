@@ -38,7 +38,12 @@ REPORT_SECONDS = 60
 PROBE_SECONDS = 60
 PROBE_TIMEOUT = 15
 ASLEEP = timedelta(minutes=3)  # this long between two probes: nothing here was running
-HOLE = timedelta(minutes=2)  # a kind not heard for longer (a cluster sends a bookmark a minute)
+# A watch that ended by itself had sent everything until then. This short, a quiet one is not cut
+# by a proxy first, and it does not depend on bookmarks, which not every cluster sends in time.
+WATCH_SECONDS = 45
+# shortcut: a kind listed again after less than this is not named as unread, so what was made and
+# deleted in that time stays unknown; lower it if a minute ever matters.
+HOLE = timedelta(minutes=1)
 GATHER_SECONDS = 1  # changes made together go out in one report
 BASELINES = 2  # clusters read in full at once
 BASELINE_SECONDS = 600  # a cluster this slow lets the next one go first
@@ -74,6 +79,8 @@ WATCHED = [
     ("kustomize.toolkit.fluxcd.io", "kustomizations", "Kustomization"),
     ("helm.toolkit.fluxcd.io", "helmreleases", "HelmRelease"),
 ]
+
+NOTHING = "None of the resources in this cluster could be read with its login."
 
 Ident = tuple[str | None, str]  # namespace, name
 Change = dict
@@ -138,6 +145,9 @@ class _Source(KubeResourceSource):
             params = [*params, ("fieldSelector", SECRETS)]
         elif self._spec.plural in BIG:
             params = [(name, BIG_PAGE if name == "limit" else value) for name, value in params]
+        if ("watch", "true") in params:
+            timeout = (timeout[0], WATCH_SECONDS + 15)  # silent for longer: a dead connection
+            params = [(n, WATCH_SECONDS if n == "timeoutSeconds" else v) for n, v in params]
         return await super()._get(params, timeout, accept)
 
     async def _raise_for_status(self, resp, action: str) -> None:
@@ -222,9 +232,7 @@ class _Place:
                     await self._read(api, kind)
             if not any(kind.source for kind in self._kinds):
                 await self._probe(api)  # a cluster that went away meanwhile says so itself
-                raise CloudClusterUnavailable(
-                    "None of the resources in this cluster could be read with its login."
-                )
+                raise CloudClusterUnavailable(NOTHING)
             self._holes.clear()
             self._begin("watching", _now())
             async with asyncio.TaskGroup() as group:
@@ -256,7 +264,9 @@ class _Place:
         told, blind = self._told, self._blind()
         new = (blind | self._holes) - told
         self._holes.clear()
-        heard = (k.heard for k in self._kinds if not (k.absent or k.blind))
+        heard = [k.heard for k in self._kinds if not (k.absent or k.blind)]
+        if not heard:
+            raise CloudClusterUnavailable(NOTHING)
         until = max(self._sure, min(until, *heard))
         if new:
             heard = (kind.heard for kind in self._kinds if kind.label in new)

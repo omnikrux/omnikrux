@@ -31,6 +31,7 @@ def fast(monkeypatch):
     for name in ("LOOK_SECONDS", "REPORT_SECONDS", "PROBE_SECONDS", "MAX_WAIT", "REFUSED_SECONDS"):
         monkeypatch.setattr(change_watch, name, 0.05)
     monkeypatch.setattr(change_watch, "GATHER_SECONDS", 0)
+    monkeypatch.setattr(change_watch, "WATCH_SECONDS", 0.1)
 
 
 async def until(done, seconds: float = 5):
@@ -101,7 +102,6 @@ class World:
 @pytest.fixture
 def world(fake_api):
     fake_api.objects[DEPLOYMENTS][WEB] = deployment()
-    fake_api.bookmarks = 0.02
     return World(fake_api)
 
 
@@ -246,11 +246,11 @@ async def test_an_expired_watch_lists_again_and_says_between_when(world, heard, 
 
 
 async def test_a_silent_watch_covers_nothing_although_the_cluster_answers(world, heard, watch):
-    live(world.server, DEPLOYMENTS)
     watch.start()
     first = await heard.watching()
+    # A quiet cluster is covered on, also when it sends no bookmark.
     await until(lambda: heard.watch["at"] > first["at"])
-    world.server.bookmarks = None
+    world.server.hanging_groups.add("apps")
     seen = []
     for _ in range(2):  # the first time, what was on its way still counts
         asked = world.server.paths.count("/api")
@@ -479,6 +479,14 @@ async def test_a_login_that_reads_nothing_is_not_watching(world, heard, watch):
     watch.start()
     await until(lambda: heard.reports)
     assert heard.watch["state"] == "not_watching" and "None of the resources" in heard.watch["why"]
+
+
+async def test_a_login_that_can_read_nothing_any_more_says_so(world, heard, watch):
+    watch.start()
+    await heard.watching()
+    world.server.forbidden_kinds |= {r.key for r in world.server.resources}
+    await until(lambda: heard.watch["state"] == "not_watching")
+    assert "None of the resources" in heard.watch["why"]
 
 
 async def test_a_login_that_needs_a_person_says_so_in_the_app_s_words(world, heard, watch):
