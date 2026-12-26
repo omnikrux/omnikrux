@@ -46,12 +46,13 @@ function MonthlyMail() {
   );
 }
 
-export function UptimeView() {
+export function UptimeView({ back }: { back(): void }) {
   const [month, setMonth] = useState(thisMonth());
   const q = useUptime(month);
   return (
     <section className={v.view} aria-label="Uptime">
       <div className={v.head} style={{ flexWrap: "wrap" }}>
+        <button type="button" className={v.small} onClick={back}>Back</button>
         <h2 className={v.headTitle}>Uptime</h2>
         <span className={v.spacer} />
         <input type="month" aria-label="Month" value={month} max={thisMonth()} onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} />

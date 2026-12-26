@@ -127,7 +127,7 @@ export function ChecksTab({ view, write }: ChecksTabProps) {
   const [told, setTold] = useState<{ name: string; address: string } | null>(null);
   if (view.check) return <Details id={view.check} back={() => write({ check: null })} write={write} />;
 
-  if (shown === "uptime") return <><div className={v.head}><button type="button" className={v.small} onClick={() => setShown("list")}>Back</button></div><UptimeView /></>;
+  if (shown === "uptime") return <UptimeView back={() => setShown("list")} />;
   const now = Date.now();
   const items = list.data ?? [];
   let body;
