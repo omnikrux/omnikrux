@@ -82,4 +82,4 @@ Back up every app's volume on a schedule, keep the secret keys apart from the ba
 
 ## Updates
 
-OmniKrux is in early alpha: fixes go into the main branch and the next release of each app. Pull, rebuild the images (which also picks up newer pinned base images) and redeploy. Sync the host clock with NTP.
+OmniKrux is in early alpha: fixes go into the main branch and the next release of each app. With the [ready images](https://omnikrux.com/docs/user/getting-started#ready-images), set `OMNIKRUX_TAG` to the new release and redeploy. For Monitoring, Cloud and Security, which have none, or if you build from source, pull and rebuild the images (which also picks up newer pinned base images) and redeploy. If you build from a release through `OMNIKRUX_SOURCE`, change the tag there too. Sync the host clock with NTP.

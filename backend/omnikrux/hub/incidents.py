@@ -27,6 +27,7 @@ class EverybodyItem(BaseModel):
     until: AwareDatetime | None = None
     who: str | None = Field(default=None, max_length=200)
     what: str | None = Field(default=None, max_length=500)
+    recovered: bool = False
 
 
 class EverybodyAnswer(BaseModel):

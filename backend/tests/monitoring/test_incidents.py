@@ -147,7 +147,7 @@ async def test_primary_then_secondary_then_the_bell_and_then_it_stops(
     assert set(body) == {
         "id", "title", "state", "severity", "opened_at", "taken_by", "taken_at", "ok_since",
         "closed_at", "closed_by", "what", "rule_id", "target_id", "project_name", "by_hand",
-        "firing", "events", "instructions_url", "proof", "down_seconds",
+        "firing", "events", "instructions_url", "proof", "down_seconds", "link", "recovered",
     }  # fmt: skip
     assert (body["state"], body["firing"], body["by_hand"]) == ("nobody", True, False)
     assert set(body["events"][0]) == {"id", "at", "kind", "who", "text"}
@@ -331,6 +331,7 @@ async def test_back_to_ok_closes_by_itself_and_firing_again_opens_a_new_one(
     await w.tick(t0 + timedelta(minutes=33))
     closed = await services.incidents.get(first.id)
     assert closed.closed_at is not None and closed.holds is None
+    assert (await http.get(f"{API}/{first.id}")).json()["recovered"] is True
     assert await kinds(services, first.id) == [
         "fired",
         "told",
@@ -370,6 +371,7 @@ async def test_a_deleted_rule_writes_a_line_then_closes_after_30_minutes(
     assert (await texts(services, row.id))[-1] == (
         "Closed by itself: the alert rule was deleted and nobody had taken it"
     )
+    assert (await http.get(f"{API}/{row.id}")).json()["recovered"] is False
 
 
 async def test_by_hand_notes_severity_close_and_the_audit(monitoring_app, linked_project):
@@ -407,6 +409,33 @@ async def test_by_hand_notes_severity_close_and_the_audit(monitoring_app, linked
         "incident_close",
         "incident_open",
     ]
+
+
+async def test_an_incident_link_stays_inside_omnikrux(monitoring_app, linked_project):
+    http, app, _services, _ = await setup(monitoring_app, linked_project, hub=FakeHub())
+    good = "#kind=pods?cluster=c1&namespace=shop&name=web-1"
+    body = {"title": "Pod down", "severity": "warning"}
+    made = await http.post(API, json={**body, "link": good})
+    assert (made.status_code, made.json()["link"]) == (201, good)
+    assert (await http.post(API, json={**body, "link": ""})).json()["link"] is None
+    bad = (
+        "https://evil.example/#/x",
+        "javascript:alert(1)",
+        "//evil.example",
+        "#javascript:x",
+        "#/a\nb",
+        "#/a b",
+        '#/"><script>',
+        "#/" + "a" * 500,
+    )
+    for link in bad:
+        refused = await http.post(API, json={**body, "link": link})
+        assert refused.status_code == 422, link
+    everyone = await everybody(asked(app, person(Grant("viewer", "calendar"))))
+    assert "pods" not in str(everyone)
+    await http.post(f"{API}/{made.json()['id']}/close", json={})
+    closed = await everybody(asked(app, person(Grant("viewer", "calendar"))))
+    assert [i["recovered"] for i in closed["items"] if i["state"] == "fixed"] == [False]
 
 
 async def test_settings_need_a_known_channel(monitoring_app, linked_project):
@@ -499,7 +528,17 @@ async def test_the_everybody_page_gives_only_its_fields_and_nothing_when_off(
     body = await everybody(outsider)
     assert body["everybody"] is True
     [item] = body["items"]
-    assert set(item) == {"id", "title", "severity", "state", "since", "until", "who", "what"}
+    assert set(item) == {
+        "id",
+        "title",
+        "severity",
+        "state",
+        "since",
+        "until",
+        "who",
+        "what",
+        "recovered",
+    }
     assert (item["title"], item["state"], item["what"]) == ("Checkout down", "fixed", "Rolled back")
 
     off = IncidentSettings(channel_id="c1", everybody=False)

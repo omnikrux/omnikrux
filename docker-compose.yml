@@ -16,7 +16,8 @@
 # logs a setup code (docker compose logs hub) that creates the first administrator in the
 # browser. Keep it on 127.0.0.1, or use HTTPS in front of it for any other address.
 # Each app has its own network with the hub, so apps never reach each other.
-# There are no ready-made images yet: build from source, with `--build` on the commands above.
+# To build from source, add `--build` to the commands above. Ready images exist for the hub and
+# every app but Monitoring, Cloud and Security: set OMNIKRUX_IMAGES and OMNIKRUX_TAG (see the README).
 # OMNIKRUX_SOURCE: where to build from, this folder unless set (install.sh sets the public
 # repository, so no clone is needed). OMNIKRUX_PORT: the hub's port on this machine.
 

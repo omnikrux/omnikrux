@@ -9,9 +9,12 @@ from omnikrux.monitoring.alerts.store import InstanceRecord
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.quiet import Ask, quiet_answer
 from omnikrux.security.identity import Grant
-from tests.monitoring.test_checks import BAD, T0, fail, made, watching
+from tests.monitoring.test_checks import BAD, fail, made, watching
+from tests.monitoring.test_checks import T0 as STARTED
 from tests.monitoring.test_hub_share import asked, person
 from tests.monitoring.test_incidents import FakeHub, only, setup, watch
+
+T0 = STARTED - timedelta(minutes=8)  # rounds older than the real clock, as in a long run
 
 
 class Calendar(FakeHub):

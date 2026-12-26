@@ -125,7 +125,7 @@ export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d
 export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 
 /** The page for everybody (`/api/hub/incidents`): only these fields reach it. `state` is the hub's word for Monitoring. */
-export interface IncidentLine { id: string; title: string; severity: Severity; state: "nobody" | "taken" | "fixed"; since: string; until: string | null; who: string | null; what: string | null }
+export interface IncidentLine { id: string; title: string; severity: Severity; state: "nobody" | "taken" | "fixed"; since: string; until: string | null; who: string | null; what: string | null; recovered?: boolean }
 export interface IncidentsAnswer { read_at: string; state: "answered" | "not_answered" | "off" | "not_installed"; items: IncidentLine[] }
 export const useIncidentLines = () => useQuery({
   queryKey: ["hub", "incidents"], queryFn: ({ signal }) => getJson<IncidentsAnswer>("/api/hub/incidents", signal), refetchInterval: REFRESH_MS, retry: false,
@@ -133,7 +133,7 @@ export const useIncidentLines = () => useQuery({
 
 /** One sentence for an incident: who has it, how bad, since when, and how it ended. */
 export function incidentWords(i: IncidentLine, ago: (iso: string) => string): string {
-  if (i.state === "fixed") return `Fixed${i.until ? ` ${ago(i.until)}` : ""}${i.what ? `: ${i.what}` : ""}`;
+  if (i.state === "fixed") return `${i.recovered ? "Fixed" : "Closed"}${i.until ? ` ${ago(i.until)}` : ""}${i.what ? `: ${i.what}` : ""}`;
   return `${i.who && i.state === "taken" ? `${i.who} is on it` : "Nobody has it yet"}, ${i.severity}, open since ${ago(i.since)}`;
 }
 

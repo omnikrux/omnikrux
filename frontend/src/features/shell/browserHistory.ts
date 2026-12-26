@@ -105,6 +105,11 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       const mode = tabs.find((t) => t.id === id)?.view.page === "alerts" ? "replace" : "push";
       move({ type: "navigate", id, view: { page: "alerts", tab: "incidents", incident: target.incident }, mode });
     }
+    if (target.app === "monitoring" && target.newIncident) {
+      const { tabs, active: id } = current.current.monitoring;
+      const mode = tabs.find((t) => t.id === id)?.view.page === "alerts" ? "replace" : "push";
+      move({ type: "navigate", id, view: { page: "alerts", tab: "incidents", newIncident: target.newIncident }, mode });
+    }
     if (target.app === "monitoring" && target.dashboard) {
       const { id, ...link } = target.dashboard;
       const { tabs, active } = current.current.monitoring;
