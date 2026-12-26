@@ -3,7 +3,7 @@ secret reveal."""
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy import DateTime, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
@@ -11,6 +11,7 @@ from omnikrux.db import Base
 
 class AuditRecord(Base):
     __tablename__ = "audit"
+    __table_args__ = (Index("ix_audit_name_started_at", "name", "started_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

@@ -42,6 +42,7 @@ from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.kubernetes import KUBERNETES_VERSION
 from omnikrux.kubernetes.access import summary as access_summary
 from omnikrux.kubernetes.assistant_pack import router as assistant_pack_router
+from omnikrux.kubernetes.change_watch import ChangeWatch
 from omnikrux.kubernetes.falco.routes import router as falco_router
 from omnikrux.kubernetes.hub_share import internal as hub_share_internal
 from omnikrux.kubernetes.images import images as images_page
@@ -127,6 +128,7 @@ async def forget(cluster_id: str, request: Request) -> dict:
 async def changed(request: Request) -> dict:
     request.app.state.registry.clear()
     await request.app.state.hub.clusters_changed()
+    request.app.state.changes.clusters_changed()
     return {}
 
 
@@ -308,6 +310,11 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
         )
         jobs = JobRunner(audit)
 
+        async def report_changes(body: dict) -> None:
+            await hub_client.call("POST", "/internal/changes", body)
+
+        changes = ChangeWatch(connections, clusters, report_changes)
+
         async def on_forget(cluster_id: str) -> None:
             catalog.forget(cluster_id)
             connections.forget(cluster_id)
@@ -317,6 +324,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
                 streams.stop_cluster(cluster_id),
                 jobs.stop_cluster(cluster_id),
                 metrics.forget(cluster_id),
+                changes.forget(cluster_id),
             )
 
         hub = WatchHub(clusters, source_for, on_forget=on_forget)
@@ -334,6 +342,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
 
         app.state.notify = notify
         app.state.jobs = jobs
+        app.state.changes = changes
         app.state.forwards = forwards
         app.state.streams = streams
         app.state.holds = {}
@@ -341,6 +350,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
         expiry = asyncio.create_task(sweep_forever(app.state))
         try:
             sweeper.start()
+            changes.start()
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
@@ -348,6 +358,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
             for event in list(app.state.holds.values()):
                 event.set()
             await sweeper.close()
+            await changes.close()
             await jobs.close()  # first: a stopped drain still writes its audit record
             await forwards.close()
             await streams.close()

@@ -7,6 +7,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Index,
     Integer,
     LargeBinary,
     String,
@@ -222,3 +223,50 @@ class AgentApplyRecord(Base):
     app: Mapped[str] = mapped_column(String)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     outcome: Mapped[str] = mapped_column(String, default="started")  # applied, refused, failed
+
+
+class SeenChange(Base):
+    """A change an app saw in a place it watches (X244), also one made outside OmniKrux: what
+    changed by name, with the plain values the app may show, never a hidden one."""
+
+    __tablename__ = "hub_seen_changes"
+    __table_args__ = (
+        UniqueConstraint("app", "place_id", "key"),
+        Index("ix_hub_seen_changes_place_id_at", "place_id", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    app: Mapped[str] = mapped_column(String)
+    place_kind: Mapped[str] = mapped_column(String)  # cluster, environment, server
+    place_id: Mapped[str] = mapped_column(String)
+    key: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # Set: the exact time is not known, the change happened between this and `at`.
+    after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    action: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)
+    namespace: Mapped[str | None] = mapped_column(String, nullable=True)
+    name: Mapped[str] = mapped_column(String)
+    by: Mapped[str | None] = mapped_column(String, nullable=True)
+    what: Mapped[list] = mapped_column(JSON)
+
+
+class WatchSpan(Base):
+    """One unbroken stretch in which an app did, or could not, watch a place: the time between
+    two watching ones is a gap the timeline shows."""
+
+    __tablename__ = "hub_watch_spans"
+    __table_args__ = (UniqueConstraint("app", "place_id", "state", "since"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    app: Mapped[str] = mapped_column(String)
+    place_kind: Mapped[str] = mapped_column(String)
+    place_id: Mapped[str] = mapped_column(String)
+    place_name: Mapped[str] = mapped_column(String)
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String)  # watching, not_watching
+    why: Mapped[str | None] = mapped_column(String, nullable=True)
+    blind: Mapped[list] = mapped_column(JSON)
+    # Set when a place's oldest changes were deleted early (too many): known only from here.
+    known_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
