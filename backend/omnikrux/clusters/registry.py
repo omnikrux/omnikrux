@@ -137,6 +137,12 @@ def _info(row: ClusterRecord) -> ClusterInfo:
     )
 
 
+async def _read_only(session: AsyncSession, server: str) -> bool:
+    """A cluster added a second time stays read only: another record is no way around the lock."""
+    found = select(ClusterRecord.id).where(ClusterRecord.server == server, ClusterRecord.read_only)
+    return await session.scalar(found.limit(1)) is not None
+
+
 class ClusterRegistry:
     def __init__(
         self,
@@ -185,6 +191,7 @@ class ClusterRegistry:
                         region=None,
                         environment=ctx.environment.value,
                         kubeconfig_encrypted=blob,
+                        read_only=await _read_only(session, ctx.server),
                     )
                     session.add(row)
                 else:
@@ -274,7 +281,8 @@ class ClusterRegistry:
                 )
             )
             if row is None:
-                row = ClusterRecord(source=SOURCE_CLOUD, context_name=name)
+                read_only = await _read_only(session, server)
+                row = ClusterRecord(source=SOURCE_CLOUD, context_name=name, read_only=read_only)
                 session.add(row)
             elif row.cloud_account_id != ref.account_id:
                 raise DiscoveryChanged

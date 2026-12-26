@@ -29,7 +29,7 @@ function hub(unlocked = false) {
     if (url === "/api/clusters") return json([cluster()]);
     if (url === "/api/clusters/c1/unlock") {
       unlocked = method === "POST";
-      return unlocked ? json({ unlocked_until: "2026-12-26T10:30:00Z" }) : json(null, 204);
+      return json(null, 204);
     }
     if (url === "/api/actions/p1/apply")
       return unlocked ? json({ outcome: "succeeded", message: "Restarting.", job_id: null, audit_id: 1 }) : json({ detail: { code: "cluster_locked", message: LOCKED } }, 423);

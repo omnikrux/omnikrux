@@ -33,7 +33,7 @@ from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
 from omnikrux.actions.jobs import JobOut, JobRunner
 from omnikrux.actions.lock import refuse_if_locked
-from omnikrux.actions.needs_person import GITOPS, needs_person
+from omnikrux.actions.needs_person import asks_gitops, needs_person
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import (
     AuditEntry,
@@ -824,7 +824,8 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     # Checked again: grants may have changed since the review. A plan the Monitoring app built
     # carries no caller to check (its own checks come with its sign-in work).
     identity = identity_of(request) if seen.checked else None
-    if seen.action in GITOPS and identity is not None and identity.kind != "user":
+    gitops = asks_gitops(seen.action, seen.planned.before, seen.planned.after)
+    if gitops and identity is not None and identity.kind != "user":
         raise HTTPException(status_code=403, detail=PERSON_APPLIES)
     await _authorize(state, identity, seen.action, seen.target)
     # Before the plan is used up: an unlock makes the same review usable.

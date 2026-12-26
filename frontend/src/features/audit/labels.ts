@@ -421,7 +421,7 @@ export const VERBS: Record<string, string> = {
   Hid: "hide",
   "Rolled back": "roll back", "Backed up": "back up", "Signed in": "sign in", "Joined from an invite": "join from an invite", "Port-forwarded": "port-forward", "Ran": "run", "Wrote": "write", "Made": "make", "Read": "read", "Sent": "send",
   "Undid": "undo", "Took": "take", "Chose": "choose", "Kept": "keep", "Set": "set", "Reset": "reset", "Deleted": "delete", "Saved": "save", "Created": "create", "Moved": "move",
-  "Scaled": "scale", "Restarted": "restart", "Edited": "edit", "Installed": "install", "Uninstalled": "uninstall", "Asked": "ask", "Decided": "decide", "Requested": "request", "Suspended": "suspend",
+  "Scaled": "scale", "Restarted": "restart", "Refreshed": "refresh", "Edited": "edit", "Installed": "install", "Uninstalled": "uninstall", "Asked": "ask", "Decided": "decide", "Requested": "request", "Suspended": "suspend",
   "Resumed": "resume", "Cordoned": "cordon", "Uncordoned": "uncordon", "Drained": "drain", "Changed": "change", "Opened": "open", "Started": "start", "Revealed": "reveal", "Added": "add",
   "Removed": "remove", "Connected": "connect", "Replaced": "replace", "Restored": "restore", "Imported": "import", "Updated": "update", "Exported": "export", "Renamed": "rename", "Answered": "answer",
   "Granted": "grant", "Revoked": "revoke", "Ended": "end", "Invited": "invite", "Cancelled": "cancel", "Joined": "join", "Turned": "turn", "Planned": "plan", "Applied": "apply", "Adopted": "adopt",

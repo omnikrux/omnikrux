@@ -1,6 +1,6 @@
 import { useRef, useState, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { failure, postJson } from "../../api/http";
+import { failure, postEmpty } from "../../api/http";
 import { CLUSTERS_QUERY_KEY } from "../../api/useClusters";
 import cd from "../dock/ConfirmDialog.module.css";
 import { ReviewSheet } from "../shell/ReviewSheet";
@@ -26,7 +26,7 @@ export default function UnlockDialog({ cluster, opener, onClose }: {
     setBusy(true);
     setError(null);
     try {
-      await postJson(`/api/clusters/${encodeURIComponent(cluster.id)}/unlock`, { reason });
+      await postEmpty(`/api/clusters/${encodeURIComponent(cluster.id)}/unlock`, { reason });
     } catch (err) {
       setError(failure(err));
       setBusy(false);

@@ -5,7 +5,9 @@ says, what exactly is written, and what is refused. The fakes hold the fields th
 import copy
 
 import pytest
+import yaml
 
+from omnikrux.actions.needs_person import asks_gitops
 from tests.actions.clusters import apply, plan, records
 from tests.actions.test_lock import caller, holding
 from tests.fakekube import FakeResource
@@ -240,6 +242,34 @@ async def test_a_token_prepares_a_sync_and_never_applies_it(env):
               "name": "shop"}  # fmt: skip
     async with caller(env, holding(env, "bot", kind="token")) as bot:
         r = await bot.post("/api/actions/plan", json={"action": "argo_sync", "target": target})
+        assert r.status_code == 200, r.text
+        r = await bot.post(f"/api/actions/{r.json()['plan_id']}/apply", json={})
+    assert r.status_code == 403 and "Only a person" in r.json()["detail"]
+    assert "operation" not in live(env, APPS)
+
+
+@pytest.mark.parametrize(
+    "asks",
+    [
+        {"operation": {"sync": {"prune": True}}},
+        {"metadata": {"annotations": {"argocd.argoproj.io/refresh": "hard"}}},
+        {"metadata": {"annotations": {"reconcile.fluxcd.io/requestedAt": "now"}}},
+    ],
+)
+def test_the_same_request_written_by_hand_counts_too(asks):
+    assert asks_gitops("edit", {"metadata": {}}, asks) and asks_gitops("create", None, asks)
+    assert not asks_gitops("edit", asks, asks | {"spec": {"project": "other"}})
+    assert not asks_gitops("edit", asks, {"metadata": {}}) and not asks_gitops("delete", asks, None)
+
+
+async def test_a_token_starts_no_sync_with_an_edit(env):
+    seed(env, APPS, APP)
+    target = {"cluster_id": env.ids["dev-a"], "kind_key": APPS, "namespace": "argocd",
+              "name": "shop"}  # fmt: skip
+    text = yaml.safe_dump(APP | {"operation": {"sync": {"prune": True}}})
+    async with caller(env, holding(env, "bot", kind="token")) as bot:
+        body = {"action": "edit", "target": target, "params": {"yaml": text}}
+        r = await bot.post("/api/actions/plan", json=body)
         assert r.status_code == 200, r.text
         r = await bot.post(f"/api/actions/{r.json()['plan_id']}/apply", json={})
     assert r.status_code == 403 and "Only a person" in r.json()["detail"]

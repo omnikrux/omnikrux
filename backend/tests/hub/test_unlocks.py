@@ -9,7 +9,7 @@ import pytest
 
 from omnikrux.clusters.registry import SOURCE_UPLOAD
 from omnikrux.hub import unlocks
-from omnikrux.security.identity import Grant
+from omnikrux.security.identity import Grant, Identity
 from tests.actions.clusters import deployment
 from tests.cloud.test_store import account, add, found
 from tests.clusters.test_kubeconfig import kc
@@ -48,8 +48,8 @@ def unlock_records(hub) -> list[tuple[str, str | None]]:
 def test_unlock_and_lock_again(hub, path):
     assert until(hub) is None
     answer = hub.post(f"{path}/unlock", json=WHY)
-    assert answer.status_code == 200, answer.text
-    assert until(hub) == answer.json()["unlocked_until"]
+    assert answer.status_code == 204, answer.text
+    assert until(hub) is not None
     [open_record] = hub.get("/api/audit?action=cluster_unlock").json()["records"]
     assert open_record["details"]["reason"] == WHY["reason"]
     assert hub.delete(f"{path}/unlock").status_code == 204
@@ -72,7 +72,7 @@ def test_it_ends_at_sign_out(hub, path, monkeypatch):
     monkeypatch.setattr(unlocks, "CHECK_SECONDS", 0.05)
     admin = dict(hub.cookies)
     person(hub, "ada", Grant("operator", "kubernetes"))
-    assert hub.post(f"{path}/unlock", json=WHY).status_code == 200
+    assert hub.post(f"{path}/unlock", json=WHY).status_code == 204
     assert hub.post("/api/hub/signout").status_code < 300
     hub.cookies.clear()
     hub.cookies.update(admin)
@@ -92,6 +92,17 @@ def test_turning_the_switch_off_ends_every_unlock(hub, path):
     assert [r["details"] for r in switched] == [{"on": False}, {"on": True}]
 
 
+def test_two_unlocks_at_once_leave_no_record_open(hub, path):
+    async def both():
+        state, cluster = hub.app.state, path.rsplit("/", 1)[1]
+        who = Identity("user", "u1", "Ada", "ada", "sso", credential=("session", "s1"))
+        await asyncio.gather(*(state.unlocks.unlock(who, cluster, "main", r) for r in "ab"))
+        await state.unlocks.lock(who, cluster)
+
+    hub.run(both())
+    assert [outcome for outcome, _ in unlock_records(hub)] == ["ended", "ended"]
+
+
 def test_a_reason_is_needed(hub, path):
     assert hub.post(f"{path}/unlock", json={"reason": "  "}).status_code == 422
     assert until(hub) is None
@@ -106,7 +117,7 @@ def test_an_unlock_gives_no_new_right(hub, path):
     assert hub.post(f"{path}/unlock", json=WHY).status_code == 403
     person(hub, "ola", Grant("operator", "kubernetes"))
     assert hub.patch(path, json={"read_only": False}).status_code == 403
-    assert hub.post(f"{path}/unlock", json=WHY).status_code == 200
+    assert hub.post(f"{path}/unlock", json=WHY).status_code == 204
     assert until(hub) is not None
 
 
@@ -140,7 +151,7 @@ async def test_unlock_change_wait_locked_again(tmp_path, fake_api, monkeypatch):
     """Through the hub and the Kubernetes app, as a browser does it."""
     monkeypatch.setattr(unlocks, "UNLOCK_TIME", timedelta(seconds=3))
     fake_api.objects["deployments.apps"][("demo", "web")] = deployment()
-    async with split(tmp_path, kubeconfig_for(fake_api), apps=("kubernetes",)) as s:
+    async with split(tmp_path, kubeconfig_for(fake_api), apps=("kubernetes", "monitoring")) as s:
         _, [cluster] = await call("GET", f"{s.public}/api/clusters")
         path = f"{s.public}/api/clusters/{cluster['id']}"
         await call("PATCH", path, json={"read_only": True})
@@ -155,22 +166,29 @@ async def test_unlock_change_wait_locked_again(tmp_path, fake_api, monkeypatch):
             body = {"action": "scale", "target": where, "params": {"replicas": 4}}
             return await call("POST", f"{s.public}/api/actions/plan", json=body)
 
+        async def plan_install() -> int:  # Monitoring asks the hub for itself
+            body = {"cluster_id": cluster["id"], "components": ["metrics"]}
+            return (await call("POST", f"{s.public}/api/monitoring/install/plan", json=body))[0]
+
         assert (await plan())[0] == 423
-        assert (await call("POST", f"{path}/unlock", json=WHY))[0] == 200
+        assert await plan_install() == 423
+        assert (await call("POST", f"{path}/unlock", json=WHY))[0] == 204
         status, planned = await plan()
         assert status == 200, planned
         apply = f"{s.public}/api/actions/{planned['plan_id']}/apply"
         status, done = await call("POST", apply, json={"confirm_text": planned["confirm_text"]})
         assert (status, done["outcome"]) == (200, "succeeded")
+        assert await plan_install() == 200
         await asyncio.sleep(3.1)
         assert (await plan())[0] == 423
 
         _, page = await call("GET", f"{s.public}/api/audit")
         seen = [(r["action"], r["outcome"]) for r in page["records"]]
-        assert seen[:5] == [
+        assert seen[:6] == [
             ("scale", "failed"),
             ("scale", "succeeded"),
             ("cluster_unlock", "ended"),
+            ("install", "failed"),
             ("scale", "failed"),
             ("cluster_read_only", "succeeded"),
         ]

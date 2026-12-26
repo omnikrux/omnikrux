@@ -181,6 +181,11 @@
   max-width: 280px;
 }
 
+.sess[data-follow][data-production] {
+  min-width: 320px;
+  max-width: 368px;
+}
+
 /* "{n} open ⌄": only while the tabs don't fit. */
 .more {
   flex: none;

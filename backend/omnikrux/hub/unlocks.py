@@ -48,7 +48,7 @@ class Unlocks:
         found = self._open.get((who.credential, cluster_id))
         return found.until if found and found.until > datetime.now(UTC) else None
 
-    async def unlock(self, who: Identity, cluster_id: str, name: str, reason: str) -> datetime:
+    async def unlock(self, who: Identity, cluster_id: str, name: str, reason: str) -> None:
         """Raises AuditUnavailable: no audit, no unlock."""
         key = (who.credential, cluster_id)
         until = datetime.now(UTC) + UNLOCK_TIME
@@ -63,9 +63,10 @@ class Unlocks:
                 details={"reason": reason, "until": until.isoformat()},
             )
         )
-        await self._end(key, "Unlocked again with a new reason.")
+        old = self._open.get(key)
         self._open[key] = _Unlock(until, record, asyncio.create_task(self._watch(key, until)))
-        return until
+        if old is not None:
+            await self._close(old, "Unlocked again with a new reason.")
 
     async def lock(self, who: Identity, cluster_id: str) -> None:
         await self._end((who.credential, cluster_id), "Locked again by the person.")
@@ -77,8 +78,10 @@ class Unlocks:
 
     async def _end(self, key: Key, message: str) -> None:
         found = self._open.pop(key, None)  # locked before anything here can fail
-        if found is None:
-            return
+        if found is not None:
+            await self._close(found, message)
+
+    async def _close(self, found: _Unlock, message: str) -> None:
         if found.task is not asyncio.current_task():
             found.task.cancel()
         try:
@@ -104,12 +107,8 @@ class UnlockIn(BaseModel):
     reason: str = Field(max_length=REASON_MAX)
 
 
-class UnlockOut(BaseModel):
-    unlocked_until: datetime
-
-
-@router.post("/{cluster_id}/unlock")
-async def unlock(cluster_id: str, body: UnlockIn, request: Request) -> UnlockOut:
+@router.post("/{cluster_id}/unlock", status_code=204)
+async def unlock(cluster_id: str, body: UnlockIn, request: Request) -> None:
     """For the caller only, and only what they may already do: no new right."""
     state, who = request.app.state, identity_of(request)
     try:
@@ -131,10 +130,9 @@ async def unlock(cluster_id: str, body: UnlockIn, request: Request) -> UnlockOut
             raise HTTPException(409, NOT_READ_ONLY)
         if not (reason := body.reason.strip()):
             raise HTTPException(422, REASON_REQUIRED | {"message": "Give a short reason."})
-        until = await state.unlocks.unlock(who, cluster_id, info.name, reason)
+        await state.unlocks.unlock(who, cluster_id, info.name, reason)
     except AuditUnavailable as exc:
         raise HTTPException(503, no_audit_message(exc)) from None
-    return UnlockOut(unlocked_until=until)
 
 
 @router.delete("/{cluster_id}/unlock", status_code=204)

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { Link, ResourceRow } from "../../api/types";
+import { CLUSTERS_QUERY_KEY } from "../../api/useClusters";
 import { container, describeBody, resourceDescribe, secretDescribe } from "../../test/describe";
 import { DescribeView } from "./DescribeView";
 import { EventsTable } from "./EventsTable";
@@ -36,6 +37,8 @@ const row = (rv = "1"): ResourceRow => ({
 
 function wrap(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The page around the inspector has already read the clusters.
+  client.setQueryData(CLUSTERS_QUERY_KEY, []);
   const out = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
   return {
     ...out,

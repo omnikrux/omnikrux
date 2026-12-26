@@ -204,10 +204,9 @@ async def exec_shell(
             sessions.release(session)
 
 
-async def close_when_locked(state, session: StreamSession) -> None:
+async def close_when_locked(state, session: StreamSession, locked: bool) -> None:
     """Ends an open terminal once its cluster is read only for its caller: the time is over, they
-    locked it again, signed out, or an admin turned the switch on."""
-    locked = False
+    locked it again, signed out, or an admin turned the switch on. `locked`: read only now."""
     while True:
         await asyncio.sleep(WATCH_SECONDS)
         try:
@@ -299,6 +298,8 @@ async def _exec_shell(
             return
         except HTTPException as exc:  # locked, no reason given, or the hub can't be asked
             code = {422: 4422, 423: LOCKED_AGAIN.code}.get(exc.status_code, 1011)
+            if exc.status_code == 423:
+                cleanup = False  # a delete is a change too; the pod ends at its own deadline
             await _fail(websocket, exc.detail["message"], code)
             return
         command = command or (NSENTER if is_node_shell(found) else DEFAULT_COMMAND)
@@ -313,7 +314,7 @@ async def _exec_shell(
             name=pod,
             details=why,
         )
-        watch = asyncio.create_task(close_when_locked(websocket.app.state, session))
+        watch = asyncio.create_task(close_when_locked(websocket.app.state, session, info.read_only))
         try:
             await _session(websocket, session, connections, audit, entry, found, container, command)
         finally:

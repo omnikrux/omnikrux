@@ -1,5 +1,7 @@
 """Creates, edits and rollbacks an agent never applies by itself, whatever its owner turned off."""
 
+from omnikrux.resources.describe_any import ARGO_REFRESH, FLUX_REQUESTED
+
 # may go by themselves; every other kind asks, custom kinds too
 ALONE = {
     ("", "Namespace"), ("", "ConfigMap"), ("", "Service"), ("", "PersistentVolumeClaim"),
@@ -12,6 +14,16 @@ PLAIN = {"name", "configMap", "emptyDir", "persistentVolumeClaim", "downwardAPI"
 
 # ask Argo CD or Flux to deploy: what then changes is theirs, so a person always applies these
 GITOPS = {"argo_refresh", "argo_sync", "flux_reconcile"}
+
+
+def asks_gitops(action, before, after) -> bool:
+    """One of those, or a create or edit that writes the same request by hand."""
+
+    def asked(obj) -> tuple:
+        notes = ((obj or {}).get("metadata") or {}).get("annotations") or {}
+        return (obj or {}).get("operation"), notes.get(ARGO_REFRESH), notes.get(FLUX_REQUESTED)
+
+    return action in GITOPS or (any(asked(after)) and asked(after) != asked(before))
 
 
 def needs_person(action, group, kind, target, before, after) -> bool:

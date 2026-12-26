@@ -11,10 +11,12 @@ from fastapi import HTTPException
 
 from omnikrux.actions.pipeline import ACTIONS, Target, make_plan
 from omnikrux.exec import api as exec_api
+from omnikrux.exec.debug import NODE_SHELL_LABEL
 from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.kubernetes.falco.routes import router as falco_router
 from omnikrux.kubernetes.wazuh.routes import router as wazuh_router
 from omnikrux.security.identity import HEADER, Identity, IdentityFromHub
+from omnikrux.stream_sessions import StreamSession, StreamStopped
 from tests.actions.clusters import plan, records, target
 from tests.actions.test_approvals import WHY, ask, decide, operator, replicas, switch  # noqa: F401
 from tests.exec.test_api import until_stdout
@@ -130,6 +132,17 @@ async def test_a_plan_made_before_the_lock_waits_for_an_unlock(env, unlocked):
     assert [r.outcome for r in await records(env)] == ["failed", "succeeded", "failed"]
 
 
+async def test_a_token_can_not_apply_a_plan_made_before_the_lock(env, unlocked):
+    token = replace(holding(env, "bot"), kind="token")
+    unlocked.add(token.ref)
+    async with caller(env, token) as client:
+        body = {"action": "scale", "target": target(env), "params": {"replicas": 3}}
+        planned = (await client.post("/api/actions/plan", json=body)).json()
+        await set_lock(env)
+        assert refused(await client.post(f"/api/actions/{planned['plan_id']}/apply", json={}))
+    assert replicas(env, "dev-a") == 2
+
+
 @pytest.mark.parametrize("who", ["another person", "token", "assistant", "nobody", "no ref"])
 async def test_an_unlock_opens_the_cluster_for_nobody_else(env, unlocked, who):
     pat = holding(env, "pat")
@@ -227,6 +240,37 @@ async def test_a_terminal_does_not_open(env):
     assert not env.fakes["dev-a"].execs
     [record] = await records(env)
     assert (record.action, record.outcome) == ("shell", "failed")
+
+
+async def test_a_refused_terminal_deletes_no_node_shell_pod(env):
+    env.fakes["dev-a"].pods[("demo", "web-a")] = pod("web-a", labels={NODE_SHELL_LABEL: "true"})
+    await set_lock(env)
+    ws = BrowserSocket(env.app)
+    await exec_api.exec_shell(
+        ws,
+        cluster=env.ids["dev-a"],
+        namespace="demo",
+        pod="web-a",
+        container=None,
+        command=None,
+        cleanup_pod=True,
+    )
+    assert ws.closed[0] == 4423
+    assert not writes(env)
+
+
+async def test_an_open_terminal_closes_when_the_hub_never_answers(env, unlocked, monkeypatch):
+    """The hub went away right after the terminal opened: nobody can say it is still unlocked."""
+    monkeypatch.setattr(exec_api, "WATCH_SECONDS", 0.02)
+
+    async def no_answer(cluster_id):
+        raise ClusterUnavailable("The hub is not answering.")
+
+    monkeypatch.setattr(env.app.state.registry, "get", no_answer)
+    session = StreamSession(env.ids["dev-a"], None, cleanup_pod=False)
+    await asyncio.wait_for(exec_api.close_when_locked(env.app.state, session, True), 5)
+    with pytest.raises(StreamStopped):
+        session.check_stopped()
 
 
 async def test_an_open_terminal_closes_when_the_cluster_locks(env, monkeypatch):
