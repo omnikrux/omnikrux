@@ -8,7 +8,7 @@ This guide takes you from nothing to a running console that shows your clusters.
 ## What you need
 
 - Docker with Compose (or a Kubernetes cluster and Helm, see [Install with Helm](#install-with-helm)).
-- A kubeconfig with at least one working context (usually `~/.kube/config`).
+- A kubeconfig with at least one working context (usually `~/.kube/config`), only if you use the Kubernetes app. Without it, name the other apps (`sh install.sh monitoring calendar`) and nothing asks for a cluster.
 
 At first start OmniKrux prints a setup code to the hub's log; the first screen asks for it and creates the administrator (see [Sign-in and access](https://omnikrux.com/docs/user/sign-in)). The commands below publish the console on `127.0.0.1` only, and the Helm chart gives it a `ClusterIP` Service. Reach it from other machines only over HTTPS.
 
@@ -93,7 +93,7 @@ You only need a key for each app you start; the loop above makes all nine, which
 
 Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace that line in `.env` with one line per app you run. Until you do, the hub stops and says so. Upgrading an install that already has its own join keys: for an app you add later (`COMPLIANCE`, `SECOPS`, `ASSISTANT`, or `AGENTS` for the agent terminal), add its line with a new key of its own. That app waits until you do.
 
-There are no ready-made images yet, so Compose builds from source. To start small, with only Kubernetes, you need just `OMNIKRUX_JOIN_KEY_KUBERNETES` in `.env`:
+These commands build from source; to skip the build, see [Ready images](#ready-images). To start small, with only Kubernetes, you need just `OMNIKRUX_JOIN_KEY_KUBERNETES` in `.env`:
 
 ```bash
 docker compose --profile kubernetes up -d --build
@@ -118,6 +118,45 @@ docker compose logs hub | Select-String "Setup code"
 ```
 
 The hub reads your kubeconfig from `~/.kube` and keeps its state in the `hub-data` volume. Every app except Kubernetes keeps its own in a volume named after it (`monitoring-data`, `email-data`, `calendar-data`, `infra-data`, `compliance-data`, `secops-data`, `assistant-data`). Keep them all between runs.
+
+### Ready images
+
+The hub, Kubernetes, Email, Calendar, Compliance, the Assistant and the agent terminal (two images) have public, signed images for amd64 and arm64, under `ghcr.io/omnikrux/`. **Monitoring, Cloud and Security have none yet.** There is no `latest` tag: you name the release. `main` can be ahead of the images, so some of what this guide describes may be only in a build from source.
+
+To use them, you need only `docker-compose.yml` in a folder, no clone. Put these two lines in `.env` next to the join keys:
+
+```bash
+OMNIKRUX_IMAGES=ghcr.io/omnikrux/omnikrux
+OMNIKRUX_TAG=0.1.0-alpha.4
+```
+
+Then start the apps with `--no-build`, for example `docker compose --profile kubernetes up -d --no-build --wait`. The [README](https://github.com/omnikrux/omnikrux#ready-images) has the whole sequence for an empty folder.
+
+To run Monitoring, Cloud or Security beside them, build just that app from the same release. For Monitoring, add its join key and the source to build from to `.env`, then build and start:
+
+```bash
+echo "OMNIKRUX_JOIN_KEY_MONITORING=$(openssl rand -hex 32)" >> .env
+echo "OMNIKRUX_SOURCE=https://github.com/omnikrux/omnikrux.git#hub-v0.1.0-alpha.4" >> .env
+docker compose --profile kubernetes --profile monitoring build monitoring
+docker compose --profile kubernetes --profile monitoring up -d --no-build --wait
+```
+
+In Windows PowerShell:
+
+```powershell
+Add-Content .env "OMNIKRUX_JOIN_KEY_MONITORING=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))"
+Add-Content .env "OMNIKRUX_SOURCE=https://github.com/omnikrux/omnikrux.git#hub-v0.1.0-alpha.4"
+docker compose --profile kubernetes --profile monitoring build monitoring
+docker compose --profile kubernetes --profile monitoring up -d --no-build --wait
+```
+
+Cloud (`infra`, key `OMNIKRUX_JOIN_KEY_INFRA`) and Security (`secops`, key `OMNIKRUX_JOIN_KEY_SECOPS`) work the same way. Leave `--build` off these commands, or every app is built, and do not run `docker compose pull` with these three profiles: there is nothing to pull for them. To move to a newer release, change the tag in both lines of `.env`, build those apps again and run `up`.
+
+To check that an image was built by the OmniKrux publish workflow, with the [GitHub CLI](https://cli.github.com) signed in:
+
+```bash
+gh attestation verify oci://ghcr.io/omnikrux/omnikrux-hub:0.1.0-alpha.4 --repo omnikrux/omnikrux
+```
 
 ### Choose your apps
 
@@ -172,7 +211,7 @@ Clusters, cloud accounts and the audit log go to the hub's volume and the Monito
 
 ## Install with Helm
 
-The chart in `deploy/helm/omnikrux` runs the hub and the apps you choose in a cluster. It needs the image of the hub and of each app you turn on (`omnikrux-hub`, `omnikrux-kubernetes`, `omnikrux-monitoring`, and so on) in a registry the cluster can pull from; set `hub.image`, `kubernetes.image`, `monitoring.image` and the others to match.
+The chart in `deploy/helm/omnikrux` runs the hub and the apps you choose in a cluster. It needs the image of the hub and of each app you turn on (`omnikrux-hub`, `omnikrux-kubernetes`, `omnikrux-monitoring`, and so on) in a registry the cluster can pull from; set `hub.image`, `kubernetes.image`, `monitoring.image` and the others to match. For the [ready images](#ready-images), set each one's `repository` (`ghcr.io/omnikrux/omnikrux-hub`, `...-kubernetes` and so on) and `tag` (`0.1.0-alpha.4`), for example `--set hub.image.tag=0.1.0-alpha.4`; keep Monitoring off (`monitoring.enabled=false`), or push your own build of it to your registry.
 
 ```bash
 helm install omnikrux deploy/helm/omnikrux -n omnikrux --create-namespace --set monitoring.enabled=false
@@ -233,7 +272,7 @@ Kubernetes opens on Home:
 
 From a cluster you can press `:` to jump to any kind, `Ctrl K` for the command palette, or `?` for every shortcut available on the current screen.
 
-`Ctrl K` works in every app, not only Kubernetes. Type two letters or more and it also asks the other apps: clusters, people, mail subjects, calendar events, findings and controls, plus the settings pages and "Go to Today". An app that cannot answer is listed as not read, never as nothing found. The rail's chevron shows the app names, and `Alt 1` to `Alt 9` open the apps even while a field has focus. On a narrow screen the bar at the bottom holds Today, Alerts (with its count), On call, Mail and More; the More sheet also holds the assistant, and wide tables and logs scroll sideways.
+`Ctrl K` works in every app, not only Kubernetes. Type two letters or more and it also asks the other apps: clusters, people, mail subjects, calendar events, findings and controls, plus the settings pages and "Go to Today". An app that cannot answer is listed as not read, never as nothing found. If you may change Calendar, `task call bank fri` adds a task with that date: the row shows the title and the date before you press Enter, and `Tab` keeps every word as the title with no date. The rail's chevron shows the app names, and `Alt 1` to `Alt 9` open the apps even while a field has focus. On a narrow screen the bar at the bottom holds Today, Alerts (with its count), On call, Mail and More; the More sheet also holds the assistant, and wide tables and logs scroll sideways.
 
 
 Next: [Kubernetes](https://omnikrux.com/docs/user/kubernetes).

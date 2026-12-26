@@ -57,7 +57,7 @@ Windows PowerShell:
 irm https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.ps1 | iex
 ```
 
-The script makes a folder `omnikrux` where you run it, gets `docker-compose.yml`, writes a random join key for every app into `.env` (only you can read it), starts the hub and Kubernetes and prints the address, `http://localhost:8080`, with the command that reads the setup code. There are no ready-made images yet, so the first run builds from source and takes several minutes.
+The script makes a folder `omnikrux` where you run it, gets `docker-compose.yml`, writes a random join key for every app into `.env` (only you can read it), starts the hub and Kubernetes and prints the address, `http://localhost:8080`, with the command that reads the setup code. The script builds from the newest code, so the first run takes several minutes; to skip the build, use the [ready images](#ready-images).
 
 **Read it first**, if you prefer:
 
@@ -103,6 +103,38 @@ kubectl -n omnikrux port-forward svc/omnikrux-omnikrux-hub 8080:8080
 ```
 
 The chart has an image for the hub and one for each of the eight apps. It expects the hub's and the enabled apps' images in a registry your cluster can pull from (set `hub.image`, `kubernetes.image`, `monitoring.image` and so on). Only `kubernetes` and `monitoring` are on by default; turn another on with `--set <app>.enabled=true`. Port-forwards made from the console stay inside the pod in this setup.
+
+### Ready images
+
+The hub, Kubernetes, Email, Calendar, Compliance, the Assistant and the agent terminal have public, signed images (amd64 and arm64). **Monitoring, Cloud and Security have none yet**: [build those from source](https://omnikrux.com/docs/user/getting-started#ready-images). The images are a release, so `main` can be ahead of them. There is no `latest` tag; to update, change `OMNIKRUX_TAG`.
+
+In a new, empty folder, on Linux and macOS (not tried on macOS yet):
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/omnikrux/omnikrux/main/docker-compose.yml
+(umask 077; printf '%s\n' OMNIKRUX_IMAGES=ghcr.io/omnikrux/omnikrux OMNIKRUX_TAG=0.1.0-alpha.4 "OMNIKRUX_JOIN_KEY_KUBERNETES=$(openssl rand -hex 32)" > .env)
+docker compose --profile kubernetes up -d --no-build --wait
+docker compose logs hub | grep "Setup code"
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/omnikrux/omnikrux/main/docker-compose.yml -OutFile docker-compose.yml
+"OMNIKRUX_IMAGES=ghcr.io/omnikrux/omnikrux", "OMNIKRUX_TAG=0.1.0-alpha.4", "OMNIKRUX_JOIN_KEY_KUBERNETES=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" | Out-File -Encoding ascii .env
+docker compose --profile kubernetes up -d --no-build --wait
+docker compose logs hub | Select-String "Setup code"
+```
+
+Then open http://localhost:8080. For another app, add its key to `.env` (`OMNIKRUX_JOIN_KEY_EMAIL`, `_CALENDAR`, `_COMPLIANCE`, `_ASSISTANT` or `_AGENTS`, each different) and its `--profile` to the command.
+
+**In a cluster,** from a clone, the chart takes the same images:
+
+```bash
+helm install omnikrux deploy/helm/omnikrux -n omnikrux --create-namespace --set monitoring.enabled=false \
+  --set hub.image.repository=ghcr.io/omnikrux/omnikrux-hub --set hub.image.tag=0.1.0-alpha.4 \
+  --set kubernetes.image.repository=ghcr.io/omnikrux/omnikrux-kubernetes --set kubernetes.image.tag=0.1.0-alpha.4
+```
 
 ## What it takes
 

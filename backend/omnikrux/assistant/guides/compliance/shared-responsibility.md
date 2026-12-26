@@ -17,7 +17,7 @@ These pages are what an auditor asks about the software. The other pages are [Da
 | Encryption | Encrypts stored credentials; marks the session cookie Secure behind HTTPS | Put HTTPS in front, keep the secret key safe | The host encrypts disks and volumes |
 | Availability and backup | Keeps data in volumes; gives backup, restore and restore test commands | Schedule [backups](https://omnikrux.com/docs/user/compliance/backup-and-restore), store them elsewhere and run the restore test | Storage for the volumes and the backups |
 | Time | Stamps records in UTC from the host clock | Check the clock is right | The host syncs time (NTP) |
-| Updates | Ships source; builds pin their dependencies | Pull changes, rebuild images, redeploy | The registry and runtime that hold and run your images |
+| Updates | Ships source and signed images (none yet for Monitoring, Cloud and Security); builds pin their dependencies | Take the new images, or pull changes and rebuild, then redeploy | The registry and runtime that hold and run your images |
 | Third parties | Runs no service and receives no data of yours | Decide which systems to connect and assess them | Each connected system handles the data you send it |
 | Network | Publishes on the local address by default; the Helm chart adds NetworkPolicies | Restrict who reaches the hub, control outgoing traffic | The cluster network enforces the NetworkPolicies |
 
