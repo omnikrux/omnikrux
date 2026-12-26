@@ -55,6 +55,8 @@ class FakeHub:
     audit: list[dict] = field(default_factory=list)  # each record with its `outcome`
     audit_down: bool = False
     notices: list[dict] = field(default_factory=list)  # bell notices sent
+    changes: list[dict] = field(default_factory=list)  # reports to the change timeline
+    changes_down: bool = False
     session: Callable[[str], Awaitable[dict]] | None = None  # what /session answers (OCI runs)
     state_keys: dict[str, dict] = field(default_factory=dict)  # what /state-key lends (OCI state)
     compliance: bool | None = False  # the hub switch; None: the hub can't answer
@@ -125,6 +127,13 @@ class FakeHub:
         async def notify(body: dict) -> dict:
             hub.notices.append(body)
             return {"sent": True}
+
+        @api.post("/internal/changes")
+        async def seen(body: dict) -> dict:
+            if hub.changes_down:
+                raise HTTPException(404)
+            hub.changes.append(body)
+            return {"stored": len(body["changes"])}
 
         @api.post("/internal/audit")
         async def begin(body: dict) -> dict:
