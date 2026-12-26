@@ -51,6 +51,10 @@ describe("website words", () => {
     expect(daysLeft(null, NOW)).toBeNull();
   });
 
+  it("says a site is down behind another, not down by itself", () => {
+    expect(stateWords(check({ state: "failing", behind: "Router" }), NOW)).toBe("Down, behind Router");
+  });
+
   it("says what a job is doing", () => {
     const job = (over: Partial<Check> = {}) => check({ kind: "job", url: "", grace_minutes: 30, every_minutes: 1440, state: "ok", last_at: iso(-5 * 60_000), ...over });
     expect(stateWords(job({ state: "new", last_at: null }), NOW)).toBe("Waiting for the first call");

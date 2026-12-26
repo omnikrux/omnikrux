@@ -12,7 +12,10 @@ export type Severity = "critical" | "warning" | "info";
 export type IncidentState = "nobody" | "taken" | "fixed";
 export type EventKind =
   | "fired" | "opened" | "told" | "not_told" | "took" | "note" | "silenced" | "silence_ended" | "ok"
-  | "firing_again" | "cant_check" | "severity" | "rule_deleted" | "closed";
+  | "firing_again" | "also_down" | "cant_check" | "severity" | "rule_deleted" | "closed";
+
+/** What failed, frozen when it opened. Null on older incidents and on alert rules. */
+export interface Proof { error: string | null; status: number | null; last_ok_at: string | null; failing_since: string | null; tries: number | null; ended_at: string | null }
 
 export interface Incident {
   id: string;
@@ -32,6 +35,9 @@ export interface Incident {
   by_hand: boolean;
   /** Null when it is not known: by hand, the rule is gone, or it can't be checked. */
   firing: boolean | null;
+  proof?: Proof | null;
+  /** From when it began failing to when it stopped, or now. */
+  down_seconds?: number | null;
 }
 export interface IncidentEvent { id: number; at: string; kind: EventKind; who: string | null; text: string }
 export type IncidentDetail = Incident & { events: IncidentEvent[]; instructions_url?: string | null };

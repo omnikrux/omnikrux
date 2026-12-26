@@ -147,7 +147,7 @@ async def test_primary_then_secondary_then_the_bell_and_then_it_stops(
     assert set(body) == {
         "id", "title", "state", "severity", "opened_at", "taken_by", "taken_at", "ok_since",
         "closed_at", "closed_by", "what", "rule_id", "target_id", "project_name", "by_hand",
-        "firing", "events", "instructions_url",
+        "firing", "events", "instructions_url", "proof", "down_seconds",
     }  # fmt: skip
     assert (body["state"], body["firing"], body["by_hand"]) == ("nobody", True, False)
     assert set(body["events"][0]) == {"id", "at", "kind", "who", "text"}

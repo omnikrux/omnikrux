@@ -49,6 +49,7 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
   const admin = useCan("monitoring", "admin");
   const operator = useCan("monitoring", "operator");
   const q = useCheck(id);
+  const behind = (useChecks().data ?? []).filter((x) => x.through_id === id).length;
   const run = useRunCheck();
   const remove = useRemoveCheck();
   const fresh = useNewAddress();
@@ -87,8 +88,8 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
         {admin && !sure && <button type="button" className={v.secondary} onClick={() => setSure(true)}>Remove</button>}
         {admin && sure && (
           <>
-            <span>Remove {c.name} and its history?{job && " Its address stops working."}</span>
-            <button type="button" className={v.primary} onClick={() => remove.mutate(c.id, { onSuccess: back })}>Remove</button>
+            <span>Remove {c.name} and its history?{job && " Its address stops working."}{behind > 0 && ` ${behind === 1 ? "Another check is" : `${behind} other checks are`} reached through it and will stand alone.`}</span>
+            <button type="button" className={v.primary} onClick={() => remove.mutate({ id: c.id, clear: behind > 0 }, { onSuccess: back })}>Remove</button>
             <button type="button" className={v.secondary} onClick={() => setSure(false)}>Keep</button>
           </>
         )}
@@ -100,6 +101,7 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
         <span className={s.pill} data-state={pillState(c)}>{stateWords(c, now)}</span>
         {job ? <span>Runs {everyWords(c.every_minutes)}, {c.grace_minutes} min to spare</span> : <span>{c.url}</span>}
         {!job && <span>Every {c.every_minutes} min</span>}
+        {c.through_name && <span>Reached through {c.through_name}</span>}
         {c.last_status !== null && <span>Answer code {c.last_status}</span>}
         {c.cert_ends_at && <span>Certificate ends {new Date(c.cert_ends_at).toLocaleDateString()}</span>}
         {c.instructions_url && <a className={s.link} href={c.instructions_url} target="_blank" rel="noreferrer">Instructions</a>}

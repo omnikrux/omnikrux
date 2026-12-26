@@ -67,6 +67,21 @@ describe("the incident page", () => {
     expect(document.querySelector("b")).toBeNull();
   });
 
+  it("shows the proof as text: what failed, when it last worked, how long it was down", async () => {
+    const proof = { error: "The site answered <i>502</i>", status: 502, last_ok_at: mins(40), failing_since: mins(30), tries: 2, ended_at: null };
+    setup("viewer", {}, inc({ proof, down_seconds: 1800 }));
+    expect(await screen.findByText(/The site answered <i>502<\/i>/)).toBeTruthy();
+    expect(screen.getByText("Last worked")).toBeTruthy();
+    expect(screen.getByText("30 min")).toBeTruthy();
+    expect(document.querySelector("i")).toBeNull();
+  });
+
+  it("shows no proof for an old incident", async () => {
+    setup("viewer");
+    await screen.findByText(/Posted in/);
+    expect(screen.queryByText("Last worked")).toBeNull();
+  });
+
   it("shows the instructions link, opening in a new tab", async () => {
     setup("viewer", {}, inc({ instructions_url: "https://wiki.test/runbook" }));
     const link = await screen.findByRole("link", { name: "https://wiki.test/runbook" });

@@ -45,6 +45,7 @@ export function stateWords(c: Check, now: number): string {
   }
   if (c.state === "new") return "Not checked yet";
   if (c.overdue) return `Not checked since ${clockTime(c.last_at ?? "")}`;
+  if (c.state === "failing" && c.behind) return `Down, behind ${c.behind}`;
   if (c.state === "failing") return `Not answering since ${clockTime(c.state_since ?? c.last_at ?? "")}`;
   if (c.state === "cert_soon") return daysWords(daysLeft(c.cert_ends_at, now) ?? 0);
   return "Answers";

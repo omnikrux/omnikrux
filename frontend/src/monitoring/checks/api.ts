@@ -36,6 +36,11 @@ export interface Check {
   cert_ends_at: string | null;
   created_by: string | null;
   instructions_url?: string | null;
+  /** The website check this one is reached through (M28). */
+  through_id?: string | null;
+  through_name?: string | null;
+  /** Down, and its failure is written on this check's incident. */
+  behind?: string | null;
 }
 export interface CheckChange { id: number; at: string; state: string; text: string }
 export type CheckDetail = Check & { changes: CheckChange[]; incident_id: string | null };
@@ -51,6 +56,7 @@ export interface CheckInput {
   severity: "critical" | "warning";
   paused: boolean;
   instructions_url?: string | null;
+  through_id?: string | null;
 }
 /** The answer to adding a job or asking for a new address: the only time the address is told. */
 export type CheckCreated = CheckDetail & { ping_url: string | null };
@@ -111,5 +117,6 @@ function useChange<V, R>(fn: (v: V) => Promise<R>) {
 export const useAddCheck = () => useChange((b: CheckInput) => request<CheckCreated>("POST", "", b));
 export const useNewAddress = () => useChange((id: string) => request<CheckCreated>("POST", `/${enc(id)}/address`));
 export const useChangeCheck = () => useChange((v: { id: string; body: CheckInput }) => request<CheckDetail>("PUT", `/${enc(v.id)}`, v.body));
-export const useRemoveCheck = () => useChange((id: string) => request<unknown>("DELETE", `/${enc(id)}`));
+// `clear`: the screen already said that the checks reached through this one stand alone after it.
+export const useRemoveCheck = () => useChange(({ id, clear }: { id: string; clear: boolean }) => request<unknown>("DELETE", `/${enc(id)}${clear ? "?clear=true" : ""}`));
 export const useRunCheck = () => useChange((id: string) => request<CheckDetail>("POST", `/${enc(id)}/run`));

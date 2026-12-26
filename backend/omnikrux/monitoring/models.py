@@ -504,6 +504,8 @@ class IncidentRow(Base):
     first_id: Mapped[str | None] = mapped_column(String)
     first_name: Mapped[str | None] = mapped_column(String)
     first_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # M28: what failed, as JSON frozen when it opened (null for older ones and alert rules)
+    proof: Mapped[str | None] = mapped_column(Text)
 
 
 class IncidentEventRow(Base):
@@ -565,6 +567,9 @@ class CheckRow(Base):
     grace_minutes: Mapped[int | None] = mapped_column(Integer)
     listened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     instructions_url: Mapped[str | None] = mapped_column(String)  # M24
+    through_id: Mapped[str | None] = mapped_column(
+        String
+    )  # M28: the check this one is reached through
 
 
 class CheckChangeRow(Base):

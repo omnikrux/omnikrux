@@ -10,6 +10,7 @@ import { failure } from "../../api/http";
 import { DeleteReviewDialog } from "../DeleteReviewDialog";
 import { ago } from "../../features/shell/NoticeBell";
 import { clockTime } from "../alerts/page/words";
+import { durationWords } from "../alerts/format";
 import {
   useAddNote, useClose, useIncident, useSetSeverity, useTake, type IncidentDetail, type IncidentError, type Severity,
 } from "./api";
@@ -89,6 +90,16 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
       {error && <p className={v.formError} role="alert">{error}</p>}
       {i.what && <p className={s.reason}>{i.what}</p>}
       {i.instructions_url && <p className={s.reason}>What to do: <a className={s.link} href={i.instructions_url} target="_blank" rel="noreferrer">{i.instructions_url}</a></p>}
+
+      {i.proof && i.proof.failing_since && (
+        <dl className={s.proof} aria-label="What failed">
+          {i.proof.error && <><dt>What failed</dt><dd>{i.proof.error}{i.proof.status !== null && ` (code ${i.proof.status})`}</dd></>}
+          <dt>Last worked</dt><dd>{i.proof.last_ok_at ? clockTime(i.proof.last_ok_at) : "Never, as far as OmniKrux saw"}</dd>
+          <dt>Failing since</dt><dd>{clockTime(i.proof.failing_since)}</dd>
+          <dt>{i.proof.ended_at || i.closed_at ? "Was down for" : "Down for"}</dt><dd>{durationWords(i.down_seconds ?? 0)}</dd>
+          {i.proof.tries !== null && <><dt>Tries</dt><dd>{i.proof.tries}</dd></>}
+        </dl>
+      )}
 
       <div className={s.section}>
         <h3 className={s.sectionTitle}>Who has it</h3>

@@ -4,6 +4,7 @@ state: two failures in a row, 30 seconds apart, make `failing`; one good answer 
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -20,6 +21,34 @@ SAID = "The job said that it failed"
 SPAM = timedelta(seconds=5)  # the same answer from a job is written at most this often
 GAP = timedelta(minutes=3)  # OmniKrux not listening for less than this changes nothing
 LISTEN_EVERY = timedelta(minutes=1)
+SHOWN = 300  # an error text is cut here: it may come from a site
+# a user and password in an address, or a header or key that was written out
+CHAIN = 5  # a check is reached through at most this many others
+_SECRET = re.compile(
+    r"(?i)(?<=://)[^/\s]*@"
+    r"|\b(?:authorization|cookie|set-cookie)\b[\"']?\s*[:=].*"  # a header: the rest of the line
+    r"|[\w-]*(?:password|passwd|token|api[-_]?key|secret)[\"']?\s*[:=]\s*[\"']?(?:(?:bearer|basic)\s+)?[^\s\"',;&]+"
+    r"|\b(?:bearer|basic)\s+[\w.~+/=-]+"
+)
+
+
+def clean(text: str | None) -> str | None:
+    """Text from outside, safe to keep and to show: no control characters, no user, password,
+    cookie or token, at most SHOWN characters."""
+    if text is None:
+        return None
+    text = "".join(c if c.isprintable() else " " for c in text)
+    return _SECRET.sub("(removed)", text)[:SHOWN]
+
+
+def _wake(at: datetime, **where):
+    """Look again now at the web checks that match (not paused): a changed neighbour."""
+    query = update(CheckRow).where(
+        CheckRow.kind == "web", CheckRow.paused.is_(False), CheckRow.next_at > at
+    )
+    for name, value in where.items():
+        query = query.where(getattr(CheckRow, name) == value)
+    return query.values(next_at=at).execution_options(synchronize_session=False)
 
 
 @dataclass
@@ -123,6 +152,7 @@ class CheckStore:
             "severity",
             "paused",
             "instructions_url",
+            "through_id",
         ):
             setattr(row, name, values.get(name, getattr(row, name)))
         if resumed:  # an old call is not the new one: wait for the first call again
@@ -146,10 +176,22 @@ class CheckStore:
     async def remove(self, id: str) -> bool:
         async with self._sessionmaker.begin() as session:
             await session.execute(delete(CheckChangeRow).where(CheckChangeRow.check_id == id))
+            await session.execute(  # the checks reached through it no longer are
+                update(CheckRow).where(CheckRow.through_id == id).values(through_id=None)
+            )
             row = await session.get(CheckRow, id)
             if row is not None:
                 await session.delete(row)
             return row is not None
+
+    async def behind(self, id: str) -> list[str]:
+        """The names of the checks reached through this one."""
+        async with self._sessionmaker() as session:
+            return list(
+                await session.scalars(
+                    select(CheckRow.name).where(CheckRow.through_id == id).order_by(CheckRow.name)
+                )
+            )
 
     async def due(self, at: datetime) -> list[CheckRow]:
         async with self._sessionmaker() as session:
@@ -185,12 +227,16 @@ class CheckStore:
             every = timedelta(minutes=row.every_minutes)
             last = utc(row.last_at)
             if not result.ok and row.fails and last is not None and at - last < RETRY:
-                return  # a second look too soon (Check now) is not a second failure
+                row.next_at = (
+                    last + RETRY
+                )  # a second look too soon (Check now) is not a second failure
+                return
             if last is not None and at - last > 2 * every:  # a stop must never read as fine
                 note(
                     row.state,
                     f"Not checked from {clock(last)} to {clock(at)}: OmniKrux was not running",
                 )
+            error = clean(result.error)
             ends = result.cert_ends_at
             soon = (
                 result.ok
@@ -206,17 +252,21 @@ class CheckStore:
                 state = "failing" if row.fails >= 2 else row.state
             row.next_at = at + (RETRY if not result.ok and row.fails < 2 else every)
             row.last_at, row.last_status, row.last_ms = at, result.status, result.ms
-            row.last_error = None if result.ok else result.error
+            row.last_error = None if result.ok else error
             if result.ok or ends is not None:  # a failure before the certificate was read keeps it
                 row.cert_ends_at = ends
             if state != row.state:
                 if state == "failing":
-                    note(state, f"Not answering: {result.error}")
+                    note(state, f"Not answering: {error}")
                 elif state == "cert_soon":
                     note(state, f"The certificate ends on {clock(ends)}")  # type: ignore[arg-type]
                 else:
                     note(state, "Answers")
                 row.state, row.state_since = state, at
+                if state != "failing":  # what was reached through it looks again now
+                    await session.execute(_wake(at, through_id=id, state="failing"))
+            if not result.ok and row.through_id and row.fails <= 2:  # is its parent down too?
+                await session.execute(_wake(at, id=row.through_id))
             session.add_all(added)
             if added:
                 await session.flush()
@@ -252,6 +302,8 @@ class CheckStore:
                     text = "Called"
                 session.add(CheckChangeRow(check_id=row.id, at=at, state=state, text=text))
                 row.state, row.state_since = state, at
+                if failed and row.through_id:  # is what this is reached through down too?
+                    await session.execute(_wake(at, id=row.through_id))
             row.last_at, row.last_error = at, SAID if failed else None
             if not failed:
                 row.last_ok_at = at
@@ -275,6 +327,8 @@ class CheckStore:
                 text = f"No call since {clock(utc(row.last_at))}"  # type: ignore[arg-type]
                 session.add(CheckChangeRow(check_id=row.id, at=at, state="failing", text=text))
                 row.state, row.state_since, row.last_error = "failing", utc(row.next_at), text
+                if row.through_id:
+                    await session.execute(_wake(at, id=row.through_id))
                 await session.flush()
                 await self._trim(session, row.id)
 

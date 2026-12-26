@@ -213,7 +213,7 @@ async def test_a_late_job_opens_one_incident_that_settles_with_the_next_good_cal
     [inc] = await services.incidents.watched()
     assert inc.target_id == f"check:{c.id}"
     first = (await services.incidents.events(inc.id))[0].text
-    assert first == f"The job did not report. Last call: {T0:%Y-%m-%d %H:%M} UTC."
+    assert first.startswith(f"Last call {T0:%H:%M}. Expected by ")
     await services.checks.ping(digest("s1"), False, after(EVERY + GRACE + 5))
     await watch.tick(after(EVERY + GRACE + 5))
     assert "Back to OK" in [e.text for e in await services.incidents.events(inc.id)]
