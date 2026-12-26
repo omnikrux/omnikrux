@@ -132,3 +132,16 @@ async def test_a_token_made_by_a_person_stands_for_that_person(shared):
     )
     rows = (await shared.get("/api/email/conversations", headers={HEADER: token.encode()})).json()
     assert rows["conversations"][0]["claim"]["mine"] is True
+
+
+async def test_a_claim_on_a_conversation_whose_mail_is_gone_is_dropped(shared):
+    from sqlalchemy import select
+
+    from omnikrux.email.models import ClaimRow
+
+    await shared.put(URL, json={}, headers=ANA)
+    (mid,) = shared.graph.messages
+    shared.graph.delete(mid)
+    await shared.email.state.sync.sync_account("acc_1")
+    async with shared.email.state.sessionmaker() as session:
+        assert not list(await session.scalars(select(ClaimRow)))

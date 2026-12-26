@@ -39,7 +39,7 @@ describe("requests to answer", () => {
     await userEvent.click(card.getByRole("button", { name: /^Approve Ana/ }));
     expect(sent).toEqual([{ url: "/api/calendar/pto/r1/decide", method: "POST", body: { approve: true, reason: "", version: "v1" } }]);
     rerender(<Requests {...props} pto={[]} onRota={onRota} />); // the list was read again: the answer stays on screen
-    expect(screen.getByRole("status").textContent).toContain("You approved Ana's days off, Mon 28 Dec to Tue 29 Dec. Ana is still on call then.");
+    expect(screen.getByRole("status").textContent).toContain("You approved Ana's days off, Mon 28 Dec to Tue 29 Dec. Nobody is on call for Ana's shift then unless someone takes it.");
     await userEvent.click(screen.getByRole("button", { name: "Open the rota" }));
     expect(onRota).toHaveBeenCalledOnce();
   });

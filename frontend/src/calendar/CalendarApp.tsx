@@ -136,10 +136,10 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const [anchor, setAnchor] = useState(place0?.day ?? today);
   const [hidden, setHidden] = useState(() => new Set(stored<string[]>("omnikrux.calendar.hidden", [])));
   const [kept, setKept] = useState<Kept>(() => ({ ...DEFAULT_KEPT, ...stored<Partial<Kept>>("omnikrux.calendar.kept", {}) }));
-  const [options, setOptionsState] = useState<Options>(() => ({ ...DEFAULT_OPTIONS, ...stored<Partial<Options>>("omnikrux.calendar.options", {}) }));
+  const [options, setOptionsState] = useState<Options>(() => ({ ...DEFAULT_OPTIONS, ...stored<Partial<Options>>("omnikrux.calendar.options", {}), query: "" })); // a search from an earlier visit would hide the week
   // The agenda looks further ahead only when a search found nothing in the days shown, and only while that search lasts.
   const [widen, setWiden] = useState(false);
-  const setOptions = (o: Options) => { keep("omnikrux.calendar.options", o); if (o.query !== options.query) setWiden(false); setOptionsState(o); };
+  const setOptions = (o: Options) => { keep("omnikrux.calendar.options", { ...o, query: "" }); if (o.query !== options.query) setWiden(false); setOptionsState(o); };
   const [hold, setHold] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone?: "bad"; undo?: () => void } | null>(null);
   const [pick, setPick] = useState<{ event: EventOut; days: number; minutes: number; resize: Resize; keyboard?: boolean } | null>(null);
@@ -442,7 +442,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
               ))}
               {events.data && !calendars.some(c => c.provider !== "team") && (
                 <div className={styles.alert} data-tone="info">
-                  <div><b>No calendars connected yet</b>Connect a calendar in Settings to see its events here. {calendars.length > 0 && "The Team calendar, "}tasks, maintenance windows and on-call already work without one.</div>
+                  <div><b>No calendars connected yet</b>{phone ? "Tasks, windows and on-call work without one." : <>Connect a calendar in Settings to see its events here. {calendars.length > 0 && "The Team calendar, "}tasks, maintenance windows and on-call already work without one.</>}</div>
                   <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={settings}>Open Settings</button>
                 </div>
               )}

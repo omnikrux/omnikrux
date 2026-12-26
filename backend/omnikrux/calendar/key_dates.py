@@ -194,7 +194,7 @@ async def run_due(state, moment: datetime) -> int:
                 row.updated_at = now()  # refused if the date was changed or deleted meanwhile
                 await _remind(session, task, moment)
                 await session.commit()
-            except IntegrityError:  # another worker made it first
+            except (IntegrityError, StaleDataError):  # another worker made it first
                 await session.rollback()
                 await state.audit.finish(record, "failed", "The task was already made.")
                 continue
@@ -255,6 +255,16 @@ async def create_key_date(body: KeyDateIn, request: Request, session: Session) -
     state = request.app.state
     row = KeyDate(id=new_id("k"), state="active")
     await _fill(state, row, body)
+    if row.repeats != "never":  # a start far back would need one "Kept" for every missed time
+        from omnikrux.calendar.checklists import _day_in, _shift
+
+        step, day = (
+            (1 if row.repeats == "monthly" else 12),
+            today(state.clock(), await get_zone(session)),
+        )
+        while row.date < day:
+            year, month = _shift(row.date.year, row.date.month, step)
+            row.date = _day_in(year, month, row.day)
 
     async def work() -> None:
         session.add(row)
@@ -438,17 +448,27 @@ async def managed_dates(body: ManagedIn, request: Request) -> dict:
     async with state.sessionmaker() as session:
         query = select(KeyDate).where(KeyDate.source == SOURCE, KeyDate.source_id.in_(ids))
         have = {r.source_id: r for r in (await session.scalars(query)).all()}
-        todo = []
+        todo, saved, owners = [], [], {}
         for item in body.items:
             row = have.get(item.source_id)
             if item.date is None:
                 todo.append((item, row))  # nothing there is also done
             elif not date(2000, 1, 1) <= item.date <= date(2100, 12, 31):
                 continue
+            elif row is None and not item.owner_id:  # a person deleted it here: it stays gone
+                saved.append(item.source_id)
             else:
+                # asked before the audit record, so a gone owner saves nothing and records nothing
+                if item.owner_id and (row is None or item.owner_id != row.owner_id):
+                    try:
+                        owners[item.source_id] = await team.resolve(state.hub, item.owner_id)
+                    except HTTPException as exc:
+                        if exc.status_code != 422:
+                            raise
+                        continue  # one gone owner must not hold back the others
                 todo.append((item, row))
         if not todo:
-            return {"saved": [i.source_id for i in body.items if i.date is None]}
+            return {"saved": saved}
         try:
             record = await begin_as(
                 state.audit,
@@ -460,22 +480,13 @@ async def managed_dates(body: ManagedIn, request: Request) -> dict:
             )
         except AuditUnavailable as exc:
             raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
-        saved = []
         try:
             for item, row in todo:
                 if item.date is None:
                     if row is not None:
                         await drop(session, row)
                 elif row is None:
-                    if not item.owner_id:  # a person deleted it here: it stays gone
-                        saved.append(item.source_id)
-                        continue
-                    try:
-                        owner_id, owner = await team.resolve(state.hub, item.owner_id)
-                    except HTTPException as exc:
-                        if exc.status_code != 422:
-                            raise
-                        continue  # one gone owner must not hold back the others
+                    owner_id, owner = owners[item.source_id]
                     session.add(
                         KeyDate(
                             id=new_id("k"), name=item.name, date=item.date, day=item.date.day,
@@ -485,13 +496,8 @@ async def managed_dates(body: ManagedIn, request: Request) -> dict:
                         )
                     )  # fmt: skip
                 else:
-                    if item.owner_id and item.owner_id != row.owner_id:
-                        try:
-                            row.owner_id, row.owner = await team.resolve(state.hub, item.owner_id)
-                        except HTTPException as exc:
-                            if exc.status_code != 422:
-                                raise
-                            continue
+                    if item.source_id in owners:
+                        row.owner_id, row.owner = owners[item.source_id]
                     if item.date != row.date:
                         await _renew(state, session, row, item)
                     row.name, row.link = item.name, item.link

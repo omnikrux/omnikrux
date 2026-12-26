@@ -38,7 +38,7 @@ export function Frameworks() {
       <p className={s.lede}>Your own list of rules, such as a customer's security questionnaire. Each item is mapped to the controls that meet it, and counts as covered only when all of them are met.</p>
       <Load q={q} what="The frameworks">{() => <>
         {q.data!.length === 0 && <p className={s.empty}>No own framework yet.</p>}
-        <ul className={s.list}>{q.data!.map(f => <li key={f.id}><a className={s.row} href={`#/compliance/frameworks/${f.id}`}><span><b>{f.title}</b>{f.version && <span className={s.hint}> {f.version}</span>}</span><span className={s.count}>{f.items} items, {(f.items ?? 0) - (f.mapped ?? 0)} not mapped</span></a></li>)}</ul>
+        <ul className={s.list}>{q.data!.map(f => <li key={f.id}><a className={`${s.row} ${s.fwrow}`} href={`#/compliance/frameworks/${f.id}`}><span><b>{f.title}</b>{f.version && <span className={s.hint}> {f.version}</span>}</span><span className={s.count}>{f.items} items, {(f.items ?? 0) - (f.mapped ?? 0)} not mapped</span></a></li>)}</ul>
       </>}</Load>
       {operator ? <Import /> : <div className={s.act}><Denied label="Import a framework" need="operator" primary /></div>}
     </section>
@@ -48,13 +48,15 @@ export function Frameworks() {
 function Import() {
   const [text, setText] = useState("");
   const [seen, setSeen] = useState<FwPreview>();
+  const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
   const check = useFwChange(previewFramework);
   const save = useFwChange(saveFramework);
-  const run = (t: string) => { setText(t); setSeen(undefined); if (t.trim()) check.mutate(t, { onSuccess: setSeen }); };
+  const run = (t: string) => { setSaved(false); setText(t); setSeen(undefined); if (t.trim()) check.mutate(t, { onSuccess: setSeen }); };
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget, version = field(e, "version");
-    save.mutate({ title: field(e, "title"), text, ...(version && { version }) }, { onSuccess: () => { form.reset(); setText(""); setSeen(undefined); } });
+    save.mutate({ title: field(e, "title"), text, ...(version && { version }) }, { onSuccess: () => { form.reset(); setText(""); setSeen(undefined); setSaved(true); } });
   };
   const bad = !!seen && seen.problems.length > 0;
   return (
@@ -64,12 +66,12 @@ function Import() {
       <label>Version (optional)<input name="version" maxLength={40} /></label>
       <label>Cells<textarea value={text} onChange={e => run(e.target.value)} rows={6} aria-label="Cells" placeholder={EXAMPLE} /></label>
       <label>Or a CSV file<input type="file" accept=".csv,.tsv,.txt" onChange={e => { const box = e.target; void box.files?.[0]?.arrayBuffer().then(b => { run(decode(b)); box.value = ""; }); }} /></label>
-      <div className={s.act}><button type="button" className={s.btn} onClick={() => void navigator.clipboard?.writeText(EXAMPLE)}>Copy an example</button></div>
+      <div className={s.act}><button type="button" className={s.btn} onClick={() => void navigator.clipboard?.writeText(EXAMPLE).then(() => setCopied(true))}>Copy an example</button>{copied && <span className={s.hint} role="status">Copied.</span>}</div>
       {check.isError && <Failed error={check.error} />}
       {bad && <ul className={s.list} role="alert" aria-label="Problems">{seen!.problems.map((p, i) => <li key={i} className={s.err}>Row {p.row}: {p.reason}</li>)}</ul>}
       {seen && !bad && <p className={s.hint} role="status">{seen.rows.length} items, {seen.rows.filter(r => r.controls.length === 0).length} not mapped.</p>}
       <Failed error={save.error} />
-      <div className={s.act}><button type="submit" className={`${s.btn} ${s.primary}`} disabled={!seen || bad || seen.rows.length === 0 || save.isPending}>Save framework</button></div>
+      <div className={s.act}><button type="submit" className={`${s.btn} ${s.primary}`} disabled={!seen || bad || seen.rows.length === 0 || save.isPending}>Save framework</button>{saved && <span className={s.hint} role="status">Saved.</span>}</div>
     </form>
   );
 }

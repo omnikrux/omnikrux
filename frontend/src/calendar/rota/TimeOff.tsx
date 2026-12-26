@@ -46,7 +46,7 @@ export function Requests({ people, pto, today, item, onRota, onChanged }: Reques
     sending.current = true; setBusy(true);
     try {
       await decidePto(p.id, { approve, reason: approve ? "" : reason.trim(), version: p.version });
-      setSaid({ text: `You ${approve ? "approved" : "rejected"} ${nameOf(p)}'s days off, ${spanText(p)}.${approve && p.on_call?.length ? ` ${nameOf(p)} is still on call then.` : ""}`, rota: approve && !!p.on_call?.length });
+      setSaid({ text: `You ${approve ? "approved" : "rejected"} ${nameOf(p)}'s days off, ${spanText(p)}.${approve && p.on_call?.length ? ` Nobody is on call for ${nameOf(p)}'s shift then unless someone takes it.` : ""}`, rota: approve && !!p.on_call?.length });
       setRejecting(null); setReason("");
     } catch (err) { setError(failure(err)); } finally {
       sending.current = false; setBusy(false);

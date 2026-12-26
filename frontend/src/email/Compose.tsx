@@ -263,6 +263,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
             {senders.data!.senders.map((x) => <option key={x.address} value={x.address}>{x.name ? `${x.name} <${x.address}>` : x.address}</option>)}
           </select>
         </label>}
+        {(senders.data?.senders.length ?? 0) > 1 && <p className={s.hint}>Your mail server decides who may send as whom.</p>}
         <Line name="to" label="To" value={to} onChange={(v) => { setTo(v); setWrong(null); touch(); }} first={init.mode === "new" || init.mode === "forward"} bad={wrong?.field === "to"} note={wrong?.field === "to" ? "compose-address" : undefined} />
         {wrong?.field === "to" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
         {showCc ? <>

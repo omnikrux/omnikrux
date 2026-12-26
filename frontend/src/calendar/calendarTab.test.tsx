@@ -164,7 +164,7 @@ describe("Calendar defaults, filters and moving", () => {
     grantsFixture.current = [{ app: "calendar", role: "admin", scope: {} }];
   });
 
-  it("hides declined events and searches by title, and remembers both", async () => {
+  it("hides declined events and searches by title, and remembers only the filter", async () => {
     serve({ events: { calendars: [cal()], events: [ev(), ev({ key: "acc_g/ops/e2", id: "e2", title: "Lunch", status: "declined" })] }, tasks: { tasks: [], labels: [] } });
     show();
     expect(await screen.findByRole("button", { name: /Lunch/ })).toBeTruthy();
@@ -177,10 +177,8 @@ describe("Calendar defaults, filters and moving", () => {
     show();
     await userEvent.click(await screen.findByRole("button", { name: /^Show/ }));
     expect((await screen.findByLabelText("Hide declined") as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByLabelText("Search calendar") as HTMLInputElement).value).toBe("zzz");
-    // The kept search is said on the grid, not only in the side panel (R2).
-    expect(await screen.findByText(/Nothing matches "zzz"/)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    // The search is for now, so it does not come back; the filter does (B2).
+    expect((screen.getByLabelText("Search calendar") as HTMLInputElement).value).toBe("");
     expect(await screen.findByRole("button", { name: /Standup/ })).toBeTruthy();
   });
 

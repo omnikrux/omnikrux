@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import delete, select, update
 
 from omnikrux.audit.store import LOCAL_ACTOR, AuditUnavailable
+from omnikrux.email import senders
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.mail import parse, update_cache
 from omnikrux.email.models import FolderRow, HeaderRow, JobRow, utc
@@ -495,9 +496,12 @@ class Jobs:
                     account=job.account_id,
                 )
             elif getattr(error, "code", "") in ("auth_failed", "rejected", *GIVE_UP):
-                await self._set(
-                    job.id, "missed", "The mail server refused it, or the sign-in has expired."
+                note = (
+                    senders.NOT_YOURS
+                    if isinstance(error, senders.SenderNotYours)
+                    else "The mail server refused it, or the sign-in has expired."
                 )
+                await self._set(job.id, "missed", note)
                 await self._say(
                     f"Not sent: it was due at {at}",
                     level="warning",

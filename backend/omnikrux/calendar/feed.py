@@ -10,6 +10,7 @@ from icalendar import Calendar, Event
 from sqlalchemy import select
 
 from omnikrux.calendar.columns import done_key
+from omnikrux.calendar.evidence import approved_off
 from omnikrux.calendar.hub_share import on_call_pieces
 from omnikrux.calendar.models import Pto, Shift, Task
 from omnikrux.calendar.providers.team import TEAM, TEAM_ID
@@ -68,9 +69,10 @@ async def build(state, person: str, parts: list[str]) -> str:
                     select(Shift).where(Shift.starts_at < naive[1], Shift.ends_at > naive[0])
                 )
             )
+            off = await approved_off(session, first, zone)
             for role in {r.role for r in rows}:
                 mine = [r for r in rows if r.role == role]
-                for win, lo, hi in on_call_pieces(mine, first, last):
+                for win, lo, hi in on_call_pieces(mine, first, last, off):
                     if win.person_id == me.id:  # a newer shift by someone else covers the rest
                         title = f"On call ({role})"
                         _event(

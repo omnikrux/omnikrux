@@ -23,7 +23,7 @@ export function OffNote({ q }: { q: ReturnType<typeof useOpenLinks> }) {
   if (q.isPending) return <p className={a.note}>Loading…</p>;
   if (q.isError) return <p className={a.note} role="alert">Could not read whether links without sign-in are allowed: {failure(q.error)} <button type="button" className={a.link} onClick={() => void q.refetch()}>Retry</button></p>;
   if (q.data.on) return null;
-  return <p className={a.note} role="status">Links without sign-in are turned off, so no link opens. An OmniKrux Admin can turn them on in Settings, Address and secret key.</p>;
+  return <p className={a.note} role="status">Links without sign-in are turned off, so no link opens. An OmniKrux Admin can turn them on in Settings, <a href="#/settings/address">Address and secret key</a>.</p>;
 }
 
 /** A new address, shown this once with a copy button. */

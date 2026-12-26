@@ -411,3 +411,16 @@ async def test_the_audit_names_the_action_and_holds_no_text(team):
     await send(team, cert(name="Certificate of SECRET-SHOP"))
     [sync] = [a for a in team.hub.audits if a.get("action") == "calendar_key_date_sync"]
     assert "SECRET" not in str(sync) and sync["details"] == {"count": 1}
+
+
+async def test_a_gone_owner_alone_saves_nothing_and_records_nothing(team):
+    got = await send(team, cert("bad", owner_id="u-nobody"), person=None)
+    assert got.json() == {"saved": []} and await listed(team) == []
+    assert not [a for a in team.hub.audits if a.get("action") == "calendar_key_date_sync"]
+
+
+async def test_a_repeating_date_far_in_the_past_starts_at_its_next_time(team):
+    made = await add(team, date="2026-01-15", repeats="monthly", notice_days=0)
+    assert made["date"] == "2026-12-15"  # NOW is 2 December 2026
+    [task] = await tasks(team)  # one task, for this month, not one for every missed month
+    assert "15 December 2026" in task["title"]

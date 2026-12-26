@@ -19,6 +19,12 @@ DAYS = 14
 GAPS = 100  # a cut list says so and never passes a check
 
 
+def rank(s: Shift) -> tuple:
+    """Which of two overlapping shifts counts: the one added last, then the one that starts later,
+    the same way everywhere (the rota page, Monitoring, the feed and the agenda)."""
+    return (s.added_at, utc(s.starts_at))
+
+
 def gaps(shifts: list[Shift], off: list[tuple], start, end) -> list[tuple]:
     """Times from `start` to `end` with nobody on Primary: no shift, or the one that counts (the
     one added last, as the rota draws it) belongs to someone off that day. `off` holds
@@ -32,7 +38,7 @@ def gaps(shifts: list[Shift], off: list[tuple], start, end) -> list[tuple]:
     out: list[tuple] = []
     for lo, hi in pairwise(cuts):
         covering = [s for s in shifts if utc(s.starts_at) <= lo < utc(s.ends_at)]
-        winner = max(covering, key=lambda s: s.added_at, default=None)
+        winner = max(covering, key=rank, default=None)
         away = winner and any(p == winner.person_id and a <= lo < b for p, a, b in off)
         if winner and not away:
             continue
@@ -56,24 +62,27 @@ async def _rota(request: Request, now, until) -> tuple[list[Shift], list[tuple],
                 )
             )
         )
-        # A request that waits or was rejected is not a day off.
-        days = list(
-            await session.scalars(
-                select(Pto)
-                .join(Person, Person.id == Pto.person_id)
-                .where(Pto.state == "approved", Pto.end_date >= now.date() - timedelta(days=1))
-            )
-        )
+        off = await approved_off(session, now, zone)
         ever = await session.scalar(select(Shift.id).limit(1))
+    return shifts, off, ever is not None, zone
+
+
+async def approved_off(session, since, zone: ZoneInfo) -> list[tuple]:
+    """Approved days off that end after `since`, as (person_id, from, to) in UTC. A request that
+    waits or was rejected is not a day off."""
+    days = await session.scalars(
+        select(Pto)
+        .join(Person, Person.id == Pto.person_id)
+        .where(Pto.state == "approved", Pto.end_date >= since.date() - timedelta(days=1))
+    )
 
     def midnight(day: date):
         return local_to_utc(day, "00:00", zone)
 
-    off = [
+    return [
         (d.person_id, midnight(d.start_date), midnight(d.end_date + timedelta(days=1)))
         for d in days
     ]
-    return shifts, off, ever is not None, zone
 
 
 def on_now(shifts: list[Shift], off: list[tuple], now) -> dict | None:
@@ -81,11 +90,11 @@ def on_now(shifts: list[Shift], off: list[tuple], now) -> dict | None:
     is always added after the shift it covers), and until when; None when nobody does or that
     person is off. A removed person keeps their name and has no id."""
     covering = [s for s in shifts if utc(s.starts_at) <= now < utc(s.ends_at)]
-    winner = max(covering, key=lambda s: s.added_at, default=None)
+    winner = max(covering, key=rank, default=None)
     if winner is None or any(p == winner.person_id and a <= now < b for p, a, b in off):
         return None
     end = utc(winner.ends_at)
-    edges = [utc(s.starts_at) for s in shifts if s.added_at > winner.added_at]
+    edges = [utc(s.starts_at) for s in shifts if rank(s) > rank(winner)]
     edges += [a for p, a, _ in off if p == winner.person_id]
     until = min([end, *(e for e in edges if now < e < end)])
     return {"id": winner.person_id, "name": winner.name, "until": until.isoformat()}

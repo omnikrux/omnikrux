@@ -419,6 +419,18 @@ describe("ISMS core", () => {
     expect(puts[1]).toEqual({ version: "v2", title: "Mine" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Risk")));
   });
+  it("a supplier whose next review is before the last review is not sent", () => {
+    const kind = { id: "supplier", title: "Supplier register", hint: "", controls: [], fields: [{ name: "title", label: "Supplier", type: "text", required: true }, { name: "reviewed", label: "Last reviewed", type: "date" }, { name: "review_due", label: "Next review", type: "date" }] } as never;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} /></QueryClientProvider>);
+    fireEvent.change(screen.getByLabelText("Supplier"), { target: { value: "Acme" } });
+    fireEvent.change(screen.getByLabelText("Last reviewed"), { target: { value: "2030-01-10" } });
+    fireEvent.change(screen.getByLabelText("Next review"), { target: { value: "2030-01-02" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Add to Supplier register" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/can't be before the last review/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it("a record deleted by someone else keeps the typed text on screen and cannot be saved", () => {
     const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
     const rec = { id: "r1", kind: "risks", version: "v1", fields: { title: "Old" }, created_at: "1", created_by: "a", updated_at: "1", updated_by: "a" };

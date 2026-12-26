@@ -80,9 +80,16 @@ class LinkIn(BaseModel):
         return value.strip()
 
 
+def _people_only(who) -> None:
+    # a token must not make an address that outlives it
+    if who.kind != "user":
+        raise fail(403, "people_only", "Only a signed-in person can make or remove a link.")
+
+
 @router.post("/links")
 async def make_link(body: LinkIn, request: Request, session: Session) -> dict:
     who = require(request, "calendar", "viewer")  # a feed is anyone's own; a board is below
+    _people_only(who)
     now = request.app.state.clock()
     secret = secrets.token_urlsafe(32)  # the hub's own `new_secret`: 43 URL-safe characters
     row = Link(
@@ -103,11 +110,6 @@ async def make_link(body: LinkIn, request: Request, session: Session) -> dict:
         require(request, "calendar", "admin")
         if not body.title:
             raise fail(422, "no_title", "Give the link a title.")
-        live = await session.scalar(
-            select(func.count()).select_from(Link).where(Link.kind == "board", _live(now))
-        )
-        if live >= MOST_BOARDS:
-            raise fail(422, "too_many", f"There are {MOST_BOARDS} board links. Remove one first.")
         row.title, row.ends_at = body.title, now + timedelta(days=body.days)
         name = body.title
 
@@ -118,6 +120,13 @@ async def make_link(body: LinkIn, request: Request, session: Session) -> dict:
             )
         else:  # ended board links are only clutter
             await session.execute(delete(Link).where(Link.kind == "board", ~_live(now)))
+            live = await session.scalar(  # counted in the write itself: two admins at once
+                select(func.count()).select_from(Link).where(Link.kind == "board", _live(now))
+            )
+            if live >= MOST_BOARDS:
+                raise fail(
+                    422, "too_many", f"There are {MOST_BOARDS} board links. Remove one first."
+                )
         session.add(row)
 
     details = {"link": body.kind} | ({"parts": row.parts} if body.kind == "feed" else {})
@@ -128,6 +137,7 @@ async def make_link(body: LinkIn, request: Request, session: Session) -> dict:
 @router.delete("/links/{link_id}", status_code=204)
 async def remove_link(link_id: str, request: Request, session: Session) -> None:
     who = require(request, "calendar", "viewer")
+    _people_only(who)
     row = await session.get(Link, link_id)
     own = row is not None and row.kind == "feed" and row.person_id == who.person
     if row is None or not (own or (row.kind == "board" and can(who, "calendar", "admin"))):

@@ -36,6 +36,7 @@ export function RecordForm({ kind, record, fixed = {}, done, extra, gone, onClos
   const edits = useRef(0); // typed since the form started
   const clean = useRef(0); // the edits already saved
   const form = useRef<HTMLFormElement>(null);
+  const [soon, setSoon] = useState(false); // next review set before the last review
   const show = (v?: string) => { setShownAt(v); setStamp(v); setEpoch(n => n + 1); };
   useEffect(() => { if (record?.version !== shownAt && edits.current === clean.current) show(record?.version); }, [record?.version, shownAt]);
   const send = (f: HTMLFormElement, version?: string) => {
@@ -43,7 +44,7 @@ export function RecordForm({ kind, record, fixed = {}, done, extra, gone, onClos
     save.mutate({ kind: kind.id, id: record?.id, fields: { ...fields(f), ...fixed }, version }, { onSuccess: r => { clean.current = at; setStamp(r.version); if (!record) f.reset(); done?.(); } });
   };
   // A form opened before its record existed must not write over one a colleague made since: "" never matches.
-  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); send(e.currentTarget, record || stamp ? stamp ?? "" : undefined); };
+  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const f = fields(e.currentTarget); if (kind.id === "supplier" && f.reviewed && f.review_due && f.review_due < f.reviewed) { setSoon(true); return; } setSoon(false); send(e.currentTarget, record || stamp ? stamp ?? "" : undefined); };
   return (
     <form ref={form} className={s.form} aria-label={record ? `Change ${record.fields.title}` : `Add to ${kind.title}`} onSubmit={submit} onChange={() => { edits.current++; }}>
       {!record && <p className={s.formhead}>Add to {kind.title}</p>}
@@ -66,6 +67,7 @@ export function RecordForm({ kind, record, fixed = {}, done, extra, gone, onClos
         {record && save.isSuccess && <span className={`${s.hint} okx-saved`} role="status">Saved.</span>}
         {extra}
       </div>
+      {soon && <p className={s.err} role="alert">Next review can't be before the last review.</p>}
       <Failed error={isChanged(save.error) || isGone(save.error) ? null : save.error} />
     </form>
   );
@@ -87,7 +89,7 @@ function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", title 
 }
 
 // What a row says about a record before it is opened.
-const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner", "review_due"];
+const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner", "reviewed", "review_due"];
 /** Vendors: the soonest review first, those without a date last. */
 export const byReview = (a: Rec, b: Rec) => (a.fields.review_due || "9999").localeCompare(b.fields.review_due || "9999");
 

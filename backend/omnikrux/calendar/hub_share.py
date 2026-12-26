@@ -13,6 +13,7 @@ from sqlalchemy import select
 from omnikrux.calendar import time_off
 from omnikrux.calendar.columns import done_key
 from omnikrux.calendar.events import MAX_DAYS
+from omnikrux.calendar.evidence import approved_off, rank
 from omnikrux.calendar.models import Shift, Task, Window, utc
 from omnikrux.calendar.providers import ProviderError
 from omnikrux.calendar.providers.team import TEAM_ID
@@ -76,8 +77,10 @@ async def agenda(start: str, end: str, request: Request) -> dict:
             )
         )
         rows = list(shifts)
+        off = await approved_off(session, first, zone)
         for role in {r.role for r in rows}:
-            for win, lo, hi in on_call_pieces([r for r in rows if r.role == role], first, last):
+            mine = [r for r in rows if r.role == role]
+            for win, lo, hi in on_call_pieces(mine, first, last, off):
                 items.append(
                     {
                         "id": f"on_call:{win.id}:{lo.isoformat()}"[:200],
@@ -159,19 +162,22 @@ async def agenda(start: str, end: str, request: Request) -> dict:
 
 
 def on_call_pieces(
-    mine: list[Shift], first: datetime, last: datetime
+    mine: list[Shift], first: datetime, last: datetime, off: list[tuple] = ()
 ) -> list[tuple[Shift, datetime, datetime]]:
     """One role's shifts cut to [first, last): who is really on call when. The shift added last
-    wins, as the rota draws it."""
+    wins, as the rota draws it; the time its person is off is left out, as for Monitoring."""
     edges = {first, last}
     for r in mine:
         edges |= {e for e in (utc(r.starts_at), utc(r.ends_at)) if first < e < last}
+    edges |= {e for _, a, b in off for e in (a, b) if first < e < last}
     pieces: list[list] = []  # [winner, from, to]
     for lo, hi in pairwise(sorted(edges)):
         covering = [r for r in mine if utc(r.starts_at) <= lo < utc(r.ends_at)]
         if not covering:
             continue
-        win = max(covering, key=lambda r: r.added_at)
+        win = max(covering, key=rank)
+        if any(p == win.person_id and a <= lo < b for p, a, b in off):
+            continue
         if pieces and pieces[-1][0] is win and pieces[-1][2] == lo:
             pieces[-1][2] = hi
         else:
