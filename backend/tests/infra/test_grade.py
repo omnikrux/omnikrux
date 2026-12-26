@@ -430,3 +430,13 @@ async def test_a_finding_stays_aside_when_the_audit_is_down(infra):
     assert await _findings(infra) == []
     infra.hub.audit_down = False
     assert len(await _findings(infra)) == 1
+
+
+async def test_a_finding_opened_by_a_page_read_tells_once_and_the_scan_adds_none(infra):
+    await _put_aside(infra, "2027-01-31")
+    infra.hub.notices.clear()
+    infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
+    assert len(await _findings(infra)) == 1 and len(await _findings(infra)) == 1
+    assert [n["title"] for n in infra.hub.notices] == ["Cloud found 1 new problem"]
+    await infra.synced("aws1")
+    assert len(infra.hub.notices) == 1

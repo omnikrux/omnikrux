@@ -1142,7 +1142,10 @@ async def _environments(session, ids: set[str]) -> tuple[dict[str, str], dict[st
 
 async def _scope(request: Request, session, environment: str | None):
     v = await view(request, session)
-    await reopen_due(request.app.state, session, set(v.ids), request.app.state.clock())
+    state = request.app.state
+    opened = await reopen_due(state, session, set(v.ids), state.clock())
+    if opened:  # the scan after this finds them already open, so tell now
+        await _tell_new(state, [RULES[rule].severity for _, rule in opened])
     env_of, envs = await _environments(session, v.ids)
     if environment is not None and environment not in envs:
         raise fail(404, "not_found", "This environment no longer exists.")

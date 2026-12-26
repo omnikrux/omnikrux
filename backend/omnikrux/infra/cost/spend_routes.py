@@ -233,8 +233,13 @@ async def spend_change(
            "kept_since": None, "currencies": [], "skipped": skipped}  # fmt: skip
     if not ready:
         return out
-    # the account that is furthest behind ends the period, so none is cut short
-    to = date.fromisoformat(min(d[-1] for _, d in ready.values()))
+    # the account that is furthest behind ends the period, so none is cut short; but never more
+    # than 4 days back, so one account whose billing stopped does not freeze the others (its
+    # missing days count as zero and its services show Stopped)
+    to = max(
+        date.fromisoformat(min(d[-1] for _, d in ready.values())),
+        date.fromisoformat(today) - timedelta(days=4),
+    )
     kept_since = date.fromisoformat(max(d[0] for _, d in ready.values()))
     out["kept_since"] = kept_since.isoformat()
     span = _periods(to, period, kept_since)

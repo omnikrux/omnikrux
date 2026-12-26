@@ -434,3 +434,12 @@ async def test_a_new_currency_drops_the_days_kept_in_the_old_one(billed):
     async with billed.app.state.sessionmaker() as s:
         days = {r.day for r in await s.scalars(select(Spend).where(Spend.account_id == "az1"))}
     assert old_day not in days and "2026-12-05" in days
+
+
+async def test_one_account_whose_billing_stopped_does_not_freeze_the_others(billed):
+    await _keep(billed, "az1", "EUR", _days("2026-11-20", 17, lambda i: _bill(2.0)))  # to 6 Dec
+    await _keep(billed, "oci1", "USD", _days("2026-08-01", 20, lambda i: _bill(5.0)))  # stopped
+    out = await _change(billed, period="week")
+    assert out["to"] == "2026-12-03"  # never more than 4 days before today
+    eur = next(c for c in out["currencies"] if c["currency"] == "EUR")
+    assert eur["now"] == 14.0
