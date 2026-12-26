@@ -57,6 +57,7 @@ import copy
 import gzip
 import json
 import re
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -295,6 +296,9 @@ class FakeKubeApi:
         self.hanging_groups: set[str] = set()
         self.forbidden_kinds: set[str] = set()
         self.fail_lists: dict[str, list[int]] = {}
+        # kind key -> the (type, object) events a watch sends as they come, instead of every
+        # object at the start; None ends the watch.
+        self.live: dict[str, asyncio.Queue[tuple[str, dict] | None]] = {}
         # metrics-server: ok; missing (the group is not served: absent from discovery, 404);
         # unavailable (the aggregated API answers 503, also in discovery).
         self.metrics_mode = "ok"
@@ -414,6 +418,10 @@ class FakeKubeApi:
                 return await self._evict(request, key)
         if method == "GET" and path.startswith(METRICS_PREFIX):
             return await self._metrics(path)
+        if method == "GET" and path.startswith("/apis/") and path.count("/") == 2:
+            groups = self._group_list()["groups"]
+            group = next((g for g in groups if g["name"] == path.removeprefix("/apis/")), None)
+            return web.json_response({"kind": "APIGroup", **group}) if group else not_found()
         if method == "GET" and (match := API_PATH.match(path)):
             return await self._get(request, match)
         if method in ("PUT", "PATCH") and (match := API_PATH.match(path)):
@@ -583,6 +591,8 @@ class FakeKubeApi:
             return selected
         if "as=Table" in request.headers.get("Accept", ""):
             return web.json_response(_table(res, selected))
+        if "as=PartialObjectMetadataList" in request.headers.get("Accept", ""):
+            selected = [(key, _metadata_only(obj)) for key, obj in selected]
         return web.json_response(
             {
                 "kind": f"{res.kind}List",
@@ -710,10 +720,31 @@ class FakeKubeApi:
         response = web.StreamResponse(headers={"Content-Type": "application/json"})
         response.enable_chunked_encoding()
         await response.prepare(request)
+        metadata_only = "as=PartialObjectMetadata" in request.headers.get("Accept", "")
+        shape = _metadata_only if metadata_only else dict
+        ends = time.monotonic() + float(request.query.get("timeoutSeconds", 3600))
+
+        def is_open() -> bool:
+            in_time = request.transport is not None and time.monotonic() < ends
+            return in_time and not self.release.is_set()
+
+        if (live := self.live.get(res.key)) is not None:
+            while is_open():
+                if live.empty():  # polled, so a watch nobody reads takes no event
+                    await asyncio.sleep(0.005)
+                    continue
+                if (event := live.get_nowait()) is None:
+                    break
+                line = {"type": event[0], "object": shape(event[1])}
+                await response.write(json.dumps(line).encode() + b"\n")
+            await response.write_eof()
+            return response
         for _, obj in selected:
-            await response.write(json.dumps({"type": "ADDED", "object": obj}).encode() + b"\n")
+            line = {"type": "ADDED", "object": shape(obj)}
+            await response.write(json.dumps(line).encode() + b"\n")
         if self.mode != "instant_close":
-            await self.release.wait()
+            while is_open():
+                await asyncio.sleep(0.02)
         await response.write_eof()
         return response
 
@@ -1109,6 +1140,11 @@ class FakeKubeApi:
 
 
 _SET_TERM = re.compile(r"^(?P<key>\S+)\s+(?P<op>in|notin)\s+\((?P<values>[^)]*)\)$")
+
+
+def _metadata_only(obj: dict) -> dict:
+    kind = {"kind": "PartialObjectMetadata", "apiVersion": "meta.k8s.io/v1"}
+    return kind | {"metadata": obj["metadata"]}
 
 
 def _table(res: FakeResource, selected: list[tuple[tuple[str, str], dict]]) -> dict:

@@ -46,6 +46,9 @@ from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.backups import internal as backups_internal
 from omnikrux.hub.backups import router as backups_router
 from omnikrux.hub.backups import run_hub as run_backups
+from omnikrux.hub.changes import internal as changes_internal
+from omnikrux.hub.changes import keep_changes
+from omnikrux.hub.changes import router as changes_router
 from omnikrux.hub.compliance import internal as compliance_internal
 from omnikrux.hub.compliance import router as compliance_router
 from omnikrux.hub.compliance import strict_notices, watch
@@ -201,6 +204,7 @@ def create_app(
         await audit.start_chain()
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
         keeper = keep_audit(audit, lambda: keep_days(settings, sessionmaker))
+        changes_keeper = asyncio.create_task(keep_changes(sessionmaker))
         app.state.oidc = Oidc(outside)
         app.state.sso_directory = sso_directory = Directory(
             sessionmaker, box, people, outside, audit
@@ -262,7 +266,8 @@ def create_app(
             await streams.close()
             await unlocks.lock_all(None, "OmniKrux stopped.")
             keeper.cancel()
-            await asyncio.gather(keeper, return_exceptions=True)
+            changes_keeper.cancel()
+            await asyncio.gather(keeper, changes_keeper, return_exceptions=True)
             await discovery.close()
             await app.state.proxy_http.close()
             await directory.close()
@@ -330,6 +335,8 @@ def create_app(
     app.include_router(unlocks_router)
     app.include_router(cloud_router)
     app.include_router(audit_router)
+    app.include_router(changes_internal)
+    app.include_router(changes_router)
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:

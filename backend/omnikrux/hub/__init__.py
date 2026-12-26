@@ -90,6 +90,7 @@ HUB_PATHS = (
     "/api/cloud",
     "/api/settings",
     "/api/audit",
+    "/api/changes",
 )
 # An app may serve paths below one cluster by declaring "/api/clusters/*/<name>" ("*": any one
 # path segment, the cluster id), except the hub's own ones below a cluster.
