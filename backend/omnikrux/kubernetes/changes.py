@@ -7,6 +7,7 @@ Secrets, ConfigMaps, `env`, arguments, probe headers, Helm values and annotation
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
@@ -27,6 +28,9 @@ PROBES = {"livenessProbe": "liveness", "readinessProbe": "readiness", "startupPr
 TIMINGS = ("initialDelaySeconds", "periodSeconds", "timeoutSeconds", "successThreshold",
            "failureThreshold")  # fmt: skip
 ORDERED = {"args", "command"}  # lists whose order means something
+MAX_FACTS = 500  # of one object: a bigger one is known as one digest, not to fill the memory
+MANY = "settings"
+LOGIN = re.compile(r".*@(?![\w+.-]+:[0-9a-fA-F]{32,}$)", re.DOTALL)  # in an image; not its digest
 
 Mark = Callable[[Any], bytes]
 
@@ -41,7 +45,7 @@ def facts(kind: str, obj: dict, key: bytes) -> dict[str, Fact] | None:
     """None when the object is not shaped like its kind: nothing can be said about it."""
 
     def mark(value: Any) -> bytes:
-        text = json.dumps(_plain(value), sort_keys=True)
+        text = _plain(value)
         # A page of a list is hundreds of objects: this keyed hash takes a fifth of an HMAC's time.
         return hashlib.blake2b(text.encode(), key=key, digest_size=16).digest()
 
@@ -51,6 +55,9 @@ def facts(kind: str, obj: dict, key: bytes) -> dict[str, Fact] | None:
     except Exception:  # noqa: BLE001 (it could quote a value, so only the kind is logged)
         log.debug("a %s could not be read for the change timeline", kind)
         return None
+    if len(out) > MAX_FACTS:
+        every = {n: [f.shown, f.mark and f.mark.hex()] for n, f in out.items() if not f.quiet}
+        return {MANY: Fact(None, mark(every))}
     return out
 
 
@@ -58,6 +65,8 @@ def compare(old: dict[str, Fact] | None, new: dict[str, Fact] | None) -> list[di
     """The contract's `what`: settings with values first."""
     if old is None or new is None:
         return []
+    if (MANY in old) != (MANY in new):  # one of the two is too big to say what it holds
+        return [{"field": MANY, "before": None, "after": None}]
     found = []
     for field in {**old, **new}:
         was, now = old.get(field), new.get(field)
@@ -101,16 +110,16 @@ def _fields(what: list[dict]) -> set[str]:
     return {w["field"].removesuffix(" added").removesuffix(" removed") for w in what}
 
 
-def _plain(value: Any, name: str = "") -> Any:
-    """The same for lists that differ in their order only."""
+def _plain(value: Any, name: str = "") -> str:
+    """As JSON, the same for lists that differ in their order only. Each part is written once:
+    this runs over whole Helm values."""
     if isinstance(value, dict):
-        return {k: _plain(v, k) for k, v in value.items()}
+        parts = (f"{json.dumps(k)}:{_plain(value[k], k)}" for k in sorted(value))
+        return "{" + ",".join(parts) + "}"
     if isinstance(value, list):
         items = [_plain(v) for v in value]
-        return (
-            items if name in ORDERED else sorted(items, key=lambda v: json.dumps(v, sort_keys=True))
-        )
-    return value
+        return "[" + ",".join(items if name in ORDERED else sorted(items)) + "]"
+    return json.dumps(value)
 
 
 def _text(value: Any) -> str:
@@ -155,7 +164,9 @@ def _template(out: dict, path: str, template: dict, mark: Mark) -> None:
 def _container(out: dict, container: dict, mark: Mark) -> None:
     rest = dict(container)
     of = f"of {_text(rest.pop('name'))}"
-    _show(out, f"image {of}", rest.pop("image", None), mark)
+    if image := rest.pop("image", None):
+        shown = LOGIN.sub("", _text(image))
+        _show(out, f"image {of}", shown, mark, None if shown == image else image)
     resources = dict(rest.pop("resources", None) or {})
     for group, word in (("requests", "request"), ("limits", "limit")):
         for name, amount in (resources.pop(group, None) or {}).items():
@@ -238,8 +249,8 @@ def _ingress(out: dict, obj: dict, mark: Mark) -> None:
     spec = obj["spec"]
     rules = spec.get("rules") or []
     _show(out, "hosts", _list([r.get("host") or "any host" for r in rules]), mark)
-    paths = [
-        f"{r.get('host') or ''}{p.get('path') or '/'}"
+    paths = [  # what follows "?" can be a token, as in a probe
+        f"{r.get('host') or ''}{(p.get('path') or '/').partition('?')[0]}"
         for r in rules
         for p in (r.get("http") or {}).get("paths") or []
     ]

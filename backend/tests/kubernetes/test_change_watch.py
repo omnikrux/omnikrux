@@ -116,8 +116,24 @@ async def watch(world, heard):
     await watch.close()
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    """The flood guard's clock, moved by hand."""
+    clock = SimpleNamespace(now=1000.0)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(change_watch, "time", clock)
+    return clock
+
+
 def live(server, kind: str) -> asyncio.Queue:
     return server.live.setdefault(kind, asyncio.Queue())
+
+
+async def arrived(events: asyncio.Queue, heard: Hub, name: str = "marker") -> None:
+    """Everything put in `events` was looked at: a new object sent after it is at the hub."""
+    marker = {"metadata": meta(name=name), "spec": {}}
+    events.put_nowait(("ADDED", marker))
+    await until(lambda: heard.named(name))
 
 
 def image(change: dict) -> tuple:
@@ -286,9 +302,7 @@ async def test_secrets_are_asked_for_without_their_data(world, heard, watch, mon
 # Review Focus 5
 
 
-async def test_a_loop_and_an_autoscaler_do_not_push_out_the_rest(world, heard, watch, monkeypatch):
-    monkeypatch.setattr(change_watch, "FLOOD_SECONDS", 0.6)
-    monkeypatch.setattr(change_watch, "QUIET_SECONDS", 0.2)
+async def test_a_loop_and_an_autoscaler_do_not_push_out_the_rest(world, heard, watch, clock):
     events = live(world.server, DEPLOYMENTS)
     scaled = deployment() | {"metadata": meta(name="scaled")}
     world.server.objects[DEPLOYMENTS]["shop", "scaled"] = scaled
@@ -302,27 +316,64 @@ async def test_a_loop_and_an_autoscaler_do_not_push_out_the_rest(world, heard, w
             {"manager": "kube-controller-manager", "fieldsV1": {"f:spec": {"f:replicas": {}}}}
         ]
         events.put_nowait(("MODIFIED", more))
-    events.put_nowait(("ADDED", deployment() | {"metadata": meta(name="quiet-one")}))
-    await until(lambda: heard.named("quiet-one"))
+    await arrived(events, heard)
     assert image(heard.named("web")[0]) == ("image of web", "web:1.4", "web:2.0")
+    assert len(heard.named("web")) == 1
+    clock.now += 61
     await until(lambda: len(heard.named("web")) == 2)
     # The rest of the loop is one change: from the first to the last of it.
     assert image(heard.named("web")[1]) == ("image of web", "web:2.0", "web:2.49")
-    await asyncio.sleep(0.8)
-    assert len(heard.named("web")) == 2 and not heard.named("scaled")
+    clock.now += 601
+    # The third time it has to be quiet for longer, and after ten minutes it starts again.
+    events.put_nowait(("MODIFIED", deployment(image="web:3")))
+    await until(lambda: len(heard.named("web")) == 3)
+    for version, quiet in (("4", 61), ("5", 121)):
+        events.put_nowait(("MODIFIED", deployment(image=f"web:{version}")))
+        await arrived(events, heard, f"marker-{version}")
+        tried = heard.tried
+        clock.now += quiet - 2
+        await until(lambda tried=tried: heard.tried > tried + 2)
+        assert heard.named("web")[-1]["what"][0]["after"] != f"web:{version}"
+        clock.now += 2
+        await until(lambda v=version: heard.named("web")[-1]["what"][0]["after"] == f"web:{v}")
+    assert not heard.named("scaled")
+
+
+async def test_an_object_that_changes_other_fields_each_time_is_a_loop_too(
+    world, heard, watch, clock, monkeypatch
+):
+    monkeypatch.setattr(change_watch, "MAX_SLOTS", 3)
+    events = live(world.server, "configmaps")
+
+    def config(count: int) -> dict:
+        return {"metadata": meta(), "data": {f"k{n}": "v" for n in range(count)}}
+
+    world.server.objects["configmaps"][WEB] = config(0)
+    watch.start()
+    await heard.watching()
+    for count in range(1, 31):
+        events.put_nowait(("MODIFIED", config(count)))
+    await arrived(events, heard)
+    assert len(heard.named("web")) == 4
+    clock.now += 61
+    await until(lambda: len(heard.named("web")) == 5)
+    fields = [w["field"] for c in heard.named("web") for w in c["what"]]
+    # One by one, then the rest together, as many as a report may name.
+    assert fields == [f"key k{n} added" for n in range(23)] + ["more settings"]
 
 
 async def test_a_value_that_went_back_and_forth_is_not_shown_as_unchanged(
-    world, heard, watch, monkeypatch
+    world, heard, watch, clock
 ):
-    monkeypatch.setattr(change_watch, "QUIET_SECONDS", 0.1)
     events = live(world.server, DEPLOYMENTS)
     watch.start()
     await heard.watching()
     for version in ("1.5", "1.4", "1.5"):
         events.put_nowait(("MODIFIED", deployment(image=f"web:{version}")))
-    await until(lambda: len(heard.changes) == 2)
-    assert image(heard.changes[1]) == ("image of web", None, None)
+    await arrived(events, heard)
+    clock.now += 61
+    await until(lambda: len(heard.named("web")) == 2)
+    assert image(heard.named("web")[1]) == ("image of web", None, None)
 
 
 async def test_clusters_come_and_go_while_it_runs(world, heard, watch, monkeypatch):
@@ -358,6 +409,22 @@ async def test_a_kind_that_cannot_be_read_is_named_and_that_time_stays_marked(wo
     assert after["since"] > before["since"]
     old = [r["watch"] for r in heard.reports if r["watch"]["since"] == before["since"]]
     assert old[-1]["blind"] == ["Secrets"] and old[-1]["at"] == after["since"]  # no gap
+
+
+async def test_a_kind_with_an_object_it_cannot_understand_is_named(world, heard, watch):
+    events = live(world.server, DEPLOYMENTS)
+    watch.start()
+    assert (await heard.watching())["blind"] == []
+    events.put_nowait(("MODIFIED", {"metadata": meta(), "spec": "text"}))
+    await until(lambda: heard.watch["blind"] == ["Deployments"])
+    assert heard.changes == []
+
+
+async def test_big_objects_are_listed_a_few_at_a_time(world, heard, watch):
+    watch.start()
+    await heard.watching()
+    limits = {p.rsplit("/", 1)[1]: q["limit"] for _, p, q in world.server.requests if "limit" in q}
+    assert (limits["configmaps"], limits["deployments"]) == ("25", "500")
 
 
 async def test_a_kind_installed_later_is_new(world, heard, watch):
@@ -412,7 +479,7 @@ async def test_changes_wait_for_a_hub_that_is_away_or_older(world, heard, watch,
     await until(lambda: len([p for p in world.server.paths if p.endswith("/deployments")]) >= 2)
     events.put_nowait(("MODIFIED", deployment(image="web:1.5")))
     tried = heard.tried
-    await until(lambda: heard.tried > tried + 2)
+    await until(lambda tried=tried: heard.tried > tried + 2)
     heard.error = None
     await until(lambda: heard.changes)
     await asyncio.sleep(0.2)
@@ -435,6 +502,28 @@ async def test_changes_that_did_not_fit_leave_a_gap(world, heard, watch, monkeyp
     await until(lambda: heard.changes)
     assert [c["name"] for c in heard.changes] == ["d3", "d4"]
     assert when(heard.watch["since"]) > covered >= when(before["since"])
+
+
+async def test_no_time_is_claimed_before_its_changes_are_at_the_hub(
+    world, heard, watch, monkeypatch
+):
+    """The app can be killed between two reports."""
+    monkeypatch.setattr(change_watch, "BATCH", 2)
+    events = live(world.server, DEPLOYMENTS)
+    watch.start()
+    await heard.watching()
+    heard.error = HubUnreachable()
+    for n in range(5):
+        events.put_nowait(("ADDED", deployment() | {"metadata": meta(name=f"d{n}")}))
+    await until(events.empty)
+    tried = heard.tried
+    await until(lambda: heard.tried > tried + 1)
+    heard.reports.clear()
+    heard.error = None
+    await until(lambda: len(heard.changes) == 5)
+    with_changes = [r["watch"] for r in heard.reports if r["changes"]]
+    assert len(with_changes) == 3 and all(w["at"] == w["since"] for w in with_changes)
+    await until(lambda: heard.watch["at"] >= heard.changes[-1]["at"])
 
 
 async def test_a_refused_report_is_dropped_and_not_claimed(world, heard, watch, caplog):
@@ -474,7 +563,9 @@ async def test_at_most_two_clusters_are_read_at_once(world, heard, watch):
     world.infos = [SimpleNamespace(id=f"c{n}", name="x", source="file") for n in range(5)]
     world.server.hanging_groups.add("apps")
     watch.start()
-    await until(lambda: len(world.opened) == 5)
+    # All five were asked whether they are there, and two of them are being read.
+    await until(lambda: world.server.paths.count("/api") == 5)
+    await until(lambda: world.server.paths.count("/api/v1/nodes") == 2)
     await asyncio.sleep(0.2)
     assert world.server.paths.count("/api/v1/nodes") == 2
 
@@ -493,9 +584,19 @@ async def test_the_kubernetes_app_reports_to_the_hub(world, tmp_path):
                     await asyncio.sleep(0.05)
             return body
 
-        await answer(lambda body: [p["state"] for p in body["places"]] == ["watching"])
+        def watched(body: dict) -> bool:
+            return [p["state"] for p in body["places"]] == ["watching"]
+
+        await answer(watched)
         events.put_nowait(("MODIFIED", deployment(image="web:1.5")))
         body = await answer(lambda body: body["changes"])
         assert [(c["name"], c["action"]) for c in body["changes"]] == [("web", "changed")]
         [cluster] = (await http.get("/api/clusters")).json()
         assert body["places"][0]["id"] == cluster["id"]
+        world.server.mode = "unauthorized"
+        await answer(lambda body: not watched(body))
+        # Back at once, and not only after the next question to the cluster.
+        change_watch.PROBE_SECONDS = 60  # `fast` puts it back
+        world.server.mode = "ok"
+        body = await answer(watched)
+        assert len(body["places"][0]["gaps"]) == 1

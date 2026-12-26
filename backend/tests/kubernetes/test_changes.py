@@ -3,6 +3,7 @@
 import copy
 import json
 import logging
+import time
 
 import pytest
 
@@ -237,6 +238,53 @@ def test_an_ingress_path_and_the_service_behind_it():
     ]
     # The path is the same: that the rest of the rule changed is said without a value.
     assert what("Ingress", first, ingress("a", "/x", "t")) == [entry("paths")]
+
+
+def test_a_login_in_an_image_and_a_token_after_a_path_are_not_shown():
+    def image(name: str) -> dict:
+        return deployment(image=name)
+
+    digest = "reg.io/web@sha256:" + "a" * 64
+    old, new = image(f"https://ada:{OLD}@reg.io/web:1"), image(f"ada:{NEW}@{digest}")
+    assert what("Deployment", old, new) == [entry("image of web", "reg.io/web:1", digest)]
+    assert what("Deployment", old, image(f"https://ada:{NEW}@reg.io/web:1")) == [
+        entry("image of web")
+    ]
+
+    def ingress(path: str) -> dict:
+        return with_spec({"rules": [{"host": "a", "http": {"paths": [{"path": path}]}}]})
+
+    assert what("Ingress", ingress(f"/x?token={OLD}"), ingress(f"/x?token={NEW}")) == [
+        entry("paths")
+    ]
+    assert what("Ingress", ingress(f"/x?token={OLD}"), ingress("/y")) == [
+        entry("paths", "a/x", "a/y")
+    ]
+
+
+def test_an_object_with_very_many_settings_is_kept_as_one():
+    def config(count: int, value: str = "v") -> dict:
+        return {"metadata": meta(), "data": {f"k{n}": value for n in range(count)}}
+
+    many = facts("ConfigMap", config(501), KEY)
+    assert list(many) == ["settings"]
+    assert what("ConfigMap", config(501), config(501)) == []
+    for other in (config(501, "w"), config(502), config(500)):
+        assert what("ConfigMap", config(501), other) == [entry("settings")]
+        assert what("ConfigMap", other, config(501)) == [entry("settings")]
+
+
+def test_deeply_nested_values_are_compared_in_little_time():
+    def release(value: str) -> dict:
+        values: dict = {"list": [value, "z"]}
+        for n in range(60):
+            values = {"next": values, "text": str(n) * 5000}
+        return with_spec({"values": values})
+
+    started = time.process_time()
+    assert what("HelmRelease", release("a"), release("a")) == []
+    assert what("HelmRelease", release("a"), release("b")) == [entry("settings under spec.values")]
+    assert time.process_time() - started < 2
 
 
 def test_what_was_added_and_removed_has_a_name():

@@ -26,7 +26,7 @@ from omnikrux.kube.discovery import ApiResource
 from omnikrux.kube.http import call_json
 from omnikrux.kube.source import KubeResourceSource
 from omnikrux.kube.tokens import CloudClusterUnavailable
-from omnikrux.kubernetes.changes import Fact, action_of, author, compare, facts
+from omnikrux.kubernetes.changes import MAX_WHAT, Fact, action_of, author, compare, facts
 from omnikrux.kubernetes.security import words
 from omnikrux.resources.kinds import KindSpec, generic_spec
 from omnikrux.watch.source import Expired, WatchEvent
@@ -42,15 +42,18 @@ GATHER_SECONDS = 1  # changes made together go out in one report
 BASELINES = 2  # clusters read in full at once
 BASELINE_SECONDS = 600  # a cluster this slow lets the next one go first
 MAX_OBJECTS = 5000  # of one kind
+BIG = {"configmaps", "applications", "helmreleases"}  # up to 1 MB or more each
+BIG_PAGE = 25  # so that a page of them fits in the app's memory
 REFUSED_SECONDS = 600  # until a kind that is forbidden or not installed is tried again
 TOO_MANY_SECONDS = 3600
 MAX_WAIT = 300
 STEADY_SECONDS = 30  # a watch that lived this long was a working one
 SETTLE_SECONDS = 5  # a resumed watch first sends what it missed
 FLOOD_SECONDS = 600
-QUIET_SECONDS = 60
+QUIET_SECONDS = 60  # doubled each time it was sent in the same ten minutes
+MAX_SLOTS = 10  # sets of fields of one object that are held apart, the rest together
 MAX_WAITING = 5000  # changes kept while the hub does not answer
-BATCH = 100
+BATCH = 40  # the longest ones stay under the hub's 5 MB
 CLOSE_SECONDS = 1.5
 # Tokens and Helm's own records are rewritten all the time, by machines.
 SECRETS = "type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token"
@@ -103,6 +106,7 @@ class _Kind:
         self.known: dict[Ident, dict[str, Fact] | None] | None = None  # None: never read
         self.heard = _now()  # the last moment everything up to then had arrived
         self.source: _Source | None = None
+        self.odd = False  # some of its objects could not be understood
         self.tries = 0
         self.wait = 0.0  # before the next list
 
@@ -124,6 +128,8 @@ class _Source(KubeResourceSource):
             shape = "PartialObjectMetadata" + ("" if ("watch", "true") in params else "List")
             accept = f"application/json;as={shape};g=meta.k8s.io;v=v1"
             params = [*params, ("fieldSelector", SECRETS)]
+        elif self._spec.plural in BIG:
+            params = [(name, BIG_PAGE if name == "limit" else value) for name, value in params]
         return await super()._get(params, timeout, accept)
 
     async def _raise_for_status(self, resp, action: str) -> None:
@@ -145,7 +151,7 @@ class _Slot:
     ends: float
     last: float
     pending: Change | None = None
-    quiet_sent: bool = False
+    sent: int = 0  # how often it went quiet since `ends` was set
 
 
 class _Place:
@@ -168,7 +174,8 @@ class _Place:
         self._told: set[str] = set()  # and those that could not in some of the current span
         self._past: deque[dict] = deque(maxlen=50)  # finished spans the hub has not heard of
         self._outbox: dict[str, Change] = {}
-        self._slots: dict[tuple, _Slot] = {}
+        # By object and action, then by the changed fields (None: all that did not fit).
+        self._slots: dict[tuple, dict[frozenset | None, _Slot]] = {}
         self._wake = asyncio.Event()
         self.task = asyncio.create_task(self._work(), name=f"changes-{info.id}")
 
@@ -191,7 +198,8 @@ class _Place:
             except Exception as exc:  # noqa: BLE001 (whatever ended it, the cluster is tried again)
                 while isinstance(exc, ExceptionGroup):
                     exc = exc.exceptions[0]
-                tries = 1 if self._state == "watching" else tries + 1
+                worked = self._state == "watching" and self._sure > self._since
+                tries = 1 if worked else tries + 1
                 self._lost(exc)
             await asyncio.sleep(_wait(tries))
 
@@ -205,6 +213,7 @@ class _Place:
                 for kind in self._kinds:
                     await self._read(api, kind)
             if not any(kind.source for kind in self._kinds):
+                await self._probe(api)  # a cluster that went away meanwhile says so itself
                 raise CloudClusterUnavailable(
                     "None of the resources in this cluster could be read with its login."
                 )
@@ -235,7 +244,8 @@ class _Place:
         told = self._told
         new = self._blind - told
         if new:
-            self._begin("watching", self._sure)
+            heard = (kind.heard for kind in self._kinds if kind.label in new)
+            self._begin("watching", max(self._since, min(self._sure, *heard)))
             self._told |= told
         self._sure = until
         if not new and self._blind != told:
@@ -243,7 +253,7 @@ class _Place:
 
     def _begin(self, state: str, since: datetime, why: str | None = None) -> None:
         if self._state is not None:
-            self._past.append(self._span())
+            self._past.append(self._span() | {"at": since.isoformat()})
         self._state, self._why = state, why
         self._since = self._sure = since
         self._told = set(self._blind)
@@ -259,7 +269,7 @@ class _Place:
     async def _read(self, api: ApiClient, kind: _Kind) -> None:
         """List the kind and tell what differs from what is in memory. When it can't be read,
         `kind.source` is None and `kind.wait` says when to try again."""
-        kind.source = None
+        kind.source, kind.odd = None, False
         began = _now()
         seen: set[Ident] = set()
 
@@ -295,20 +305,23 @@ class _Place:
         known, after = kind.known, kind.heard
         kind.known = {ident: fact for ident, fact, _ in found}
         kind.heard, kind.source = began, source
-        self._blind.discard(kind.label)
+        if not kind.odd:
+            self._blind.discard(kind.label)
         for ident, _, change in found:
             self._notice(kind, ident, change, after)
         for ident in (known or {}).keys() - kind.known.keys():
             self._notice(kind, ident, ("deleted", None, []), after)
 
     async def _follow(self, api: ApiClient, kind: _Kind) -> None:
-        after = None  # set while the watch catches up: when is then not known exactly
         while True:
             if kind.source is None:
                 await asyncio.sleep(kind.wait)
                 await self._read(api, kind)
                 continue
             opened, failed = time.monotonic(), None
+            # Set while the watch catches up: when is then not known exactly.
+            late = _now() - kind.heard > timedelta(seconds=SETTLE_SECONDS)
+            after = kind.heard if late else None
             try:
                 async with contextlib.aclosing(kind.source.follow()) as events:
                     async for event in events:
@@ -321,19 +334,21 @@ class _Place:
             lived = time.monotonic() - opened
             kind.tries = 0 if lived > STEADY_SECONDS else kind.tries + 1
             kind.wait = _wait(kind.tries) if kind.tries else 0
-            if failed is None:
-                after = None
-            elif lived > STEADY_SECONDS and not isinstance(failed, Expired | _Refused | _TooMany):
-                after = kind.heard
+            steady = lived > STEADY_SECONDS and not isinstance(
+                failed, Expired | _Refused | _TooMany
+            )
+            if failed is None or steady:
+                await asyncio.sleep(kind.wait)
             else:
-                after = kind.source = None  # list again
-                continue
-            await asyncio.sleep(kind.wait)
+                kind.source = None  # list again
 
     def _look(self, kind: _Kind, obj: dict):
         """(ident, facts, change): `change` is (action, by, what), or None."""
         ident = _ident(obj)
         new = facts(kind.spec.kind, obj, self._key)
+        if new is None:  # what changes in it is not seen, until the kind is listed again
+            kind.odd = True
+            self._blind.add(kind.label)
         if kind.known is None:
             return ident, new, None
         if ident not in kind.known:
@@ -374,33 +389,41 @@ class _Place:
             "by": by,
             "what": what,
         }
-        same = (kind.label, ident, action, frozenset(w["field"] for w in what))
+        slots = self._slots.setdefault((kind.label, ident, action), {})
+        fields = frozenset(w["field"] for w in what)
+        if fields not in slots and len(slots) >= MAX_SLOTS:
+            fields = None
         clock = time.monotonic()
-        slot = self._slots.get(same)
+        slot = slots.get(fields)
         if slot is None or (slot.pending is None and clock >= slot.ends):
-            self._slots[same] = _Slot(clock + FLOOD_SECONDS, clock)
+            slots[fields] = _Slot(clock + FLOOD_SECONDS, clock)
             self._queue(row)
             return
         slot.last = clock
         slot.pending = _merged(slot.pending, row) if slot.pending else row
 
     def _release(self, *, every: bool = False) -> None:
-        """Queue the held changes whose object went quiet or that waited long enough."""
+        """Queue the held changes whose object went quiet or that waited long enough.
+        shortcut: a held one is lost when the app is killed, and its time still counts as watched;
+        keep them on disk if a repeat within ten minutes ever matters that much."""
         clock = time.monotonic()
-        for same, slot in list(self._slots.items()):
-            over = clock >= slot.ends
-            if slot.pending is None:
+        for same, slots in list(self._slots.items()):
+            for fields, slot in list(slots.items()):
+                over = clock >= slot.ends
+                if slot.pending is None:
+                    if over:
+                        del slots[fields]
+                    continue
+                quiet = clock - slot.last >= QUIET_SECONDS * 2**slot.sent
+                if not (over or quiet or every):
+                    continue
+                row, slot.pending = slot.pending, None
+                slot.sent += 1
                 if over:
-                    del self._slots[same]
-                continue
-            quiet = not slot.quiet_sent and clock - slot.last >= QUIET_SECONDS
-            if not (over or quiet or every):
-                continue
-            row, slot.pending = slot.pending, None
-            slot.quiet_sent = not over
-            if over:
-                slot.ends = clock + FLOOD_SECONDS
-            self._queue(row)
+                    slot.ends, slot.sent = clock + FLOOD_SECONDS, 0
+                self._queue(row)
+            if not slots:
+                del self._slots[same]
 
     def _queue(self, row: Change) -> None:
         self._outbox[row["key"]] = row
@@ -441,22 +464,21 @@ class _Place:
         """Send all there is; False when the hub does not take it now, and it is kept."""
         if last:
             self._release(every=True)
-        while self._past:
-            span = self._past[0]
+        if self._state is None:
+            return True
+        while batch := dict(islice(self._outbox.items(), BATCH)):
+            # No time counts as watched before every change in it is at the hub.
+            span = self._span()
+            if not await self._post(span | {"at": span["since"]}, list(batch.values())):
+                return False
+            for key in batch:
+                self._outbox.pop(key, None)
+        for span in [*self._past, self._span()]:
             if not await self._post(span, []):
                 return False
             if self._past and self._past[0] is span:
                 self._past.popleft()
-        if self._state is None:
-            return True
-        while True:
-            batch = dict(islice(self._outbox.items(), BATCH))
-            if not await self._post(self._span(), list(batch.values())):
-                return False
-            for key in batch:
-                self._outbox.pop(key, None)
-            if not self._outbox:
-                return True
+        return True
 
     async def _post(self, watch: dict, changes: list[Change]) -> bool:
         place = {"kind": "cluster", "id": self.info.id, "name": self.info.name[:300]}
@@ -484,11 +506,15 @@ def _ident(obj: dict) -> Ident:
 
 
 def _merged(first: Change, last: Change) -> Change:
-    before = {w["field"]: w["before"] for w in first["what"]}
-    what = [w | {"before": before[w["field"]]} for w in last["what"]]
-    for w in what:
+    both = {w["field"]: w for w in first["what"]}
+    for w in last["what"]:
+        w = w | {"before": both.get(w["field"], w)["before"]}
         if w["before"] == w["after"]:  # it went back and forth
             w["before"] = w["after"] = None
+        both[w["field"]] = w
+    what = list(both.values())
+    if len(what) > MAX_WHAT:
+        what[MAX_WHAT - 1 :] = [{"field": "more settings", "before": None, "after": None}]
     return last | {"after": first["after"], "what": what}
 
 
