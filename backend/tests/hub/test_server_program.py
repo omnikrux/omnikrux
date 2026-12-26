@@ -5,6 +5,8 @@ import ast
 import builtins
 import http.server
 import importlib.util
+import shutil
+import subprocess
 import threading
 import time
 from collections import namedtuple
@@ -209,6 +211,44 @@ def test_a_redirect_is_never_followed_and_the_key_goes_only_in_the_header():
         server.server_close()
     assert status == 302
     assert seen == [("/server/report", f"Bearer {KEY}")]
+
+
+def test_an_odd_answer_from_a_proxy_does_not_end_the_program():
+    import socket
+
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def garbage():
+        conn, _ = listener.accept()
+        conn.recv(65536)
+        conn.sendall(b"HELLO THERE\r\n\r\n")
+        conn.close()
+
+    threading.Thread(target=garbage, daemon=True).start()
+    try:
+        opener = program.urllib.request.build_opener(program._NoRedirect)
+        url = program.target(f"http://127.0.0.1:{listener.getsockname()[1]}")
+        status, why = program.send(url, KEY, {"version": 1}, opener)
+    finally:
+        listener.close()
+    assert status is None and why
+
+
+def test_ctrl_c_ends_the_installer():
+    script = (PROGRAM / "install.sh").read_text(encoding="utf-8")
+    traps = [line.strip() for line in script.splitlines() if line.strip().startswith("trap ")]
+    for line in traps:  # INT and TERM only ever exit, so the EXIT cleanup runs and nothing goes on
+        assert ("INT" not in line and "TERM" not in line) or line.startswith(
+            "trap 'exit 130' INT TERM"
+        )
+    sh = shutil.which("sh")
+    if sh is None:
+        return
+    lines = "\n".join(["TMP=$(mktemp)", *traps, "kill -INT $$", "echo still running"])
+    done = subprocess.run(
+        [sh, "-c", lines], check=False, capture_output=True, text=True, timeout=30
+    )
+    assert done.returncode == 130 and "still running" not in done.stdout
 
 
 def test_the_program_runs_on_python_3_6():

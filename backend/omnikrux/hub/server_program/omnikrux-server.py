@@ -7,6 +7,7 @@ Usage: omnikrux-server.py <OmniKrux address> [key file]
 The key is read from the file (default /etc/omnikrux-server/key) and sent only in the
 Authorization header, never in the address or a log line."""
 
+import http.client
 import ipaddress
 import json
 import os
@@ -268,8 +269,12 @@ def send(url, key, body, opener):
         with opener.open(request, timeout=15) as answer:
             return answer.status, ""
     except urllib.error.HTTPError as e:
-        return e.code, e.read(300).decode("utf-8", "replace").strip()
-    except (OSError, ValueError) as e:
+        try:
+            said = e.read(300).decode("utf-8", "replace").strip()
+        except (OSError, http.client.HTTPException):
+            said = ""
+        return e.code, said
+    except (OSError, ValueError, http.client.HTTPException) as e:  # a proxy's odd answer too
         return None, type(e).__name__
 
 

@@ -50,13 +50,14 @@ command -v curl >/dev/null 2>&1 || fail "This needs curl. Nothing was changed."
 KEY=${OMNIKRUX_KEY:-}
 HAVE=
 [ -s "$ETC/key" ] && HAVE=1
+trap 'exit 130' INT TERM  # Ctrl+C ends the script; exit runs the EXIT cleanup
 if [ -z "$KEY" ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
     if [ -n "$HAVE" ]; then
         printf 'Paste a new key from OmniKrux, or press Enter to keep the one it has (it stays hidden): ' >/dev/tty
     else
         printf 'Paste the key OmniKrux showed you (it stays hidden), then press Enter: ' >/dev/tty
     fi
-    trap 'stty echo </dev/tty 2>/dev/null || true' EXIT INT TERM
+    trap 'stty echo </dev/tty 2>/dev/null || true' EXIT
     stty -echo </dev/tty
     IFS= read -r KEY </dev/tty || true
     stty echo </dev/tty
@@ -76,7 +77,7 @@ if [ -z "$KEEP" ]; then
 fi
 
 TMP=$(mktemp)
-trap 'rm -f "$TMP"; stty echo </dev/tty 2>/dev/null || true' EXIT INT TERM
+trap 'rm -f "$TMP"; stty echo </dev/tty 2>/dev/null || true' EXIT
 curl -fsS --max-redirs 0 --proto '=https,http' -o "$TMP" "$ADDRESS/server/omnikrux-server.py" ||
     fail "Could not get the program from $ADDRESS. Nothing was changed."
 "$PYTHON" -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$TMP" ||
