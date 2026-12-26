@@ -17,6 +17,46 @@ function open(onDone = vi.fn(), onSending = vi.fn()) {
 }
 
 describe("Compose", () => {
+  it("a mailbox with other addresses offers them, and the chosen one is saved with the draft", async () => {
+    const fake = installFakeEmailApi({ senders: [{ address: "ops@northwind.example.com", name: "" }, { address: "help@northwind.example.com", name: "Help" }] });
+    render(<Compose init={{ account_id: "acc_1", mode: "new", to: "a@x.test", subject: "Hi", body: "Hello" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText("Send as"), { target: { value: "help@northwind.example.com" } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello again" } });
+    await waitFor(() => expect(fake.calls.some((c) => c.path === "/drafts" && (c.body as { from_address?: string }).from_address === "help@northwind.example.com")).toBe(true), { timeout: 4000 });
+  });
+
+  it("a reopened draft keeps the address it was set to send from", async () => {
+    installFakeEmailApi({ senders: [{ address: "ops@northwind.example.com", name: "" }, { address: "help@northwind.example.com", name: "" }] });
+    render(<Compose init={{ account_id: "acc_1", mode: "new", from: "help@northwind.example.com", draft_id: "d9", to: "a@x.test" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);
+    expect(((await screen.findByLabelText("Send as")) as HTMLSelectElement).value).toBe("help@northwind.example.com");
+  });
+
+  it.each([
+    ["one address", [{ address: "ops@northwind.example.com", name: "" }]],
+    ["two addresses", [{ address: "ops@northwind.example.com", name: "" }, { address: "help@northwind.example.com", name: "" }]],
+  ])("a reopened draft whose From is gone goes out from the mailbox's own address (%s)", async (_n, senders) => {
+    const fake = installFakeEmailApi({ senders });
+    render(<Compose init={{ account_id: "acc_1", mode: "new", from: "old@northwind.example.com", draft_id: "d9", to: "a@x.test", subject: "Hi" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);
+    expect(await screen.findByText(/This draft was written from old@northwind.example.com, which is not one of this mailbox's addresses any more/)).toBeTruthy();
+    await waitFor(() => expect(fake.calls.some((c) => c.path === "/drafts")).toBe(true), { timeout: 4000 });
+    const saves = fake.calls.filter((c) => c.path === "/drafts");
+    expect(saves.every((c) => !(c.body as { from_address?: string }).from_address)).toBe(true);
+  });
+
+  it("a list that is only the own address because the provider did not answer leaves the From alone", async () => {
+    installFakeEmailApi({ sendersPartial: true });
+    render(<Compose init={{ account_id: "acc_1", mode: "new", from: "alias@northwind.example.com", draft_id: "d9", to: "a@x.test" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText("Message")).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByText(/This draft was written from/)).toBeNull();
+  });
+
+  it("a reply to a mail sent to another address of the mailbox starts from that address", async () => {
+    installFakeEmailApi({ senders: [{ address: "ops@northwind.example.com", name: "" }, { address: "help@northwind.example.com", name: "" }] });
+    render(<Compose init={{ account_id: "acc_1", mode: "reply", to: "a@x.test", subject: "Re: Hi", sentTo: ["Help@northwind.example.com"] }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);
+    await waitFor(() => expect((screen.getByLabelText("Send as") as HTMLSelectElement).value).toBe("help@northwind.example.com"));
+  });
+
   it("a template goes in at the cursor", async () => {
     open();
     const area = screen.getByLabelText("Message") as HTMLTextAreaElement;

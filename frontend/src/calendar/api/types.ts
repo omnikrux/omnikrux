@@ -50,6 +50,8 @@ export interface TaskOut {
   id: string; title: string; column: Column; /** In the last column of the board. */ done: boolean; position: number; due_date: string | null; label: string | null; notes: string;
   steps: Step[]; checklist: { id: string } | null; reminder: ReminderOut | null;
   owner?: { id: string; name: string } | null;
+  /** The mail this task was made from, an Email address. */
+  link?: string | null;
   /** Set on the task that asks whether to keep a key date, while it waits for the answer. */
   key_date?: { id: string; name: string } | null;
   /** Changes with every edit or move; sent back on save so a task changed elsewhere is not overwritten. */

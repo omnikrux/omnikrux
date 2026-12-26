@@ -246,3 +246,26 @@ async def test_two_moves_of_one_task_at_once_give_one_conflict_not_an_error(cal,
     assert loser.json()["detail"]["code"] == "task_changed"
     (now,) = (await cal.client.get("/api/calendar/tasks")).json()["tasks"]
     assert (now["column"], now["version"]) == ("doing", task["version"] + 1)
+
+
+async def test_task_from_a_mail_keeps_its_link_and_only_a_mail_link(cal):
+    link = "#/email/inbox?open=acc_1%7Cthread-1"
+    task = await make(cal, link=link)
+    assert task["link"] == link
+    # a save from the panel does not send the link: it stays
+    saved = await cal.client.put(
+        f"/api/calendar/tasks/{task['id']}", json={"title": "Renamed", "version": task["version"]}
+    )
+    assert saved.json()["link"] == link
+    assert (await make(cal))["link"] is None
+    for bad in (
+        "https://example.com/x",
+        "#/calendar/x",
+        "#/email/",
+        "#/email/a b",
+        "#/email/" + "x" * 501,
+    ):
+        refused = await cal.client.post("/api/calendar/tasks", json={"title": "T", "link": bad})
+        assert refused.status_code == 422, bad
+    # the audit record never holds the link
+    assert link not in json.dumps(cal.hub.audits[-1])

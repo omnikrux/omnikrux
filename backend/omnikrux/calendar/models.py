@@ -42,6 +42,9 @@ class Task(Base):
     checklist_id: Mapped[str | None] = mapped_column(String, nullable=True)
     owner_id: Mapped[str | None] = mapped_column(String, nullable=True)  # an OmniKrux account
     owner: Mapped[str | None] = mapped_column(String, nullable=True)  # their name when set
+    link: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )  # "#/email/..": a task made from a mail
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     # goes up by one with every saved change; a form that saw an older one is refused

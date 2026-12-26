@@ -85,6 +85,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["mail_schedule_change", "Changed the time of a scheduled mail"],
   ["mail_schedule_discard", "Discarded a scheduled mail"],
   ["signature_change", "Changed a mail signature"],
+  ["mail_sender_change", "Changed the addresses a mailbox can send from"],
   ["mail_trash", "Moved mail to Trash"],
   ["mail_delete", "Deleted mail for good"],
   ["mail_folder_add", "Created a mail folder"],

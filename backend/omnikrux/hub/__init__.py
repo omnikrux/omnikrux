@@ -64,7 +64,7 @@ APP_PREFIXES = {
 APP_SHARES = {
     "kubernetes": {"attention", "search", "related"},
     "monitoring": {"attention", "related"},
-    "email": {"search"},
+    "email": {"search", "attention"},
     "calendar": {"attention", "agenda", "search", "related", "work"},
     "infra": {"attention", "related"},
     "compliance": {"attention", "agenda", "search", "related", "work"},

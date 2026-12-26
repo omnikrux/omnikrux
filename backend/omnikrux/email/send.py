@@ -4,7 +4,7 @@ import logging
 import re
 from email.utils import getaddresses
 
-from omnikrux.email import audit
+from omnikrux.email import audit, senders
 from omnikrux.email.mail import parse
 from omnikrux.mailsend import MailSendError, send_mail
 
@@ -53,13 +53,25 @@ async def _send(state, account_id: str, draft_id: str, actor: str, thread_id) ->
     count = sum(1 for _, address in getaddresses(heads) if address)
     if count == 0:
         raise NoRecipient
+    # every address the mail says it is from (From and Sender, even a draft made elsewhere) must
+    # be one of the account's right now: the list may have changed since the draft was saved
+    said = [
+        a for h in ("From", "Sender") for _, a in getaddresses(message.get_all(h, [])) if a
+    ] or [creds["address"]]
+    if len(message.get_all("From", [])) > 1 or len(said) > 2:
+        raise senders.SenderNotYours
+    used = said[0].lower()
+    for one in said:
+        await senders.check(
+            state, account_id, creds["provider"], creds["address"], creds.get("name", ""), one
+        )
     record = await audit.record(
         state,
         actor,
         "mail_send",
         "mail",
         None,
-        {"account": creds["address"], "recipients": count},
+        {"account": creds["address"], "recipients": count, "from": used},
     )
     try:
         for attempt in (1, 2):

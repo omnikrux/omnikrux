@@ -35,6 +35,7 @@ class FakeGmail:
         self.history_id = 100
         self.expired_before = 0  # history ids below this answer 404
         self.drafts: dict[str, bytes] = {}
+        self.aliases: list[dict] = []  # the "send mail as" list
         self.events: dict[str, dict] = {
             "ev-1": {
                 "id": "ev-1",
@@ -98,6 +99,7 @@ class FakeGmail:
         r.add_patch(P + "/labels/{lid}", self.rename_label)
         r.add_delete(P + "/labels/{lid}", self.drop_label)
         r.add_get(P + "/profile", self.profile)
+        r.add_get(P + "/settings/sendAs", self.send_as)
         r.add_get(P + "/messages", self.list_messages)
         r.add_get(P + "/messages/{mid}", self.get_message)
         r.add_post(P + "/messages/{mid}/modify", self.modify)
@@ -121,6 +123,9 @@ class FakeGmail:
                 yield self
 
         return run()
+
+    async def send_as(self, request):
+        return web.json_response({"sendAs": self.aliases})
 
     async def list_labels(self, request):
         return web.json_response({"labels": list(self.labels.values())})

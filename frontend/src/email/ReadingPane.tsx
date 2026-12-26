@@ -8,6 +8,8 @@ import { InviteCard } from "./InviteCard";
 import { MessageBody } from "./MessageBody";
 import { whenText } from "./when";
 import { useNeeds } from "../api/useNeeds";
+import { useCan } from "../api/useCan";
+import { TaskFromMail } from "./TaskFromMail";
 import { plainKey } from "./keys";
 import s from "./EmailApp.module.css";
 
@@ -29,6 +31,9 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const [asking, setAsking] = useState(false);
   const first = useRef(true); // only the first read marks the mail read, so "Mark unread" sticks
   const needs = useNeeds("email", "operator", "Email");
+  const canTask = useCan("calendar", "operator");  // the entry is there only for someone who may make Calendar tasks
+  const [tasking, setTasking] = useState(false);
+  const [tasked, setTasked] = useState<string | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());  // older read mail shows as one line until it is opened
   const readAtOpen = useRef<ReadonlySet<string> | null>(null);  // who was read when the conversation opened: later refetches (Show images) never fold a mail under the reader
   const [titleOpen, setTitleOpen] = useState(false);
@@ -152,6 +157,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
         </div>
         {!narrow && <div className={s.group}>
           <button type="button" className={s.ghost} disabled={noChange} title={noChange ? offChange : "Flag (s)"} onClick={flagIt}>{conversation.flagged ? "Unflag" : "Flag"}</button>
+          {canTask && <button type="button" className={s.ghost} onClick={() => setTasking(true)}>Make a task</button>}
           <button type="button" className={s.ghost} disabled={noChange} title={offChange} onClick={readIt}>{conversation.unread ? "Mark read" : "Mark unread"}</button>
         </div>}
         {narrow && (
@@ -176,6 +182,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
                   <button type="button" role="menuitem" disabled={noChange} title={offChange} onClick={() => setMoving(true)}>Move</button>
                   <button type="button" role="menuitem" disabled={noChange} title={offChange} onClick={() => { shut(); onSnooze(); }}>Snooze</button>
                   <button type="button" role="menuitem" disabled={noChange} title={noChange ? offChange : "Flag (s)"} onClick={() => { shut(); flagIt(); }}>{conversation.flagged ? "Unflag" : "Flag"}</button>
+                  {canTask && <button type="button" role="menuitem" onClick={() => { shut(); setTasking(true); }}>Make a task</button>}
                   <button type="button" role="menuitem" disabled={noChange} title={offChange} onClick={() => { shut(); readIt(); }}>{conversation.unread ? "Mark read" : "Mark unread"}</button>
                 </>}
               </div>
@@ -183,6 +190,8 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
           </div>
         )}
       </div>{needs && <p className={`${s.answered} ${s.needs}`}>{needs}</p>}</div>
+      {tasked && <p className={s.answered} role="status">{tasked}</p>}
+      {tasking && <TaskFromMail account={conversation.account_id} thread={conversation.thread_id} subject={subject} onClose={() => setTasking(false)} onDone={(x) => { setTasking(false); setTasked(x); }} />}
       {conversation.wake_at && (
         <p className={`${s.answered} ${s.snoozedBar}`}>Snoozed until {whenText(new Date(conversation.wake_at))}.{" "}
           <button type="button" className={s.link} onClick={onUnsnooze}>Unsnooze</button></p>
