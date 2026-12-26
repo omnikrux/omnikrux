@@ -175,6 +175,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["infra_snapshot_keep", "Kept a final snapshot"],
   ["infra_finding_dismiss", "Dismissed a grade finding"],
   ["infra_finding_reopen", "Reopened a grade finding"],
+  ["infra_finding_expire", "Reopened a grade finding, the date passed"],
   ["infra_logins_set", "Set a cloud write login"],
   ["infra_repo_set", "Connected a cloud Git repo"],
   ["infra_repo_remove", "Disconnected a cloud Git repo"],

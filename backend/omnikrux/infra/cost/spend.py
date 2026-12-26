@@ -14,7 +14,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from omnikrux.cloud.endpoints import same_origin
 from omnikrux.cloud.http import CloudError
@@ -22,7 +22,8 @@ from omnikrux.infra import rules
 from omnikrux.infra.models import Spend, SpendLimit, SpendSource, utc
 from omnikrux.stamp import guard
 
-DAYS = 30
+DAYS = 30  # what one read asks the cloud for
+KEEP_DAYS = 400  # what is kept: the days read again are replaced, older ones stay
 SYNC_EVERY = timedelta(hours=24)
 RETRY_EVERY = timedelta(hours=1)
 UNTAGGED = "Untagged"
@@ -259,6 +260,7 @@ async def sync(state, account: dict) -> None:
         )
         session.add(source)
         source.tried_at = now
+        recount = False
         try:
             rows, currency = await asyncio.wait_for(
                 READERS[account["provider"]](state.syncer.ctx(account), source, start, end), 600
@@ -279,12 +281,25 @@ async def sync(state, account: dict) -> None:
                 "fix": "Try Refresh in a few minutes.",
             }
         else:
+            # a new currency makes every kept day foreign: start the account's days again
+            recount = source.currency not in (None, currency)
             source.error, source.fetched_at, source.currency = None, now, currency
             rows = {k: v for k, v in rows.items() if start.isoformat() <= k[0] <= end.isoformat()}
         if source.error:
             source.fetched_at = None  # a failed source shows its reason, never an old date
-        await session.execute(delete(Spend).where(Spend.account_id == account["id"]))
         if source.error is None:
+            # only the days just read are replaced; a failed read keeps what was there (the
+            # comparison leaves such an account out, the Spend page shows only its reason)
+            await session.execute(
+                delete(Spend).where(
+                    Spend.account_id == account["id"],
+                    or_(
+                        recount,
+                        Spend.day >= start.isoformat(),
+                        Spend.day < (end - timedelta(days=KEEP_DAYS)).isoformat(),
+                    ),
+                )
+            )
             session.add_all(
                 Spend(account_id=account["id"], day=d, kind=k, name=n, amount=round(a, 4))
                 for (d, k, n), a in rows.items()
@@ -328,7 +343,11 @@ async def tell_limits(state, now: datetime) -> None:
             if limit is None:
                 continue
             source = await session.get(SpendSource, account_id)
-            rows = list(await session.scalars(select(Spend).where(Spend.account_id == account_id)))
+            rows = list(
+                await session.scalars(
+                    select(Spend).where(Spend.account_id == account_id, Spend.day >= month_start)
+                )
+            )
             percent, status = use(limit, source, month_total(rows, month_start))
             if percent is None:
                 continue
