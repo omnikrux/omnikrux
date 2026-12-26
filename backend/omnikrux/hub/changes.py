@@ -433,7 +433,8 @@ async def _places(
                 name=newest.place_name,
                 state=state,
                 why=why,
-                blind=newest.blind,
+                # A kind that could not be read for part of the time was not watched then.
+                blind=sorted({name for s in spans for name in s.blind}),
                 first=first,
                 gaps=_gaps(
                     spans,

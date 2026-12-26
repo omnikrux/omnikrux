@@ -268,6 +268,16 @@ def test_a_cluster_without_a_report_is_said_and_never_looks_quiet(hub, clusters)
     ]
 
 
+def test_a_kind_unreadable_for_part_of_the_window_is_named(hub, clusters):
+    here = clusters[0]
+    middle = ago(minutes=30).isoformat()
+    stored(hub, place=here, since=ago(hours=1).isoformat(), at=middle, blind=["Secrets"])
+    stored(hub, place=here, since=middle, at=ago().isoformat(), blind=["Nodes"])
+    assert read(hub, place=here)["places"][0]["blind"] == ["Nodes", "Secrets"]
+    since = ago(minutes=10).isoformat()
+    assert read(hub, place=here, since=since)["places"][0]["blind"] == ["Nodes"]
+
+
 def test_at_most_20_gaps_the_newest(hub, clusters):
     for hours in range(25, 0, -1):
         start = ago(hours=hours)

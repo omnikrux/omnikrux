@@ -165,7 +165,12 @@ class KubeResourceSource(ResourceSource):
             self._closed = True
             await self._api.close()
 
-    async def _get(self, params: list[tuple[str, object]], timeout: tuple[int, int]):
+    async def _get(
+        self,
+        params: list[tuple[str, object]],
+        timeout: tuple[int, int],
+        accept: str = "application/json",
+    ):
         """GET the spec's collection (raw: the caller checks the status and releases it)."""
         if self._spec.label_selector:
             params = [*params, ("labelSelector", self._spec.label_selector)]
@@ -173,7 +178,7 @@ class KubeResourceSource(ResourceSource):
             self._spec.list_path(),
             "GET",
             query_params=params,
-            header_params={"Accept": "application/json"},
+            header_params={"Accept": accept},
             auth_settings=["BearerToken"],
             _preload_content=False,
             _return_http_data_only=True,
