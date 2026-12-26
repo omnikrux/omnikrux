@@ -639,7 +639,7 @@ async def thread(
             account_id,
             [(m["message_id"], m["invite"]) for m in messages if m["invite"]],
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 the facts only help Today, a failed write never stops a mail opening
         log.warning("Invitation facts not stored: %s", type(error).__name__)
     unread = {r.message_id: r.unread for r in rows}
     for message in messages:
