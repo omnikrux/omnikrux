@@ -58,6 +58,11 @@ OPERATOR = frozenset(
         ("PUT", "/incidents/{id}/severity"),
         ("POST", "/incidents/{id}/close"),
         ("POST", "/checks/{id}/run"),  # a check now (a change of one is Admin: it calls an address)
+        # Plain servers (M26): they only send to OmniKrux, nothing is called.
+        ("POST", "/servers"),
+        ("PUT", "/servers/{id}"),
+        ("DELETE", "/servers/{id}"),
+        ("POST", "/servers/{id}/key"),
     )
 )
 # Reads that probe a cluster for tools: part of setup.

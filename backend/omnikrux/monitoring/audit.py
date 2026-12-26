@@ -30,6 +30,7 @@ async def begin_change(
         "grafana",
         "incident",
         "check",
+        "server",
     ],
     name: str,
     details: dict | None = None,

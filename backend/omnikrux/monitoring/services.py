@@ -31,6 +31,7 @@ from omnikrux.monitoring.install.tools import ToolsCheck
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.projects.store import GroupStore, ProjectStore
 from omnikrux.monitoring.quiet import QuietWindows
+from omnikrux.monitoring.servers.store import ServerStore
 from omnikrux.monitoring.sources.capability import CapabilityCache
 from omnikrux.monitoring.sources.connector import ConnectorRegistry, default_connectors
 from omnikrux.monitoring.sources.discovery import Discovery
@@ -134,6 +135,8 @@ class MonitoringServices:
     incidents: IncidentStore
     # Website checks (M22), run by `check_runner`.
     checks: CheckStore
+    # Plain servers (M26), told by the program on each through the hub.
+    servers: ServerStore
     # The hub's client (`call`), for the bell notice of a firing alert; None where there is no hub.
     hub: Any = None
     # Set by `build_services` (they need the services themselves).
@@ -261,6 +264,7 @@ def build_services(
         grafana_client=GrafanaClient(transports),
         incidents=IncidentStore(sessionmaker),
         checks=CheckStore(sessionmaker),
+        servers=ServerStore(sessionmaker),
         hub=hub,
     )
     services.quiet = QuietWindows(services)

@@ -578,3 +578,49 @@ class CheckChangeRow(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(String)
     text: Mapped[str] = mapped_column(Text)
+
+
+class ServerRow(Base):
+    """A plain server that runs the small program (M26). Only the digest of its key is kept."""
+
+    __tablename__ = "monitoring_servers"
+    __table_args__ = (Index("ix_monitoring_servers_secret_digest", "secret_digest", unique=True),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    secret_digest: Mapped[str] = mapped_column(String)
+    facts: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")  # JSON
+    latest: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")  # JSON
+    last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # waiting (no report yet), ok or silent
+    state: Mapped[str] = mapped_column(String, default="waiting", server_default="waiting")
+    state_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    limits: Mapped[str] = mapped_column(Text)  # JSON
+    paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_by: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ServerSampleRow(Base):
+    """One report (step 60) or a 10 minute average (step 600). Percent or bytes per second,
+    null when unknown."""
+
+    __tablename__ = "monitoring_server_samples"
+    __table_args__ = (
+        Index("ix_monitoring_server_samples_server_step_at", "server_id", "step", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    server_id: Mapped[str] = mapped_column(String)
+    step: Mapped[int] = mapped_column(Integer)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cpu: Mapped[float | None] = mapped_column(Float)
+    memory: Mapped[float | None] = mapped_column(Float)
+    swap: Mapped[float | None] = mapped_column(Float)
+    disk: Mapped[float | None] = mapped_column(Float)
+    load1: Mapped[float | None] = mapped_column(Float)
+    rx: Mapped[float | None] = mapped_column(Float)
+    tx: Mapped[float | None] = mapped_column(Float)
+    read: Mapped[float | None] = mapped_column(Float)
+    written: Mapped[float | None] = mapped_column(Float)
+    temperature: Mapped[float | None] = mapped_column(Float)

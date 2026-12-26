@@ -70,6 +70,7 @@ def test_internal_public_address(hub):
         "address": "http://127.0.0.1:8080",
         "saved": False,
         "ping": True,
+        "servers": True,
     }
     hub.get("/api/hub/address")  # the browser's origin is remembered
     assert hub.internal("GET", "/internal/public-address").json()["address"] == "http://testserver"
@@ -78,6 +79,7 @@ def test_internal_public_address(hub):
         "address": "https://omnikrux.example.com",
         "saved": True,
         "ping": True,
+        "servers": True,
     }
     assert hub.internal("GET", "/internal/public-address", key=None).status_code == 401
 

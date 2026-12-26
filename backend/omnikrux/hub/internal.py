@@ -106,11 +106,13 @@ async def team(request: Request) -> dict[str, list[dict[str, str | None]]]:
 @router.get("/public-address")
 async def internal_public_address(request: Request) -> dict[str, str | bool]:
     state = request.app.state
-    # `saved`: the address was set in Settings, not guessed; `ping`: this hub takes job calls
+    # `saved`: the address was set in Settings, not guessed; `ping`: this hub takes job calls;
+    # `servers`: it takes server reports and serves the program (M26)
     return {
         "address": await public_address(state),
         "saved": bool(await saved_address(state.sessionmaker)),
         "ping": True,
+        "servers": True,
     }
 
 
