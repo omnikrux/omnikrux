@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { ProductionChip } from "../actions/ClusterLock";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { DialogShell } from "./ConfirmDialog";
 import s from "./ConfirmDialog.module.css";
@@ -26,6 +27,7 @@ export function ShellContainerDialog({ choice, onCancel }: { choice: ShellChoice
       <div className={s.where}>
         <ProviderBadge provider={choice.cluster.provider} />
         <span className={s.path} title={choice.where}>{choice.where}</span>
+        {choice.cluster.environment === "production" && <ProductionChip />}
       </div>
       <h2 id={`${id}-title`} className={s.title}>Open shell</h2>
       {choice.stage === "loading" && <p className={s.body} role="status">Reading the pod’s containers…</p>}

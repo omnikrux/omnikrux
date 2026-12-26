@@ -129,7 +129,7 @@ function sameRef(a: RowRef | null, b: RowRef): boolean {
 const NOT_LIVE: ReadonlySet<ClusterState> = new Set(["syncing", "error", "unknown"]);
 
 /** The row menu's groups: what changes something, and (last, in red) what destroys or empties. */
-const CHANGE_ACTIONS: ReadonlySet<string> = new Set(["shell", "nodeShell", "portForward", "edit", "scale", "restart", "rollback", "suspend", "resume", "run_now", "cordon", "uncordon"]);
+const CHANGE_ACTIONS: ReadonlySet<string> = new Set(["shell", "nodeShell", "portForward", "edit", "scale", "restart", "rollback", "suspend", "resume", "run_now", "argo_refresh", "argo_sync", "flux_reconcile", "cordon", "uncordon"]);
 const RED_ACTIONS: ReadonlySet<string> = new Set(["drain", "evict", "delete"]);
 
 const ROW_MENU_LABELS: Partial<Record<RowAction, string>> = {

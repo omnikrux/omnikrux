@@ -32,7 +32,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
 from omnikrux.actions.jobs import JobOut, JobRunner
-from omnikrux.actions.needs_person import needs_person
+from omnikrux.actions.lock import refuse_if_locked
+from omnikrux.actions.needs_person import asks_gitops, needs_person
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import (
     AuditEntry,
@@ -129,6 +130,9 @@ ActionName = Literal[
     "suspend",
     "resume",
     "run_now",
+    "argo_refresh",
+    "argo_sync",
+    "flux_reconcile",
 ]
 
 
@@ -568,7 +572,8 @@ def _failure(exc: Exception, action: str, spec: KindSpec, target: Target) -> HTT
         status = 422
     elif not isinstance(exc, KUBE_ERRORS):
         log.warning("Could not %s %s (%s)", action, spec.key, type(exc).__name__)
-    words = f"{action} {spec.kind} {_where(target)}"
+    verb = action.removeprefix("argo_").removeprefix("flux_")
+    words = f"{verb} {spec.kind} {_where(target)}"
     return HTTPException(status_code=status, detail=kube_error_message(exc, words))
 
 
@@ -591,6 +596,7 @@ async def _authorize(state, identity: Identity | None, action: str, target: Targ
 NEEDS_SECOND = "Production change: a second person with Operator here must approve it."
 NEEDS_SECOND_ANY = "Compliance mode: a second person with Operator here must approve it."
 ASK_LABEL = "Ask for approval"
+PERSON_APPLIES = "Only a person can apply this. An agent or an API token can prepare it."
 BREAK_GLASS = "break-glass, no second person"
 
 
@@ -714,6 +720,7 @@ async def make_plan(
     except Exception as exc:  # unreachable, or discovery failed: said in words
         detail = kube_error_message(exc, "read which kinds the cluster serves")
         raise HTTPException(status_code=502, detail=detail) from exc
+    await refuse_if_locked(state, info, action, target.namespace, spec.key, target.name)
     if (problem := target_problem(spec, target.name, target.namespace)) is not None:
         raise HTTPException(status_code=422, detail=problem)
 
@@ -809,15 +816,22 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     if seen.confirm_text is not None and body.confirm_text != seen.confirm_text:
         raise HTTPException(status_code=422, detail=TYPE_TO_CONFIRM.format(name=seen.confirm_text))
     try:  # the approval rule comes from the environment: a change since the review voids it
-        now = (await state.registry.get(seen.target.cluster_id)).environment
+        info = await state.registry.get(seen.target.cluster_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=EXPIRED) from None
-    if now != seen.cluster.environment:
+    if info.environment != seen.cluster.environment:
         raise HTTPException(status_code=409, detail=ENVIRONMENT_CHANGED)
     # Checked again: grants may have changed since the review. A plan the Monitoring app built
     # carries no caller to check (its own checks come with its sign-in work).
     identity = identity_of(request) if seen.checked else None
+    gitops = asks_gitops(seen.action, seen.planned.before, seen.planned.after)
+    if gitops and identity is not None and identity.kind != "user":
+        raise HTTPException(status_code=403, detail=PERSON_APPLIES)
     await _authorize(state, identity, seen.action, seen.target)
+    # Before the plan is used up: an unlock makes the same review usable.
+    await refuse_if_locked(
+        state, info, seen.action, seen.target.namespace, seen.spec.key, seen.target.name
+    )
     mode = await approval_mode(
         state, identity, seen.cluster.environment, always=seen.planned.second_person
     )

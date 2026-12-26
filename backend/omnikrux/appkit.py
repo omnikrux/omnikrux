@@ -164,6 +164,14 @@ class HubClusters:
         except HubUnreachable:
             raise ClusterUnavailable(HUB_DOWN) from None
 
+    async def unlocked(self, cluster_id: str, ref: str) -> bool:
+        """The person behind `ref` (`Identity.ref`) holds an unlock of this read-only cluster."""
+        path = f"/internal/clusters/{_seg(cluster_id)}/unlocked"
+        try:
+            return (await self._hub.call("POST", path, {"ref": ref}))["unlocked"]
+        except HubUnreachable:
+            raise ClusterUnavailable(HUB_DOWN) from None
+
     async def is_cloud(self, cluster_id: str) -> bool:
         try:
             return (await self.get(cluster_id)).source == SOURCE_CLOUD

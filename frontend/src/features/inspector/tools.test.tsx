@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SignedIn, SignedInGrants, type Grant } from "../../api/session";
 import type { ResourceRow } from "../../api/types";
@@ -50,6 +50,32 @@ it("a CronJob offers the one of Suspend and Resume that applies, then Run now", 
   const cron = { ...pod, kind: "CronJob" };
   expect(toolsFor("cronjobs.batch", verbs, { ...cron, columns: { status: "Scheduled" } })).toEqual(["edit", "suspend", "run_now", "delete"]);
   expect(toolsFor("cronjobs.batch", verbs, { ...cron, columns: { status: "Suspended" } })).toEqual(["edit", "resume", "run_now", "delete"]);
+});
+
+it("Argo CD apps and Flux objects offer their own tools only to someone who may patch them", () => {
+  const verbs = ["get", "patch"];
+  expect(toolsFor("applications.argoproj.io", verbs, pod)).toEqual(["argo_refresh", "argo_sync"]);
+  expect(toolsFor("applications.argoproj.io", ["get"], pod)).toEqual([]);
+  expect(toolsFor("gitrepositories.source.toolkit.fluxcd.io", verbs, pod)).toEqual(["flux_reconcile"]);
+  expect(toolsFor("kustomizations.kustomize.config.k8s.io", verbs, pod)).toEqual([]);
+});
+
+it("a change a read-only cluster refused leaves its message only until you unlock", async () => {
+  const cluster = { id: "c1", name: "prod-eu", environment: "production", read_only: true, unlocked_until: null as string | null };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (url === "/api/clusters" ? new Response(JSON.stringify([cluster]))
+    : new Response(JSON.stringify({ detail: { code: "cluster_locked", message: "prod-eu is read only until someone unlocks it." } }), { status: 423 }))));
+  function Pod() {
+    const tools = useTools({ row: pod, kindKey: "pods", verbs: ["get", "delete"], onEditing: () => {} });
+    return <div>{tools.buttons}{tools.strip}</div>;
+  }
+  const client = new QueryClient();
+  client.setQueryData(CLUSTERS_QUERY_KEY, [cluster]);
+  render(<QueryClientProvider client={client}><SignedIn.Provider value={user}><SignedInGrants.Provider value={[{ app: "kubernetes", role: "admin", scope: null }]}><ActionsProvider><Pod /></ActionsProvider></SignedInGrants.Provider></SignedIn.Provider></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /Delete/ }));
+  await screen.findByText(/is read only until/);
+  act(() => { client.setQueryData(CLUSTERS_QUERY_KEY, [{ ...cluster, unlocked_until: "2026-12-26T10:30:00Z" }]); });
+  await waitFor(() => expect(screen.queryByText(/is read only until/)).toBeNull());
+  vi.unstubAllGlobals();
 });
 
 it("reads the revisions again when the deployment changes, so Roll back comes on", async () => {

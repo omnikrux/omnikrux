@@ -113,13 +113,15 @@ def _forward_headers(
         told = identity.for_app(grant_app(app.id))
         if identity.credential is not None and app.id in (
             "kubernetes",
+            "monitoring",
             "compliance",
             "assistant",
             "secops",
             "email",
             "calendar",  # M24: asks Monitoring, through the relay, what this person may quiet
         ):
-            # Kubernetes checks its port-forwards' callers; Compliance names who runs a scan;
+            # Kubernetes checks its port-forwards' callers, and with Monitoring whether they
+            # unlocked a read-only cluster; Compliance names who runs a scan;
             # the Assistant hands it back to reach other apps for this caller (`/internal/assistant`).
             told = replace(told, ref=conn.app.state.people.ref_of(identity.credential))
         headers.append((IDENTITY_HEADER, told.encode()))

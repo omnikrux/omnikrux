@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { failure } from "../../api/http";
+import { failure, HttpError } from "../../api/http";
 import type { ActionName, ForwardOut, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
 import { isKeyed, keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
+import { useClusters } from "../../api/useClusters";
 import { useOperatorDenied } from "../actions/access";
 import { useStartAction, useRevisions, type ActionOutcome } from "../actions/useActions";
 import { YamlEditor } from "../actions/YamlEditor";
@@ -90,6 +91,12 @@ export function useTools({
   const forwardGeneration = useRef(0);
   const [busy, setBusy] = useState<ToolId | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The error is a read-only cluster's refusal: an unlock answers it. */
+  const refusedByLock = useRef(false);
+  const unlockedUntil = useClusters(false).data?.find((c) => c.id === row.cluster_id)?.unlocked_until;
+  useEffect(() => {
+    if (unlockedUntil && refusedByLock.current) setError(null);
+  }, [unlockedUntil]);
   const [outcome, setOutcome] = useState<Said | null>(null);
   const said = useRef<HTMLParagraphElement>(null);
   /** What had focus when the open form or editor was asked for: where focus goes back when it closes. */
@@ -158,7 +165,10 @@ export function useTools({
       setOutcome(done);
       return true;
     } catch (err) {
-      if (current()) setError(failure(err));
+      if (current()) {
+        refusedByLock.current = err instanceof HttpError && err.code === "cluster_locked";
+        setError(failure(err));
+      }
       return false;
     } finally {
       if (current()) {
@@ -365,7 +375,7 @@ export function useTools({
               disabled={stopping}
               onClick={() => {
                 setStopping(true);
-                stopForward(outcome.forward!.id).catch(() => setError("That port-forward could not be stopped. Try again from the port-forwards menu.")).finally(() => setStopping(false));
+                stopForward(outcome.forward!.id).catch(() => { refusedByLock.current = false; setError("That port-forward could not be stopped. Try again from the port-forwards menu."); }).finally(() => setStopping(false));
               }}
             >
               Stop

@@ -28,6 +28,8 @@ export interface ExecState {
   canRetry: boolean;
   /** Refused because compliance mode wants a reason first. */
   needsReason: boolean;
+  /** Refused or closed because the cluster is read only until this person unlocks it. */
+  locked: boolean;
   /** Sends keystrokes. Dropped unless the session is open. */
   send: (data: string) => void;
   /** Tells the remote terminal its size. Held until the session opens, then sent. */
@@ -47,9 +49,11 @@ export function execUrl(t: ExecTarget): string {
 
 /** The server's close code for a shell that needs a reason (`exec/api.py`). */
 const REASON_REQUIRED = 4422;
+/** And for a read-only cluster nobody unlocked, or that locked again under an open terminal. */
+const LOCKED = 4423;
 
 /** What the pane shows; the rest of `ExecState` is the calls. */
-type Shown = Pick<ExecState, "status" | "message" | "exitCode" | "cannotRun" | "canRetry" | "needsReason">;
+type Shown = Pick<ExecState, "status" | "message" | "exitCode" | "cannotRun" | "canRetry" | "needsReason" | "locked">;
 
 const shown = (status: ExecStatus, message: string | null = null, more: Partial<Shown> = {}): Shown => ({
   status,
@@ -58,6 +62,7 @@ const shown = (status: ExecStatus, message: string | null = null, more: Partial<
   cannotRun: false,
   canRetry: true,
   needsReason: false,
+  locked: false,
   ...more,
 });
 
@@ -131,6 +136,7 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
         if (finished) {
           // The server said why; its close code says whether trying again can help.
           if (ev.code === REASON_REQUIRED) setState((s) => ({ ...s, needsReason: true }));
+          if (ev.code === LOCKED) setState((s) => ({ ...s, locked: true }));
           if (!canRetryAfterClose(ev.code)) setState((s) => (s.status === "error" ? { ...s, canRetry: false } : s));
           return;
         }

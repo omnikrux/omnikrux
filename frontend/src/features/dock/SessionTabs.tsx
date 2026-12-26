@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { isMac } from "../chrome/shortcuts";
+import { ProductionChip } from "../actions/ClusterLock";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import pc from "../territories/provider.module.css";
 import { identity, type DockLayout, type Session } from "./dockState";
@@ -156,6 +157,7 @@ export function SessionTabs({
               key={x.id}
               className={`${s.sess} ${pc[provider]}${on ? ` ${s.on}` : ""}`}
               data-provider={provider}
+              data-production={x.cluster.environment === "production" || undefined}
               data-follow={x.follow ? "" : undefined}
               data-dock-session={x.id}
               onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
@@ -180,6 +182,7 @@ export function SessionTabs({
                 <ProviderBadge provider={x.cluster.provider} />
                 <SessionMarker session={x} />
                 <span className={s.pod}>{x.pod}</span>
+                {x.cluster.environment === "production" && <ProductionChip />}
               </button>
               <button
                 type="button"

@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AuditChain, AuditRecord, Cluster } from "../../api/types";
 import { AuditView } from "./AuditView";
-import { ACTION_GROUPS, ACTION_LABELS, beforeNow, outcomeOf, recordActionLabel, sentenceOf, whatOf } from "./labels";
+import { ACTION_GROUPS, ACTION_LABELS, beforeNow, changeOf, outcomeOf, recordActionLabel, sentenceOf, whatOf } from "./labels";
 import { fakeColumnLayout } from "../../test/layout";
 import { defaultWorkspace, workspaceReducer } from "../shell/workspace";
 
@@ -842,6 +842,13 @@ describe("audit sentences and layout", () => {
         expect(failed).not.toBe(told);
       }
     }
+  });
+
+  it("a read only switch says on or off, and an unlock says why", () => {
+    const b = { app: "kubernetes", kind: "clusters", name: "prod" } as const;
+    expect(sentenceOf({ ...b, action: "cluster_read_only", details: { on: true } })).toBe("Turned on read only for cluster prod");
+    expect(sentenceOf({ ...b, action: "cluster_read_only", details: { on: false }, outcome: "failed" })).toBe("Could not turn off read only for cluster prod");
+    expect(changeOf({ ...b, action: "cluster_unlock", details: { reason: "Roll back web" } })).toBe("Reason: Roll back web");
   });
 
   it("beforeNow says days 0 as for ever, and only for the retention change", () => {

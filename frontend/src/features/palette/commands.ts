@@ -111,6 +111,9 @@ const ACTION_LABEL: Record<RowAction, (name: string) => string> = {
   suspend: (n) => `Suspend ${n}…`,
   resume: (n) => `Resume ${n}…`,
   run_now: (n) => `Run ${n} now…`,
+  argo_refresh: (n) => `Refresh ${n}…`,
+  argo_sync: (n) => `Sync ${n}…`,
+  flux_reconcile: (n) => `Reconcile ${n} now…`,
 };
 
 export function buildCommands(ctx: CommandContext): Command[] {

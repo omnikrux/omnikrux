@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, WebSocket
 
 from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
+from omnikrux.actions.lock import may_change, refuse_if_locked
 from omnikrux.audit.store import (
     AuditEntry,
     AuditLog,
@@ -42,7 +43,13 @@ from omnikrux.kube.pods import (
 )
 from omnikrux.security import compliance
 from omnikrux.security.identity import identity_of
-from omnikrux.stream_sessions import CLOSE_SECONDS, StreamSession, StreamSessions, StreamStopped
+from omnikrux.stream_sessions import (
+    CLOSE_SECONDS,
+    StreamSession,
+    StreamSessions,
+    StreamStop,
+    StreamStopped,
+)
 from omnikrux.web_security import is_cross_origin
 
 log = logging.getLogger(__name__)
@@ -52,6 +59,8 @@ router = APIRouter()
 # bash when the image has it, else sh.
 DEFAULT_COMMAND = ["/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"]
 CONSOLE_STOPPED = SessionEnd("ended", "The console closed the shell.")
+LOCKED_AGAIN = StreamStop("This cluster is read only again, so the terminal was closed.", 4423)
+WATCH_SECONDS = 5  # how soon an open terminal notices that its cluster is locked
 
 
 class ExecRefused(Exception):
@@ -195,6 +204,26 @@ async def exec_shell(
             sessions.release(session)
 
 
+async def close_when_locked(state, session: StreamSession, locked: bool) -> None:
+    """Ends an open terminal once its cluster is read only for its caller: the time is over, they
+    locked it again, signed out, or an admin turned the switch on. `locked`: read only now."""
+    while True:
+        await asyncio.sleep(WATCH_SECONDS)
+        try:
+            info = await state.registry.get(session.cluster_id)
+            locked = info.read_only
+            if await may_change(state, info):
+                continue
+        except KeyError:  # removed: the removal ends the session itself
+            return
+        except Exception as exc:  # noqa: BLE001 (the hub can't say: only an unlocked one closes)
+            log.warning("Could not check a terminal's cluster (%s)", type(exc).__name__)
+            if not locked:
+                continue
+        session.stop(LOCKED_AGAIN)
+        return
+
+
 async def _exec_shell(
     websocket: WebSocket,
     session: StreamSession,
@@ -259,12 +288,18 @@ async def _exec_shell(
                         role="admin" if on else "operator",
                     )
                 )
+            info = await session.run(websocket.app.state.registry.get(cluster))
+            await session.run(
+                refuse_if_locked(websocket.app.state, info, "shell", namespace, "pods", pod)
+            )
             why = compliance.reason_details(on, reason)
         except NotAllowed as exc:
             await _fail(websocket, exc.message, 4404 if exc.status == 404 else 4403)
             return
-        except HTTPException as exc:  # no reason given, or the hub can't be asked
-            code = 4422 if exc.status_code == 422 else 1011
+        except HTTPException as exc:  # locked, no reason given, or the hub can't be asked
+            code = {422: 4422, 423: LOCKED_AGAIN.code}.get(exc.status_code, 1011)
+            if exc.status_code != 422:  # locked, or nobody can say
+                cleanup = False  # a delete is a change too; the pod ends at its own deadline
             await _fail(websocket, exc.detail["message"], code)
             return
         command = command or (NSENTER if is_node_shell(found) else DEFAULT_COMMAND)
@@ -279,7 +314,11 @@ async def _exec_shell(
             name=pod,
             details=why,
         )
-        await _session(websocket, session, connections, audit, entry, found, container, command)
+        watch = asyncio.create_task(close_when_locked(websocket.app.state, session, info.read_only))
+        try:
+            await _session(websocket, session, connections, audit, entry, found, container, command)
+        finally:
+            watch.cancel()
     finally:
         if cleanup:  # whichever side closed, or if the session failed or was cancelled
             try:
@@ -329,7 +368,7 @@ async def _session(
             _relay_shell(websocket, connections, cluster, namespace, pod, container, command)
         )
     except StreamStopped as exc:
-        if exc.code == 4404:
+        if exc.code in (4404, LOCKED_AGAIN.code):
             end = SessionEnd("ended", exc.message)
         raise
     except asyncio.CancelledError:

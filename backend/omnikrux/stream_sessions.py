@@ -22,17 +22,17 @@ CLOSE_SECONDS = 5
 CLEANUP_SECONDS = 30
 
 
-class _Stop(NamedTuple):
+class StreamStop(NamedTuple):
     message: str
     code: int
 
 
-_REMOVED = _Stop("The cluster was removed from OmniKrux.", 4404)
-_SHUTDOWN = _Stop("The console is stopping.", 1001)
+_REMOVED = StreamStop("The cluster was removed from OmniKrux.", 4404)
+_SHUTDOWN = StreamStop("The console is stopping.", 1001)
 
 
 class StreamStopped(Exception):
-    def __init__(self, stop: _Stop) -> None:
+    def __init__(self, stop: StreamStop) -> None:
         super().__init__(stop.message)
         self.message, self.code = stop
 
@@ -50,9 +50,9 @@ class StreamSession:
         self.cleanup_pod = cleanup_pod
         loop = asyncio.get_running_loop()
         self.done: asyncio.Future[None] = loop.create_future()
-        self._stop: asyncio.Future[_Stop] = loop.create_future()
+        self._stop: asyncio.Future[StreamStop] = loop.create_future()
 
-    def stop(self, reason: _Stop) -> None:
+    def stop(self, reason: StreamStop) -> None:
         if not self._stop.done():
             self._stop.set_result(reason)
 
@@ -95,7 +95,7 @@ class StreamSessions:
             # Leave unknown IDs to the route's usual authorization and lookup sequence.
             account = None
         except ClusterUnavailable as exc:
-            raise StreamStopped(_Stop(exc.message, 1013)) from exc
+            raise StreamStopped(StreamStop(exc.message, 1013)) from exc
         else:
             account = info.cloud_account_id
         async with self._lock:
@@ -157,7 +157,7 @@ class StreamSessions:
         await self._stop_all(sessions, _SHUTDOWN)
 
     async def _stop_all(
-        self, sessions: list[StreamSession], reason: _Stop, *, timeout: float | None = None
+        self, sessions: list[StreamSession], reason: StreamStop, *, timeout: float | None = None
     ) -> None:
         for session in sessions:
             session.stop(reason)

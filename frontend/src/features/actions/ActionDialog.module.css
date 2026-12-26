@@ -91,12 +91,6 @@
   font-weight: 600;
 }
 
-.prod {
-  background: color-mix(in srgb, var(--bad) 14%, transparent);
-  color: color-mix(in srgb, var(--bad) 60%, var(--ink));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 35%, transparent);
-}
-
 .dev {
   background: color-mix(in srgb, var(--ink-2) 12%, transparent);
   color: var(--ink-2);
@@ -109,10 +103,6 @@
   margin: 10px 0 0;
   color: var(--warn);
   font-weight: 600;
-}
-
-.production .env {
-  margin-left: 0;
 }
 
 /* What goes with the object (its pods): the amber note look. */

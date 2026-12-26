@@ -36,6 +36,12 @@
   color: var(--ink-2);
 }
 
+/* The production sign comes on top of the badge and the ten letters. */
+.sess[data-production] {
+  min-width: 236px;
+  max-width: 328px;
+}
+
 .sess:hover {
   color: var(--ink);
 }
@@ -173,6 +179,18 @@
 .sess[data-follow] {
   min-width: 232px;
   max-width: 280px;
+}
+
+.sess[data-follow][data-production] {
+  min-width: 320px;
+  max-width: 368px;
+}
+
+/* On a phone the pod name gives way, so the production sign is never cut off. */
+@media (max-width: 480px) {
+  .sess[data-production],
+  .sess[data-follow][data-production] { min-width: min(236px, 100%); max-width: 100%; }
+  .sess[data-production] .pod { min-width: 0; }
 }
 
 /* "{n} open ⌄": only while the tabs don't fit. */

@@ -283,6 +283,7 @@ export function toShellSession(s: Session): ShellSession {
     clusterId: s.cluster.id,
     clusterName: s.cluster.name,
     provider: s.cluster.provider,
+    environment: s.cluster.environment,
     namespace: s.namespace,
     pod: s.pod,
     container: s.container,

@@ -297,6 +297,16 @@ describe("ShellPane", () => {
     expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
   });
 
+  it("a terminal closed by the lock says why and offers Unlock", () => {
+    render(<ShellPane session={session({ environment: "production" })} />);
+    const { ws } = open();
+    expect(screen.getByText("Production")).toBeTruthy();
+    act(() => ws.emit({ type: "error", message: "This cluster is read only again, so the terminal was closed." }));
+    act(() => ws.drop(4423));
+    expect(screen.getByRole("alert").textContent).toContain("read only again");
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeTruthy();
+  });
+
   it.each([1008, 4403])("a refusal (close %i) offers no Reconnect, since trying again can't help", (code) => {
     render(<ShellPane session={session()} />);
     act(() => FakeWebSocket.last.emit({ type: "error", message: "Refused." }));
