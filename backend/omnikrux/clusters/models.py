@@ -54,6 +54,7 @@ class ClusterRecord(Base):
     node_pools: Mapped[str | None] = mapped_column(Text)
     node_count: Mapped[int | None]
     cloud_missing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    read_only: Mapped[bool] = mapped_column(default=False)  # "until someone unlocks it" (K6a)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnikrux.actions import authz
 from omnikrux.actions.edit import _load_documents
+from omnikrux.actions.lock import refuse_if_locked
 from omnikrux.actions.pipeline import (
     HELM_READ_ONLY,
     PRODUCTION,
@@ -227,6 +228,7 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
     except Exception as exc:  # unreachable, or discovery failed: said in words
         message = kube_error_message(exc, "read which kinds the cluster serves")
         raise _refuse(502, "unreachable", message) from exc
+    await refuse_if_locked(state, info, "create", body.namespace, "yaml", None)
 
     defined = set()  # (group, kind) of the definitions in this paste
     namespaces = set()  # the namespaces this paste creates

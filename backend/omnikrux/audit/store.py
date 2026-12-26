@@ -69,6 +69,8 @@ Action = Literal[
     "cluster_remove",
     "cluster_dismiss",
     "cluster_environment",
+    "cluster_read_only",
+    "cluster_unlock",
     "cloud_account_add",
     "cloud_account_remove",
     "cloud_account_edit",

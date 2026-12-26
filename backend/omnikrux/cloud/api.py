@@ -45,7 +45,7 @@ from omnikrux.cloud.types import (
     CredentialSourceKind,
     TokenCloud,
 )
-from omnikrux.clusters.api import ClusterOut, NodePoolOut, cluster_out
+from omnikrux.clusters.api import ClusterOut, NodePoolOut, cluster_out, refuse_opening
 from omnikrux.clusters.models import Environment, Provider
 from omnikrux.clusters.registry import DiscoveryChanged
 
@@ -712,6 +712,9 @@ async def remove_account(account_id: str, request: Request) -> None:
         account = await cloud.store.get(account_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=messages.UNKNOWN_ACCOUNT) from None
+    for info in await state.registry.list():
+        if info.cloud_account_id == account_id:  # its clusters go with it
+            refuse_opening(request, info)
     try:
         record = await audit.begin(
             AuditEntry(

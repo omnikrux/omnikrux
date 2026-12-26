@@ -8,6 +8,7 @@ JSON) next to the join key, after dropping any copy the browser sent; the app's
 
 import base64
 import json
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, fields
 
 from fastapi import HTTPException
@@ -112,6 +113,11 @@ class Identity:
         grants = tuple(Grant(**g) for g in body.pop("grants"))
         known = {f.name for f in fields(cls)}  # a newer hub may send fields this app predates
         return cls(**{k: v for k, v in body.items() if k in known}, grants=grants)
+
+
+# Who an app's request or socket is for, also where the request itself isn't passed along: a
+# locked cluster is checked deep in the action pipeline, for every app that uses it.
+ACTING: ContextVar[Identity | None] = ContextVar("omnikrux_caller", default=None)
 
 
 def identity_of(conn: HTTPConnection) -> Identity | None:
@@ -296,6 +302,7 @@ class IdentityFromHub:
                     scope[SCOPE_KEY] = Identity.decode(value.decode("latin-1"))
                     break
             who = scope.get(SCOPE_KEY)
+            ACTING.set(who)
             # The hub lets the Assistant reach plan paths only; each app holds that line too.
             if (
                 who is not None

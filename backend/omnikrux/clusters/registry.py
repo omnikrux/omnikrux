@@ -80,11 +80,12 @@ class ClusterInfo:
     cloud_account_id: str | None = None
     cloud_resource_id: str | None = None
     cloud_missing_since: datetime | None = None
+    read_only: bool = False  # refuses changes until the person making one unlocks it
 
 
 def info_json(info: ClusterInfo) -> dict:
     """A cluster as the hub sends it to an app (no kubeconfig in it)."""
-    return {
+    out = {
         **{k: getattr(info, k) for k in ClusterInfo.__dataclass_fields__},
         "provider": info.provider.value,
         "environment": info.environment.value,
@@ -93,6 +94,9 @@ def info_json(info: ClusterInfo) -> dict:
             info.cloud_missing_since.isoformat() if info.cloud_missing_since else None
         ),
     }
+    if not info.read_only:  # an app older than the switch fails on a locked cluster only
+        del out["read_only"]
+    return out
 
 
 def info_from_json(data: dict) -> ClusterInfo:
@@ -129,6 +133,7 @@ def _info(row: ClusterRecord) -> ClusterInfo:
             if row.cloud_missing_since is not None
             else None
         ),
+        read_only=row.read_only,
     )
 
 
@@ -312,6 +317,12 @@ class ClusterRegistry:
         async with self._sessionmaker.begin() as session:
             row = await self._row(session, cluster_id)
             row.environment = environment.value
+            return _info(row)
+
+    async def set_read_only(self, cluster_id: str, read_only: bool) -> ClusterInfo:
+        async with self._sessionmaker.begin() as session:
+            row = await self._row(session, cluster_id)
+            row.read_only = read_only
             return _info(row)
 
     async def delete(self, cluster_id: str) -> None:

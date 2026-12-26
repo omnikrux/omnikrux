@@ -68,6 +68,7 @@ SETTINGS_READS = (
 ANYONE_WRITES = (
     re.compile(r"/api/hub/notices(/.*)?"),
     re.compile(r"/api/clusters/[^/]+/retry"),
+    re.compile(r"/api/clusters/[^/]+/unlock"),  # a person who may change it (the route checks)
     re.compile(r"/api/hub/my-tokens(/[^/]+(/asks)?)?"),  # their own agent tokens (the route checks)
     re.compile(r"/api/hub/me/(password|totp|totp/new|sessions)"),  # their own sign-in
 )
