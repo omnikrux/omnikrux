@@ -183,6 +183,7 @@
 .sectionTitle:first-child { margin-top: 0; }
 .card { padding: 16px 18px; margin-bottom: 14px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); }
 .card .field:last-child { margin-bottom: 0; }
+.claimBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
 .meta { display: flex; align-items: center; gap: 8px; margin: -4px 0 14px; color: var(--okx-text-muted); font-size: 13px; }
 .listTitle { display: flex; align-items: baseline; gap: 10px; padding: 16px 16px 0; }
 .listTitle h2 { margin: 0; font-size: 20px; font-weight: 600; }

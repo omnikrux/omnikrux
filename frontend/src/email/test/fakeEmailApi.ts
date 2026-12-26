@@ -1,6 +1,6 @@
 // A fetch stand-in for the Email app's routes: answers from a plain state object and records calls.
 import { vi } from "vitest";
-import type { CalendarSaid, Conversation, MailAccount, MailMessage, ScheduledJob, Template } from "../api";
+import type { CalendarSaid, Claim, Conversation, MailAccount, MailMessage, ScheduledJob, Template } from "../api";
 
 export interface Call { method: string; path: string; body: unknown }
 export interface FakeState {
@@ -14,6 +14,7 @@ export interface FakeState {
   signature?: string;  // GET /signatures answers it
   sendersPartial?: boolean;  // GET /senders says the list is only the own address because the provider did not answer
   senders?: { address: string; name: string }[];  // GET /senders answers them (own address first)
+  claimTakenBy?: Claim;  // PUT /claim is refused: somebody got there first
   sendFails?: boolean;  // POST /send is refused
   down?: boolean;  // accounts and lists answer 502
   sendResult?: "sent" | "gone" | "running"; discardResult?: "discarded" | "gone" | "running";
@@ -68,6 +69,10 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     if (path.endsWith("/send-now")) return json({ result: state.sendResult ?? "sent" });
     if (path.startsWith("/scheduled/")) return json({ result: state.discardResult ?? (url.searchParams.has("keep_draft") ? "unscheduled" : "discarded") });
     if (path === "/scheduled") return json({ id: 1 });
+    if (path.endsWith("/claim")) {
+      if (method === "DELETE") return json({ claim: null });
+      return state.claimTakenBy ? json({ detail: { code: "claim_taken", message: `${state.claimTakenBy.name} has this now.`, claim: state.claimTakenBy } }, 409) : json({ claim: { person_id: "u-me", name: "Me", at: new Date().toISOString(), mine: true } });
+    }
     if (path === "/threads-read") return json({ done: 1 });
     // like the server: a thread the cache does not know (a scheduled draft asked by its own id) has no subject
     if (path.startsWith("/threads/")) return json({ subject: state.jobs?.some((j) => path.endsWith(`/${j.draft_id}`)) ? "" : "Subject 1", messages: state.messages });

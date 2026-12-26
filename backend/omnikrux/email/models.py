@@ -122,6 +122,18 @@ class InviteFactRow(Base):
     answered: Mapped[bool] = mapped_column(Boolean)  # the mail's own line for this address
 
 
+class ClaimRow(Base):
+    """ "I have this" (E18): who has taken a conversation of a shared mailbox. Never sent anywhere."""
+
+    __tablename__ = "email_claim"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    thread_id: Mapped[str] = mapped_column(String, primary_key=True)
+    person_id: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class SenderRow(Base):
     """An address an account may send from, typed by hand (Google lists its own)."""
 

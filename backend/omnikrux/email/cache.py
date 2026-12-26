@@ -7,6 +7,7 @@ from sqlalchemy import delete, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.email.models import (
+    ClaimRow,
     FolderRow,
     HeaderRow,
     InviteAnswerRow,
@@ -249,6 +250,7 @@ PER_ACCOUNT = (
     InviteAnswerRow,
     InviteFactRow,
     SenderRow,
+    ClaimRow,
 )
 
 

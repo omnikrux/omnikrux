@@ -18,10 +18,21 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
-from omnikrux.email import assistant_pack, audit, cache, compose, invites, mail, senders, templates
+from omnikrux.email import (
+    assistant_pack,
+    audit,
+    cache,
+    claims,
+    compose,
+    invites,
+    mail,
+    senders,
+    templates,
+)
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.jobs import TimeInPast
 from omnikrux.email.models import (
+    ClaimRow,
     FolderRow,
     HeaderRow,
     InviteAnswerRow,
@@ -106,7 +117,11 @@ router = APIRouter(
             role_check(
                 "email",
                 reads=frozenset(
-                    {"/api/email/threads-read", "/api/email/accounts/{account_id}/refresh"}
+                    {
+                        "/api/email/threads-read",
+                        "/api/email/accounts/{account_id}/refresh",
+                        "/api/email/threads/{account_id}/{thread_id:path}/claim",
+                    }
                 ),
                 admin=frozenset(
                     {
@@ -197,7 +212,8 @@ async def list_accounts(request: Request) -> dict:
         shown = not hidden(account, status)
         out.append(
             {
-                **account,
+                **{k: v for k, v in account.items() if k != "people"},
+                "shared": bool(claims.sharing(account)),
                 "folders": [
                     {
                         "folder_id": f.folder_id,
@@ -417,6 +433,7 @@ async def conversations(
         visible, rows, more = await visible_rows(request, view, account, folder, filter, cursor)
         page = page_of(group(rows, recent), cursor)
     shown = [present(c) for c in page]
+    await add_claims(request, shown)
     if view == "snoozed":
         await add_wake_times(state, shown)
     # a page of brought back threads only: the next one starts from the newest, so none is lost
@@ -432,6 +449,19 @@ async def conversations(
         "syncing": syncing,
         "partial": list((await gaps(request, account)).values()),
     }
+
+
+async def add_claims(request: Request, shown: list[dict]) -> None:
+    """The name on each conversation: one query for the page, none for an unshared mailbox."""
+    mine = {a["id"]: a for a in await hub_accounts(request) if claims.sharing(a)}
+    me = identity_of(request).person
+    async with request.app.state.sessionmaker() as session:
+        held = await claims.of_threads(
+            session, {(c["account_id"], c["thread_id"]) for c in shown if c["account_id"] in mine}
+        )
+    for c in shown:
+        a = mine.get(c["account_id"])
+        c["claim"] = claims.shown(held.get((c["account_id"], c["thread_id"])), a, me) if a else None
 
 
 async def add_wake_times(state, shown: list[dict]) -> None:
@@ -659,7 +689,104 @@ async def thread(
         # "Remove from Calendar" only for an event Email itself put there
         by_organizer = invite.pop("sent_by_organizer", False)
         invite["calendar"] = invite["cancelled"] and invite["uid"] in added and by_organizer
-    return {"subject": subject, "messages": messages} | ({"omitted": omitted} if last else {})
+    answer = {"subject": subject, "messages": messages} | ({"omitted": omitted} if last else {})
+    return answer | {"claim": (await claim_of(request, account_id, thread_id))[0]}
+
+
+async def claim_of(request: Request, account_id: str, thread_id: str) -> tuple[dict | None, dict]:
+    """What the conversation shows now, and its mailbox."""
+    account = await account_of(request, account_id)
+    shown = [{"account_id": account_id, "thread_id": thread_id}]
+    await add_claims(request, shown)
+    return shown[0]["claim"], account
+
+
+class ClaimIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instead_of: str | None = Field(default=None, max_length=200)  # who the person saw having it
+
+
+async def claim_ground(request: Request, account_id: str, thread_id: str) -> tuple[dict, str]:
+    """The shared mailbox and the person, or the plain refusal."""
+    account = await account_of(request, account_id)
+    me = identity_of(request).person
+    async with request.app.state.sessionmaker() as session:
+        known = await session.scalar(
+            select(HeaderRow.thread_id).where(
+                HeaderRow.account_id == account_id, HeaderRow.thread_id == thread_id
+            )
+        )
+    if known is None:
+        raise fail(404, "not_found", "That conversation is no longer here.")
+    if me not in claims.sharing(account):
+        raise fail(409, "not_shared", "Only a mailbox that other people use can be claimed.")
+    return account, me
+
+
+def claim_taken(held: dict | None) -> HTTPException:
+    return HTTPException(
+        409,
+        {
+            "code": "claim_taken",
+            "message": f"{held['name']} has this now." if held else "Nobody has this now.",
+            "claim": held,
+        },
+    )
+
+
+@router.put("/threads/{account_id}/{thread_id:path}/claim")
+async def claim(account_id: str, thread_id: str, body: ClaimIn, request: Request) -> dict:
+    """I have this: a free conversation, or the one `instead_of` names, becomes the person's."""
+    state = request.app.state
+    account, me = await claim_ground(request, account_id, thread_id)
+    # shortcut: a token call shows the token's name, the identity has no maker name, when tokens claim mail
+    who = identity_of(request).name[:100]
+    async with state.sessionmaker() as session:
+        row = await session.get(ClaimRow, (account_id, thread_id))
+    if row is not None and row.person_id == me:
+        return {"claim": claims.shown(row, account, me)}
+    # a name that lost the mailbox is free to take without asking
+    stale = row is not None and row.person_id not in claims.sharing(account)
+    instead = row.person_id if stale else body.instead_of
+    record = await audit.begin(
+        request,
+        "mail_claim_takeover" if instead else "mail_claim",
+        "mail",
+        None,
+        {"account": account["address"]},
+    )
+    async with state.sessionmaker() as session, session.begin():
+        won = await claims.take(
+            session,
+            account_id,
+            thread_id,
+            me,
+            who,
+            state.now().astimezone(UTC).replace(tzinfo=None),
+            instead,
+        )
+    await audit.finish(request, record, won, None if won else "Somebody else had it first.")
+    held = (await claim_of(request, account_id, thread_id))[0]
+    if not won:
+        raise claim_taken(held)
+    return {"claim": held}
+
+
+@router.delete("/threads/{account_id}/{thread_id:path}/claim")
+async def give_back(account_id: str, thread_id: str, request: Request) -> dict:
+    """Gives back one's own; somebody else's stays."""
+    state = request.app.state
+    account, me = await claim_ground(request, account_id, thread_id)
+    async with state.sessionmaker() as session:
+        row = await session.get(ClaimRow, (account_id, thread_id))
+    if row is not None and row.person_id == me:
+        record = await audit.begin(
+            request, "mail_claim_release", "mail", None, {"account": account["address"]}
+        )
+        async with state.sessionmaker() as session, session.begin():
+            await claims.give_back(session, account_id, thread_id, me)
+        await audit.finish(request, record, True)
+    return {"claim": (await claim_of(request, account_id, thread_id))[0]}
 
 
 @router.get("/assistant/pack")

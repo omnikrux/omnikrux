@@ -31,6 +31,20 @@ VERBS = {
 }
 
 
+def who_uses(account: Account, users: list[dict]) -> list[str]:
+    """The ids of the people who may use the account now (E18: who can claim a mail in it)."""
+    return [
+        u["id"]
+        for u in users
+        if (None if u["kind"] == "break_glass" else u["id"]) == account.owner_id
+        or any(
+            (s["kind"] == "user" and s["id"] == u["id"])
+            or (s["kind"] == "group" and s["id"] in u["groups"])
+            for s in account.shared_with
+        )
+    ]
+
+
 class LendError(Exception):
     def __init__(self, status: int, code: str, message: str) -> None:
         super().__init__(message)
@@ -126,6 +140,7 @@ class AccountService:
         app = self.directory.get(app_id)
         wants = set(app.needs) & APP_NEEDS.get(app_id, set()) if app else set()
         listed = []
+        users = [u for u in await self.people.users() if u["kind"] != "removed"]
         for account in await self.store.list():
             grantable = GRANTABLE[account.provider] & wants
             if not grantable or (person is not None and not account.usable_by(person)):
@@ -140,6 +155,7 @@ class AccountService:
                     "needs": account.needs,
                     "missing": ordered(grantable - set(account.needs)),
                     "mine": person is not None and account.owned_by(person),
+                    "people": who_uses(account, users),
                 }
             )
         return listed

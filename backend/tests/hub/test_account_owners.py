@@ -87,6 +87,7 @@ def test_a_mailbox_is_invisible_to_others_until_its_owner_shares_it(hub):
 
 
 def test_a_group_share_follows_the_groups_from_single_sign_on(hub):
+    hub.register("email", ["mail.read", "mail.send", "calendar"])
     ana, cy = _person(hub, "ana"), _person(hub, "cy", groups=["ops"])
     _as(hub, ana)
     account = _caldav(hub)["id"]
@@ -95,6 +96,9 @@ def test_a_group_share_follows_the_groups_from_single_sign_on(hub):
     assert shared["shared_with"] == [{"kind": "group", "id": "ops"}]
     _as(hub, cy)
     assert _listed(hub) == [account]
+    # E18: Email learns who may use the mailbox now, the owner and the group's members
+    [seen] = _for(hub, cy, "GET", "/internal/accounts?app=email").json()["accounts"]
+    assert sorted(seen["people"]) == sorted([ana.id, cy.id])
     _as(hub, ana)
     unknown = {"shared_with": [{"kind": "user", "id": "nobody"}]}
     answer = hub.put(f"/api/hub/accounts/{account}/shares", json=unknown)
@@ -259,3 +263,31 @@ def test_the_new_owner_leaves_the_share_list(hub):
     hub.run(hub.app.state.accounts.store.set_people(account, bo.id, owner_id=bo.id))
     left = hub.run(hub.app.state.accounts.store.get(account)).shared_with
     assert left == [{"kind": "group", "id": "ops"}]
+
+
+def test_who_uses_agrees_with_usable_by():
+    """E18: the people list Email gets must follow the same rule as the hub's own access check."""
+    from omnikrux.hub.accounts.service import who_uses
+    from omnikrux.hub.accounts.store import Account
+    from omnikrux.hub.people.store import Person
+
+    users = [
+        {"id": "u-ana", "kind": "sso", "groups": ["ops"]},
+        {"id": "u-bo", "kind": "sso", "groups": []},
+        {"id": "u-cy", "kind": "sso", "groups": ["dev"]},
+        {"id": "u-root", "kind": "break_glass", "groups": []},
+    ]
+    shares = [[], [{"kind": "user", "id": "u-bo"}], [{"kind": "group", "id": "ops"}]]
+    for owner in ("u-ana", None):
+        for shared in shares:
+            account = Account(
+                "a", "google", "x@y", "x", "ok", [], [], None, None, None, owner, shared
+            )
+            asked = [
+                u["id"]
+                for u in users
+                if account.usable_by(
+                    Person(u["id"], frozenset(u["groups"]), u["kind"] == "break_glass")
+                )
+            ]
+            assert who_uses(account, users) == asked

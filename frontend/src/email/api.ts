@@ -1,15 +1,19 @@
 // Every call to the Email app's own routes. The server answers errors as {detail: {code, message}}.
+/** Who has taken a conversation of a shared mailbox (I have this). */
+export interface Claim { person_id: string; name: string; at: string; mine: boolean }
 export interface MailFolder { folder_id: string; name: string; role: string; parent: string | null; unread: number; total?: number }
 export interface AccountStatus { phase: "waiting" | "syncing" | "done"; updated_at: string | null; stale: boolean; problem: { code: string; message: string } | null }
 export interface MailAccount {
   id: string; provider: "microsoft" | "google" | "imap"; address: string; name: string; state: string;
   needs: string[]; missing: string[]; folders: MailFolder[]; status: AccountStatus;
+  shared?: boolean; // other people use this mailbox too: I have this shows
 }
 export interface Conversation {
   account_id: string; thread_id: string; message_ids: string[]; from_name: string; from_addr: string; to_name?: string; wake_at?: string | null; wake_jobs?: number[]; subject: string;
   sent_at: string; count: number; unread: boolean; flagged: boolean; has_attachment: boolean; invite: boolean;
   labels: string[]; back_from_snooze: boolean; back_at: string | null;
   sending?: boolean; // a mail on its way out, shown before the server has it
+  claim?: Claim | null; // who has it, on a shared mailbox
   moving?: boolean; // a moved conversation, shown in its new folder before the server lists it there
 }
 export interface Invite {
@@ -31,7 +35,7 @@ export interface ScheduledJob { id: number; account_id: string; draft_id: string
 export type MailAction = "read" | "unread" | "flag" | "unflag" | "archive" | "move" | "trash" | "delete";
 
 export class EmailError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+  constructor(readonly status: number, readonly code: string, message: string, readonly claim?: Claim | null) { super(message); }
 }
 
 async function call<T>(method: string, path: string, body?: unknown, seen?: (h: Headers) => void, signal?: AbortSignal, keepalive?: boolean): Promise<T> {
@@ -48,13 +52,15 @@ async function call<T>(method: string, path: string, body?: unknown, seen?: (h: 
   if (!res.ok) {
     let code = "failed";
     let message = `${res.status} ${res.statusText}`.trim();
+    let claim: Claim | null | undefined;
     try {
       const { detail } = await res.json();
+      if (detail && typeof detail === "object") claim = detail.claim;
       if (detail && typeof detail === "object" && typeof detail.message === "string") { code = String(detail.code ?? code); message = detail.message; }
       else if (typeof detail === "string") message = detail;
       else if (Array.isArray(detail) && typeof detail[0]?.msg === "string") message = `That value is not valid: ${detail[0].msg}.`;
     } catch { /* not JSON */ }
-    throw new EmailError(res.status, code, message);
+    throw new EmailError(res.status, code, message, claim);
   }
   seen?.(res.headers);
   if (res.status === 204 || res.status === 202 && !res.headers.get("content-length")) return undefined as T;
@@ -85,7 +91,9 @@ export const api = {
   conversations: (q: ListQuery, signal?: AbortSignal) => call<{ conversations: Conversation[]; next: string | null; syncing: boolean }>("GET", `/conversations${query({ ...q })}`, undefined, undefined, signal),
   search: (q: string, account?: string, signal?: AbortSignal) => call<{ conversations: Conversation[]; problems: { account_id: string; code: string; message: string }[] }>("GET", `/search${query({ q, account })}`, undefined, undefined, signal),
   thread: (account: string, thread: string, o: { images?: string[]; ids?: string[] } = {}, signal?: AbortSignal) =>
-    call<{ subject: string; messages: MailMessage[] }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids })}`, undefined, undefined, signal),
+    call<{ subject: string; messages: MailMessage[]; claim?: Claim | null }>("GET", `/threads/${enc(account)}/${enc(thread)}${query({ images: o.images, ids: o.ids })}`, undefined, undefined, signal),
+  claim: (account: string, thread: string, instead_of: string | null) => call<{ claim: Claim }>("PUT", `/threads/${enc(account)}/${enc(thread)}/claim`, { instead_of }),
+  giveBack: (account: string, thread: string) => call<{ claim: Claim | null }>("DELETE", `/threads/${enc(account)}/${enc(thread)}/claim`),
   markRead: (account_id: string, thread_id: string) => call<{ done: number }>("POST", "/threads-read", { account_id, thread_id }),
   // keepalive lets a change started as the page closes still reach the server
   act: (account_id: string, message_ids: string[], action: MailAction, folder_id?: string, keepalive?: boolean) => call<{ done: number }>("POST", "/messages/actions", { account_id, message_ids, action, folder_id }, undefined, undefined, keepalive),
