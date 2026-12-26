@@ -115,7 +115,7 @@ async def test_a_finding_is_dismissed_and_reopened_by_plan_then_write(infra):
     before = await snapshot(infra)
     plan = (await planned(infra, dismiss, {"reason": " Behind a VPN "})).json()
     assert plan["kind"] == "cloud_finding_dismiss" and plan["after"]["reason"] == "Behind a VPN"
-    assert plan["apply"] == {"reason": "Behind a VPN"}
+    assert plan["apply"] == {"reason": "Behind a VPN", "until": None}
     assert (
         "blocked" in (await planned(infra, f"/grade/findings/{finding['id']}/reopen/plan")).json()
     )

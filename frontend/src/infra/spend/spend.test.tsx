@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
 import { grantsFixture, admin } from "../../test/grants";
@@ -17,6 +17,13 @@ const page = (): SpendPage => ({
     { id: "gc", name: "Google", provider: "gcp", state: "unavailable", running: false, updated_at: null, message: "Needs a BigQuery export, which may cost money.", fix: null },
   ],
 });
+const change = {
+  period: "week", from: "2026-12-01", to: "2026-12-07", before_from: "2026-11-24", before_to: "2026-11-30", kept_since: "2026-11-01",
+  skipped: [{ id: "oc", name: "Oracle", message: "The usage API said no." }],
+  currencies: [{ currency: "EUR", now: 142, before: 100, changes: [{ at: "2026-12-03T10:00:00Z", who: "Ana", what: "Applied changes to shop/prod", link: "#/infra/canvas/service/shop/prod" }],
+    services: [{ name: "shop", now: 100, before: 80, change: 20, state: "up" }, { name: "db", now: 42, before: 0, change: 42, state: "new" }, { name: "cache", now: 0, before: 20, change: -20, state: "stopped" }],
+    environments: [] }],
+};
 let calls: { method: string; url: string; body?: unknown }[];
 beforeEach(() => {
   calls = [];
@@ -25,6 +32,7 @@ beforeEach(() => {
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
     if (url === "/api/infra/spend") return answer(page());
+    if (url.startsWith("/api/infra/spend/change")) return answer(change);
     if (url.startsWith("/api/infra/spend/")) return answer({ started: [] }, 202);
     if (url === "/api/infra/overview") return answer({ accounts: [], has_logins: true, totals: { resources: 0, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] });
     return answer({ detail: { code: "not_found", message: "No such thing." } }, 404);
@@ -44,6 +52,20 @@ describe("spend", () => {
     expect(screen.getByText(/Updated/)).toBeTruthy();
     expect(screen.getByText(/BigQuery export/)).toBeTruthy();
     expect(screen.getByText(/small S3 charges/)).toBeTruthy();
+  });
+
+  it("says why the bill changed, never a percent of zero, and what happened in the same days", async () => {
+    open();
+    const box = within(await screen.findByRole("region", { name: "What changed" }));
+    expect(await box.findByText(/€42.00 more than the week before/)).toBeTruthy();
+    expect(box.getByText(/^New /)).toBeTruthy();
+    expect(box.getByText(/^Stopped /)).toBeTruthy();
+    expect(box.getByText("+25%", { exact: false })).toBeTruthy();
+    expect(box.getByRole("link", { name: "Applied changes to shop/prod" })).toBeTruthy();
+    expect(box.getByText(/may have nothing to do with the bill/)).toBeTruthy();
+    expect(box.getByText(/Oracle is left out: The usage API said no/)).toBeTruthy();
+    fireEvent.click(box.getByRole("button", { name: "Month" }));
+    await waitFor(() => expect(calls.some(c => c.url === "/api/infra/spend/change?period=month")).toBe(true));
   });
 
   it("saves the AWS export and refreshes", async () => {

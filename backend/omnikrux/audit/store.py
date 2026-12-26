@@ -190,6 +190,7 @@ Action = Literal[
     "infra_snapshot_keep",
     "infra_finding_dismiss",
     "infra_finding_reopen",
+    "infra_finding_expire",
     "infra_logins_set",
     "infra_repo_set",
     "infra_repo_remove",

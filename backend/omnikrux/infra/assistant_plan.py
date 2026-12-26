@@ -8,6 +8,7 @@ refusal the person can fix is a `blocked` sentence; a missing thing or a missing
 route's own error. The person applies through the write route. Nothing here (or in the pack) ever
 applies, approves or cancels a plan in a cloud account."""
 
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Request
@@ -225,6 +226,7 @@ async def plan_decision(
 
 class DismissIn(_Body):
     reason: str = Field(min_length=1, max_length=500)
+    until: date | None = None
 
 
 def _finding_target(f, r) -> dict:
@@ -253,8 +255,8 @@ async def plan_dismiss(
         f"Dismiss {target['name']}",
         target,
         {"status": "open", "reason": None},
-        {"status": "dismissed", "reason": reason},
-        apply={"reason": reason},
+        {"status": "dismissed", "reason": reason, "until": body.until and body.until.isoformat()},
+        apply={"reason": reason, "until": body.until and body.until.isoformat()},
         warnings=["A dismissed finding leaves the grade. It can be reopened."],
     )
 
