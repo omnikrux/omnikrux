@@ -20,11 +20,17 @@ from typing import TYPE_CHECKING, Any
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.alerts.api import read_overview, shown_state
 from omnikrux.monitoring.alerts.silences import matches
-from omnikrux.monitoring.checks.store import GAP, SAID, clock, overdue
+from omnikrux.monitoring.checks.store import CHAIN, GAP, SAID, clean, clock, overdue
 from omnikrux.monitoring.checks.store import KEY as CHECK
 from omnikrux.monitoring.incidents.instructions import instructions_for, with_instructions
-from omnikrux.monitoring.incidents.store import IncidentSettings, IncidentStore, line
-from omnikrux.monitoring.models import IncidentRow, ServerRow, now, utc
+from omnikrux.monitoring.incidents.store import (
+    IncidentSettings,
+    IncidentStore,
+    down_seconds,
+    line,
+    proof_out,
+)
+from omnikrux.monitoring.models import CheckRow, IncidentRow, ServerRow, now, utc
 from omnikrux.monitoring.servers.store import KEY as SERVER
 from omnikrux.monitoring.servers.store import KINDS
 
@@ -43,8 +49,12 @@ NOT_TOLD = "Nobody was told: it was opened without telling the person on call"
 NO_CHANNEL = "Nobody is told yet: choose a channel in the incident settings"
 AUTO_OK = "Closed by itself: back to OK and nobody had taken it"
 AUTO_GONE = "Closed by itself: the alert rule was deleted and nobody had taken it"
+WAIT = object()  # `_behind`: not decided yet
+WAIT_AT_MOST = timedelta(seconds=90)  # then it opens its own: a failure is never hidden longer
+ERRORS = 10  # different errors kept on one incident
 DOWN, ENDS = "", ":cert"  # a check's incident keys: the site down, its certificate ending
 AUTO_GONE_CHECK = "Closed by itself: the check was deleted or paused and nobody had taken it"
+ALSO_MOST = 20  # names in the "Also down" line
 ROLE = {1: "Primary", 2: "Secondary"}
 AUTO_GONE_SERVER = "Closed by itself: the server was deleted or paused, or the limit turned off, and nobody had taken it"
 ASK_HUB_EVERY = timedelta(minutes=1)  # servers report through the hub: judged only while it answers
@@ -92,6 +102,35 @@ def server_words(kind: str, row: ServerRow, limit: float, value: float | None, a
     return title, "Over the limit for 10 minutes."
 
 
+def span(seconds: float) -> str:
+    minutes = max(1, int(seconds // 60))
+    if minutes < 120:
+        return f"{minutes} minute{'' if minutes == 1 else 's'}"
+    return f"{minutes // 60} h {minutes % 60} min"
+
+
+def proof_of(check: CheckRow) -> dict:
+    """What a check's incident freezes when it opens. Text is cleaned again here: it may come
+    from a site, and an older row was stored before it was cleaned."""
+    web = check.kind == "web"
+    return {
+        "error": clean(check.last_error),
+        "status": check.last_status if web else None,
+        "last_ok_at": utc(check.last_ok_at),
+        "failing_since": utc(check.state_since),
+        "tries": check.fails if web else None,
+        "ended_at": None,
+        "errors": [clean(check.last_error)],
+    }
+
+
+def with_proof(row: IncidentRow, **more) -> str | None:
+    """The stored proof with `more` changed; None when it has none (nothing is made up)."""
+    if not row.proof:
+        return None
+    return json.dumps({**json.loads(row.proof), **more}, default=datetime.isoformat)
+
+
 def first_step(settings: IncidentSettings, at: datetime, tell: bool = True) -> tuple[dict, list]:
     """The telling columns of a new incident, and the line that says why nobody is told."""
     if not tell:
@@ -99,6 +138,29 @@ def first_step(settings: IncidentSettings, at: datetime, tell: bool = True) -> t
     if settings.channel_id is None:
         return {"step": 3}, [line("", at, "not_told", NO_CHANNEL)]
     return {"step": 0, "next_at": at}, []
+
+
+def hm(moment: datetime, near: datetime | None = None) -> str:
+    """A time with its zone (the text is written once for everybody); with the date when `near`
+    is on another day."""
+    if near is not None and moment.date() != near.date():
+        return clock(moment)
+    return f"{moment:%H:%M} UTC"
+
+
+def web_words(ok_at, since, error) -> str:
+    fine = f"Last fine {hm(utc(ok_at), utc(since))}." if ok_at else "Never fine yet."
+    return f"{fine} Failing since {hm(utc(since))}: {error}."
+
+
+def proof_words(row: IncidentRow) -> str | None:
+    """The proof in a line for a message: what failed, and for a site when it last worked."""
+    proof = proof_out(row) if row.proof else None
+    if proof is None or not proof.error:
+        return None
+    if proof.tries is None:  # a job: its error already says when it last called
+        return clean(proof.error)
+    return web_words(proof.last_ok_at, proof.failing_since, clean(proof.error))
 
 
 class IncidentWatch:
@@ -122,6 +184,8 @@ class IncidentWatch:
             set()
         )  # checks and servers paused now (other gone ones are deleted)
         self._asked_at: datetime | None = None
+        self._waiting: dict[str, datetime] = {}  # check id: when its wait began (this round)
+        self._waited: dict[str, datetime] = {}  # the same, from the round before
         self._heard_at: datetime | None = None  # the hub's last answer, None after it gave none
         self._listening_since: datetime | None = None
         self._servers_firing: list[tuple[str, str, ServerRow, float, float | None]] = []
@@ -154,6 +218,7 @@ class IncidentWatch:
         await self._open_new(at, settings, states, overview, rules, held)
         await self._open_checks(at, settings, held)
         await self._open_servers(at, settings, held)
+        await self._note_errors(watched, at)
         for row in watched:
             await self._follow(row, at, states)
         for row in await self._store.watched():
@@ -281,10 +346,14 @@ class IncidentWatch:
             )
 
     async def _open_checks(self, at, settings, held) -> None:
-        """An incident for each check that fails or whose certificate ends soon."""
+        """An incident for each check that fails or whose certificate ends soon. A check reached
+        through another that is down is written on that one's incident instead (parents first)."""
         if settings.open_for == "none":
             return
-        for key, check in (await self._services.checks.states()).items():
+        checks = await self._services.checks.states()
+        inside: dict[str, list[CheckRow]] = {}  # an incident's id: the checks written on it
+        self._waited, self._waiting = self._waiting, {}
+        for key, check in sorted(checks.items(), key=lambda kv: self._depth(checks, kv[1])):
             if check.paused or check.state not in ("failing", "cert_soon") or overdue(check, at):
                 continue  # overdue: nobody has looked lately, a stored answer is old
             if await self._services.quiet.for_check(at, check.name) is not None:
@@ -292,20 +361,8 @@ class IncidentWatch:
             if key + (DOWN if check.state == "failing" else ENDS) in held:
                 continue
             if check.state == "failing":
-                fine = (
-                    f"Last fine: {clock(utc(check.last_ok_at))}"
-                    if check.last_ok_at
-                    else "Never fine yet"
-                )  # type: ignore[arg-type]
                 title, severity, key = check.name, check.severity, key + DOWN
-                if check.kind == "job":
-                    first = (
-                        "The job said that it failed."
-                        if check.last_error == SAID
-                        else f"The job did not report. Last call: {clock(utc(check.last_at))}."  # type: ignore[arg-type]
-                    )
-                else:
-                    first = f"The check failed: {check.last_error}. {fine}."
+                first = self._first_words(check)
             else:
                 ends = utc(check.cert_ends_at) or now()
                 key += ENDS
@@ -313,7 +370,117 @@ class IncidentWatch:
                 severity, first = "warning", f"The certificate ends on {clock(ends)}."  # type: ignore[arg-type]
             if severity == "warning" and settings.open_for == "critical":
                 continue
-            await self._start(at, settings, title, severity, key, first)
+            if check.state == "failing" and check.through_id:
+                where = await self._behind(check, checks, at)
+                if where is WAIT:
+                    continue
+                if where is not None:
+                    inside.setdefault(where.id, []).append(check)
+                    continue
+            proof = proof_of(check) if check.state == "failing" else None
+            await self._start(
+                at,
+                settings,
+                title,
+                severity,
+                key,
+                first,
+                proof=proof and json.dumps(proof, default=datetime.isoformat),
+            )
+        for id, found in inside.items():
+            await self._also_down(id, found, at)
+
+    @staticmethod
+    def _first_words(check: CheckRow) -> str:
+        since = hm(utc(check.state_since))  # type: ignore[arg-type]
+        if check.kind == "job":
+            if check.last_error == SAID:
+                return "The job said that it failed."
+            return (
+                f"Last call {hm(utc(check.last_at), utc(check.state_since))}. Expected by {since}."  # type: ignore[arg-type]
+            )
+        return web_words(check.last_ok_at, check.state_since, clean(check.last_error))
+
+    @staticmethod
+    def _depth(checks: dict[str, CheckRow], check: CheckRow) -> int:
+        depth, cur = 0, check.through_id
+        while cur and depth < CHAIN and (above := checks.get(CHECK + cur)) is not None:
+            depth, cur = depth + 1, above.through_id
+        return depth
+
+    async def _behind(self, check: CheckRow, checks: dict[str, CheckRow], at: datetime):
+        """The open incident this failing check is written on, WAIT while what it is reached
+        through may still turn out to be down (or just came back and this one has not looked
+        since), or None: not certain, so it opens its own."""
+        cur = check.through_id
+        for _ in range(CHAIN):
+            above = checks.get(CHECK + cur) if cur else None
+            if (
+                above is None
+                or above.paused
+                or overdue(above, at)
+                or await self._services.quiet.for_check(at, above.name) is not None
+            ):
+                return None
+            if above.state != "failing":
+                since, looked = utc(check.state_since), utc(above.last_at)
+                back = utc(above.state_since) if above.state in ("ok", "cert_soon") else None
+                unlooked = looked is None or looked < since or above.fails > 0  # type: ignore[operator]
+                after = (  # a job is not looked at: it calls in, so it never waits for a look
+                    check.kind == "web"
+                    and back is not None
+                    and (utc(check.last_at) or since) < back  # type: ignore[operator]
+                )
+                if not (unlooked or after):
+                    return None
+                began = self._waiting[check.id] = self._waited.get(check.id, at)
+                return WAIT if at - began < WAIT_AT_MOST else None
+            held = await self._store.holding(CHECK + above.id + DOWN)
+            if held is not None:
+                return held
+            cur = above.through_id
+        return None
+
+    async def _also_down(self, id: str, found: list[CheckRow], at: datetime) -> None:
+        """One line on the incident: who else is down behind it. A new line only on a change."""
+        found = sorted(found, key=lambda c: (c.name, c.id))
+        names = "; ".join(f"{c.name}, since {hm(utc(c.state_since))}" for c in found[:ALSO_MOST])  # type: ignore[str-format]
+        more = f" and {len(found) - ALSO_MOST} more" if len(found) > ALSO_MOST else ""
+        text = f"Also down: {names}{more}"
+        last = [e for e in await self._store.events(id) if e.kind == "also_down"]
+        if not last or last[-1].text != text[:2000]:
+            await self._store.add(line(id, at, "also_down", text))
+
+    async def _note_errors(self, watched: list[IncidentRow], at: datetime) -> None:
+        """A different error later on the same failure is a line on the timeline: the proof
+        keeps the first one."""
+        checks = None
+        for row in watched:
+            if not row.proof or row.closed_at is not None:
+                continue
+            checks = checks or await self._services.checks.states()
+            check = checks.get(row.target_id or "")
+            proof = json.loads(row.proof)
+            error = clean(check.last_error) if check is not None else None
+            seen = proof.get("errors") or [
+                proof.get("latest")
+            ]  # `latest`: rows of an earlier build
+            if (
+                check is None
+                or check.state != "failing"
+                or not error
+                or error in seen
+                or len(seen) >= ERRORS
+            ):
+                continue
+            new = with_proof(row, errors=[*seen, error])
+            if await self._store.change(
+                row.id,
+                {"proof": new},
+                line(row.id, at, "note", f"Now: {error}"),
+                proof=row.proof,
+            ):
+                row.proof = new
 
     async def _open_servers(self, at, settings, held) -> None:
         """Silent is critical, a number over its limit a warning."""
@@ -327,7 +494,16 @@ class IncidentWatch:
             await self._start(at, settings, title, severity, key, first)
 
     async def _start(
-        self, at, settings, title, severity, target_id, first, rule_id=None, project_name=None
+        self,
+        at,
+        settings,
+        title,
+        severity,
+        target_id,
+        first,
+        rule_id=None,
+        project_name=None,
+        proof=None,
     ) -> None:
         telling, lines = first_step(settings, at)
         row = IncidentRow(
@@ -340,6 +516,7 @@ class IncidentWatch:
             project_name=project_name,
             by_hand=False,
             holds=target_id,
+            proof=proof,
             seen="firing",
             seen_since=at,
             tries=0,
@@ -359,14 +536,21 @@ class IncidentWatch:
             return
         if seen != row.seen:
             kind, text = await self._words(row, seen, at)
+            changes = {"seen": seen, "seen_since": at}
+            if (
+                seen in ("ok", "firing", "silenced") and row.proof
+            ):  # when it stopped being down, or again
+                ended = proof_out(row).ended_at  # type: ignore[union-attr]
+                changes["proof"] = with_proof(row, ended_at=(ended or at) if seen == "ok" else None)
             if await self._store.change(
                 row.id,
-                {"seen": seen, "seen_since": at},
+                changes,
                 line(row.id, at, kind, text),
                 seen=row.seen,
                 closed_at=None,
             ):
                 row.seen, row.seen_since = seen, at
+                row.proof = changes.get("proof", row.proof)
         server = row.target_id.startswith(SERVER)  # its own 10 minutes are already waited
         settle = timedelta(0) if server else SETTLE
         if row.seen in ("ok", "gone") and not row.taken_by and at - utc(row.seen_since) >= settle:  # type: ignore[operator]
@@ -375,6 +559,8 @@ class IncidentWatch:
                 text = AUTO_GONE_CHECK
             if row.seen == "gone" and server:
                 text = AUTO_GONE_SERVER
+            if (proof := proof_out(row)) and proof.failing_since and proof.ended_at:
+                text += f". Down for {span(down_seconds(proof, at))}."
             await self._store.change(
                 row.id,
                 {"closed_at": at, "holds": None, "next_at": None},
@@ -501,7 +687,9 @@ class IncidentWatch:
         body = {
             "app": "monitoring",
             "title": with_instructions(
-                f"Nobody has answered: {row.title}", await instructions_for(self._services, row)
+                f"Nobody has answered: {row.title}",
+                await instructions_for(self._services, row),
+                proof_words(row),
             ),
             "when": at.isoformat(),
             "link": self._link(row),
@@ -565,7 +753,9 @@ class IncidentWatch:
         title = f"For {name}: {title}"  # a channel message names who it is for
         body = {
             "app": "monitoring",
-            "title": with_instructions(title, await instructions_for(self._services, row)),
+            "title": with_instructions(
+                title, await instructions_for(self._services, row), proof_words(row)
+            ),
             "link": self._link(row),
             "level": row.severity,
             "channels": [settings.channel_id],

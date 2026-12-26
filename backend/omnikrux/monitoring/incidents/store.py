@@ -3,6 +3,7 @@
 Every write the watch makes is one conditional UPDATE of the columns it changes, so it never
 undoes a person's take or close, and two loops never both write the same step or line."""
 
+import json
 import uuid
 from datetime import datetime, timedelta
 from typing import Literal
@@ -16,6 +17,7 @@ from omnikrux.monitoring.models import (
     IncidentEventRow,
     IncidentRow,
     IncidentSettingsRow,
+    now,
     utc,
 )
 
@@ -24,6 +26,7 @@ EventKind = Literal[
     "fired",
     "opened",
     "told",
+    "also_down",
     "not_told",
     "took",
     "note",
@@ -48,6 +51,17 @@ class IncidentSettings(BaseModel):
     everybody: bool = True
 
 
+class Proof(BaseModel):
+    """What failed, frozen when the incident opened (null on older ones and alert rules)."""
+
+    error: str | None
+    status: int | None
+    last_ok_at: datetime | None
+    failing_since: datetime | None
+    tries: int | None
+    ended_at: datetime | None
+
+
 class Incident(BaseModel):
     id: str
     title: str
@@ -65,6 +79,8 @@ class Incident(BaseModel):
     project_name: str | None
     by_hand: bool
     firing: bool | None
+    proof: Proof | None = None
+    down_seconds: int | None = None
 
 
 class Event(BaseModel):
@@ -81,8 +97,19 @@ def state_of(row: IncidentRow) -> Literal["nobody", "taken", "fixed"]:
     return "taken" if row.taken_by else "nobody"
 
 
+def proof_out(row: IncidentRow) -> Proof | None:
+    return Proof.model_validate(json.loads(row.proof)) if row.proof else None
+
+
+def down_seconds(proof: Proof, until: datetime) -> int:
+    """From when it began failing to when it stopped (or `until`, or now)."""
+    start = utc(proof.failing_since)
+    return max(0, int(((utc(proof.ended_at) or until) - start).total_seconds()))  # type: ignore[operator]
+
+
 def incident_out(row: IncidentRow) -> Incident:
     seen = row.seen
+    proof = proof_out(row)
     return Incident(
         id=row.id,
         title=row.title,
@@ -101,6 +128,10 @@ def incident_out(row: IncidentRow) -> Incident:
         by_hand=row.by_hand,
         # still firing while silenced; unknown when it can't be checked, is gone or by hand
         firing=True if seen in ("firing", "silenced") else False if seen == "ok" else None,
+        proof=proof,
+        down_seconds=down_seconds(proof, utc(row.closed_at) or now())
+        if proof and proof.failing_since and (proof.ended_at or row.closed_at is None)
+        else None,  # closed while not watched (paused, deleted): how long it was down is unknown
     )
 
 

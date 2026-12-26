@@ -25,7 +25,7 @@ export function timeWords(i: Pick<Incident, "opened_at" | "closed_at">, now: num
 
 export const EVENT_WORDS: Record<EventKind, string> = {
   fired: "Fired", opened: "Opened", told: "Told", not_told: "Not told", took: "Taken", note: "Note", silenced: "Silenced",
-  silence_ended: "Silence ended", ok: "Back to normal", firing_again: "Firing again", cant_check: "Can't check",
+  silence_ended: "Silence ended", ok: "Back to normal", firing_again: "Firing again", also_down: "Also down", cant_check: "Can't check",
   severity: "How bad", rule_deleted: "Rule deleted", closed: "Closed",
 };
 

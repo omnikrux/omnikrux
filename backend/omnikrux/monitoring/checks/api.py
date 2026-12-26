@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.addresses import BLOCKED, instructions_link, resolves_blocked
 from omnikrux.monitoring.audit import begin_change, finish_change
-from omnikrux.monitoring.checks.store import CheckStore, overdue
+from omnikrux.monitoring.checks.store import CHAIN, CheckStore, overdue
 from omnikrux.monitoring.made import who_of
 from omnikrux.monitoring.models import CheckChangeRow, CheckRow, now, utc
 from omnikrux.security.identity import can, identity_of
@@ -38,6 +38,7 @@ class CheckIn(BaseModel):
     severity: Literal["critical", "warning"] = "critical"
     paused: bool = False
     instructions_url: str | None = None
+    through_id: str | None = Field(default=None, max_length=40)
 
     @field_validator("instructions_url")
     @classmethod
@@ -114,6 +115,9 @@ class CheckOut(BaseModel):
     cert_ends_at: datetime | None
     created_by: str | None
     instructions_url: str | None = None
+    through_id: str | None = None
+    through_name: str | None = None
+    behind: str | None = None  # the name of the check it is down behind, when one incident holds it
 
 
 class CheckCreated(CheckOut):
@@ -148,9 +152,11 @@ def _admin(request: Request) -> bool:
     return can(identity_of(request), "monitoring", "admin")
 
 
-def _out(row: CheckRow, admin: bool, at: datetime) -> CheckOut:
+def _out(row: CheckRow, admin: bool, at: datetime, names=None, behind=None) -> CheckOut:
     parts = urlsplit(row.url)
     return CheckOut(
+        through_name=(names or {}).get(row.through_id),
+        behind=behind,
         id=row.id,
         kind=row.kind,  # type: ignore[arg-type]
         grace_minutes=row.grace_minutes,
@@ -176,6 +182,7 @@ def _out(row: CheckRow, admin: bool, at: datetime) -> CheckOut:
         cert_ends_at=utc(row.cert_ends_at),
         created_by=row.created_by,
         instructions_url=row.instructions_url,
+        through_id=row.through_id,
     )
 
 
@@ -198,7 +205,48 @@ async def _allowed(url: str) -> None:
 def _details(body: CheckIn) -> dict:
     # names and settings, never the path or key of the address
     host = urlsplit(body.url).hostname if body.kind == "web" else "job"
-    return {"host": host, "every_minutes": body.every_minutes}
+    return {
+        "host": host,
+        "every_minutes": body.every_minutes,
+        "through": body.through_id is not None,
+    }
+
+
+async def _through(store: CheckStore, id: str | None, through_id: str | None) -> None:
+    """The check named must be a website check, and the chain from it must not come back to
+    this check (also when it was made in two steps) nor be longer than CHAIN."""
+    if through_id is None:
+        return
+    by = {r.id: r for r in await store.list()}
+    ahead, seen = by.get(through_id), []
+    if ahead is None or ahead.kind != "web":
+        raise _fail(422, "bad_through", "Pick a website check to reach this one through.")
+    while ahead is not None:
+        if ahead.id == id:
+            raise _fail(422, "circle", "That would make a circle: it is reached through this one.")
+        seen.append(ahead.id)
+        ahead = by.get(ahead.through_id) if ahead.through_id else None
+        if len(seen) > CHAIN or (ahead is not None and ahead.id in seen):
+            raise _fail(422, "too_long", f"A check can be reached through at most {CHAIN} others.")
+
+
+async def _behind(request: Request, rows: list[CheckRow], row: CheckRow, at: datetime):
+    """The name of the check in whose incident this one's failure is written, if any."""
+    if row.through_id is None or row.state != "failing" or row.paused:
+        return None
+    by, incidents = {r.id: r for r in rows}, request.app.state.monitoring.incidents
+    if await incidents.holding(f"check:{row.id}") is not None:
+        return None  # it has its own incident: it is not written on another
+    cur = row.through_id
+    for _ in range(CHAIN):
+        above = by.get(cur)
+        if above is None or above.paused or above.state != "failing" or overdue(above, at):
+            return None
+        held = await incidents.holding(f"check:{above.id}")
+        if held is not None:
+            return above.name
+        cur = above.through_id
+    return None
 
 
 async def _audited(request, action, name, details, change):
@@ -243,7 +291,9 @@ def _new_secret() -> tuple[str, str]:
 @router.get("/checks")
 async def list_checks(request: Request) -> list[CheckOut]:
     admin, at = _admin(request), now()
-    return [_out(r, admin, at) for r in await _store(request).list()]
+    rows = await _store(request).list()
+    names = {r.id: r.name for r in rows}
+    return [_out(r, admin, at, names, await _behind(request, rows, r, at)) for r in rows]
 
 
 @router.post("/checks", status_code=201)
@@ -258,6 +308,7 @@ async def add_check(body: CheckIn, request: Request) -> CheckCreated:
         secret, values["secret_digest"] = _new_secret()
     else:
         await _allowed(body.url)
+    await _through(store, None, body.through_id)
     at = now()
     row = await _audited(
         request, "check_add", body.name, _details(body), lambda: store.add(values, at)
@@ -273,8 +324,15 @@ async def get_check(id: str, request: Request) -> CheckDetail:
     store = request.app.state.monitoring.incidents
     held = await store.holding(f"check:{id}") or await store.holding(f"check:{id}:cert")
     changes = [_change(c) for c in await _store(request).changes(id)]
+    rows, at = await _store(request).list(), now()
     return CheckDetail(
-        **_out(row, _admin(request), now()).model_dump(),
+        **_out(
+            row,
+            _admin(request),
+            at,
+            {r.id: r.name for r in rows},
+            await _behind(request, rows, row, at),
+        ).model_dump(),
         changes=changes,
         incident_id=held.id if held is not None else None,
     )
@@ -289,6 +347,7 @@ async def change_check(id: str, body: CheckIn, request: Request) -> CheckOut:
         )
     if body.url != row.url:
         await _allowed(body.url)
+    await _through(_store(request), id, body.through_id)
     at = now()
     values = body.model_dump()
     done = await _audited(
@@ -304,13 +363,24 @@ async def change_check(id: str, body: CheckIn, request: Request) -> CheckOut:
 
 
 @router.delete("/checks/{id}", status_code=204)
-async def delete_check(id: str, request: Request) -> None:
+async def delete_check(id: str, request: Request, clear: bool = False) -> None:
+    """Others reached through it stop being (that is asked first: `clear=true` says yes)."""
     row = await _found(request, id)
+    others = await _store(request).behind(id)
+    if others and not clear:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "others_go_through",
+                "message": "Other checks are reached through this one. Deleting it clears that.",
+                "names": others[:20],
+            },
+        )
     await _audited(
         request,
         "check_remove",
         row.name,
-        {"host": urlsplit(row.url).hostname},
+        {"host": urlsplit(row.url).hostname, "cleared": len(others)},
         lambda: _store(request).remove(id),
     )
 

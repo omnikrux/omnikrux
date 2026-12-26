@@ -29,14 +29,16 @@ async def instructions_for(services: MonitoringServices, row: IncidentRow) -> st
     return None
 
 
-def with_instructions(title: str, url: str | None) -> str:
-    """The notice title with ` Instructions: <link>` at its end, on one line (the title is a mail subject). A link too long for the title
-    is left out (shortcut: the hub takes 200 characters, raise it with a hub that takes more);
-    the incident page still shows it."""
-    title = title[:ROOM]
-    if not url:
-        return title
-    tail = f" Instructions: {url}"
+def with_instructions(title: str, url: str | None, proof: str | None = None) -> str:
+    """The notice title, then the proof words, then ` Instructions: <link>`, on one line (the title
+    is a mail subject). The proof words are cut first, the title next. A link too long for the
+    title is left out (shortcut: the hub takes 200 characters, raise it with a hub that takes
+    more); the incident page still shows it."""
+    tail = f" Instructions: {url}" if url else ""
     if ROOM - len(tail) < LEAST:
-        return title
-    return title[: ROOM - len(tail)] + tail
+        tail = ""
+    room = ROOM - len(tail)
+    text = title[:room]
+    if proof:
+        text += f" {proof}"[: room - len(text)]
+    return text + tail

@@ -11,8 +11,8 @@ import pytest
 
 from omnikrux.monitoring.checks.api import CheckIn, _out
 from omnikrux.monitoring.checks.runner import CheckRunner, run_check
-from omnikrux.monitoring.checks.store import Result, overdue
-from omnikrux.monitoring.incidents.store import IncidentSettings
+from omnikrux.monitoring.checks.store import Result, clean, overdue
+from omnikrux.monitoring.incidents.store import IncidentSettings, incident_out, proof_out
 from omnikrux.monitoring.incidents.watch import SETTLE, IncidentWatch
 from omnikrux.monitoring.models import CheckRow, now, utc
 from tests.monitoring.test_rules_api import monitoring_records
@@ -242,7 +242,9 @@ async def test_a_failing_check_opens_one_incident_and_it_settles_when_back(monit
     [inc] = await services.incidents.watched()
     assert (inc.target_id, inc.holds, inc.rule_id) == (f"check:{c.id}", f"check:{c.id}", None)
     first = (await services.incidents.events(inc.id))[0].text
-    assert first.startswith("The check failed: The connection was refused. Never fine yet")
+    assert first.startswith("Never fine yet. Failing since ") and first.endswith(
+        ": The connection was refused."
+    )
     await services.checks.record(c.id, GOOD, T0 + timedelta(minutes=5))
     await watch.tick(T0 + timedelta(minutes=5))
     assert "Back to OK" in [e.text for e in await services.incidents.events(inc.id)]
@@ -454,3 +456,265 @@ async def test_a_stored_failure_nobody_looked_at_lately_opens_nothing(monitoring
     await fail(services, c, T0)
     await watch.tick(T0 + timedelta(hours=5))
     assert await services.incidents.watched() == []
+
+
+# M28: proof on the incident and "Reached through"
+
+
+async def events(services, inc):
+    return [e.text for e in await services.incidents.events(inc.id)]
+
+
+async def test_an_incident_keeps_the_proof_and_a_second_error_only_adds_a_line(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    c = await made(services)
+    await services.checks.record(c.id, GOOD, T0)
+    await fail(services, c, T0 + timedelta(minutes=5))
+    await watch.tick(T0 + timedelta(minutes=6))
+    [inc] = await services.incidents.watched()
+    first = await services.incidents.get(inc.id)
+    proof = proof_out(first)
+    assert proof.error == "The connection was refused" and proof.last_ok_at is not None
+    assert (await events(services, inc))[0].startswith("Last fine ")
+    await services.checks.record(
+        c.id, Result(False, 502, error="The site answered 502"), T0 + timedelta(minutes=11)
+    )
+    await watch.tick(T0 + timedelta(minutes=12))
+    assert proof_out(await services.incidents.get(inc.id)).error == "The connection was refused"
+    await services.checks.record(c.id, GOOD, T0 + timedelta(minutes=20))
+    await watch.tick(T0 + timedelta(minutes=20))
+    await services.checks.record(c.id, GOOD, T0 + timedelta(minutes=20) + SETTLE)  # still looked at
+    await watch.tick(T0 + timedelta(minutes=20) + SETTLE)
+    done = await services.incidents.get(inc.id)
+    assert incident_out(done).down_seconds == 14 * 60 + 30
+    assert any(
+        t.startswith("Closed by itself") and "Down for 14 minutes" in t
+        for t in await events(services, inc)
+    )
+
+
+async def test_the_error_text_is_cleaned_before_it_is_kept():
+    dirty = (
+        "boom\x00\x1b[31m https://bob:hunter2@host.test/x Authorization: Bearer abc.def Cookie: sid=1; a=2 "
+        + "z" * 500
+    )
+    out = clean(dirty)
+    assert "hunter2" not in out and "abc.def" not in out and "sid=1" not in out
+    assert "\x00" not in out and len(out) <= 300
+
+
+async def test_a_site_behind_a_down_router_joins_its_incident_and_sends_nothing(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await services.checks.record(site.id, GOOD, T0)
+    await fail(services, router, T0 + timedelta(minutes=1))
+    await fail(services, site, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    [inc] = await services.incidents.watched()
+    assert inc.target_id == f"check:{router.id}"
+    assert any(t.startswith("Also down: Site A, since") for t in await events(services, inc))
+    assert (await services.checks.behind(router.id)) == ["Site A"]
+
+
+async def test_the_first_site_failure_makes_the_router_run_now(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await services.checks.record(site.id, BAD, T0 + timedelta(minutes=1))
+    assert utc((await services.checks.get(router.id)).next_at) <= T0 + timedelta(minutes=1)
+
+
+async def test_the_router_back_and_a_site_still_down_opens_the_sites_own_incident(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(site.id, GOOD, T0)
+    await fail(services, router, T0 + timedelta(minutes=1))
+    await fail(services, site, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    await services.checks.record(router.id, GOOD, T0 + timedelta(minutes=3))
+    await watch.tick(T0 + timedelta(minutes=3))
+    await services.checks.record(site.id, BAD, T0 + timedelta(minutes=4))
+    await watch.tick(T0 + timedelta(minutes=4))
+    targets = {i.target_id for i in await services.incidents.watched() if i.closed_at is None}
+    assert f"check:{site.id}" in targets
+
+
+@pytest.mark.parametrize("how", ["pause", "delete"])
+async def test_a_router_that_is_paused_or_gone_does_not_hold_the_others(monitoring_app, how):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await fail(services, router, T0 + timedelta(minutes=1))
+    await fail(services, site, T0 + timedelta(minutes=1))
+    if how == "pause":
+        await services.checks.change(router.id, {"paused": True}, T0 + timedelta(minutes=1))
+    else:
+        await services.checks.remove(router.id)
+    await watch.tick(T0 + timedelta(minutes=2))
+    assert f"check:{site.id}" in {i.target_id for i in await services.incidents.watched()}
+
+
+async def test_a_circle_is_refused_also_in_two_steps(monitoring_app):
+    http, _ = monitoring_app
+    a = (await http.post(API, json=body(name="A"))).json()["id"]
+    b = (await http.post(API, json=body(name="B", through_id=a))).json()["id"]
+    r = await http.put(f"{API}/{a}", json=body(name="A", through_id=b))
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "circle")
+    r = await http.put(f"{API}/{a}", json=body(name="A", through_id=a))
+    assert r.status_code == 422
+
+
+async def test_deleting_a_router_asks_first_and_clears_the_others(monitoring_app):
+    http, _ = monitoring_app
+    a = (await http.post(API, json=body(name="A"))).json()["id"]
+    b = (await http.post(API, json=body(name="B", through_id=a))).json()["id"]
+    assert (await http.delete(f"{API}/{a}")).status_code == 409
+    assert (await http.delete(f"{API}/{a}?clear=true")).status_code == 204
+    assert (await http.get(f"{API}/{b}")).json()["through_id"] is None
+
+
+async def test_a_router_that_fails_again_still_holds_its_sites(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(site.id, GOOD, T0)
+    await fail(services, router, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    await services.checks.record(router.id, GOOD, T0 + timedelta(minutes=3))
+    await watch.tick(T0 + timedelta(minutes=3))  # its incident says "ok" for now
+    await fail(services, router, T0 + timedelta(minutes=4))
+    await fail(services, site, T0 + timedelta(minutes=4))
+    await watch.tick(T0 + timedelta(minutes=5))
+    assert {i.target_id for i in await services.incidents.watched()} == {f"check:{router.id}"}
+
+
+async def test_a_router_with_a_certificate_warning_back_makes_the_sites_look_again(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await fail(services, router, T0)
+    await fail(services, site, T0)
+    await services.checks.record(site.id, BAD, T0 + timedelta(minutes=1))
+    await services.checks.record(
+        router.id, Result(True, 200, 5, None, T0 + timedelta(days=3)), T0 + timedelta(minutes=2)
+    )
+    assert utc((await services.checks.get(site.id)).next_at) <= T0 + timedelta(minutes=2)
+
+
+@pytest.mark.parametrize(
+    "dirty",
+    [
+        "x ?access_token=abc123 y",
+        "client_secret=abc123",
+        '{"password": "abc123"}',
+        "got Bearer abc123",
+        "https://bob:p@ss@host.test/x",
+        "failed\nAuthorization: Bearer abc123",
+    ],
+)
+def test_more_secrets_are_removed(dirty):
+    assert "abc123" not in clean(dirty) and "p@ss" not in clean(dirty)
+
+
+# The messages, the wait limit, the errors kept (M28 review)
+
+
+async def test_the_messages_hold_the_error_and_stay_in_200_with_the_link_whole(monitoring_app):
+    from tests.monitoring.test_incidents import GUIDE, FakeHub
+
+    _, app = monitoring_app
+    services = app.state.monitoring
+    services.hub = hub = FakeHub()
+    watch = IncidentWatch(services, services.incidents, enabled=False)
+    await services.incidents.put_settings(IncidentSettings(channel_id="c1", wait_minutes=5))
+    c = await made(services, name="Shop " + "n" * 40, instructions_url=GUIDE)
+    await services.checks.record(c.id, GOOD, T0)
+    bad = Result(False, 502, error="The site answered 502 token=hunter2 " + "e" * 200)
+    await services.checks.record(c.id, bad, T0 + timedelta(minutes=5))
+    await services.checks.record(c.id, bad, T0 + timedelta(minutes=5, seconds=30))
+    for minutes in (6, 12, 18):
+        await watch.tick(T0 + timedelta(minutes=minutes))
+    first, second, bell = [n["title"] for n in hub.notices()[:3]]
+    for title in (first, second, bell):
+        assert len(title) <= 200 and title.endswith(f" Instructions: {GUIDE}")
+        assert "Shop " + "n" * 40 in title and "hunter2" not in title
+    assert "Last fine" in first and "Failing since" in first
+    short = await made(services, name="Blog", url="https://b.test/")
+    await services.checks.record(short.id, GOOD, T0 + timedelta(minutes=17))
+    await fail(services, short, T0 + timedelta(minutes=18))
+    await watch.tick(T0 + timedelta(minutes=19))
+    [blog] = [n["title"] for n in hub.notices() if "Blog" in n["title"]]
+    assert "The connection was refused" in blog
+
+
+async def test_a_site_waits_at_most_90_seconds_for_a_router_nobody_looks_at(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await services.checks.record(site.id, GOOD, T0)
+    await fail(services, site, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    assert await services.incidents.watched() == []
+    await watch.tick(T0 + timedelta(minutes=2, seconds=100))
+    [inc] = await services.incidents.watched()
+    assert inc.target_id == f"check:{site.id}"
+
+
+async def test_many_different_errors_add_a_line_once_each_and_stop_after_ten(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    c = await made(services)
+    await fail(services, c, T0)
+    await watch.tick(T0 + timedelta(minutes=1))
+    [inc] = await services.incidents.watched()
+    at = T0 + timedelta(minutes=1)
+    for n in [502, 503, 502, 503, *range(600, 620)]:
+        at += timedelta(minutes=1)
+        await services.checks.record(c.id, Result(False, n, error=f"The site answered {n}"), at)
+        await watch.tick(at)
+    now_lines = [t for t in await events(services, inc) if t.startswith("Now: ")]
+    assert now_lines[:2] == ["Now: The site answered 502", "Now: The site answered 503"]
+    assert len(now_lines) == 9  # ten errors kept in all, the first one is the proof's own
+
+
+async def test_a_weekly_job_says_the_day_it_last_called():
+    c = row(kind="job", last_at=T0 - timedelta(days=6), state_since=T0, last_error="No call")
+    text = IncidentWatch._first_words(c)
+    assert (T0 - timedelta(days=6)).strftime("%Y-%m-%d") in text and "Expected by" in text
+
+
+async def test_a_check_paused_while_failing_has_no_down_time_to_state(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    c = await made(services)
+    await fail(services, c, T0)
+    await watch.tick(T0)
+    [inc] = await services.incidents.watched()
+    await services.checks.change(c.id, {"paused": True}, T0)
+    await watch.tick(T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=1) + SETTLE)
+    done = await services.incidents.get(inc.id)
+    assert done.closed_at is not None and incident_out(done).down_seconds is None
+    assert not any("Down for" in t for t in await events(services, inc))

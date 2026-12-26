@@ -1,7 +1,7 @@
 // Add or change a website or a job: a name and an address (a website), or how often it runs (a job).
 
 import { useState } from "react";
-import { useAddCheck, useChangeCheck, type Check, type CheckInput, type CheckKind } from "./api";
+import { useAddCheck, useChangeCheck, useChecks, type Check, type CheckInput, type CheckKind } from "./api";
 import v from "../alerts/silences/Silences.module.css";
 import s from "../incidents/Incidents.module.css";
 
@@ -27,6 +27,8 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
   const [own, setOwn] = useState(String(first));
   const [grace, setGrace] = useState(String(check?.grace_minutes ?? 30));
   const [guide, setGuide] = useState(check?.instructions_url ?? "");
+  const [through, setThrough] = useState(check?.through_id ?? "");
+  const others = (useChecks().data ?? []).filter((c) => c.kind === "web" && c.id !== check?.id);
   const [problem, setProblem] = useState<string | null>(null);
   const busy = add.isPending || change.isPending;
 
@@ -40,7 +42,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     if (!Number.isInteger(certDays) || certDays < 0 || certDays > 90) return setProblem("Warn about the certificate 0 to 90 days before it ends.");
     if (code !== null && (!Number.isInteger(code) || code < 100 || code > 599)) return setProblem("The answer code is a number from 100 to 599.");
     setProblem(null);
-    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused, instructions_url: guide.trim() || null };
+    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused, instructions_url: guide.trim() || null, through_id: through || null };
     const opts = { onSuccess: () => done(), onError: (e: Error) => setProblem(e.message) };
     if (check) change.mutate({ id: check.id, body }, opts); else add.mutate(body, opts);
   };
@@ -53,7 +55,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     if (!Number.isInteger(minutes) || minutes < 5 || minutes > 50400) return setProblem("A job runs every 5 minutes to 5 weeks.");
     if (!Number.isInteger(wait) || wait < 1 || wait > 1440) return setProblem("Wait 1 minute to 24 hours before telling.");
     setProblem(null);
-    const body: CheckInput = { kind: "job", name: name.trim(), every_minutes: minutes, grace_minutes: wait, severity, paused, instructions_url: guide.trim() || null };
+    const body: CheckInput = { kind: "job", name: name.trim(), every_minutes: minutes, grace_minutes: wait, severity, paused, instructions_url: guide.trim() || null, through_id: through || null };
     const onError = (e: Error) => setProblem(e.message);
     if (check) change.mutate({ id: check.id, body }, { onSuccess: () => done(), onError });
     else add.mutate(body, { onSuccess: (made) => done(made.ping_url ?? undefined, made.name), onError });
@@ -65,6 +67,17 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     <label className={v.field}>
       <span className={v.label}>Instructions link (optional)</span>
       <input className={v.input} type="url" maxLength={500} placeholder="https://wiki.example.com/runbooks/site-down" value={guide} onChange={(e) => setGuide(e.target.value)} />
+    </label>
+  );
+
+  const throughField = (
+    <label className={v.field}>
+      <span className={v.label}>Reached through (optional)</span>
+      <select className={v.input} value={through} onChange={(e) => setThrough(e.target.value)}>
+        <option value="">Nothing: it stands alone</option>
+        {others.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>
+      <span className={s.reason}>When that website is down, a failure here goes on its incident and nobody gets a second one.</span>
     </label>
   );
 
@@ -101,6 +114,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
               <option value="warning">Warning</option>
             </select>
           </label>
+          {throughField}
           {instructionsField}
           <label className={s.check}>
             <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
@@ -139,6 +153,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
             <option value="warning">Warning</option>
           </select>
         </label>
+        {throughField}
         {instructionsField}
         <label className={s.check}>
           <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
