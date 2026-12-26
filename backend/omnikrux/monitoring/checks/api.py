@@ -3,6 +3,7 @@ delete with Admin (`roles.py`), because they make the server call an address. Be
 address shows only its scheme and host: it may hold a key."""
 
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Literal
@@ -13,7 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.addresses import BLOCKED, instructions_link, resolves_blocked
+from omnikrux.monitoring.alerts.contact_points.types import UnknownContactPoint
 from omnikrux.monitoring.audit import begin_change, finish_change
+from omnikrux.monitoring.checks.report import previous_month
 from omnikrux.monitoring.checks.store import CHAIN, CheckStore, overdue
 from omnikrux.monitoring.made import who_of
 from omnikrux.monitoring.models import CheckChangeRow, CheckRow, now, utc
@@ -316,6 +319,111 @@ async def add_check(body: CheckIn, request: Request) -> CheckCreated:
     return CheckCreated(
         **_out(row, True, at).model_dump(), ping_url=base + secret if base else None
     )
+
+
+class UptimeOut(BaseModel):
+    id: str
+    name: str
+    percent: float | None  # cut to two decimals; null when nothing was measured
+    down_seconds: int
+    planned_seconds: int
+    measured_percent: float
+    since: str | None  # the first day counted, when that is inside this month
+    incidents: int
+    longest_seconds: int
+
+
+@router.get("/checks/uptime")
+async def uptime(request: Request, month: str | None = None) -> list[UptimeOut]:
+    """Website checks only: a job calls in, so there is no time to count."""
+    at = now()
+    month = month or f"{at:%Y-%m}"
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise _fail(422, "bad_month", "Give the month as year and month, like 2027-01.")
+    return [UptimeOut(**r) for r in await _store(request).uptime(month, at)]
+
+
+class ReportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: bool
+    contact_point_id: str | None = Field(default=None, max_length=40)
+
+
+@router.get("/checks/report")
+async def get_report(request: Request) -> dict:
+    return await request.app.state.monitoring.uptime_report.get()
+
+
+@router.put("/checks/report")
+async def put_report(body: ReportIn, request: Request) -> dict:
+    report = request.app.state.monitoring.uptime_report
+    try:
+        await _audited(
+            request,
+            "check_report",
+            "Monthly uptime mail",
+            {"on": body.on},
+            lambda: report.put(body.on, body.contact_point_id, now()),
+        )
+    except UnknownContactPoint:
+        raise _fail(422, "bad_contact_point", "That contact point is not there.") from None
+    except ValueError as exc:
+        raise _fail(422, "not_email", str(exc)) from None
+    return await report.get()
+
+
+@router.post("/checks/report/send")
+async def send_report(request: Request) -> dict:
+    """Last month's mail now, to the contact point saved."""
+    report = request.app.state.monitoring.uptime_report
+    saved = await report.get()
+    if saved["contact_point_id"] is None:
+        raise _fail(409, "no_contact_point", saved["last_error"] or "Pick a contact point first.")
+    at = now()
+    problem = await report.send(previous_month(at), at)
+    if problem:
+        raise _fail(502, "not_sent", problem)
+    return await report.get()
+
+
+class ImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    checks: list[CheckIn] = Field(min_length=1, max_length=MOST)
+
+
+@router.post("/checks/import", status_code=201)
+async def import_checks(body: ImportIn, request: Request) -> dict:
+    """All or nothing. One that is already there (same name and address; a job: same name) is
+    left out and counted, so the same file twice adds nothing. A job's new address is in the
+    answer once, here."""
+    store = _store(request)
+    have = {(r.name, r.url if r.kind == "web" else "") for r in await store.list()}
+    fresh = [c for c in body.checks if (c.name, c.url if c.kind == "web" else "") not in have]
+    if len(await store.list()) + len(fresh) > MOST:
+        raise _fail(422, "too_many", f"There can be {MOST} checks. Delete one first.")
+    for c in fresh:
+        if c.kind == "web":
+            await _allowed(c.url)
+    base = await _ping_base(request) if any(c.kind == "job" for c in fresh) else None
+    who, at, made = who_of(request), now(), []
+
+    async def add_all():
+        for c in fresh:
+            values = {**c.model_dump(), "created_by": who}
+            secret = None
+            if c.kind == "job":
+                secret, values["secret_digest"] = _new_secret()
+            row = await store.add(values, at)
+            made.append(
+                {"id": row.id, "name": row.name, "ping_url": base + secret if secret else None}
+            )
+        return True
+
+    if fresh:
+        await _audited(request, "check_import", "Imported checks", {"count": len(fresh)}, add_all)
+    return {"added": made, "skipped": len(body.checks) - len(fresh)}
 
 
 @router.get("/checks/{id}")

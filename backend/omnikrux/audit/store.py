@@ -106,6 +106,8 @@ Action = Literal[
     "check_add",
     "check_change",
     "check_remove",
+    "check_report",
+    "check_import",
     "server_add",
     "server_change",
     "server_remove",

@@ -585,6 +585,32 @@ class CheckChangeRow(Base):
     text: Mapped[str] = mapped_column(Text)
 
 
+class CheckDayRow(Base):
+    """Seconds a website check was up, down or down in a quiet window on one UTC day (M29)."""
+
+    __tablename__ = "monitoring_check_days"
+
+    check_id: Mapped[str] = mapped_column(String, primary_key=True)
+    day: Mapped[str] = mapped_column(String, primary_key=True)  # 2027-01-31
+    up: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    down: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    planned: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ms_sum: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ms_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class CheckReportRow(Base):
+    """The one row (id 1) of the monthly uptime mail; none yet means off."""
+
+    __tablename__ = "monitoring_check_report"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    on: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    contact_point_id: Mapped[str | None] = mapped_column(String)
+    last_sent: Mapped[str | None] = mapped_column(String)  # the month reported, 2027-01
+    last_error: Mapped[str | None] = mapped_column(String)
+
+
 class ServerRow(Base):
     """A plain server that runs the small program (M26). Only the digest of its key is kept."""
 

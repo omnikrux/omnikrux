@@ -7,15 +7,17 @@ import asyncio
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from omnikrux.monitoring.models import CheckChangeRow, CheckRow, utc
+from omnikrux.monitoring.models import CheckChangeRow, CheckDayRow, CheckRow, utc
 
 RETRY = timedelta(seconds=30)  # a failed check is asked once more after this
 KEEP_CHANGES = 200
+KEEP_DAYS = 400
 KEY = "check:"
 SAID = "The job said that it failed"
 SPAM = timedelta(seconds=5)  # the same answer from a job is written at most this often
@@ -58,6 +60,39 @@ class Result:
     ms: int | None = None
     error: str | None = None
     cert_ends_at: datetime | None = None
+
+
+def month_start(month: str) -> datetime:
+    return datetime.strptime(month, "%Y-%m").replace(tzinfo=UTC)
+
+
+def next_month(start: datetime) -> datetime:
+    return (start + timedelta(days=32)).replace(day=1)
+
+
+def cut(value: float) -> float:
+    """Two decimals, cut and never rounded up: 99.999 is 99.99."""
+    return int(value * 100) / 100
+
+
+async def _count(session: AsyncSession, id: str, start: datetime, end: datetime, **seconds) -> None:
+    """Adds `seconds` (up, down, planned, ms_sum, ms_count) to the days between start and end,
+    cut at UTC midnight (shortcut: days are UTC, the hub's time zone is not known here)."""
+    total = (end - start).total_seconds()
+    while start < end:
+        stop = min(
+            end, start.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        )
+        share = (stop - start).total_seconds() / total
+        values = {k: round(v * share) for k, v in seconds.items()}
+        row = insert(CheckDayRow).values(check_id=id, day=f"{start:%Y-%m-%d}", **values)
+        await session.execute(
+            row.on_conflict_do_update(
+                index_elements=["check_id", "day"],
+                set_={k: getattr(CheckDayRow, k) + row.excluded[k] for k in values},
+            )
+        )
+        start = stop
 
 
 def clock(moment: datetime) -> str:
@@ -176,6 +211,7 @@ class CheckStore:
     async def remove(self, id: str) -> bool:
         async with self._sessionmaker.begin() as session:
             await session.execute(delete(CheckChangeRow).where(CheckChangeRow.check_id == id))
+            await session.execute(delete(CheckDayRow).where(CheckDayRow.check_id == id))
             await session.execute(  # the checks reached through it no longer are
                 update(CheckRow).where(CheckRow.through_id == id).values(through_id=None)
             )
@@ -214,7 +250,7 @@ class CheckStore:
             )
             return list(found)
 
-    async def record(self, id: str, result: Result, at: datetime) -> None:
+    async def record(self, id: str, result: Result, at: datetime, quiet: bool = False) -> None:
         async with self._sessionmaker.begin() as session:
             row = await session.get(CheckRow, id)
             if row is None or row.paused:  # deleted or paused while the call was out
@@ -231,6 +267,22 @@ class CheckStore:
                     last + RETRY
                 )  # a second look too soon (Check now) is not a second failure
                 return
+            if last is not None and row.state != "new":
+                # the time since the look before is the state it was in; past two intervals the
+                # rest was not measured (OmniKrux was off) and is counted nowhere
+                span = min(at - last, 2 * every).total_seconds()
+                down = row.state == "failing"
+                await _count(
+                    session,
+                    id,
+                    at - timedelta(seconds=span),
+                    at,
+                    up=0 if down else span,
+                    down=span if down and not quiet else 0,
+                    planned=span if down and quiet else 0,
+                    ms_sum=result.ms or 0,
+                    ms_count=1 if result.ms else 0,
+                )
             if last is not None and at - last > 2 * every:  # a stop must never read as fine
                 note(
                     row.state,
@@ -268,6 +320,9 @@ class CheckStore:
             if not result.ok and row.through_id and row.fails <= 2:  # is its parent down too?
                 await session.execute(_wake(at, id=row.through_id))
             session.add_all(added)
+            if at.day == 1 and at.hour == 0 and at.minute < 5:  # once a month is enough
+                old = f"{at - timedelta(days=KEEP_DAYS):%Y-%m-%d}"
+                await session.execute(delete(CheckDayRow).where(CheckDayRow.day < old))
             if added:
                 await session.flush()
                 await self._trim(session, id)
@@ -372,3 +427,97 @@ class CheckStore:
         gone = list(old)
         if gone:
             await session.execute(delete(CheckChangeRow).where(CheckChangeRow.id.in_(gone)))
+
+    async def uptime(self, month: str, at: datetime) -> list[dict]:
+        """Every website check's month: what it was up, down and planned, and when counting began
+        (`since`, only when that is in this month). Time not measured is in neither."""
+        start = month_start(month)
+        end = next_month(start)
+        first, last = f"{start:%Y-%m-%d}", f"{end - timedelta(days=1):%Y-%m-%d}"
+        async with self._sessionmaker() as session:
+            checks = list(
+                await session.scalars(
+                    select(CheckRow).where(CheckRow.kind == "web").order_by(CheckRow.name)
+                )
+            )
+            began = dict(
+                (
+                    await session.execute(
+                        select(CheckDayRow.check_id, func.min(CheckDayRow.day)).group_by(
+                            CheckDayRow.check_id
+                        )
+                    )
+                ).all()
+            )
+            sums = {
+                r[0]: r[1:]
+                for r in (
+                    await session.execute(
+                        select(
+                            CheckDayRow.check_id,
+                            func.sum(CheckDayRow.up),
+                            func.sum(CheckDayRow.down),
+                            func.sum(CheckDayRow.planned),
+                        )
+                        .where(CheckDayRow.day >= first, CheckDayRow.day <= last)
+                        .group_by(CheckDayRow.check_id)
+                    )
+                ).all()
+            }
+            changes = list(
+                await session.scalars(
+                    select(CheckChangeRow).order_by(
+                        CheckChangeRow.check_id, CheckChangeRow.at, CheckChangeRow.id
+                    )
+                )
+            )
+        by_check: dict[str, list[CheckChangeRow]] = {}
+        for c in changes:
+            by_check.setdefault(c.check_id, []).append(c)
+        out = []
+        for row in checks:
+            up, down, planned = sums.get(row.id, (0, 0, 0))
+            day = began.get(row.id)
+            since = day if day and first < day <= last else None
+            counted_from = (
+                max(start, datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC)) if day else end
+            )
+            window = (min(end, at) - counted_from).total_seconds()
+            runs, longest = _down_runs(by_check.get(row.id, []), start, min(end, at))
+            out.append(
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "percent": cut(100 * up / (up + down)) if up + down else None,
+                    "down_seconds": down,
+                    "planned_seconds": planned,
+                    "measured_percent": cut(min(100.0, 100 * (up + down + planned) / window))
+                    if window > 0
+                    else 0.0,
+                    "since": since,
+                    "incidents": runs,
+                    "longest_seconds": longest,
+                }
+            )
+        return out
+
+
+def _down_runs(changes: list[CheckChangeRow], start: datetime, end: datetime) -> tuple[int, int]:
+    """How many times it went down in the month, and the longest stretch down, from its changes
+    (shortcut: only the newest 200 changes are kept, and a stretch that spans a time OmniKrux
+    was off counts that time too)."""
+    runs = longest = 0
+    began: datetime | None = None
+    for c in changes:
+        t = utc(c.at)
+        if t >= end:
+            break
+        down = c.state == "failing"
+        if down and began is None:
+            began, runs = t, runs + (t >= start)
+        elif not down and began is not None:
+            longest = max(longest, int((t - max(began, start)).total_seconds()))
+            began = None
+    if began is not None:
+        longest = max(longest, int((end - max(began, start)).total_seconds()))
+    return runs, longest

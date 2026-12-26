@@ -57,6 +57,8 @@ OPERATOR = frozenset(
         ("POST", "/incidents/{id}/notes"),
         ("PUT", "/incidents/{id}/severity"),
         ("POST", "/incidents/{id}/close"),
+        ("PUT", "/checks/report"),  # the monthly uptime mail (M29)
+        ("POST", "/checks/report/send"),
         ("POST", "/checks/{id}/run"),  # a check now (a change of one is Admin: it calls an address)
         # Plain servers (M26): they only send to OmniKrux, nothing is called.
         ("POST", "/servers"),
