@@ -60,6 +60,16 @@ Filters combine. Filters and sort belong to the workspace tab and return after a
 
 In the details, `←` `→` and `Home` `End` move between the tabs. `Esc` closes the details.
 
+### Why a Pod fails
+
+The details of a Pod that is not healthy start with one sentence saying why: an image that cannot be pulled, a missing Secret or ConfigMap, no node with room, out of memory, a failing check or a crash with its exit code. **Logs** and **Events** beside it open what backs it up, and after a crash the last five log lines of that run are shown. The reason comes from what the cluster reports, by fixed rules. When no rule fits, OmniKrux repeats what Kubernetes says, or says nothing.
+
+In the Pods list the status carries the short cause. Above the table, a line counts the Pods for each cause; choose one to see only those Pods, and choose it again to see all.
+
+### Compare with another object
+
+**Compare with…** in the details puts this object's YAML beside another object of the same kind. Pick a cluster, a namespace and a name; an object with the same name is suggested. Status and the fields the cluster fills in are left out, and a switch shows them. Secret values stay hidden, so OmniKrux cannot say whether two of them match. Comparing changes nothing.
+
 ### Across OmniKrux
 
 A Pod, workload, namespace or Node can show an **Across OmniKrux** section at the foot of **Describe**. It lists what the other apps hold about the same object: its Monitoring dashboards and firing alerts, the Calendar windows that name it, the Cloud resource behind it, and open Compliance issues and Security findings. Each line opens the object in the app that owns it. Only apps you can reach are asked, and what you may not see is left out. If no app has anything, or an app is not installed, the section is not shown; an app that does not answer says so instead of staying silent.
@@ -67,6 +77,12 @@ A Pod, workload, namespace or Node can show an **Across OmniKrux** section at th
 ### Metrics
 
 CPU and memory for Pods and nodes need metrics-server on the cluster. Without it the cluster's band says why and the columns stay empty. Numbers are shown only while live: after a failed poll, or 45 seconds without a good one, they disappear rather than freeze. A Pod's bar compares usage with its limit, else its request, else its node's allocatable capacity; hover the bar to see the basis.
+
+### Requested against used
+
+Open it from Home, or type its name in the command palette. It lists each workload with the CPU and memory its Pods ask for, what they use right now, their limit, and the difference (requested minus used), with totals on top. Filter by cluster and namespace, and click a column heading to sort. You see only the namespaces you may read.
+
+It is one moment from the metrics server, not a history, and it gives no advice on numbers. **none** means no request or limit is set. Without metrics-server the page says so and still shows what is requested, and when only some Pods of a workload have numbers it says how many. With Monitoring connected, the **CPU** and **Memory** links open the workload's history there.
 
 ## Logs and shells
 
@@ -79,6 +95,7 @@ Logs and shells open in the dock at the bottom of the page. The dock is one row 
 - `p` opens the previous logs (the run before the last restart). They can take about a minute to appear after a restart.
 - On a Deployment, StatefulSet or DaemonSet, `l` opens the logs of all its Pods in one view; each line says which Pod it came from.
 - Controls: a container picker (the Pod's default container is used first), **Timestamps** and **Wrap** toggles, **Download**, and search with `Ctrl F` (`Enter` for the next match, `Shift Enter` for the previous). At most 50,000 lines are kept in the browser, and OmniKrux says when older ones were dropped. When the stream reconnects and lines of a Pod may be missing, a marker names the Pod and the times. A request for more than 100,000 tail lines is refused, and a workload's logs read at most 10,000 lines from each Pod.
+- When most lines on screen are JSON objects, a **Table** toggle appears. It shows time (UTC), level and message in columns, and **Fields** adds other fields as columns. A line that is not JSON stays whole on its own row. Choose a row to read the whole object. Search, follow and **Download** work as in the plain view.
 
 ### Shells
 
@@ -110,11 +127,29 @@ Edit, scale, restart, roll back (Deployments), suspend, resume and run now (Cron
 
 What you review is kept on the server for 300 seconds and used once. If the object changed in the meantime you read "{Kind} {name} changed since you reviewed this change. Review it again." A review opens with **Cancel** focused (or the name field when the name must be typed), so an `Enter` pressed as it opens changes nothing; `Ctrl Enter` confirms any review.
 
-On a production cluster the review says so. Deleting or draining on a production cluster asks you to type the object's name.
+A production cluster carries the word **Production** in red on every page, panel, dialog and terminal. Deleting or draining on a production cluster asks you to type the object's name.
 
 OmniKrux guesses a cluster's environment when it first adds it, from its name (cloud tags can raise a cluster to production). An administrator sets it in Settings, per cluster: **Not set**, **Development** or **Production**.
 
 With [compliance mode](https://omnikrux.com/docs/user/sign-in#compliance-mode) on, a change to a production cluster waits for a second person. The review's button says **Ask for approval**; confirming writes the request to the audit log and changes nothing yet. The Kubernetes home lists it under **Waiting for approval**, and a bell notice goes to the people who can see that cluster or namespace. Another person with Operator there (never the one who asked, never a service token) chooses **Approve**, with an optional reason, and the change runs exactly as reviewed, recorded as the requester's change with who approved it. Approving checks the requester's access again, with their roles as they are now: if they lost it meanwhile, the request ends as **The requester no longer has access**, the audit log records it and nothing runs. After approving a drain, the approver follows its progress in the list, without **Cancel**. An approval from a break-glass sign-in is allowed, and the request and its audit record say so. If the object changed meanwhile, it fails as any stale review does. **Reject** needs a reason; the requester can **Withdraw**. A request expires after 24 hours, and a decided one stays listed for an hour so the requester sees the outcome. A break-glass sign-in applies at once: its audit record says so and a warning notice goes out. Waiting requests are kept in memory: a restart of the Kubernetes app drops them, and the requester asks again. So does deleting a namespace, PersistentVolume, PersistentVolumeClaim or custom resource definition, or deleting or draining a node, on any cluster.
+
+### Read only until someone unlocks it
+
+An administrator can turn on **Read only until someone unlocks it** for a cluster, in Settings beside its environment. It is off for every cluster until then, and it works on any cluster, not only production.
+
+While it is on, OmniKrux refuses every change to that cluster: reviews, a review made before the switch, a change waiting for approval, terminals, debug containers and node shells. Reading, logs and port-forwards keep working.
+
+- **Unlock** asks for a short reason and opens the cluster for you alone, in that browser, for 30 minutes. It gives no new right: you need Operator there, and typed names, reasons and second approvals stay. An approver unlocks for themselves too.
+- It ends after 30 minutes, with **Lock again**, when you sign out, or when OmniKrux restarts. An open terminal then closes and says why.
+- The assistant, connected agents and API tokens can never unlock it, and your unlock does not open it for them.
+- Unlocks, how they ended and refused changes are in the audit log.
+
+The lock covers changes to the cluster made through OmniKrux. It does not cover:
+
+- a drain or an install that is already running: it goes on to its end;
+- a tool that already deploys to the cluster, such as Argo CD or Flux, also when it runs on another cluster;
+- what Monitoring sends to a tool in the cluster: silences to Alertmanager and alert rules to Loki;
+- changes the Cloud app makes to the cluster's own cloud resources.
 
 ### By kind
 
@@ -141,6 +176,9 @@ On every kind `Enter` or `d` opens the details and `y` the YAML. `e` edits and `
 - **Run now (CronJobs).** Creates one Job from the job template, the same as `kubectl create job --from=cronjob/<name>`, with the CronJob as its owner. It works while the CronJob is suspended and the review says so; the schedule does not change. With the concurrency policy `Forbid` and a Job of that CronJob running, the review warns that both run together. When it is done, **Open Job** takes you to the new Job. These items have no keys.
 - **Cordon and uncordon.** Mark a node unschedulable or schedulable.
 - **Drain.** Options: "Evict pods without a controller" and "Delete emptyDir data". Drain runs as a job you can watch and cancel; the node stays cordoned if it stops.
+- **Refresh and Sync (Argo CD Applications).** The details show the sync state, health, revision and the last result. **Refresh** asks Argo CD to read the source again. The **Sync** review names the app, the cluster and namespace it deploys to, the revision and what is out of sync. Sync applies that revision with the app's own sync options, never deletes extra objects and never forces. If a sync is already running, the review says so and starts no other.
+- **Reconcile now (Flux).** For Kustomizations, HelmReleases and their sources. The details show whether the object is ready, its revision and whether it is suspended. A suspended object is not reconciled.
+- These buttons work through the Kubernetes API with your own rights, so there is no Argo CD address or password to set. They show only when you may patch the object. An agent can prepare one of these changes; a person always applies it.
 - **Delete an Argo CD Application.** The review says whether what it deployed is deleted with it (its resources finalizer is set, and you type the name) or stays in the cluster, no longer managed by Argo CD.
 - **Delete.** Select several rows with their checkboxes (up to 50) and use **Delete selected** to review them together. The review shows, for each item, what will happen and a "Show what changes" diff, the same as deleting one.
 

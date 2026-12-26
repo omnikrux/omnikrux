@@ -117,7 +117,7 @@ Email and Calendar check roles. In Email a Viewer reads mail, an Operator also s
 
 Scripts and CI use a service token instead of a person. In Settings, **Service tokens**, choose **Create token**, give it a name, a lifetime (up to 366 days, 90 in compliance mode) and its grants. The token (`okx_...`) is shown once. The same list shows when each token was last used and revokes it.
 
-A token never holds more than the person who made it: if that person loses a role, the token loses it too, and roles that come from single sign-on groups count only while that person keeps signing in. A token cannot make other tokens. Send it as `Authorization: Bearer okx_...`. The audit log records the caller as `token <name>`.
+A token never holds more than the person who made it: if that person loses a role, the token loses it too, and roles that come from single sign-on groups count only while that person keeps signing in. A token cannot make other tokens. Send it as `Authorization: Bearer okx_...`. The audit log records the caller as `token <name>`. For a script that only reads as you, make a [read token](https://omnikrux.com/docs/user/api) in **Settings**, **My account**, instead.
 
 ## Sessions
 

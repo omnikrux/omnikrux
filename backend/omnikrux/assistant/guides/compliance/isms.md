@@ -17,9 +17,15 @@ People accept the published version under **My tasks**. A new version asks them 
 
 ## Records
 
-**Records** holds access review records, incidents, changes, restore tests, management reviews, internal audits, corrective actions, training and suppliers. **Risks** holds the company's risk register, with the accepted check issues below it. An Operator adds and changes records, an Admin deletes them. Audit periods take an Admin for both. A deleted record stays readable in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log).
+**Records** holds access review records, incidents, changes, restore tests, management reviews, internal audits, corrective actions, training and suppliers. A supplier has an owner and a **Next review** date: the list shows the soonest first, marks an overdue one, and an overdue supplier or policy review joins the weekly notice and the owner's Today agenda. **Risks** holds the company's risk register, with the accepted check issues below it. An Operator adds and changes records, an Admin deletes them. Audit periods take an Admin for both. A deleted record stays readable in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log).
 
 **Applicability** is the Statement of Applicability: for each Annex A control, whether it applies and why. The controls are grouped by Annex A theme and can be filtered to **Not answered**, **Applies** or **Excluded**. **Reopen** (Admin) clears an answer, and the audit log keeps what it said.
+
+## Own frameworks
+
+Under **Own frameworks**, an Operator can bring a list of rules of your own, such as a customer's security questionnaire. Paste the cells from Excel, or choose a CSV file (German Excel files with semicolons and umlauts work). The first row names the columns: `ref`, `title`, `text` and `controls`. In `controls`, write OmniKrux control ids, ISO 27001 Annex A numbers such as `5.1`, or SOC 2 criteria such as `CC1.3`, separated by commas.
+
+The preview names every problem by row, such as a repeated reference or an unknown control, and nothing is saved until there is none. A cell starting with `=`, `+`, `-` or `@` is kept as text. Each item shows its controls and their state. An item counts as covered only when every control mapped to it is met, and an item with no control is shown as not mapped, never as passed. The page says how many items are covered and how many are not mapped. Two people changing the same mapping: the second is told it changed meanwhile. An Admin can remove a framework; controls, answers and evidence stay. The auditor's export adds one CSV per own framework.
 
 ## Evidence files
 

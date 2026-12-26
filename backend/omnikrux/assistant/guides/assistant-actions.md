@@ -76,10 +76,13 @@ If you turn it off too, the agent also deletes without asking, and you do not ty
 Even with both switches off, a change waits in the window when:
 
 - it is a Kubernetes change on a production cluster, or on a cluster whose environment is unknown;
+- it is a refresh or sync of an Argo CD Application, or a reconcile of a Flux object;
 - it needs a reason from you or a second person's approval;
 - it is a Kubernetes create, edit or rollback of the kind listed below;
 - the app says it cannot be done as prepared;
 - the agent has applied 60 changes in the last hour.
+
+On a cluster marked [read only until someone unlocks it](https://omnikrux.com/docs/user/kubernetes#read-only-until-someone-unlocks-it) the agent cannot prepare or apply a change at all, also while you have it unlocked.
 
 The production rule is for Kubernetes changes only. Changes in other apps, such as Monitoring, apply even when they concern a production system.
 
