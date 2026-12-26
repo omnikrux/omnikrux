@@ -14,7 +14,7 @@ const FIELDS = 3;
 
 type Item = { key: string; at: string } & ({ change: Change } | { gap: string; why: string | null } | { first: string });
 
-function ChangeRow({ c }: { c: Change }) {
+function ChangeRow({ c, named }: { c: Change; named: boolean }) {
   const [all, setAll] = useState(false);
   const { sentence, fields } = told(c);
   const shown = all ? fields : fields.slice(0, FIELDS);
@@ -28,7 +28,7 @@ function ChangeRow({ c }: { c: Change }) {
       <p className={s.meta}>
         {c.place && <span>{c.place.name}</span>}
         <time dateTime={c.at}>{timeWords(c)}</time>
-        <span>{whoWords(c)}</span>
+        <span>{whoWords(c, named)}</span>
       </p>
     </>
   );
@@ -91,7 +91,7 @@ export function ChangeTimeline({ since, span, until, place, limit = 50, seeMore,
           <Day className={s.day}>{day}</Day>
           <ul className={s.rail}>
             {rows.map((item) => "change" in item
-              ? <li key={item.key} className={s.row}><ChangeRow c={item.change} /></li>
+              ? <li key={item.key} className={s.row}><ChangeRow c={item.change} named={first.audit === "included"} /></li>
               : "gap" in item
                 ? <li key={item.key} className={s.gap}><p className={s.sentence}>{item.gap}</p>{item.why && <p className={s.meta}>{item.why}</p>}</li>
                 : <li key={item.key} className={s.first}><p>{item.first}</p></li>)}

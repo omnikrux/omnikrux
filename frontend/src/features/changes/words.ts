@@ -46,7 +46,9 @@ export function told(c: Change): { sentence: string; fields: Field[] } {
   return { sentence: `${thing} ${c.action === "restarted" ? "restarted" : `was ${c.action}`}`, fields: c.what };
 }
 
-export function whoWords(c: Change): string {
+/** `named`: the reader may see who used OmniKrux. Without it, a cluster change seen there may be OmniKrux's own. */
+export function whoWords(c: Change, named: boolean): string {
+  if (!named && c.source === "seen" && c.place?.kind === "cluster") return c.by ? `With ${c.by}` : "Through OmniKrux or outside it";
   if (c.record) return `${c.record.actor}, through OmniKrux`;
   if (c.source === "omnikrux") return "Through OmniKrux";
   return c.by ? `Outside OmniKrux, with ${c.by}` : "Outside OmniKrux";

@@ -107,6 +107,12 @@ describe("the change timeline", () => {
     expect(await screen.findByText(NAMES_FOR_AUDITORS)).toBeTruthy();
   });
 
+  it("does not call a cluster change outside OmniKrux for a person who cannot tell", async () => {
+    list({ audit: "not_allowed", changes: [change({ by: "kubectl" })] });
+    expect(await screen.findByText("With kubectl")).toBeTruthy();
+    expect(screen.queryByText(/Outside OmniKrux/)).toBeNull();
+  });
+
   it("says it is loading, then what went wrong with a way to try again", async () => {
     const calls = show(<ChangeTimeline since={since} />, () => ({ detail: "The store is busy." }), 500);
     expect(screen.getByText("Loading changes…")).toBeTruthy();
