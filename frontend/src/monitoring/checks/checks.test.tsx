@@ -225,3 +225,37 @@ describe("jobs", () => {
     expect(await screen.findByText(ADDRESS)).toBeTruthy();
   });
 });
+
+describe("Uptime and Kuma import", () => {
+  it("shows a month with since, down time and the monthly mail", async () => {
+    const row = { id: "c1", name: "Main site", percent: 99.99, down_seconds: 600, planned_seconds: 300, measured_percent: 61, since: "2027-05-20", incidents: 1, longest_seconds: 600 };
+    const { calls } = setup("operator", [check()], {}, {
+      "GET /api/monitoring/checks/uptime?month=2027-01": () => json([row]),
+      [`GET /api/monitoring/checks/uptime?month=${new Date().toISOString().slice(0, 7)}`]: () => json([row]),
+      "GET /api/monitoring/checks/report": () => json({ on: true, contact_point_id: "cp1", last_sent: "2027-04", last_error: null }),
+      "GET /api/monitoring/alerts/contact-points": () => json([{ id: "cp1", name: "Team mail", type: "email", settings: {}, secrets_set: [], summary: "", used_by: [] }]),
+      "POST /api/monitoring/checks/report/send": () => json({ on: true, contact_point_id: "cp1", last_sent: "2027-05", last_error: null }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Uptime" }));
+    expect(await screen.findByText(/99\.99 %, since (20 May|May 20), measured 61 % of the time, down 10 min, planned 5 min, 1 incident/)).toBeTruthy();
+    expect(screen.getByText(/jobs call in/)).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Send last month now" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/report/send"))).toBe(true));
+  });
+
+  it("previews a Kuma file, sends only check fields, and says the interval changed", async () => {
+    const kuma = JSON.stringify({ monitorList: { 1: { name: "Shop", type: "http", url: "https://shop.example.com", method: "GET", interval: 20, active: true, basic_auth_pass: "PW-SECRET", telegramBotToken: "TOKEN-SECRET" }, 2: { name: "Ping", type: "ping" } } });
+    const { calls } = setup("admin", [], {}, { "POST /api/monitoring/checks/import": () => json({ added: [{ id: "n1", name: "Shop", ping_url: null }], skipped: 0 }, 201) });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Import from Uptime Kuma" }));
+    await user.upload(screen.getByLabelText("Kuma file"), new File([kuma], "kuma.json", { type: "application/json" }));
+    expect(await screen.findByText(/Every 20 s becomes every 1 min/)).toBeTruthy();
+    expect(screen.getByText(/Type "ping" is not taken over/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Import 1" }));
+    expect(await screen.findByText("Imported 1 check")).toBeTruthy();
+    const sent = calls.find((c) => c.method === "POST" && c.url.endsWith("/import"));
+    expect(sent?.body).toEqual({ checks: [{ kind: "web", name: "Shop", url: "https://shop.example.com", every_minutes: 1, severity: "critical", paused: false }] });
+    expect(JSON.stringify(calls)).not.toMatch(/SECRET/);
+  });
+});

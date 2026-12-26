@@ -718,3 +718,43 @@ async def test_a_check_paused_while_failing_has_no_down_time_to_state(monitoring
     done = await services.incidents.get(inc.id)
     assert done.closed_at is not None and incident_out(done).down_seconds is None
     assert not any("Down for" in t for t in await events(services, inc))
+
+
+async def test_an_import_adds_checks_once_and_the_same_file_twice_adds_nothing(monitoring_app):
+    from tests.monitoring.test_job_checks import FakeHub
+
+    http, app = monitoring_app
+    app.state.monitoring.hub = FakeHub()
+    file = {
+        "checks": [
+            body(name="Shop", url="https://shop.test/MYPATH"),
+            {"kind": "job", "name": "Backup", "every_minutes": 60, "grace_minutes": 30},
+        ]
+    }
+    first = await http.post(f"{API}/import", json=file)
+    assert first.status_code == 201
+    added = first.json()["added"]
+    assert [a["name"] for a in added] == ["Shop", "Backup"]
+    assert added[0]["ping_url"] is None and "/ping/" in added[1]["ping_url"]
+    second = (await http.post(f"{API}/import", json=file)).json()
+    assert (second["added"], second["skipped"]) == ([], 2)
+    assert len((await http.get(API)).json()) == 2
+    records = await monitoring_records(http)
+    assert [r["action"] for r in records[-1:]] == ["check_import"]
+    assert "Shop" not in str(records) and "MYPATH" not in str(records)
+
+
+async def test_an_import_is_all_or_nothing(monitoring_app):
+    http, app = monitoring_app
+    refused = await http.post(
+        f"{API}/import",
+        json={"checks": [body(name="Fine"), body(name="Bad", url="http://169.254.169.254/x")]},
+    )
+    assert refused.status_code == 422
+    assert (await http.get(API)).json() == []
+    for i in range(199):
+        await made(app.state.monitoring, name=f"c{i}")
+    over = await http.post(f"{API}/import", json={"checks": [body(name="x1"), body(name="x2")]})
+    assert (over.status_code, over.json()["detail"]["code"]) == (422, "too_many")
+    assert len((await http.get(API)).json()) == 199
+    assert (await http.post(f"{API}/import", json={"checks": []})).status_code == 422

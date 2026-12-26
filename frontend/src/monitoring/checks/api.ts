@@ -120,3 +120,33 @@ export const useChangeCheck = () => useChange((v: { id: string; body: CheckInput
 // `clear`: the screen already said that the checks reached through this one stand alone after it.
 export const useRemoveCheck = () => useChange(({ id, clear }: { id: string; clear: boolean }) => request<unknown>("DELETE", `/${enc(id)}${clear ? "?clear=true" : ""}`));
 export const useRunCheck = () => useChange((id: string) => request<CheckDetail>("POST", `/${enc(id)}/run`));
+
+/** One website's month (`GET /checks/uptime`); `percent` is null when nothing was measured. */
+export interface Uptime {
+  id: string;
+  name: string;
+  percent: number | null;
+  down_seconds: number;
+  planned_seconds: number;
+  measured_percent: number;
+  /** The first day counted, when that is inside the month: before it nothing was measured. */
+  since: string | null;
+  incidents: number;
+  longest_seconds: number;
+}
+export const useUptime = (month: string) =>
+  useQuery<Uptime[], Error>({ queryKey: ["monitoring", "checks", "uptime", month], queryFn: ({ signal }) => request("GET", `/uptime?month=${enc(month)}`, undefined, signal), retry: false });
+
+/** The monthly uptime mail (`/checks/report`). */
+export interface Report { on: boolean; contact_point_id: string | null; last_sent: string | null; last_error: string | null }
+const reportKey = ["monitoring", "checks", "report"] as const;
+export const useReport = () => useQuery<Report, Error>({ queryKey: reportKey, queryFn: ({ signal }) => request("GET", "/report", undefined, signal), retry: false });
+function useReportChange<V>(fn: (v: V) => Promise<Report>) {
+  const client = useQueryClient();
+  return useMutation<Report, Error, V>({ mutationFn: fn, onSettled: () => Promise.all([client.invalidateQueries({ queryKey: reportKey }), client.invalidateQueries({ queryKey: ["audit"] })]) });
+}
+export const usePutReport = () => useReportChange((b: { on: boolean; contact_point_id: string | null }) => request<Report>("PUT", "/report", b));
+export const useSendReport = () => useReportChange((_: void) => request<Report>("POST", "/report/send"));
+
+export interface ImportAnswer { added: { id: string; name: string; ping_url: string | null }[]; skipped: number }
+export const useImportChecks = () => useChange((checks: CheckInput[]) => request<ImportAnswer>("POST", "/import", { checks }));

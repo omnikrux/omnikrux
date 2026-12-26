@@ -110,9 +110,16 @@ async def test_only_an_email_contact_point_can_be_picked_and_send_now_sends(moni
     http, app = monitoring_app
     hook = await http.post(
         BASE,
-        json={"name": "Hook", "type": "webhook", "settings": {}, "secrets": {"url": "https://x.test/h"}},
+        json={
+            "name": "Hook",
+            "type": "webhook",
+            "settings": {},
+            "secrets": {"url": "https://x.test/h"},
+        },
     )
-    wrong = await http.put(REPORT, json={"on": True, "contact_point_id": hook.json().get("id", "x")})
+    wrong = await http.put(
+        REPORT, json={"on": True, "contact_point_id": hook.json().get("id", "x")}
+    )
     assert wrong.status_code == 422
     assert (await http.post(f"{REPORT}/send")).status_code == 409  # no contact point yet
     await one_check(app)

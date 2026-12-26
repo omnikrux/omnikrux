@@ -11,6 +11,8 @@ import { staleWords, clockTime } from "../alerts/page/words";
 import { useCheck, useChecks, useNewAddress, useRemoveCheck, useRunCheck, type Check, type CheckKind } from "./api";
 import { CheckForm } from "./CheckForm";
 import { JobAddress } from "./JobAddress";
+import { ImportKuma } from "./ImportKuma";
+import { UptimeView } from "./Uptime";
 import { NEEDS_ADMIN, NO_CHECKS, daysLeft, everyWords, pillState, stateWords } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "../incidents/Incidents.module.css";
@@ -121,9 +123,11 @@ export function ChecksTab({ view, write }: ChecksTabProps) {
   const admin = useCan("monitoring", "admin");
   const list = useChecks();
   const [adding, setAdding] = useState<"choose" | CheckKind | null>(null);
+  const [shown, setShown] = useState<"list" | "uptime" | "kuma">("list");
   const [told, setTold] = useState<{ name: string; address: string } | null>(null);
   if (view.check) return <Details id={view.check} back={() => write({ check: null })} write={write} />;
 
+  if (shown === "uptime") return <><div className={v.head}><button type="button" className={v.small} onClick={() => setShown("list")}>Back</button></div><UptimeView /></>;
   const now = Date.now();
   const items = list.data ?? [];
   let body;
@@ -146,9 +150,12 @@ export function ChecksTab({ view, write }: ChecksTabProps) {
       <div className={v.head} style={{ flexWrap: "wrap" }}>
         <h2 className={v.headTitle}>Websites and jobs</h2>
         <span className={v.spacer} />
+        <button type="button" className={v.secondary} onClick={() => setShown("uptime")}>Uptime</button>
+        {admin && <button type="button" className={v.secondary} onClick={() => setShown(shown === "kuma" ? "list" : "kuma")}>Import from Uptime Kuma</button>}
         <button type="button" className={v.secondary} aria-disabled={admin && !adding ? undefined : true} title={admin ? undefined : NEEDS_ADMIN} onClick={() => { if (admin) setAdding("choose"); }}>Add</button>
       </div>
       {list.isError && list.data && <p className={v.problem} role="status">{staleWords(list.dataUpdatedAt)}</p>}
+      {admin && shown === "kuma" && <ImportKuma done={() => setShown("list")} />}
       {told && <JobAddress name={told.name} address={told.address} close={() => setTold(null)} />}
       {admin && adding === "choose" && (
         <div className={v.note} role="group" aria-label="What to watch">
