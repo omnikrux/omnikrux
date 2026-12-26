@@ -124,11 +124,15 @@ def _quantity(value: Any, parse: Callable[[str], int]) -> int | None:
 
 
 def _resources(pod: dict) -> dict[str, Any]:
-    """Requests and limits summed over the regular containers (init containers run first and
-    don't add up). A container without a request adds nothing; without a limit, the pod has no
-    limit (None). A quantity that can't be read makes its sum None: never a made-up number."""
-    containers = (pod.get("spec") or {}).get("containers") or []
-    out: dict[str, Any] = {"images": [c["image"] for c in containers if c.get("image")]}
+    """Requests and limits summed over the containers that run together: the regular ones and the
+    sidecars (other init containers run first and don't add up). A container without a request
+    adds nothing; without a limit, the pod has no limit (None). A quantity that can't be read
+    makes its sum None: never a made-up number."""
+    spec = pod.get("spec") or {}
+    own = spec.get("containers") or []
+    out: dict[str, Any] = {"images": [c["image"] for c in own if c.get("image")]}
+    sidecars = _sidecars(pod)
+    containers = own + [c for c in spec.get("initContainers") or [] if c.get("name") in sidecars]
     for prefix, suffix, parse in (("cpu", "m", parse_cpu_m), ("memory", "b", parse_bytes)):
         for field in ("requests", "limits"):
             raw = [((c.get("resources") or {}).get(field) or {}).get(prefix) for c in containers]
@@ -209,6 +213,24 @@ def unscheduled_reason(pod: dict) -> tuple[str, str] | None:
     return None
 
 
+def _workload(pod: dict) -> dict[str, Any]:
+    """What runs this pod: its controller, the Deployment behind a ReplicaSet, or itself."""
+    md = pod.get("metadata") or {}
+    owners = md.get("ownerReferences") or []
+    owner = next((o for o in owners if o.get("controller")), None)
+    kind, name = (owner["kind"], owner["name"]) if owner else ("Pod", md.get("name", ""))
+    suffix = f"-{(md.get('labels') or {}).get('pod-template-hash')}"
+    if kind == "ReplicaSet" and name.endswith(suffix):
+        kind, name = "Deployment", name.removesuffix(suffix)
+    elif kind == "Node":  # a static pod
+        kind, name = "Pod", md.get("name", "")
+    return {
+        "workload_kind": kind,
+        "workload": name,
+        "finished": (pod.get("status") or {}).get("phase") in ("Succeeded", "Failed"),
+    }
+
+
 def pod_row(pod: dict, cluster_id: str) -> ResourceRow:
     status = pod.get("status") or {}
     containers = status.get("containerStatuses") or []
@@ -233,6 +255,7 @@ def pod_row(pod: dict, cluster_id: str) -> ResourceRow:
             "last_restart_at": last_restart,
             "containers": container_states(pod),
             **_resources(pod),
+            **_workload(pod),
         }
     )
     if (why := unscheduled_reason(pod)) is not None:

@@ -2,6 +2,8 @@
 .home { box-sizing:border-box; max-width:1480px; margin:0 auto; padding:56px 28px 40px; }
 .home h1 { font-size:30px; line-height:1.15; margin:0 0 6px; font-weight:700; letter-spacing:-.01em; }
 .lede { color:var(--ink-3); margin:0 0 22px; }
+.usageLink { padding:0; border:0; background:none; color:var(--focus); font:inherit; cursor:pointer; text-decoration:underline; }
+.lede:has(+ .lede) { margin-bottom:6px; }
 .searchArea { position:relative; }
 .search { display:flex; align-items:center; gap:12px; padding:14px 16px; border-radius:12px; background:var(--surf); border:1px solid var(--rule); color:var(--ink-3); font-size:15px; }
 .search:focus-within { border-color:var(--focus); }

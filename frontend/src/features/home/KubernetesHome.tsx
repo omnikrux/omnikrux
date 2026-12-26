@@ -110,6 +110,7 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
     {pinned.loadProblem && <div role="alert" className={s.notice}>{pinned.loadProblem} <button type="button" aria-label="Dismiss pinned kinds notice" onClick={pinned.dismissLoadProblem}>Dismiss</button></div>}
     <h1>Where do you want to look?</h1>
     <p className={s.lede}>Search every cluster at once, or open one to start a tab.</p>
+    <p className={s.lede}><button type="button" className={s.usageLink} onClick={() => nav.navigate(() => ({ page: "usage" }), "push")}>Requested against used</button>: what your workloads ask for, next to what they use right now.</p>
     <div className={s.searchArea}>
       <div className={s.search}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
