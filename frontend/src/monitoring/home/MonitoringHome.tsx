@@ -148,7 +148,7 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings, onNe
     );
   }
   if (projects.data?.length === 0) {
-    return <FirstUse clusters={clusters} mayFocus={mayFocus} onSetup={setup} onOpenSettings={onOpenSettings} />;
+    return <FirstUse clusters={clusters} mayFocus={mayFocus} onSetup={setup} onOpenSettings={onOpenSettings} onAddServer={() => nav.navigate({ page: "servers", add: true }, "push")} />;
   }
 
   const clusterLoaded = clusters.data !== undefined;

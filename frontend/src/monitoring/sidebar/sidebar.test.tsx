@@ -512,6 +512,14 @@ describe("Monitoring sidebar", () => {
     expect(item.textContent).toBe("Alerts");
   });
 
+  it("the sidebar has a Servers item that opens the Servers page", async () => {
+    seedTwo();
+    renderMonitoringApp();
+    await screen.findByRole("treeitem", { name: "Both" });
+    fireEvent.click(screen.getByRole("button", { name: "Servers" }));
+    expect(await screen.findByRole("region", { name: "Servers" })).toBeTruthy();
+  });
+
   it("the sidebar shows no count when the overview can't be read", async () => {
     const api = seedTwo();
     api.state.overview = { ...api.state.overview, counts: { ...api.state.overview.counts, firing: 3 } };

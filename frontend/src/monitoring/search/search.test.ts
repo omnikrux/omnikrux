@@ -90,6 +90,7 @@ describe("search", () => {
       ["Home", "Page", { page: "home" }],
       ["Explore", "Page", { page: "explore" }],
       ["Alerts", "Page", { page: "alerts" }],
+      ["Servers", "Page", { page: "servers" }],
       ["Sources", "Page", { page: "sources" }],
       ["Import", "Page", { page: "import" }],
     ]);
