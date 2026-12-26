@@ -2,6 +2,7 @@ import pytest
 
 from omnikrux.email.compose import DraftIn, build_message
 from omnikrux.email.providers import Endpoints
+from omnikrux.email.senders import NOT_YOURS
 from tests.email.fakegraph import FakeGraph
 from tests.email.fakehub import account, oauth_creds
 from tests.email.test_compose import ME, original
@@ -126,3 +127,41 @@ async def test_google_lists_only_accepted_addresses_and_cannot_be_edited_here(
         assert not got["editable"]
         sent = await client.put("/api/email/senders/acc_g", json={"senders": []})
         assert sent.status_code == 403
+
+
+async def test_a_draft_from_an_alias_while_google_is_down_is_not_called_not_yours(
+    start_email, fake_hub
+):
+    from tests.email.fakegmail import FakeGmail
+
+    async with (
+        FakeGmail().serving() as gmail,
+        start_email(endpoints=Endpoints(gmail=gmail.url)) as client,
+    ):
+        fake_hub.accounts.append(account("acc_g", "google", ADDRESS, mine=True))
+        fake_hub.credentials["acc_g"] = oauth_creds("google", ADDRESS)
+        gmail.send_as_down = True
+        got = await client.post(
+            "/api/email/drafts",
+            data={"account_id": "acc_g", "to": "a@example.com", "from_address": ALIAS},
+        )
+        assert got.status_code == 503 and got.json()["detail"]["code"] == "provider_down"
+
+
+async def test_a_scheduled_mail_from_a_removed_address_says_so(app, clock):
+    from datetime import UTC, datetime, timedelta
+
+    await put(app, [{"address": ALIAS, "name": ""}])
+    did = await draft(app, from_address=ALIAS)
+    due = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
+    clock.t = due - timedelta(hours=1)
+    sched = await app.post(
+        "/api/email/scheduled",
+        json={"account_id": "acc_1", "draft_id": did, "due_at": due.isoformat(), "tz": "UTC"},
+    )
+    assert sched.status_code == 200, sched.text
+    await put(app, [])
+    clock.t = due
+    await app.email.state.jobs.run_due()
+    (job,) = (await app.get("/api/email/scheduled")).json()["jobs"]
+    assert job["state"] == "missed" and NOT_YOURS in str(job)

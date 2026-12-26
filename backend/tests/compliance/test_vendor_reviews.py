@@ -134,3 +134,12 @@ def test_the_notice_wording_for_each_mix_of_late_things():
         "a review past due: Ann (and some with no owner)"
     )
     assert len(t([f"Person {n}" * 20 for n in range(9)], {"task:1"})) <= 200
+
+
+async def test_a_next_review_before_the_last_review_is_refused(app_for):
+    admin = await app_for("admin")
+    bad = vendor("Odd", reviewed="2030-01-10", review_due="2030-01-02")
+    got = await admin.post(f"{API}/records/supplier", json=bad)
+    assert got.status_code == 422 and got.json()["detail"]["code"] == "bad_range"
+    same = vendor("Same", reviewed="2030-01-10", review_due="2030-01-10")
+    assert (await admin.post(f"{API}/records/supplier", json=same)).status_code == 201

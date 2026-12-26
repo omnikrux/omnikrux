@@ -146,3 +146,29 @@ async def test_team_events_show_title_and_time_only(cal):
     assert e.decoded("DTSTART") == datetime(2026, 12, 3, 10, tzinfo=UTC)
     text = await feed.build(cal.app.state, "u-ada", ["team"])
     assert "1234" not in text and "Room 9" not in text
+
+
+async def test_the_feed_has_no_on_call_on_approved_days_off(cal):
+    await add(
+        cal,
+        Person(id="p_me", name="Ada", account_id="u-ada"),
+        Shift(
+            id="s1",
+            name="Ada",
+            person_id="p_me",
+            starts_at=datetime(2026, 12, 1),
+            ends_at=datetime(2026, 12, 8),
+        ),
+        Pto(
+            id="d1",
+            person_id="p_me",
+            kind="vacation",
+            start_date=date(2026, 12, 4),
+            end_date=date(2026, 12, 4),
+        ),
+    )
+    spans = [(e.decoded("DTSTART"), e.decoded("DTEND")) for e in await read(cal, ["oncall"])]
+    noon = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    assert spans and not any(a <= noon < b for a, b in spans)
+    assert any(a <= datetime(2026, 12, 3, 12, tzinfo=UTC) < b for a, b in spans)
+    assert any(a <= datetime(2026, 12, 6, 12, tzinfo=UTC) < b for a, b in spans)

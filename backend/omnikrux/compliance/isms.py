@@ -92,6 +92,13 @@ def clean(kind: documents.RecordKind, given: dict) -> dict:
             except ValueError:
                 raise fail(422, "bad_date", f"{f.label} must be a date.") from None
         out[f.name] = value
+    if (
+        kind.id == "supplier"
+        and out.get("review_due")
+        and out.get("reviewed")
+        and out["review_due"] < out["reviewed"]
+    ):
+        raise fail(422, "bad_range", "Next review can't be before the last review.")
     if kind.id == "audit-period" and out["to"] < out["from"]:
         raise fail(422, "bad_range", "The period ends before it starts.")
     return out

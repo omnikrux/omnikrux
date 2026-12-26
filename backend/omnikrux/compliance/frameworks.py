@@ -285,6 +285,10 @@ async def remove(framework_id: str, request: Request) -> Response:
 
         async def work() -> None:
             async with guard("frameworks"):
+                if await session.get(Framework, fw.id, populate_existing=True) is None:
+                    raise fail(
+                        404, "not_found", "That framework doesn't exist."
+                    )  # removed meanwhile
                 await session.execute(
                     delete(FrameworkItem).where(FrameworkItem.framework_id == fw.id)
                 )

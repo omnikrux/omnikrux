@@ -243,7 +243,7 @@ describe("The process", () => {
     go("#/compliance");
     show();
     fireEvent.click(await last("Audit records kept long enough"));
-    fireEvent.click(screen.getAllByRole("button", { name: "Accept as a risk" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Accept as a risk: Audit records kept long enough/ })[0]);
     const form = screen.getByRole("form", { name: "Accept as a risk" });
     fireEvent.change(form.querySelector("textarea")!, { target: { value: "Legal keeps a copy." } });
     fireEvent.change(await within(form).findByRole("combobox"), { target: { value: "u-cy" } });
@@ -418,6 +418,18 @@ describe("ISMS core", () => {
     await screen.findByText("Saved.");
     expect(puts[1]).toEqual({ version: "v2", title: "Mine" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Risk")));
+  });
+  it("a supplier whose next review is before the last review is not sent", () => {
+    const kind = { id: "supplier", title: "Supplier register", hint: "", controls: [], fields: [{ name: "title", label: "Supplier", type: "text", required: true }, { name: "reviewed", label: "Last reviewed", type: "date" }, { name: "review_due", label: "Next review", type: "date" }] } as never;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} /></QueryClientProvider>);
+    fireEvent.change(screen.getByLabelText("Supplier"), { target: { value: "Acme" } });
+    fireEvent.change(screen.getByLabelText("Last reviewed"), { target: { value: "2030-01-10" } });
+    fireEvent.change(screen.getByLabelText("Next review"), { target: { value: "2030-01-02" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Add to Supplier register" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/can't be before the last review/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
   it("a record deleted by someone else keeps the typed text on screen and cannot be saved", () => {
     const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
@@ -1019,6 +1031,7 @@ describe("X113 logic", () => {
     expect(dueGroup("2099-01-01", "2026-12-22")).toBe("later");
     expect(dueGroup(new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10))).toBe("soon");
     expect(since("2026-12-17")).toMatch(/^Overdue since .*17/);
+    expect(since("2019-12-17")).toMatch(/2019/); // another year says the year
   });
 
   it("calls an accepted risk Accepted with its end date, never Not checked", async () => {
@@ -1171,7 +1184,7 @@ describe("Own frameworks", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Remove framework" }));
     expect(calls.some(c => c.method === "DELETE")).toBe(false);
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Remove it", hidden: true })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Remove", hidden: true })); });
     expect(calls.find(c => c.method === "DELETE")?.url).toContain("/api/compliance/frameworks/f-1");
   });
 });

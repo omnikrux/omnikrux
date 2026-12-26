@@ -93,3 +93,30 @@ async def test_oncall_now_an_override_wins_and_a_day_off_is_away(cal):
     assert gone.status_code == 200, gone.text
     assert (await cal.client.delete(f"{API}/oncall/{over.json()[0]['id']}")).status_code == 204
     assert (await cal.client.get("/internal/oncall")).json()["primary"] is None
+
+
+def test_an_overlap_with_the_same_stamp_goes_to_the_later_shift():
+    from datetime import UTC, datetime, timedelta
+
+    from omnikrux.calendar.evidence import on_now
+    from omnikrux.calendar.hub_share import on_call_pieces
+    from omnikrux.calendar.models import Shift
+
+    t0 = datetime(2026, 12, 1, tzinfo=UTC)
+    stamp = datetime(2026, 11, 30, tzinfo=UTC)
+
+    def shift(name, lo, hi):
+        return Shift(
+            id=name, name=name, person_id=name, role="primary", added_at=stamp,
+            starts_at=(t0 + timedelta(hours=lo)).replace(tzinfo=None),
+            ends_at=(t0 + timedelta(hours=hi)).replace(tzinfo=None),
+        )  # fmt: skip
+
+    a, b = shift("A", 0, 25), shift("B", 24, 49)
+    at = t0 + timedelta(hours=24.5)
+    assert on_now([a, b], [], at)["name"] == on_now([b, a], [], at)["name"] == "B"
+    for order in ([a, b], [b, a]):
+        pieces = {
+            w.name: (lo, hi) for w, lo, hi in on_call_pieces(order, t0, t0 + timedelta(hours=49))
+        }
+        assert pieces["B"][0] == t0 + timedelta(hours=24)

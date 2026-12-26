@@ -1187,13 +1187,22 @@ async def save_draft(
     account = await account_of(request, account_id)
     address = account["address"]
     # the list is only needed to pick another address or to know every own address of a reply
-    list_ = (
-        await senders.listed(state, account_id, account["provider"], address, account["name"])
-        if fields.from_address or mode != "new"
-        else [{"address": address, "name": account["name"]}]
-    )
+    other = bool(fields.from_address) and fields.from_address.lower() != address.lower()
+    list_ = [{"address": address, "name": account["name"]}]
+    if other or mode != "new":
+        try:  # a picked address is checked for real: a slow Google must not say "not yours"
+            list_ = await senders.listed(
+                state, account_id, account["provider"], address, account["name"], soft=not other
+            )
+        except ProviderError:
+            raise fail(
+                503,
+                "provider_down",
+                "Google is not answering, so the address could not be checked. "
+                "The draft is saved on the next try.",
+            ) from None
     used, used_name = address, ""
-    if fields.from_address and fields.from_address.lower() != address.lower():
+    if other:
         found = next(
             (s for s in list_ if s["address"].lower() == fields.from_address.lower()), None
         )

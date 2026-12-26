@@ -125,6 +125,8 @@ class FakeGmail:
         return run()
 
     async def send_as(self, request):
+        if getattr(self, "send_as_down", False):
+            return web.Response(status=503)
         return web.json_response({"sendAs": self.aliases})
 
     async def list_labels(self, request):

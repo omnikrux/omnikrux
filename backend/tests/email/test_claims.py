@@ -132,3 +132,29 @@ async def test_a_token_made_by_a_person_stands_for_that_person(shared):
     )
     rows = (await shared.get("/api/email/conversations", headers={HEADER: token.encode()})).json()
     assert rows["conversations"][0]["claim"]["mine"] is True
+
+
+async def _claims_after_the_mail_leaves(shared, age_days):
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from omnikrux.email.models import ClaimRow
+
+    await shared.put(URL, json={}, headers=ANA)
+    async with shared.email.state.sessionmaker() as session, session.begin():
+        claim = await session.scalar(select(ClaimRow))
+        claim.at -= timedelta(days=age_days)
+    (mid,) = shared.graph.messages
+    shared.graph.delete(mid)
+    await shared.email.state.sync.sync_account("acc_1")
+    async with shared.email.state.sessionmaker() as session:
+        return list(await session.scalars(select(ClaimRow)))
+
+
+async def test_a_fresh_claim_survives_when_its_mail_leaves_the_inbox(shared):
+    assert len(await _claims_after_the_mail_leaves(shared, 0)) == 1  # snoozed or archived
+
+
+async def test_a_claim_older_than_90_days_without_a_mail_is_dropped(shared):
+    assert not await _claims_after_the_mail_leaves(shared, 91)

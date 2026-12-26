@@ -161,3 +161,20 @@ async def test_the_public_port_and_a_missing_join_key_never_reach_open_link(cal)
     async with httpx.AsyncClient(base_url=cal.base) as bare:
         got = await bare.post(OPEN, json={"digest": "0" * 64, "kind": "feed"})
     assert got.status_code in (401, 403)
+
+
+async def test_a_token_can_neither_make_nor_remove_a_link(cal):
+    from tests.calendar.test_time_off import machine
+
+    mine = (await make(cal, kind="feed", parts=["tasks"])).json()
+    for role, body in (
+        ("viewer", {"kind": "feed", "parts": ["tasks"]}),
+        ("admin", {"kind": "board", "title": "Board", "days": 7}),
+    ):
+        got = await cal.client.post(API, json=body, headers=machine("token", "u-ada", role))
+        assert got.status_code == 403 and got.json()["detail"]["code"] == "people_only"
+    gone = await cal.client.delete(
+        f"{API}/{mine['id']}", headers=machine("token", "u-ada", "viewer")
+    )
+    assert gone.status_code == 403
+    assert len(await rows(cal)) == 1
