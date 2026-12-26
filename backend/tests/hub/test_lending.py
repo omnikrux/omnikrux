@@ -159,7 +159,9 @@ def test_accounts_for_lists_missing(hub):
         "needs": ["mail.send"],
         "missing": ["calendar"],
         "mine": False,
+        "people": for_calendar[0]["people"],  # the ones who say they have this account (#467)
     }
+    assert len(for_calendar[0]["people"]) == 1
     for_email = hub.internal("GET", "/internal/accounts?app=email").json()["accounts"]
     assert [a["id"] for a in for_email] == [google]
     assert for_email[0]["missing"] == ["mail.read"]

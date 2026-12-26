@@ -44,8 +44,8 @@ CALLBACKS = ("/auth/callback", "/api/hub/signin/callback", "/api/hub/oauth/callb
 
 
 class HideCallback(logging.Filter):
-    """The ChatGPT sign-in's callback and the sign-in callbacks carry a one-use code in their query, and the audit log's
-    filters name people: the access log keeps neither."""
+    """Sign-in callbacks carry a one-use code in their query, and the audit log's filters name people:
+    the access log keeps neither."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args

@@ -282,6 +282,7 @@ describe("Read tokens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create read token" }));
     const apps = within(screen.getByRole("group", { name: "Apps it reads" })).getAllByRole("checkbox").map(b => b.closest("label")!.textContent);
     expect(apps).toEqual(["Monitoring", "Security"]); // no Email, no Kubernetes
+    expect(screen.getByText("Pick at least one app.")).toBeTruthy();
   });
 
   it("shows the secret once with an example that does not hold it", async () => {

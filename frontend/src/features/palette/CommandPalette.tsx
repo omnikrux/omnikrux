@@ -325,7 +325,7 @@ export function CommandPalette({
             );
           })}
           {noReader && taskWords && <p className={s.empty} role="alert">The date reader did not load, so the task is saved without a date. Close the search box and try again to add one.</p>}
-          {problem && <p className={s.empty} role="alert">{problem}</p>}
+          {problem && <p className={`${s.empty} ${s.bad}`} role="alert">{problem}</p>}
           {saved && <p className={s.empty} role="status">Task added. <a href={`#/calendar/task/${encodeURIComponent(saved.id)}`} onClick={onClose}>Open it</a></p>}
           {!saved && query === "" && taskOk && <p className={s.empty}>{`Add a task: ${TASK_EXAMPLE}`}</p>}
           {across.reading && <p className={s.empty}>Asking the other apps…</p>}
@@ -341,6 +341,7 @@ export function CommandPalette({
           <span><span className={k.k}>↑</span><span className={k.k}>↓</span> choose</span>
           <span><span className={k.k}>Enter</span> {kindsOnly ? "jump" : "run"}</span>
           {suggestion && <span><span className={k.k}>Tab</span> complete</span>}
+          {quick && <span><span className={k.k}>Tab</span> keep the words, no date</span>}
           {mode === "all" && !kindsOnly && !placesOnly && <span><span className={k.k}>{capsOf("kinds")[0]}</span> kinds only</span>}
           {capped && <span className={s.more}>{`Showing ${MAX_RESULTS} of ${total}. Type to narrow.`}</span>}
         </div>

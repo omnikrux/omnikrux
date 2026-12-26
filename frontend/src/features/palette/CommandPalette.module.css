@@ -164,6 +164,8 @@
   color: var(--ink-2);
 }
 
+.bad { color: var(--bad); }
+
 /* ---------- the keys ---------- */
 .foot {
   flex: none;

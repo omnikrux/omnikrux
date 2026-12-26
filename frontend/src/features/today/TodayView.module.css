@@ -58,3 +58,5 @@
 @media (prefers-reduced-motion: no-preference) { .bar i { transition: width .3s ease; } }
 
 @media (max-width: 720px) { .row { grid-template-columns: minmax(0, 1fr) auto; } .row .end { grid-column: 1 / -1; } }
+/* A thumb needs about 40 px: every button and link on the page, on a phone. */
+@media (max-width: 600px) { .page :is(button, .more, .link, .end a) { min-height: 40px; } }
