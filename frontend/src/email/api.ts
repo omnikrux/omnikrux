@@ -74,7 +74,7 @@ const query = (params: Record<string, string | string[] | undefined>) => {
 };
 
 export interface ListQuery { view: "inbox" | "drafts" | "snoozed" | "flagged"; account?: string; folder?: string; filter: "all" | "unread" | "flagged"; before?: string }
-export interface Draft { account_id: string; mode: "new" | "reply" | "reply_all" | "forward"; reply_to?: string; to: string; cc: string; bcc: string; subject: string; body: string; draft_id?: string; files: File[]; keep?: string[] }
+export interface Draft { account_id: string; mode: "new" | "reply" | "reply_all" | "forward"; reply_to?: string; to: string; cc: string; bcc: string; subject: string; body: string; draft_id?: string; files: File[]; keep?: string[]; from_address?: string }
 
 export const api = {
   accounts: () => call<{ accounts: MailAccount[]; attachment_limit?: number }>("GET", "/accounts"),
@@ -96,6 +96,7 @@ export const api = {
     form.set("account_id", d.account_id); form.set("mode", d.mode);
     if (d.reply_to) form.set("reply_to", d.reply_to);
     if (d.draft_id) form.set("draft_id", d.draft_id);
+    if (d.from_address) form.set("from_address", d.from_address);
     form.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);  // the quote shows the reader's own time
     for (const k of ["to", "cc", "bcc", "subject", "body"] as const) form.set(k, d[k]);
     for (const f of d.files) form.append("files", f);
@@ -109,6 +110,8 @@ export const api = {
     await call<void>("POST", "/send", { account_id, draft_id, thread_id }, (h) => { kept = h.get("X-Sent-Copy") !== "missing"; });
     return kept;
   },
+  senders: (account: string) => call<{ senders: { address: string; name: string }[]; editable: boolean; version: string }>("GET", `/senders/${enc(account)}`),
+  setSenders: (account: string, senders: { address: string; name: string }[], version?: string) => call<{ senders: { address: string; name: string }[]; editable: boolean; version: string }>("PUT", `/senders/${enc(account)}`, { senders, version }),
   signature: (account: string) => call<{ text: string; version: string }>("GET", `/signatures/${enc(account)}`),
   setSignature: (account: string, text: string, version?: string) => call<{ text: string; version: string }>("PUT", `/signatures/${enc(account)}`, { text, version }),
   templates: () => call<{ templates: Template[] }>("GET", "/templates"),

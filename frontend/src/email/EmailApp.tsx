@@ -413,6 +413,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       // shortcut: Reply goes to the From address, not Reply-To; return reply_to from read_message and use it here.
       account_id: c.account_id, mode, reply_to: message.message_id, replyName: mine ? message.to[0] ?? message.from_addr : message.from_name || message.from_addr, thread_id: mode === "forward" ? undefined : c.thread_id,
       to: mode === "forward" ? "" : mine ? message.to.join(", ") : message.from_addr, cc: mode === "reply_all" ? others.join(", ") : "",
+      sentTo: mode === "forward" || mine ? undefined : [...message.to, ...message.cc],
       subject: prefix(mode === "forward" ? "Fwd:" : "Re:", subject),
       forwarded: mode === "forward" ? message.attachments.map((f) => f.filename) : undefined,
       quote: { who: mine ? message.to[0] ?? message.from_addr : message.from_name || message.from_addr, at: message.sent_at, text: message.text ?? "" },

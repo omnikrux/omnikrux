@@ -17,6 +17,20 @@ function open(onDone = vi.fn(), onSending = vi.fn()) {
 }
 
 describe("Compose", () => {
+  it("a mailbox with other addresses offers them, and the chosen one is saved with the draft", async () => {
+    const fake = installFakeEmailApi({ senders: [{ address: "ops@northwind.example.com", name: "" }, { address: "help@northwind.example.com", name: "Help" }] });
+    render(<Compose init={{ account_id: "acc_1", mode: "new", to: "a@x.test", subject: "Hi", body: "Hello" }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText("Send as"), { target: { value: "help@northwind.example.com" } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello again" } });
+    await waitFor(() => expect(fake.calls.some((c) => c.path === "/drafts" && (c.body as { from_address?: string }).from_address === "help@northwind.example.com")).toBe(true), { timeout: 4000 });
+  });
+
+  it("a reply to a mail sent to another address of the mailbox starts from that address", async () => {
+    installFakeEmailApi({ senders: [{ address: "ops@northwind.example.com", name: "" }, { address: "help@northwind.example.com", name: "" }] });
+    render(<Compose init={{ account_id: "acc_1", mode: "reply", to: "a@x.test", subject: "Re: Hi", sentTo: ["Help@northwind.example.com"] }} accounts={[account()]} templates={[]} onClose={() => {}} onDone={vi.fn()} onSending={vi.fn()} />);
+    await waitFor(() => expect((screen.getByLabelText("Send as") as HTMLSelectElement).value).toBe("help@northwind.example.com"));
+  });
+
   it("a template goes in at the cursor", async () => {
     open();
     const area = screen.getByLabelText("Message") as HTMLTextAreaElement;

@@ -53,3 +53,19 @@ it("a templates list that cannot load says so and can be retried", async () => {
   expect((await screen.findByText("Could not load your templates.")).getAttribute("role")).toBe("alert");
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });
+
+it("a mailbox's send-from addresses can be added and saved", async () => {
+  const puts: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT" && url.includes("/senders/")) puts.push(JSON.parse(String(init.body)));
+    const body = url.endsWith("/accounts") ? { accounts: [{ id: "acc_1", provider: "imap", address: "ops@x.test", name: "ops", state: "connected", needs: [], missing: [], mine: true }] }
+      : url.includes("/senders/") ? { senders: [{ address: "ops@x.test", name: "" }], editable: true, version: "v1" }
+      : url.endsWith("/templates") ? { templates: [] } : { text: "", version: "s1" };
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) } as Response;
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><EmailSettings /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Add an address" }));
+  fireEvent.change(screen.getByLabelText("Address 1"), { target: { value: "help@x.test" } });
+  fireEvent.click(screen.getByRole("button", { name: /Save send-from addresses/ }));
+  await waitFor(() => expect(puts).toEqual([{ senders: [{ address: "help@x.test", name: "" }], version: "v1" }]));
+}, 20000);
