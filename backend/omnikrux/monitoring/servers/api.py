@@ -1,9 +1,11 @@
 """The plain server routes (M26): read with Viewer, write with Operator (`roles.py`). The key a
 server sends is shown once, in the answers to "add" and "new key", and kept only as its digest."""
 
+import ipaddress
 import json
 from datetime import datetime
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -120,6 +122,19 @@ async def _audited(request, action, name, details, change):
     return done
 
 
+def usable(address: str) -> bool:
+    """The program's own rule (hub/server_report.py has the same): https, or http when local."""
+    parts = urlsplit(address)
+    if parts.scheme == "https":
+        return True
+    host = parts.hostname or ""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
+    return ip.is_private or ip.is_loopback
+
+
 async def _commands(request: Request) -> list[str]:
     """The two commands that install the program. 409 in plain words when the hub cannot take
     reports or has no public address."""
@@ -138,6 +153,10 @@ async def _commands(request: Request) -> list[str]:
     if not answer.get("saved"):
         raise _fail(409, "no_public_address", "Set the public address first, in Settings")
     base = answer["address"].rstrip("/")
+    if not usable(base):
+        raise _fail(
+            409, "https_needed", "Servers need an https public address, or a local one, in Settings"
+        )
     return [
         f"curl -fsSL {base}/server/install.sh -o omnikrux-server.sh",
         "sudo sh omnikrux-server.sh",

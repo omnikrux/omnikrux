@@ -254,6 +254,23 @@ def test_an_odd_saved_address_never_reaches_the_script(hub, address):
     assert hub.get("/server/install.sh").status_code == 409
 
 
+def test_a_public_plain_http_address_gets_no_installer(hub):
+    from omnikrux.hub.address import save_address
+
+    hub.run(save_address(hub.app.state.sessionmaker, "http://omni.example.com"))
+    hub.cookies.clear()
+    refused = hub.get("/server/install.sh")
+    assert refused.status_code == 409 and "https" in refused.text
+    hub.run(save_address(hub.app.state.sessionmaker, "http://192.168.1.5:9998"))
+    assert hub.get("/server/install.sh").status_code == 200
+
+
+def test_running_the_installer_again_asks_for_a_new_key_and_enter_keeps_the_old():
+    script = (PROGRAM / "install.sh").read_text(encoding="utf-8")
+    assert "press Enter to keep the one it has" in script
+    assert "KEEP=1" in script.split("press Enter to keep")[1]  # kept only after asking
+
+
 def test_the_unit_is_hardened_and_runs_as_its_own_user():
     script = (PROGRAM / "install.sh").read_text(encoding="utf-8")
     for line in (
@@ -270,3 +287,4 @@ def test_the_unit_is_hardened_and_runs_as_its_own_user():
     ):
         assert line in script
     assert "OMNIKRUX_KEY" in script and "stty -echo" in script and "--max-redirs 0" in script
+    assert "text=True" not in SOURCE.read_text(encoding="utf-8")  # Python 3.6 has no text=

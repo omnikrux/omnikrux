@@ -192,7 +192,7 @@ def failed_services():
         done = subprocess.run(
             ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
-            text=True, check=False,
+            universal_newlines=True, check=False,  # noqa: UP021, text= is Python 3.7
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         return []

@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from omnikrux.appkit import HubUnreachable
 from omnikrux.monitoring.hub_share import ServerReport, server_report
 from omnikrux.monitoring.incidents.store import IncidentSettings
+from omnikrux.monitoring.incidents.watch import over
 from omnikrux.monitoring.models import ServerSampleRow
 from omnikrux.monitoring.quiet import Ask, quiet_answer
 from omnikrux.monitoring.servers.store import MINUTE, TEN, clean
@@ -136,6 +137,8 @@ async def test_names_are_unique_ignoring_case_and_there_are_at_most_100(monitori
     services = app.state.monitoring
     await add(services)
     assert await add(services, name="SHOP-1", key="k2") == "name_taken"
+    await add(services, name="Ölbox", key="k4")
+    assert await add(services, name="ölbox", key="k5") == "name_taken"  # not only ASCII
     for i in range(99):
         await add(services, name=f"s{i}", key=f"key{i}")
     assert await add(services, name="one more", key="k3") == "too_many"
@@ -263,6 +266,11 @@ async def test_limits_can_be_turned_off(monitoring_app):
         (None, 409, "Update the hub first"),
         (FakeHub({"address": ADDRESS, "saved": True, "ping": True}), 409, "Update the hub first"),
         (FakeHub({"address": ADDRESS, "saved": False, "servers": True}), 409, "Set the public"),
+        (
+            FakeHub({"address": "http://omni.example.com", "saved": True, "servers": True}),
+            409,
+            "Servers need an https",
+        ),
     ],
 )
 async def test_no_server_without_a_hub_that_takes_reports(monitoring_app, hub, status, message):
@@ -393,6 +401,14 @@ async def test_in_a_quiet_window_nothing_opens_and_its_end_lets_it_open(monitori
     await minutes(services, w, 20, 21, lambda m: full(95))
     [incident] = await opened(services)
     assert incident.title.startswith("Disk / on shop-1 is 95% full")
+
+
+def test_a_gap_in_the_samples_judges_nothing():
+    def run(minutes):
+        return [SimpleNamespace(at=after(m), cpu=95.0) for m in minutes]
+
+    assert over(run(range(11)), "cpu", 90, after(10)) == ("firing", 95.0)
+    assert over(run([0, 1, 2, 7, 8, 9, 10]), "cpu", 90, after(10)) == (None, None)
 
 
 async def test_a_paused_server_opens_nothing_and_its_incidents_close(monitoring_app):

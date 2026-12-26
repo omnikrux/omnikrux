@@ -154,12 +154,9 @@ class ServerStore:
             return await session.get(ServerRow, id)
 
     async def _taken(self, session: AsyncSession, name: str, id: str | None) -> bool:
-        found = await session.scalar(
-            select(ServerRow.id).where(
-                func.lower(ServerRow.name) == name.casefold(), ServerRow.id != (id or "")
-            )
-        )
-        return found is not None
+        # in Python: SQLite's lower() changes only ASCII letters
+        names = await session.scalars(select(ServerRow.name).where(ServerRow.id != (id or "")))
+        return any(n.casefold() == name.casefold() for n in names)
 
     async def add(self, values: dict, digest: str, at: datetime) -> ServerRow | str:
         """The new row, or why not: "too_many" or "name_taken"."""

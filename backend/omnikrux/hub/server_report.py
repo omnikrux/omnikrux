@@ -3,10 +3,12 @@ its key in `Authorization: Bearer`, never in the address. No sign-in. The hub ch
 shape, the size and the JSON, turns the key into its digest and passes digest and body to
 Monitoring, which cleans every value again. The key is never kept, logged or sent on."""
 
+import ipaddress
 import json
 import re
 import shlex
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request, Response
 
@@ -22,6 +24,7 @@ PROGRAM = Path(__file__).parent / "server_program"
 # space, quote, `$` or `%`. `checked()` in address.py already keeps only scheme, host and port.
 SAFE_ADDRESS = re.compile(r"https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?")
 MOST_BYTES = 64 * 1024
+HTTPS_NEEDED = "Servers need an https public address (plain http only for a local one). Change it in OmniKrux Settings."
 WRONG_KEY = "This key is not known. Make a new key in OmniKrux and install again."
 
 
@@ -72,12 +75,27 @@ async def program() -> Response:
     return _text((PROGRAM / "omnikrux-server.py").read_text(encoding="utf-8"), 200)
 
 
+def usable(address: str) -> bool:
+    """The program's own rule: https, or plain http only for a local address."""
+    parts = urlsplit(address)
+    if parts.scheme == "https":
+        return True
+    host = parts.hostname or ""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
+    return ip.is_private or ip.is_loopback
+
+
 @router.get("/server/install.sh", include_in_schema=False)
 async def installer(request: Request) -> Response:
     """The installer with this hub's saved public address written in: never a guessed one."""
     address = (await saved_address(request.app.state.sessionmaker) or "").rstrip("/")
     if not SAFE_ADDRESS.fullmatch(address):
         return _text("Set the public address first, in OmniKrux Settings.\n", 409)
+    if not usable(address):
+        return _text(HTTPS_NEEDED + "\n", 409)
     script = (PROGRAM / "install.sh").read_text(encoding="utf-8")
     return _text(
         script.replace("ADDRESS=__OMNIKRUX_ADDRESS__", "ADDRESS=" + shlex.quote(address), 1), 200

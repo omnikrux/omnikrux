@@ -48,19 +48,25 @@ esac
 command -v curl >/dev/null 2>&1 || fail "This needs curl. Nothing was changed."
 
 KEY=${OMNIKRUX_KEY:-}
-KEEP=
-if [ -z "$KEY" ] && [ -s "$ETC/key" ]; then
-    KEEP=1
-    echo "Updating the program. The key stays."
-fi
-if [ -z "$KEY" ] && [ -z "$KEEP" ]; then
-    { [ -r /dev/tty ] && [ -w /dev/tty ]; } || fail "Run this in a terminal to give the key."
-    printf 'Paste the key OmniKrux showed you (it stays hidden), then press Enter: ' >/dev/tty
+HAVE=
+[ -s "$ETC/key" ] && HAVE=1
+if [ -z "$KEY" ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+    if [ -n "$HAVE" ]; then
+        printf 'Paste a new key from OmniKrux, or press Enter to keep the one it has (it stays hidden): ' >/dev/tty
+    else
+        printf 'Paste the key OmniKrux showed you (it stays hidden), then press Enter: ' >/dev/tty
+    fi
     trap 'stty echo </dev/tty 2>/dev/null || true' EXIT INT TERM
     stty -echo </dev/tty
     IFS= read -r KEY </dev/tty || true
     stty echo </dev/tty
     echo >/dev/tty
+fi
+KEEP=
+if [ -z "$KEY" ]; then
+    [ -n "$HAVE" ] || fail "Run this in a terminal and give the key. Nothing was changed."
+    KEEP=1
+    echo "Updating the program. The key stays."
 fi
 if [ -z "$KEEP" ]; then
     case "$KEY" in

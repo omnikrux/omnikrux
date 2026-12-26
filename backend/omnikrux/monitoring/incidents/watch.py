@@ -14,6 +14,7 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
@@ -49,6 +50,7 @@ AUTO_GONE_SERVER = "Closed by itself: the server was deleted or paused, or the l
 ASK_HUB_EVERY = timedelta(minutes=1)  # servers report through the hub: judged only while it answers
 OVER = timedelta(minutes=10)  # a server's number this long over its limit opens, under it closes
 FRESH = timedelta(minutes=3)  # a newer sample than this, or the server's numbers are not judged
+HOLE = timedelta(seconds=150)  # two samples further apart: a gap (as the history draws it)
 SAYS = {
     "memory": "Memory on {name} is {v:.0f}% used (limit {limit}%)",
     "cpu": "Processor on {name} is {v:.0f}% busy (limit {limit}%)",
@@ -62,8 +64,10 @@ def over(samples: list, kind: str, limit: float, at: datetime) -> tuple[str | No
     before = [s for s in samples if utc(s.at) <= at - OVER]  # type: ignore[operator]
     if not before or at - utc(samples[-1].at) > FRESH:  # type: ignore[operator]
         return None, None
-    values = [getattr(s, kind) for s in [before[-1], *samples[len(before) :]]]
-    if None in values:
+    run = [before[-1], *samples[len(before) :]]
+    values = [getattr(s, kind) for s in run]
+    holes = any(utc(b.at) - utc(a.at) > HOLE for a, b in pairwise(run))  # type: ignore[operator]
+    if None in values or holes:
         return None, None
     seen = "firing" if min(values) >= limit else "ok" if max(values) < limit else None
     return seen, values[-1]
