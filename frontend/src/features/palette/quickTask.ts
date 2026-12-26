@@ -1,12 +1,12 @@
 // "task call bank fri": the words after `task`, split into a title and an optional date.
 // The date reader is the Calendar picker's own, loaded only when somebody types `task `.
-import type * as When from "../../calendar/picker/when";
+import type * as When from "../../design/when";
 
 export type WhenReader = typeof When;
 export const TASK_WORDS = /^\s*task\s+(\S[\s\S]*)$/i;
 export const TASK_TITLE_MAX = 200; // what the task form allows
 export const TASK_EXAMPLE = "task call bank fri";
-export const loadWhen = (): Promise<WhenReader> => import("../../calendar/picker/when");
+export const loadWhen = (): Promise<WhenReader> => import("../../design/when");
 
 export interface QuickTask { title: string; due: string | null; label: string }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import * as when from "../../calendar/picker/when";
+import * as when from "../../design/when";
 import { readTask } from "./quickTask";
 
 const NOW = new Date(2026, 11, 26, 0, 5); // Saturday 26 December, just after midnight

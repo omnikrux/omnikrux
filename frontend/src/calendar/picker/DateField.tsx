@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { zonedParts } from "../time";
 import styles from "./Picker.module.css";
-import { DAY_NAMES, MONTH_NAMES, addDays, addMinutes, clockValue, label, lengthText, parseWhen, readValue, sameDay, startOfDay, wall, writeValue, type Mode, type Wall } from "./when";
+import { DAY_NAMES, MONTH_NAMES, addDays, addMinutes, clockValue, label, lengthText, parseWhen, readValue, sameDay, startOfDay, wall, writeValue, type Mode, type Wall } from "../../design/when";
 
 type Props = {
   id: string;
