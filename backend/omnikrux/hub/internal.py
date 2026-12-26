@@ -426,6 +426,7 @@ RELAY_ALLOWED = {
         "evidence": ("compliance",),
         "oncall": ("monitoring",),
         "windows": ("monitoring",),  # M24: quiet maintenance windows, names and times only
+        "managed-dates": ("monitoring",),  # X231: a certificate's end date, as a key date
     },
     # M24: may this person keep things quiet, and which names does Monitoring know
     "monitoring": {"evidence": ("compliance",), "quiet": ("calendar",)},

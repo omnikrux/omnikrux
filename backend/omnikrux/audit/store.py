@@ -146,6 +146,7 @@ Action = Literal[
     "calendar_key_date_add",
     "calendar_key_date_change",
     "calendar_key_date_remove",
+    "calendar_key_date_sync",
     "calendar_task_change",
     "calendar_task_move",
     "calendar_task_remove",

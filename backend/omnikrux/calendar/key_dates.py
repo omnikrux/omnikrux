@@ -6,18 +6,19 @@ stops it. Amounts and notes never go into audit records."""
 
 import logging
 from datetime import date, datetime, timedelta
+from datetime import date as Day
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from omnikrux import team
-from omnikrux.audit.store import AuditUnavailable
+from omnikrux.audit.store import AuditUnavailable, no_audit_message
 from omnikrux.calendar.audit import begin_as, run_audited
 from omnikrux.calendar.columns import done_key, first_key
 from omnikrux.calendar.models import KeyDate, KeyDateRun, Reminder, Task, now
@@ -32,6 +33,8 @@ internal = APIRouter(prefix="/internal")
 AHEAD = timedelta(days=14)  # the task is made this long before the last day to act
 DONE_DAYS = 14  # a finished task stays in the owner's work this long
 MOST = 50
+SOURCE = "monitoring"  # the one app the hub lets call /managed-dates (RELAY_ALLOWED), so never from the body
+MOST_MANAGED = 200
 
 
 class KeyDateIn(BaseModel):
@@ -73,6 +76,7 @@ def out(row: KeyDate, task_id: str | None) -> dict:
         "link": row.link,
         "note": row.note,
         "state": row.state,
+        "managed": row.source is not None,  # its name, date and link are kept by another app
         "task": {"id": task_id} if task_id else None,
         "version": row.version,
     }
@@ -212,7 +216,11 @@ async def _fill(state, row: KeyDate, body: KeyDateIn) -> None:
         raise fail(422, "bad_date", "Pick a date between 2000 and 2100.")
     try:
         parts = urlsplit(link)
-        ok = not link or (parts.scheme in ("http", "https") and bool(parts.netloc))
+        ok = (
+            not link
+            or link == row.link
+            or (parts.scheme in ("http", "https") and bool(parts.netloc))
+        )
     except ValueError:  # http://[abc
         ok = False
     if not ok:
@@ -265,6 +273,9 @@ async def change_key_date(
     row = await find(session, key_date_id)
     if body.version is not None and body.version != row.version:
         raise changed()
+    if row.source:  # owner, notice, amount and note are theirs; the rest stays as the app set it
+        kept = {k: getattr(row, k) for k in ("name", "date", "repeats", "link")}
+        body = body.model_copy(update=kept)
     before, was_due = (row.date, row.repeats), last_day(row)
     await _fill(state, row, body)
 
@@ -343,22 +354,26 @@ async def decide(key_date_id: str, body: DecideIn, request: Request, session: Se
     return await _answer(session, row)
 
 
+async def drop(session: AsyncSession, row: KeyDate) -> None:
+    for run in await open_runs(session, key_date_id=row.id):
+        await session.execute(
+            delete(Reminder).where(
+                Reminder.target_kind == "task", Reminder.target_key == run.task_id
+            )
+        )
+        if task := await session.get(Task, run.task_id):
+            await session.delete(task)
+    await session.execute(delete(KeyDateRun).where(KeyDateRun.key_date_id == row.id))
+    await session.delete(row)
+
+
 @router.delete("/key-dates/{key_date_id}", status_code=204)
 async def delete_key_date(key_date_id: str, request: Request, session: Session) -> None:
     """With its open task and that task's reminder; finished tasks stay on the board."""
     row = await find(session, key_date_id)
 
     async def work() -> None:
-        for run in await open_runs(session, key_date_id=row.id):
-            await session.execute(
-                delete(Reminder).where(
-                    Reminder.target_kind == "task", Reminder.target_key == run.task_id
-                )
-            )
-            if task := await session.get(Task, run.task_id):
-                await session.delete(task)
-        await session.execute(delete(KeyDateRun).where(KeyDateRun.key_date_id == row.id))
-        await session.delete(row)
+        await drop(session, row)
 
     try:
         await run_audited(
@@ -366,6 +381,123 @@ async def delete_key_date(key_date_id: str, request: Request, session: Session) 
         )
     except StaleDataError:
         raise changed() from None
+
+
+class ManagedItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(default="", max_length=140)
+    date: Day | None = None  # none: remove it
+    owner_id: str | None = Field(default=None, max_length=64)  # none: keep the owner it has
+    link: str = Field(default="", max_length=200)
+
+
+class ManagedIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[ManagedItem] = Field(max_length=MOST_MANAGED)
+
+
+async def _renew(state, session: AsyncSession, row: KeyDate, item: ManagedItem) -> None:
+    """The date moved: the open task for the old date is closed as renewed, the date moves on."""
+    from omnikrux.calendar.tasks import end_of  # tasks imports this module
+
+    done = await done_key(session)
+    for run in await open_runs(session, key_date_id=row.id):
+        run.settled = True
+        if task := await session.get(Task, run.task_id):
+            task.lane, task.position = done, await end_of(session, done)
+            task.notes = f"Renewed\n{task.notes}".strip()
+            task.updated_at = now()
+            await session.flush()
+            await on_task_changed(state, session, task)
+    # an earlier decision about the new date no longer stands
+    await session.execute(
+        delete(KeyDateRun).where(
+            KeyDateRun.key_date_id == row.id,
+            KeyDateRun.occurrence == item.date,
+            KeyDateRun.settled.is_(True),
+        )
+    )
+    row.date, row.day, row.state = item.date, item.date.day, "active"
+
+
+@internal.post("/managed-dates")
+async def managed_dates(body: ManagedIn, request: Request) -> dict:
+    """X231: Monitoring keeps a certificate's end date here (hub relay, only Monitoring). It
+    makes, moves or removes only the key dates it made itself. A person who calls (Monitoring
+    checks the right on a save) needs Operator in Calendar; Monitoring alone has no person.
+    Answers the `source_id`s that were saved, so a missing one is tried again."""
+    state, who = request.app.state, identity_of(request)
+    if who is not None and (who.kind == "assistant" or not can(who, "calendar", "operator")):
+        raise fail(
+            403,
+            "operator_needed",
+            "Putting a date in Calendar needs the Operator role in Calendar. Ask someone who has it.",
+        )
+    ids = [i.source_id for i in body.items]
+    async with state.sessionmaker() as session:
+        query = select(KeyDate).where(KeyDate.source == SOURCE, KeyDate.source_id.in_(ids))
+        have = {r.source_id: r for r in (await session.scalars(query)).all()}
+        todo = []
+        for item in body.items:
+            row = have.get(item.source_id)
+            if item.date is None:
+                todo.append((item, row))  # nothing there is also done
+            elif not date(2000, 1, 1) <= item.date <= date(2100, 12, 31):
+                continue
+            else:
+                todo.append((item, row))
+        if not todo:
+            return {"saved": [i.source_id for i in body.items if i.date is None]}
+        try:
+            record = await begin_as(
+                state.audit,
+                SOURCE,
+                "calendar_key_date_sync",
+                "key_date",
+                "Certificate dates",
+                {"count": len(todo)},
+            )
+        except AuditUnavailable as exc:
+            raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
+        saved = []
+        try:
+            for item, row in todo:
+                if item.date is None:
+                    if row is not None:
+                        await drop(session, row)
+                elif row is None:
+                    owner_id, owner = await team.resolve(state.hub, item.owner_id)
+                    if not owner_id:
+                        raise fail(422, "no_owner", "Pick who owns this date.")
+                    session.add(
+                        KeyDate(
+                            id=new_id("k"), name=item.name, date=item.date, day=item.date.day,
+                            repeats="never", notice_days=14, owner_id=owner_id, owner=owner,
+                            amount="", link=item.link, note="", state="active",
+                            source=SOURCE, source_id=item.source_id,
+                        )
+                    )  # fmt: skip
+                else:
+                    if item.owner_id and item.owner_id != row.owner_id:
+                        row.owner_id, row.owner = await team.resolve(state.hub, item.owner_id)
+                    if item.date != row.date:
+                        await _renew(state, session, row, item)
+                    row.name, row.link = item.name, item.link
+                    row.updated_at = now()
+                saved.append(item.source_id)
+            await session.commit()
+        except StaleDataError:
+            await session.rollback()
+            await state.audit.finish(record, "failed", "A key date was changed meanwhile.")
+            raise changed() from None
+        except Exception:
+            await session.rollback()
+            await state.audit.finish(record, "failed", "The dates could not be saved.")
+            raise
+    await state.audit.finish(record, "succeeded", None)
+    await run_due(state, state.clock())
+    return {"saved": saved}
 
 
 @internal.get("/hub/work")
