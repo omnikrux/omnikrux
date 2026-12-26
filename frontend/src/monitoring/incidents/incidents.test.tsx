@@ -292,7 +292,11 @@ describe("the On call link", () => {
 describe("the public status page", () => {
   it("an Operator switches an incident on with a public text", async () => {
     const one = inc({ status_page: true, on_status_page: false, public_text: null });
-    const { calls } = setup("operator", { "PUT /api/monitoring/incidents/i1/status-page": () => json({ ...one, on_status_page: true }) }, one);
+    let now = one;
+    const { calls } = setup("operator", {
+      "GET /api/monitoring/incidents/i1": () => json(now),
+      "PUT /api/monitoring/incidents/i1/status-page": () => json((now = { ...one, on_status_page: true, public_text: "Payments are slow." })),
+    }, one);
     const u = userEvent.setup();
     await u.click(await screen.findByLabelText("Show on the status page"));
     expect(screen.getByText("Write what the public reads before you show it.")).toBeTruthy();
@@ -317,6 +321,7 @@ describe("the public status page", () => {
     expect(screen.getByRole("alert").textContent).toContain("Somebody changed this meanwhile");
     expect(box.value).toBe("Payments are slow. We are on it.");
     await u.click(screen.getByRole("button", { name: "Keep mine" }));
+    expect(document.activeElement).toBe(box);
     await u.click(screen.getByRole("button", { name: "Save for the status page" }));
     const sent = calls.filter((c) => c.method === "PUT").map((c) => (c.body as { was_text: string }).was_text);
     expect(sent).toEqual(["Payments are slow.", "Payments are down."]);

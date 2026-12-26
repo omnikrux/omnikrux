@@ -48,6 +48,16 @@ async def test_the_day_counting_began_is_not_missed_time(monitoring_app):
     assert r["measured_percent"] == 100.0  # not the 23 hours before the first look
 
 
+async def test_a_check_made_on_the_first_says_since(monitoring_app):
+    _, app = monitoring_app
+    s = app.state.monitoring
+    c = await made(s)
+    await s.checks.record(c.id, GOOD, t(1, 20))
+    await s.checks.record(c.id, GOOD, t(1, 20, 5))
+    [r] = await s.checks.uptime(JAN, t(3, 0))
+    assert r["since"] == "2027-01-01"  # the hours before 20:00 are not counted, so say it
+
+
 async def test_time_over_midnight_is_shared_between_the_two_days(monitoring_app):
     _, app = monitoring_app
     s = app.state.monitoring

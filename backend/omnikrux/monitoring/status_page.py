@@ -121,7 +121,7 @@ def _window(
     return Window(
         days=n,
         percent=cut(up, up + down) if up + down else None,
-        since=began if began and began > start else None,
+        since=began if began and began >= start else None,
         measured=watched_percent(row, first, mine, start, at),
         planned=planned,
     )

@@ -190,7 +190,10 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
   const [text, setText] = useState(now.text ?? "");
   const [saved, setSaved] = useState(false);
   const changed = now.show !== base.show || now.text !== base.text;
-  const take = () => { setBase(now); setShow(now.show); setText(now.text ?? ""); };
+  const take = () => { setBase(now); setShow(now.show); setText(now.text ?? ""); setSaved(false); };
+  const box = useRef<HTMLTextAreaElement>(null);
+  // The two buttons go away once pressed: focus moves to the words.
+  const settle = (choose: () => void) => { choose(); save.reset(); box.current?.focus(); };
   // Somebody else changed it: show what it says now, unless that would drop what this person changed.
   if (changed && ((show === base.show && text === (base.text ?? "")) || (show === now.show && text === (now.text ?? "")))) take();
   const ok = !show || text.trim().length > 0;
@@ -213,7 +216,7 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
       </label>
       <label className={v.field}>
         <span className={v.label}>What the public reads</span>
-        <textarea className={v.input} rows={3} maxLength={PUBLIC_MAX} value={text} onChange={(e) => { setSaved(false); setText(e.target.value); }} />
+        <textarea ref={box} className={v.input} rows={3} maxLength={PUBLIC_MAX} value={text} onChange={(e) => { setSaved(false); setText(e.target.value); }} />
         <span className={v.hint}>Only this text and when the incident began and ended go into the file. Nothing else about it does.</span>
       </label>
       {!ok && <p className={v.fieldError}>Write what the public reads before you show it.</p>}
@@ -225,8 +228,8 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
             {now.text ? `, and the public text is: “${now.text}”` : ", with no public text"}.
           </p>
           <div className={s.buttons}>
-            <button type="button" className={v.secondary} onClick={() => { take(); save.reset(); }}>Use theirs</button>
-            <button type="button" className={v.secondary} onClick={() => { setBase(now); save.reset(); }}>Keep mine</button>
+            <button type="button" className={v.secondary} onClick={() => settle(take)}>Use theirs</button>
+            <button type="button" className={v.secondary} onClick={() => settle(() => setBase(now))}>Keep mine</button>
           </div>
         </>
       )}

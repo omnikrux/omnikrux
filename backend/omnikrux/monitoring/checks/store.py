@@ -588,7 +588,7 @@ class CheckStore:
                 sum(getattr(d, k) for d in mine) for k in ("up", "down", "planned")
             )
             day = began.get(row.id)
-            since = day if day and first < day <= last else None
+            since = day if day and first <= day <= last else None
             runs, longest = _down_runs(by_check.get(row.id, []), start, min(end, at))
             out.append(
                 {
