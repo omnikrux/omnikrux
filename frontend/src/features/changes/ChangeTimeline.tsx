@@ -46,6 +46,7 @@ function merge(changes: Change[], places: Watched[], since: string, more: boolea
 }
 
 /** What an empty list may claim: "no change" only for places watched the whole window. */
+// shortcut: a removed place is never called quiet, even for a range before its removal; fix when the hub sends the removal time.
 function emptyWords(places: Watched[], since: string): string {
   const unsure = places.filter((p) => p.why === REMOVED || p.gaps.length > 0 || p.blind.length > 0 || Date.parse(p.first) > Date.parse(since)).map((p) => p.name);
   return unsure.length === 0 ? "No change seen in this time." : `No change seen, but OmniKrux cannot tell for all of this time about ${unsure.join(", ")}.`;
