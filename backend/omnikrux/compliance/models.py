@@ -200,3 +200,26 @@ class Reminder(Base):
     __tablename__ = "compliance_reminders"
     key: Mapped[str] = mapped_column(String, primary_key=True)
     sent_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Framework(Base):
+    """A company's own list of requirements (a contract, a law, an insurer), brought in by the
+    person. It points at the library's controls; it never holds a control's state."""
+
+    __tablename__ = "compliance_frameworks"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
+    version: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+
+
+class FrameworkItem(Base):
+    __tablename__ = "compliance_framework_items"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    framework_id: Mapped[str] = mapped_column(String, index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    ref: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String)
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    controls: Mapped[list] = mapped_column(JSON)  # library control ids; empty is "not mapped"
