@@ -527,3 +527,23 @@ async def test_a_hub_without_the_route_never_stops_the_check_and_the_change_wait
     later(t, 10)
     await t.state.watcher.tick()
     assert reports(t, "b")[-1]["watch"]["why"] == "It was removed from OmniKrux."
+
+
+async def test_an_environment_that_held_nothing_for_a_while_starts_a_new_stretch(infra):
+    t = await setup(infra)
+    await t.state.watcher.tick()
+
+    async def hold(state):
+        async with t.state.sessionmaker() as session:
+            (await session.get(Environment, "b")).state = state
+            await session.commit()
+
+    async with t.state.sessionmaker() as session:
+        before = (await session.get(Environment, "b")).state
+    await hold(None)
+    later(t, 5)
+    await t.state.watcher.tick()
+    await hold(before)
+    later(t, 60)
+    await t.state.watcher.tick()
+    assert reports(t, "b")[-1]["watch"]["since"] == (NOW + timedelta(minutes=60)).isoformat()

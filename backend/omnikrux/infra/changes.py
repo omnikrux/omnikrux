@@ -50,6 +50,9 @@ class Changes:
         not. `cut` ones start a new stretch. A removed one is told once."""
         self.sent = {k: at for k, at in self.sent.items() if now - at < KEPT}
         removed = [i for i in self.stretch if i not in existing]
+        for environment_id, (name, _, _) in list(self.stretch.items()):
+            if environment_id in existing and environment_id not in names:  # it holds nothing now
+                self.stretch[environment_id] = (name, "", None)  # the next stretch starts anew
         for environment_id in [*removed, *names]:
             gone = environment_id not in names
             old = self.stretch.get(environment_id)
