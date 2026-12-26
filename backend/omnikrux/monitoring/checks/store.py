@@ -191,7 +191,10 @@ class CheckStore:
             owner = values.get("cert_owner_id")
             if owner != row.cert_owner_id:  # a new owner is sent again; none: the date goes
                 row.cert_date_tried_at = None
-                row.cert_date_sent = None if owner else row.cert_date_sent
+                # "" is held in Calendar, the new owner still to be sent (None: Calendar has nothing)
+                row.cert_date_sent = (
+                    "" if owner and row.cert_date_sent is not None else row.cert_date_sent
+                )
                 row.cert_date_next = _day(row.cert_ends_at) if owner else None
             for name, value in values.items():
                 setattr(row, name, value)
@@ -290,12 +293,13 @@ class CheckStore:
                 row.cert_date_tried_at = at
             return rows
 
-    async def dates_sent(self, saved: dict[str, str | None]) -> None:
-        """Calendar has these days (None: it has none now)."""
+    async def dates_sent(self, saved: dict[str, tuple[str | None, str | None]]) -> None:
+        """Calendar has these days for these owners (None: it has none now). A check whose owner
+        changed while the call ran is left to be sent again."""
         async with self._sessionmaker.begin() as session:
-            for id, day in saved.items():
+            for id, (owner, day) in saved.items():
                 row = await session.get(CheckRow, id)
-                if row is not None:
+                if row is not None and row.cert_owner_id == owner:
                     row.cert_date_sent = day
 
     async def states(self) -> dict[str, CheckRow]:
@@ -369,7 +373,7 @@ class CheckStore:
                 day = _day(ends)
                 if day == row.cert_date_sent:
                     row.cert_date_next = None
-                elif row.cert_date_sent is None or day == _day(row.cert_ends_at):
+                elif not row.cert_date_sent or day == _day(row.cert_ends_at):
                     row.cert_date_next = day  # a new date moves after two looks in a row
             if result.ok or ends is not None:  # a failure before the certificate was read keeps it
                 row.cert_ends_at = ends

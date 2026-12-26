@@ -10,7 +10,7 @@ from datetime import date as Day
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -467,9 +467,15 @@ async def managed_dates(body: ManagedIn, request: Request) -> dict:
                     if row is not None:
                         await drop(session, row)
                 elif row is None:
-                    owner_id, owner = await team.resolve(state.hub, item.owner_id)
-                    if not owner_id:
-                        raise fail(422, "no_owner", "Pick who owns this date.")
+                    if not item.owner_id:  # a person deleted it here: it stays gone
+                        saved.append(item.source_id)
+                        continue
+                    try:
+                        owner_id, owner = await team.resolve(state.hub, item.owner_id)
+                    except HTTPException as exc:
+                        if exc.status_code != 422:
+                            raise
+                        continue  # one gone owner must not hold back the others
                     session.add(
                         KeyDate(
                             id=new_id("k"), name=item.name, date=item.date, day=item.date.day,
@@ -480,7 +486,12 @@ async def managed_dates(body: ManagedIn, request: Request) -> dict:
                     )  # fmt: skip
                 else:
                     if item.owner_id and item.owner_id != row.owner_id:
-                        row.owner_id, row.owner = await team.resolve(state.hub, item.owner_id)
+                        try:
+                            row.owner_id, row.owner = await team.resolve(state.hub, item.owner_id)
+                        except HTTPException as exc:
+                            if exc.status_code != 422:
+                                raise
+                            continue
                     if item.date != row.date:
                         await _renew(state, session, row, item)
                     row.name, row.link = item.name, item.link

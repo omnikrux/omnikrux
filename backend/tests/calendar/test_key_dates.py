@@ -385,6 +385,20 @@ async def test_removing_it_deletes_the_key_date_but_a_finished_task_stays(team):
     assert again.json() == {"saved": ["chk1"]}  # nothing there is also done
 
 
+async def test_one_gone_owner_does_not_hold_back_the_other_dates(team):
+    got = await send(team, cert("bad", owner_id="u-nobody"), cert("good"), person=None)
+    assert got.json() == {"saved": ["good"]}
+    assert [k["name"] for k in await listed(team)] == ["Certificate of shop"]
+
+
+async def test_a_date_a_person_deleted_stays_gone_until_the_owner_is_sent_again(team):
+    await send(team, cert())
+    [made] = await listed(team)
+    assert (await team.client.delete(f"/api/calendar/key-dates/{made['id']}")).status_code == 204
+    got = await send(team, cert(date="2027-12-20", owner_id=None), person=None)
+    assert got.json() == {"saved": ["chk1"]} and await listed(team) == []
+
+
 async def test_monitoring_cannot_touch_a_key_date_a_person_made(team):
     mine = await add(team)
     for item in ({"source_id": mine["id"], "date": None}, cert(mine["id"], date="2030-01-01")):

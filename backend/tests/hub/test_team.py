@@ -9,7 +9,7 @@ def test_the_team_list_is_open_to_a_signed_in_person_and_the_apps_only_read_it_i
     assert got.status_code == 200
     people = got.json()["people"]
     assert people and all(set(p) == {"id", "name"} for p in people)
-    for app in ("compliance", "secops", "calendar"):
+    for app in ("compliance", "secops", "calendar", "monitoring"):
         inside = hub.internal("GET", "/internal/team", app=app)
         assert inside.status_code == 200, app
         assert {p["id"] for p in inside.json()["people"]} == {p["id"] for p in people}

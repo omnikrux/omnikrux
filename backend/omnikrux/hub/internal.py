@@ -96,7 +96,7 @@ async def team(request: Request) -> dict[str, list[dict[str, str | None]]]:
     ("sso", "local" or "break_glass") of everyone not removed. The app checks an owner id against
     this and may match an old typed owner by name or email; it never passes an email on to a
     person who is not an administrator."""
-    if caller(request) not in ("compliance", "secops", "calendar"):
+    if caller(request) not in ("compliance", "secops", "calendar", "monitoring"):
         raise HTTPException(403, {"code": "not_your_app", "message": "This app does not ask this."})
     users = await request.app.state.people.users()
     return {"people": [{k: u[k] for k in ("id", "name", "email", "kind")}

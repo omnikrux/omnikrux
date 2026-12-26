@@ -47,7 +47,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     if (!Number.isInteger(certDays) || certDays < 0 || certDays > 90) return setProblem("Warn about the certificate 0 to 90 days before it ends.");
     if (code !== null && (!Number.isInteger(code) || code < 100 || code > 599)) return setProblem("The answer code is a number from 100 to 599.");
     setProblem(null);
-    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused, instructions_url: guide.trim() || null, through_id: through || null, cert_owner_id: secure && calendar ? certOwner : null };
+    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused, instructions_url: guide.trim() || null, through_id: through || null, cert_owner_id: secure ? certOwner : null };
     const opts = { onSuccess: () => done(), onError: (e: Error) => setProblem(e.message) };
     if (check) change.mutate({ id: check.id, body }, opts); else add.mutate(body, opts);
   };

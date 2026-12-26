@@ -27,7 +27,7 @@ def item(row: CheckRow) -> dict:
         "date": row.cert_date_next,
         "link": LINK,
     }
-    if row.cert_date_sent is None:
+    if not row.cert_date_sent:
         body["owner_id"] = row.cert_owner_id
     return body
 

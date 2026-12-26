@@ -22,7 +22,12 @@ class CalendarHub:
 
     async def call(self, method, path, body=None, *, person=None):
         if path == "/internal/team":
-            return {"people": [{"id": "u-ana", "name": "Ana", "email": "a@x.test"}]}
+            return {
+                "people": [
+                    {"id": "u-ana", "name": "Ana", "email": "a@x.test"},
+                    {"id": "u-ben", "name": "Ben", "email": "b@x.test"},
+                ]
+            }
         assert path == RELAY and method == "POST"
         if not body["items"]:
             self.probes.append(person)
@@ -137,6 +142,39 @@ async def test_taking_the_owner_away_sends_the_removal_and_a_delete_does_too(mon
     await services.check_runner.sync_dates(T0)
     assert (await http.delete(f"{API}/{again['id']}")).status_code == 204
     assert hub.sent[-1] == [{"source_id": again["id"], "date": None}]
+
+
+async def test_a_new_owner_is_sent_and_a_removal_after_it_is_not_lost_when_calendar_is_down(
+    monitoring_app,
+):
+    http, app = monitoring_app
+    services = app.state.monitoring
+    services.hub = hub = CalendarHub()
+    c = (await http.post(API, json=body(cert_owner_id="u-ana"))).json()
+    await services.checks.record(c["id"], seen(ENDS), T0)
+    await services.check_runner.sync_dates(T0)
+    hub.error = HubUnreachable("down")
+    await http.put(f"{API}/{c['id']}", json=body(cert_owner_id="u-ben"))
+    await http.put(f"{API}/{c['id']}", json=body())  # then nobody
+    hub.error = None
+    await services.check_runner.sync_dates(T0 + timedelta(hours=2))
+    assert hub.sent[-1] == [{"source_id": c["id"], "date": None}]
+    # a delete before the first send still asks Calendar to drop what it may hold
+    d = (await http.post(API, json=body(name="Two", cert_owner_id="u-ana"))).json()
+    assert (await http.delete(f"{API}/{d['id']}")).status_code == 204
+    assert hub.sent[-1] == [{"source_id": d["id"], "date": None}]
+
+
+async def test_an_owner_changed_during_a_send_is_sent_again(monitoring_app):
+    http, app = monitoring_app
+    services = app.state.monitoring
+    services.hub = CalendarHub()
+    c = (await http.post(API, json=body(cert_owner_id="u-ana"))).json()
+    await services.checks.record(c["id"], seen(ENDS), T0)
+    await services.checks.dates_sent({c["id"]: ("u-old", DAY)})  # the call carried another owner
+    assert (await services.checks.get(c["id"])).cert_date_sent is None
+    await services.checks.dates_sent({c["id"]: ("u-ana", DAY)})
+    assert (await services.checks.get(c["id"])).cert_date_sent == DAY
 
 
 async def test_a_person_without_the_calendar_right_cannot_turn_it_on_and_nothing_else_can(

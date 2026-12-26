@@ -210,7 +210,10 @@ class CheckRunner:
             if rows:
                 saved = await certdates.send(hub, [certdates.item(r) for r in rows])
                 if saved:
-                    gone = {r.id: r.cert_date_next if r.cert_owner_id else None for r in rows}
+                    gone = {
+                        r.id: (r.cert_owner_id, r.cert_date_next if r.cert_owner_id else None)
+                        for r in rows
+                    }
                     await self._store.dates_sent({i: gone[i] for i in saved if i in gone})
         except Exception:
             log.exception("The certificate dates could not be sent; they are tried again")

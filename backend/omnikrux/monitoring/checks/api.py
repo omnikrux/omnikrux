@@ -207,7 +207,7 @@ def _out(row: CheckRow, admin: bool, at: datetime, names=None, behind=None) -> C
 def _in_calendar(row: CheckRow) -> str | None:
     if row.cert_owner_id is None:
         return None
-    held = row.cert_date_sent is not None
+    held = bool(row.cert_date_sent)
     return "in" if held and row.cert_date_next in (None, row.cert_date_sent) else "waiting"
 
 
@@ -552,7 +552,9 @@ async def delete_check(id: str, request: Request, clear: bool = False) -> None:
         lambda: _store(request).remove(id),
     )
     hub = request.app.state.monitoring.hub
-    if row.cert_date_sent is not None and hub is not None:  # its date goes from Calendar too
+    if (
+        row.cert_owner_id or row.cert_date_sent is not None
+    ) and hub is not None:  # its date goes from Calendar too
         # shortcut: if Calendar is off now the key date stays, and a person can delete it there
         await certdates.send(hub, [{"source_id": id, "date": None}])
 
