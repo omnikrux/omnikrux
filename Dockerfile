@@ -68,7 +68,7 @@ ENV PATH="/usr/local/go/bin:$PATH" GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux
 # build-go-tool REPOSITORY TAG COMMIT PACKAGE NAME LDFLAGS [MODULE@VERSION ...]
 # Clones the tag, refuses any other commit than the pinned one, raises the named libraries when
 # older (never lowers one), builds /out/NAME for $GOARCH and leaves no source or cache behind.
-# In LDFLAGS, @TREE@ is git's clean or dirty and @DATE@ the commit's date.
+# In LDFLAGS, @DATE@ is the commit's date.
 COPY --chmod=755 <<'EOF' /usr/local/bin/build-go-tool
 #!/bin/sh
 set -eu
@@ -99,12 +99,11 @@ done
 [ -z "$raise" ] || go get "$package" $raise
 # Only go.mod and go.sum may differ from the tag. Unmarked, Go adds "+dirty" to the version (cosign prints it).
 git update-index --assume-unchanged go.mod go.sum
-tree=clean
-[ -z "$(git status --porcelain)" ] || tree=dirty
 date=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)
-ldflags=$(printf '%s' "$ldflags" | sed "s/@TREE@/$tree/g; s/@DATE@/$date/g")
+ldflags=$(printf '%s' "$ldflags" | sed "s/@DATE@/$date/g")
 go build -p 4 -trimpath -ldflags "$ldflags" -o "/out/$name" "$package"
 install -Dm644 LICENSE "/out/licenses/$name/LICENSE"
+[ ! -f NOTICE ] || install -Dm644 NOTICE "/out/licenses/$name/NOTICE"
 cd /
 rm -rf /tmp/go
 echo "built $name $tag (raised:${raise:- nothing}) in $(($(date +%s) - started)) s"
@@ -139,7 +138,7 @@ RUN set -eu; \
     install -Dm644 -t /out/charts "$kps" "$loki" "$alloy"
 # The flags of Helm's Makefile.
 RUN GOARCH="$TARGETARCH" build-go-tool helm/helm "v${HELM_VERSION}" "$HELM_COMMIT" ./cmd/helm helm \
-    "-w -s -X helm.sh/helm/v4/internal/version.version=v${HELM_VERSION} -X helm.sh/helm/v4/internal/version.metadata= -X helm.sh/helm/v4/internal/version.gitCommit=${HELM_COMMIT} -X helm.sh/helm/v4/internal/version.gitTreeState=@TREE@" \
+    "-w -s -X helm.sh/helm/v4/internal/version.version=v${HELM_VERSION} -X helm.sh/helm/v4/internal/version.metadata= -X helm.sh/helm/v4/internal/version.gitCommit=${HELM_COMMIT} -X helm.sh/helm/v4/internal/version.gitTreeState=clean" \
     "$GO_XNET"
 
 FROM go-toolchain AS cloud-tools
@@ -157,6 +156,9 @@ ARG TARGETARCH
 ARG TRIVY_VERSION=0.76.2
 ARG TRIVY_COMMIT=3f6334d223b52188324af3b9923b4249cd206652
 ARG COSIGN_VERSION=3.1.6
+# The official build's sums, read by scripts/get-cosign.sh, which signs our releases with it.
+ARG COSIGN_AMD64_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+ARG COSIGN_ARM64_SHA256=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
 ARG COSIGN_COMMIT=252f10a80ba871152a12e5ee324ad1e02c85d079
 # Kyverno CLI 1.19.2 is the last that runs both ClusterPolicy and ValidatingPolicy.
 ARG KYVERNO_VERSION=1.19.2
@@ -169,7 +171,7 @@ RUN set -eu; export GOARCH="$TARGETARCH"; \
         "-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=${TRIVY_VERSION}" \
         "$GO_XNET" "$GO_COMPRESS"; \
     build-go-tool sigstore/cosign "v${COSIGN_VERSION}" "$COSIGN_COMMIT" ./cmd/cosign cosign \
-        "-buildid= -X sigs.k8s.io/release-utils/version.gitVersion=v${COSIGN_VERSION} -X sigs.k8s.io/release-utils/version.gitCommit=${COSIGN_COMMIT} -X sigs.k8s.io/release-utils/version.gitTreeState=@TREE@ -X sigs.k8s.io/release-utils/version.buildDate=@DATE@" \
+        "-buildid= -X sigs.k8s.io/release-utils/version.gitVersion=v${COSIGN_VERSION} -X sigs.k8s.io/release-utils/version.gitCommit=${COSIGN_COMMIT} -X sigs.k8s.io/release-utils/version.gitTreeState=clean -X sigs.k8s.io/release-utils/version.buildDate=@DATE@" \
         "$GO_XNET" "$GO_COMPRESS"; \
     rm -r /out/licenses/cosign
 # Its own layer, so a change here does not rebuild the other two.

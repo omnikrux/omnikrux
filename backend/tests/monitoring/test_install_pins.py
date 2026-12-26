@@ -77,7 +77,7 @@ def test_dockerfile_checks_every_download():
         assert re.fullmatch(r"[0-9a-f]{64}", args[name])
     # Go keeps checking every module against its checksum database, and nothing floats.
     text = (REPO / "Dockerfile").read_text(encoding="utf-8")
-    for banned in ("GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOFLAGS", "GOINSECURE", "@latest"):
+    for banned in ("GOSUMDB", "GONOSUMDB", "GOPRIVATE", "GOFLAGS", "GOINSECURE", "@latest"):
         assert banned not in text
     assert "GOTOOLCHAIN=local" in toolchain
 
