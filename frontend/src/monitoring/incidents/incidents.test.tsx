@@ -226,7 +226,7 @@ describe("opened from Today", () => {
   it("fills the form from the address and sends nothing until Open", async () => {
     const user = userEvent.setup();
     const sent: unknown[] = [];
-    listSetup("operator", "on");
+    listSetup("operator", "off"); // not read or off: the server still gets the choice
     const inner = globalThis.fetch;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       if (init?.method !== "POST") return inner(url, init);

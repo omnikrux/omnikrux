@@ -331,6 +331,7 @@ async def test_back_to_ok_closes_by_itself_and_firing_again_opens_a_new_one(
     await w.tick(t0 + timedelta(minutes=33))
     closed = await services.incidents.get(first.id)
     assert closed.closed_at is not None and closed.holds is None
+    assert (await http.get(f"{API}/{first.id}")).json()["recovered"] is True
     assert await kinds(services, first.id) == [
         "fired",
         "told",
@@ -370,6 +371,7 @@ async def test_a_deleted_rule_writes_a_line_then_closes_after_30_minutes(
     assert (await texts(services, row.id))[-1] == (
         "Closed by itself: the alert rule was deleted and nobody had taken it"
     )
+    assert (await http.get(f"{API}/{row.id}")).json()["recovered"] is False
 
 
 async def test_by_hand_notes_severity_close_and_the_audit(monitoring_app, linked_project):

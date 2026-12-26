@@ -35,7 +35,7 @@ export interface Incident {
   by_hand: boolean;
   /** Where it happens: a "#..." address inside this OmniKrux. */
   link?: string | null;
-  recovered?: boolean;
+ 
   /** Null when it is not known: by hand, the rule is gone, or it can't be checked. */
   firing: boolean | null;
   proof?: Proof | null;

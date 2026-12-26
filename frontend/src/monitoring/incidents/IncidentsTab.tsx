@@ -41,12 +41,12 @@ function NewIncident({ told, draft, done }: { told: boolean; draft: IncidentDraf
   const [title, setTitle] = useState(draft.title ?? "");
   const [severity, setSeverity] = useState<Severity>(draft.severity ?? "critical");
   const [link, setLink] = useState(draft.link ?? "");
-  const [tell, setTell] = useState(true); // the list may not be read yet: `told` decides at sending
+  const [tell, setTell] = useState(true);
   const ok = title.trim().length > 0 && title.length <= 200;
   return (
     <form className={v.form} aria-label="New incident" onSubmit={(e) => {
       e.preventDefault();
-      if (ok && !open.isPending) open.mutate({ title: title.trim(), severity, tell: told && tell, ...(link.trim() && { link: link.trim() }) }, { onSuccess: (d) => done(d.id) });
+      if (ok && !open.isPending) open.mutate({ title: title.trim(), severity, tell, ...(link.trim() && { link: link.trim() }) }, { onSuccess: (d) => done(d.id) });
     }}>
       <h3 className={v.formTitle}>New incident</h3>
       <label className={v.field}>

@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TodayView } from "./TodayView";
 import { hubApp, hubFixture } from "../../test/hubApps";
 import { grantsFixture } from "../../test/grants";
-import { agendaParts, attentionRows, groupByApp, gapsOf, localIso, myWork, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem, type WorkItem } from "./today";
+import { agendaParts, attentionRows, incidentWords, groupByApp, gapsOf, localIso, myWork, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem, type WorkItem } from "./today";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({ id, severity: "warning", label: "Alert", title: `Item ${id}`, detail: null, link: `#/monitoring/alerts/${id}`, at: null, ...over });
 const answer = <T,>(id: string, items: T[], over: Partial<AppAnswer<T>> = {}): AppAnswer<T> => ({ id, title: id[0].toUpperCase() + id.slice(1), state: "answered", why: null, partial: [], items, ...over });
@@ -197,6 +197,12 @@ describe("the Today page", () => {
       if (open) expect(parseHash(open.getAttribute("href")!)).toEqual({ app: "monitoring", newIncident: { title: "web-1 (shop, kind-dev)", severity: "warning", link: pod.link } });
       cleanup();
     }
+  });
+
+  it("says Fixed only when a check saw it work again", () => {
+    const shut = { id: "i1", title: "x", severity: "info" as const, state: "fixed" as const, since: "2026-01-01T00:00:00Z", until: "2026-01-01T00:05:00Z", who: null, what: null };
+    expect(incidentWords({ ...shut, recovered: true }, () => "now")).toMatch(/^Fixed/);
+    expect(incidentWords(shut, () => "now")).toMatch(/^Closed/);
   });
 
   it("drops wrong values that come in with the page address", () => {
