@@ -24,7 +24,9 @@ EXIT_MEANINGS = {
 }
 IMAGE_WAITS = {"ImagePullBackOff", "ErrImagePull", "InvalidImageName"}
 QUIET_WAITS = {"ContainerCreating", "PodInitializing", None}
-MISSING = re.compile(r'(secret|configmap|persistentvolumeclaim)\s+"([^"]+)"\s+not found', re.I)
+MISSING = re.compile(
+    r'(secret|configmap|persistentvolumeclaim)\s+"([^"]+)"\s+not found', re.IGNORECASE
+)
 MISSING_KEY = re.compile(r"couldn't find key (\S+) in (ConfigMap|Secret) [^/\s]+/(\S+)")
 NOUNS = {"secret": "Secret", "configmap": "ConfigMap", "persistentvolumeclaim": "volume claim"}
 
@@ -45,7 +47,9 @@ def why_pod(pod: dict, events: list[dict]) -> Why | None:
     if phase == "Pending" and (found := _unscheduled(status)):
         return found
     sidecars = {
-        c.get("name") for c in spec.get("initContainers") or [] if c.get("restartPolicy") == "Always"
+        c.get("name")
+        for c in spec.get("initContainers") or []
+        if c.get("restartPolicy") == "Always"
     }
     specs = {
         c.get("name"): c
@@ -66,7 +70,11 @@ def why_pod(pod: dict, events: list[dict]) -> Why | None:
         return said_nothing
     if phase in ("Failed", "Pending") and (status.get("reason") or status.get("message")):
         words = ": ".join(w for w in (status.get("reason"), status.get("message")) if w)
-        return Why(key="other", label=status.get("reason") or "failed", sentence=_said("Kubernetes says", words))
+        return Why(
+            key="other",
+            label=status.get("reason") or "failed",
+            sentence=_said("Kubernetes says", words),
+        )
     return None
 
 
@@ -101,7 +109,11 @@ def _unscheduled(status: dict) -> Why | None:
         )
     if not message:
         return None
-    return Why(key="unschedulable", label="no node fits", sentence=_said("No node can take this Pod", message))
+    return Why(
+        key="unschedulable",
+        label="no node fits",
+        sentence=_said("No node can take this Pod", message),
+    )
 
 
 def _who(name: str, role: str) -> str:
@@ -125,7 +137,11 @@ def _missing_volume(events: list[dict]) -> Why | None:
             message = event.get("message") or ""
             if found := MISSING.search(message):
                 return _missing(found.group(1), found.group(2), None, "main")
-            return Why(key="volume", label="volume not mounted", sentence=_said("A volume cannot be mounted", message))
+            return Why(
+                key="volume",
+                label="volume not mounted",
+                sentence=_said("A volume cannot be mounted", message),
+            )
     return None
 
 
@@ -145,20 +161,38 @@ def _image(cs: dict, spec: dict, role: str, events: list[dict]) -> Why:
     image = spec.get("image") or cs.get("image") or "its image"
     waiting = (cs.get("state") or {}).get("waiting") or {}
     if waiting.get("reason") == "InvalidImageName":
-        return Why(key="image_name", label="bad image name", container=name,
-                   sentence=f"{who} cannot start: {image} is not a valid image name.")
+        return Why(
+            key="image_name",
+            label="bad image name",
+            container=name,
+            sentence=f"{who} cannot start: {image} is not a valid image name.",
+        )
     words = " ".join(
         [waiting.get("message") or "", _event_about(events, name, "Failed to pull image") or ""]
     )
     lower = words.lower()
-    if any(w in lower for w in ("unauthorized", "denied", "authentication required", "403 forbidden")):
-        return Why(key="image_access", label="no right to pull image", container=name,
-                   sentence=f"{who} cannot pull {image}: the registry refused access, or the image does not exist.")
+    if any(
+        w in lower for w in ("unauthorized", "denied", "authentication required", "403 forbidden")
+    ):
+        return Why(
+            key="image_access",
+            label="no right to pull image",
+            container=name,
+            sentence=f"{who} cannot pull {image}: the registry refused access, or the image does not exist.",
+        )
     if "not found" in lower or "manifest unknown" in lower:
-        return Why(key="image_not_found", label="image not found", container=name,
-                   sentence=f"{who} cannot start: the image {image} was not found.")
-    return Why(key="image_pull", label="image cannot be pulled", container=name,
-               sentence=_said(f"{who} cannot pull {image}", waiting.get("message")))
+        return Why(
+            key="image_not_found",
+            label="image not found",
+            container=name,
+            sentence=f"{who} cannot start: the image {image} was not found.",
+        )
+    return Why(
+        key="image_pull",
+        label="image cannot be pulled",
+        container=name,
+        sentence=_said(f"{who} cannot pull {image}", waiting.get("message")),
+    )
 
 
 def _seconds(run: dict) -> int | None:
@@ -187,13 +221,25 @@ def _container(cs: dict, spec: dict, role: str, events: list[dict]) -> Why | Non
             return _missing(found.group(1), found.group(2), name, role)
         if found := MISSING_KEY.search(message):
             key, noun, target = found.groups()
-            return Why(key="missing_config", label=f"missing key in {noun}", container=name,
-                       sentence=f"{who} cannot start: the {noun} {target} has no key {key}.")
-        return Why(key="config", label="bad configuration", container=name,
-                   sentence=_said(f"{who} cannot be set up", message))
+            return Why(
+                key="missing_config",
+                label=f"missing key in {noun}",
+                container=name,
+                sentence=f"{who} cannot start: the {noun} {target} has no key {key}.",
+            )
+        return Why(
+            key="config",
+            label="bad configuration",
+            container=name,
+            sentence=_said(f"{who} cannot be set up", message),
+        )
     if reason in ("CreateContainerError", "RunContainerError"):
-        return Why(key="start_failed", label="cannot start", container=name,
-                   sentence=_said(f"{who} cannot be started", waiting.get("message")))
+        return Why(
+            key="start_failed",
+            label="cannot start",
+            container=name,
+            sentence=_said(f"{who} cannot be started", waiting.get("message")),
+        )
 
     running = "running" in state
     if running:
@@ -201,8 +247,15 @@ def _container(cs: dict, spec: dict, role: str, events: list[dict]) -> Why | Non
             return None
         for kind, word in (("Startup", "start"), ("Readiness", "ready")):
             if message := _event_about(events, name, f"{kind} probe failed"):
-                return Why(key=f"{word}_check", label=f"{word} check fails", container=name, log="current",
-                           sentence=_said(f"{who} is not ready: its {word} check fails", message.split(": ", 1)[-1]))
+                return Why(
+                    key=f"{word}_check",
+                    label=f"{word} check fails",
+                    container=name,
+                    log="current",
+                    sentence=_said(
+                        f"{who} is not ready: its {word} check fails", message.split(": ", 1)[-1]
+                    ),
+                )
         return None
 
     run = ended if ended and ended.get("exitCode", 0) != 0 else None
@@ -217,14 +270,30 @@ def _container(cs: dict, spec: dict, role: str, events: list[dict]) -> Why | Non
     if run.get("reason") == "OOMKilled":
         limit = ((spec.get("resources") or {}).get("limits") or {}).get("memory")
         room = f" (its limit is {limit})" if limit else ""
-        return Why(key=key or "oom", label="out of memory", container=name, log=crashed_log,
-                   sentence=f"{who} ran out of memory and was killed{room}.")
+        return Why(
+            key=key or "oom",
+            label="out of memory",
+            container=name,
+            log=crashed_log,
+            sentence=f"{who} ran out of memory and was killed{room}.",
+        )
     if run.get("reason") in ("StartError", "ContainerCannotRun"):
-        return Why(key=key or "start_failed", label="cannot start", container=name,
-                   sentence=_said(f"{who} cannot be started", run.get("message")))
+        return Why(
+            key=key or "start_failed",
+            label="cannot start",
+            container=name,
+            sentence=_said(f"{who} cannot be started", run.get("message")),
+        )
     if message := _event_about(events, name, "Liveness probe failed"):
-        return Why(key=key or "live_check", label="live check fails", container=name, log=crashed_log,
-                   sentence=_said(f"{who} is restarted because its live check fails", message.split(": ", 1)[-1]))
+        return Why(
+            key=key or "live_check",
+            label="live check fails",
+            container=name,
+            log=crashed_log,
+            sentence=_said(
+                f"{who} is restarted because its live check fails", message.split(": ", 1)[-1]
+            ),
+        )
 
     meaning = EXIT_MEANINGS.get(code)
     after = _seconds(run)
@@ -248,5 +317,9 @@ def _kubernetes_says(cs: dict, role: str) -> Why | None:
     reason = waiting.get("reason")
     if reason in QUIET_WAITS or not waiting.get("message"):
         return None
-    return Why(key="other", label=reason, container=name,
-               sentence=_said(f"{_who(name, role)}: Kubernetes says {reason}", waiting["message"]))
+    return Why(
+        key="other",
+        label=reason,
+        container=name,
+        sentence=_said(f"{_who(name, role)}: Kubernetes says {reason}", waiting["message"]),
+    )

@@ -130,7 +130,9 @@ def test_missing_config(message, words):
 
 
 def test_missing_volume_from_an_event_only_while_pending():
-    events = [event("FailedMount", 'MountVolume.SetUp failed for volume "v" : secret "x" not found')]
+    events = [
+        event("FailedMount", 'MountVolume.SetUp failed for volume "v" : secret "x" not found')
+    ]
     stuck = pod(waiting("ContainerCreating"), phase="Pending")
     assert "Secret x" in why_pod(stuck, events).sentence
     assert why_pod(pod({"running": {}}, ready=True), events) is None
