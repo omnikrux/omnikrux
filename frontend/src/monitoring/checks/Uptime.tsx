@@ -56,7 +56,7 @@ export function UptimeView() {
         <span className={v.spacer} />
         <input type="month" aria-label="Month" value={month} max={thisMonth()} onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} />
       </div>
-      <p className={v.empty}>Websites only; jobs call in, so there is no time to count. Counted from the day this version started measuring. Time OmniKrux was not running is not counted as up.</p>
+      <p className={v.empty}>Websites only; jobs call in, so there is no time to count. Counted from the day this version started measuring. Time OmniKrux was not running is not counted as up. Incidents include planned time.</p>
       {q.isError ? <p className={v.formError} role="alert">{q.error.message}</p> : !q.data ? <p className={v.empty} role="status">Loading…</p> : q.data.length === 0 ? <p className={v.empty}>No websites yet.</p> : (
         <ul className={s.rows} aria-label={`Uptime in ${nice(month)}`}>
           {q.data.map((u) => (

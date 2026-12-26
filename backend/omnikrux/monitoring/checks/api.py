@@ -400,22 +400,32 @@ async def import_checks(body: ImportIn, request: Request) -> dict:
     answer once, here."""
     store = _store(request)
     have = {(r.name, r.url if r.kind == "web" else "") for r in await store.list()}
-    fresh = [c for c in body.checks if (c.name, c.url if c.kind == "web" else "") not in have]
+    fresh = []
+    for c in body.checks:  # also the same row twice in one file
+        key = (c.name, c.url if c.kind == "web" else "")
+        if key not in have:
+            have.add(key)
+            fresh.append(c)
     if len(await store.list()) + len(fresh) > MOST:
         raise _fail(422, "too_many", f"There can be {MOST} checks. Delete one first.")
     for c in fresh:
         if c.kind == "web":
             await _allowed(c.url)
     base = await _ping_base(request) if any(c.kind == "job" for c in fresh) else None
-    who, at, made = who_of(request), now(), []
+    who, at = who_of(request), now()
+    secrets: list[str | None] = []
+    rows = []
+    for c in fresh:
+        values = {**c.model_dump(), "created_by": who}
+        secret = None
+        if c.kind == "job":
+            secret, values["secret_digest"] = _new_secret()
+        secrets.append(secret)
+        rows.append(values)
+    made = []
 
     async def add_all():
-        for c in fresh:
-            values = {**c.model_dump(), "created_by": who}
-            secret = None
-            if c.kind == "job":
-                secret, values["secret_digest"] = _new_secret()
-            row = await store.add(values, at)
+        for row, secret in zip(await store.add_many(rows, at), secrets, strict=True):
             made.append(
                 {"id": row.id, "name": row.name, "ping_url": base + secret if secret else None}
             )

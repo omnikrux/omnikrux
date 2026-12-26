@@ -758,3 +758,10 @@ async def test_an_import_is_all_or_nothing(monitoring_app):
     assert (over.status_code, over.json()["detail"]["code"]) == (422, "too_many")
     assert len((await http.get(API)).json()) == 199
     assert (await http.post(f"{API}/import", json={"checks": []})).status_code == 422
+
+
+async def test_an_import_with_the_same_row_twice_adds_it_once(monitoring_app):
+    http, _ = monitoring_app
+    row = body(name="Twice", url="https://twice.test")
+    answer = (await http.post(f"{API}/import", json={"checks": [row, row]})).json()
+    assert (len(answer["added"]), answer["skipped"]) == (1, 1)

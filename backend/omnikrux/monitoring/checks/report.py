@@ -126,6 +126,9 @@ class UptimeReport:
                 return
             month = previous_month(at)
             async with self._services.sessionmaker.begin() as session:
+                before = await session.scalar(
+                    select(CheckReportRow.last_sent).where(CheckReportRow.id == 1)
+                )
                 done = await session.execute(
                     update(CheckReportRow)
                     .where(
@@ -136,7 +139,9 @@ class UptimeReport:
                     .values(last_sent=month, last_error=None)
                 )
             if done.rowcount:
-                await self.send(month, at)
+                problem = await self.send(month, at)
+                if problem:  # not sent: the next start up to the 7th tries again
+                    await self._save(last_sent=before)
         except Exception:
             log.exception("The monthly uptime mail failed in a way that was not expected")
 

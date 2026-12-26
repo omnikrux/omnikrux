@@ -46,7 +46,7 @@ function accepted(m: Raw): string[] {
 }
 
 function one(m: Raw, i: number, existing: Check[]): KumaRow {
-  const name = str(m.name).trim() || `Monitor ${i + 1}`;
+  const name = (str(m.name).trim() || `Monitor ${i + 1}`).slice(0, 100);
   const type = str(m.type);
   const base = { key: `${i}`, name, input: null, note: null, already: false };
   const out = (reason: string): KumaRow => ({ ...base, kind: null, reason });
@@ -64,7 +64,7 @@ function one(m: Raw, i: number, existing: Check[]): KumaRow {
   const paused = m.active === false || m.active === 0;
   const seconds = Number(m.interval) || 60;
   const input: CheckInput = type === "push"
-    ? { kind: "job", name, every_minutes: Math.max(5, Math.round(seconds / 60)), grace_minutes: 30, severity: "critical", paused }
+    ? { kind: "job", name, every_minutes: Math.min(50400, Math.max(5, Math.round(seconds / 60))), grace_minutes: 30, severity: "critical", paused }
     : { kind: "web", name, url: str(m.url).trim(), every_minutes: nearestMinutes(seconds), severity: "critical", paused };
   if (input.kind === "web") {
     if (!/^https?:\/\//i.test(input.url ?? "")) return out("It has no http or https address");

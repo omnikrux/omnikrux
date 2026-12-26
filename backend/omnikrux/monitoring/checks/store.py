@@ -70,9 +70,10 @@ def next_month(start: datetime) -> datetime:
     return (start + timedelta(days=32)).replace(day=1)
 
 
-def cut(value: float) -> float:
-    """Two decimals, cut and never rounded up: 99.999 is 99.99."""
-    return int(value * 100) / 100
+def cut(part: int, whole: int) -> float:
+    """The percent of `part` in `whole` with two decimals, cut and never rounded up: 99.999 is
+    99.99. Whole numbers all the way, so a float never lands a cent low."""
+    return min(part, whole) * 10000 // whole / 100
 
 
 async def _count(session: AsyncSession, id: str, start: datetime, end: datetime, **seconds) -> None:
@@ -154,6 +155,21 @@ class CheckStore:
         async with self._sessionmaker.begin() as session:
             session.add(row)
         return row
+
+    async def add_many(self, rows: list[dict], at: datetime) -> list[CheckRow]:
+        """All in one transaction: a failure on any row saves none."""
+        made = [
+            CheckRow(
+                id=uuid.uuid4().hex,
+                next_at=None if v.get("kind") == "job" else at,
+                listened_at=at if v.get("kind") == "job" else None,
+                **v,
+            )
+            for v in rows
+        ]
+        async with self._sessionmaker.begin() as session:
+            session.add_all(made)
+        return made
 
     @_locked
     async def change(self, id: str, values: dict, at: datetime) -> CheckRow | None:
@@ -466,9 +482,12 @@ class CheckStore:
             }
             changes = list(
                 await session.scalars(
-                    select(CheckChangeRow).order_by(
-                        CheckChangeRow.check_id, CheckChangeRow.at, CheckChangeRow.id
+                    select(CheckChangeRow)
+                    .where(
+                        CheckChangeRow.check_id.in_([c.id for c in checks]),
+                        CheckChangeRow.at < end,
                     )
+                    .order_by(CheckChangeRow.check_id, CheckChangeRow.at, CheckChangeRow.id)
                 )
             )
         by_check: dict[str, list[CheckChangeRow]] = {}
@@ -488,11 +507,11 @@ class CheckStore:
                 {
                     "id": row.id,
                     "name": row.name,
-                    "percent": cut(100 * up / (up + down)) if up + down else None,
+                    "percent": cut(up, up + down) if up + down else None,
                     "down_seconds": down,
                     "planned_seconds": planned,
-                    "measured_percent": cut(min(100.0, 100 * (up + down + planned) / window))
-                    if window > 0
+                    "measured_percent": cut(up + down + planned, int(window))
+                    if window >= 1
                     else 0.0,
                     "since": since,
                     "incidents": runs,

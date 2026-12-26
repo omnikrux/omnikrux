@@ -95,7 +95,10 @@ async def test_a_mail_that_fails_is_tried_three_times_then_shown(monitoring_app,
     await app.state.monitoring.uptime_report.tick(t(2))
     assert len(tries) == 3
     shown = (await http.get(REPORT)).json()
-    assert shown["last_sent"] == "2027-01" and "did not answer" in shown["last_error"]
+    assert shown["last_sent"] == "2026-12" and "did not answer" in shown["last_error"]
+    # still due: the next start tries again, and a mail that goes marks the month
+    await app.state.monitoring.uptime_report.tick(t(3))
+    assert len(tries) == 6
 
 
 async def test_a_deleted_contact_point_turns_it_off_and_says_so(monitoring_app, sent):

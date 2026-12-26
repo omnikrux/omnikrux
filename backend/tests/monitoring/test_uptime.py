@@ -87,7 +87,7 @@ async def test_a_paused_check_counts_nothing_while_paused(monitoring_app):
 
 @pytest.mark.parametrize(("up", "down", "shown"), [(99999, 1, 99.99), (1, 0, 100.0), (2, 1, 66.66)])
 def test_percent_is_cut_never_rounded_up(up, down, shown):
-    assert cut(100 * up / (up + down)) == shown
+    assert cut(up, up + down) == shown
 
 
 async def test_the_route_lists_websites_only_and_checks_the_month(monitoring_app):
@@ -113,3 +113,7 @@ async def test_the_route_lists_websites_only_and_checks_the_month(monitoring_app
     assert [r["id"] for r in rows] == [web.id] and rows[0]["percent"] is None
     assert (await http.get(f"{API}/uptime?month=2027-13")).json()["detail"]["code"] == "bad_month"
     assert (await http.get(f"{API}/uptime")).status_code == 200
+
+
+def test_a_float_never_lands_a_cent_low():
+    assert cut(29, 100) == 29.0 and cut(5, 3) == 100.0 and cut(1, 3) == 33.33
