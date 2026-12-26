@@ -1,0 +1,53 @@
+.prod {
+  flex: none;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 9px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: color-mix(in srgb, var(--bad) 60%, var(--ink));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 35%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lock {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--rule);
+  background: var(--surf-2);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:hover { border-color: var(--ink-3); }
+.btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.error { color: color-mix(in srgb, var(--bad) 60%, var(--ink)); font-weight: 600; }
+
+/* A band on a phone has one row: the button alone says it. */
+@container (max-width: 430px) {
+  [role="rowheader"] .state:not(:last-child) { display: none; }
+}
+
+/* On a phone the band scrolls sideways with its table: the sign comes first, so it is in view. */
+@media (max-width: 480px) {
+  [role="rowheader"] > .prod { order: -1; }
+}

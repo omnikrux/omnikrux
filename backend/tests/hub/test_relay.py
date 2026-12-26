@@ -398,9 +398,11 @@ async def test_relay_keeps_the_assistant_the_assistant(tmp_path):
 
 async def test_relay_person_needs_their_ref(tmp_path):
     api = FastAPI()
+    told: list = []
 
     @api.post("/internal/invites")
-    async def invites():
+    async def invites(request: Request):
+        told.append(Identity.decode(request.headers[IDENTITY_HEADER]))
         return JSONResponse({}, status_code=201)
 
     sock = bind()
@@ -413,20 +415,21 @@ async def test_relay_person_needs_their_ref(tmp_path):
         url = URL(f"{s.internal}/internal/relay/calendar/invites", encoded=True)
 
         async def ask(ref):
-            told = Identity("user", ana.id, "Ana", "ana", "break_glass", (), ref=ref)
+            who = Identity("user", ana.id, "Ana", "ana", "break_glass", (), ref=ref)
             return await call(
                 "POST",
                 url,
                 json={},
-                headers={HEADER: KEYS["email"], IDENTITY_HEADER: told.encode()},
+                headers={HEADER: KEYS["email"], IDENTITY_HEADER: who.encode()},
             )
 
         status, body = await ask(None)
         assert (status, body["detail"]["code"]) == (400, "bad_identity")
         status, body = await ask(people.ref_of(("session", digest(secret))))  # Bob's ref
         assert (status, body["detail"]["code"]) == (401, "signed_out")
-        mine = await people.start_session(ana.id, "sso")
-        assert (await ask(people.ref_of(("session", digest(mine)))))[0] == 201
+        mine = people.ref_of(("session", digest(await people.start_session(ana.id, "sso"))))
+        assert (await ask(mine))[0] == 201
+        assert [who.ref for who in told] == [mine]  # what an unlock is asked by
 
 
 def test_quiet_windows_travel_only_between_monitoring_and_calendar():

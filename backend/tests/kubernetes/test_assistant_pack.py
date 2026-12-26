@@ -14,6 +14,7 @@ from omnikrux.security.identity import Grant, Identity
 from tests.actions.clusters import env, records, target  # noqa: F401
 from tests.actions.test_authorize import as_caller
 from tests.actions.test_delete import pod
+from tests.actions.test_gitops import APP, APPS, KS, flux, seed
 
 pack = validate_pack(PACK)
 
@@ -54,6 +55,8 @@ def test_every_change_kind_has_a_handler_and_its_plan_route():
         "delete",
         "drain",
         "evict",
+        "argo_sync",
+        "flux_reconcile",
     }
 
 
@@ -104,6 +107,12 @@ async def test_planning_a_change_applies_nothing(env, kind):  # noqa: F811
             "status": {},
         }
         key, params, name = "cronjobs.batch", {}, "nightly"
+    elif kind in ("argo_refresh", "argo_sync"):
+        seed(env, APPS, APP)
+        key, params, name = APPS, {}, "shop"
+    elif kind == "flux_reconcile":
+        seed(env, KS, flux("Kustomization", "kustomize.toolkit.fluxcd.io/v1"))
+        key, params, name = KS, {}, "shop"
     elif kind == "edit":
         key, name = "deployments.apps", "web"
         rv = fake.objects["deployments.apps"][("demo", "web")]["metadata"].get(
@@ -116,7 +125,7 @@ async def test_planning_a_change_applies_nothing(env, kind):  # noqa: F811
         }
     else:
         (key, params), name = BODIES[kind], "web"
-    namespace = None if key in ("nodes", "namespaces") else "demo"
+    namespace = {"nodes": None, "namespaces": None, APPS: "argocd", KS: "flux"}.get(key, "demo")
     t = target(env, kind_key=key, name=name, namespace=namespace)
     r = await env.client.post(
         "/api/actions/plan", json={"action": kind, "target": t, "params": params}

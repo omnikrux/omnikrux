@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useClusters } from "../../api/useClusters";
 import { failure } from "../../api/http";
 import type { ContainerInfo, ForwardOut, Provider } from "../../api/types";
+import { ProductionChip } from "../actions/ClusterLock";
 import { DialogShell } from "../dock/ConfirmDialog";
 import { describeQuery } from "../inspector/useDescribe";
 import { useResourceDescribe } from "../inspector/useResourceDescribe";
@@ -184,6 +185,7 @@ function ForwardForm({
       <div className={c.where}>
         <ProviderBadge provider={provider} />
         <span className={c.path}>{where}</span>
+        {cluster?.environment === "production" && <ProductionChip />}
       </div>
       <h2 id={`${id}-t`} className={c.title}>Port-forward {noun} {target.name}</h2>
       <p id={`${id}-b`} className={c.body}>

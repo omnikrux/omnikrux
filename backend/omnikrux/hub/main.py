@@ -72,6 +72,8 @@ from omnikrux.hub.proxy import router as proxy_router
 from omnikrux.hub.secops import internal as secops_internal
 from omnikrux.hub.server_report import router as server_report_router
 from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
+from omnikrux.hub.unlocks import Unlocks
+from omnikrux.hub.unlocks import router as unlocks_router
 from omnikrux.joinkey import InternalGate
 from omnikrux.kube.connections import ClusterConnections
 from omnikrux.security.secrets import SecretBox
@@ -204,6 +206,7 @@ def create_app(
             sessionmaker, box, people, outside, audit
         )
         app.state.streams = streams = Streams(people)
+        app.state.unlocks = unlocks = Unlocks(people, audit)
         app.state.failures = Failures()
         app.state.setup_lock = asyncio.Lock()
         app.state.setup_code = None
@@ -257,6 +260,7 @@ def create_app(
             backups.cancel()
             await asyncio.gather(checker, watcher, reader, caller, backups, return_exceptions=True)
             await streams.close()
+            await unlocks.lock_all(None, "OmniKrux stopped.")
             keeper.cancel()
             await asyncio.gather(keeper, return_exceptions=True)
             await discovery.close()
@@ -323,6 +327,7 @@ def create_app(
     app.include_router(backups_router)
     app.include_router(backups_internal)
     app.include_router(clusters_router)
+    app.include_router(unlocks_router)
     app.include_router(cloud_router)
     app.include_router(audit_router)
 

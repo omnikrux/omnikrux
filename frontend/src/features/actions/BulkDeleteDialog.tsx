@@ -7,6 +7,7 @@ import cd from "../dock/ConfirmDialog.module.css";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import s from "./ActionDialog.module.css";
 import { PRODUCTION, typedHint, typeToConfirm } from "./ActionDialog";
+import { ProductionChip } from "./ClusterLock";
 import { DiffView } from "./DiffView";
 import { ReasonField } from "./ReasonField";
 import { discardPlans as discard, useActions } from "./useActions";
@@ -128,7 +129,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
       <h2 id={`${id}-title`} className={cd.title}>
         {results ? "Deletion results" : `Delete ${selected.length} ${noun}`}
       </h2>
-      {production && <p className={s.production} data-tone="warn"><span className={`${s.env} ${s.prod}`}>Production</span>{PRODUCTION}</p>}
+      {production && <p className={s.production} data-tone="warn"><ProductionChip />{PRODUCTION}</p>}
       <div className={s.scroll}>
       {review === null && <p role="status">Reviewing selected resources…</p>}
       {applying && <p role="status">Deleting selected resources…</p>}

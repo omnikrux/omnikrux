@@ -1,5 +1,6 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Territory } from "../territories/model";
+import { ProductionChip } from "../actions/ClusterLock";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { capsOf } from "./shortcuts";
 import k from "./key.module.css";
@@ -86,9 +87,11 @@ export function TopBar({
   }, [clusters.length]);
   const shownClusters = clusters.slice(0, fit);
   const hidden = clusters.slice(fit);
+  const production = clusters.filter((c) => c.cluster.environment === "production").map((c) => c.cluster.name);
   return (
     <header className={s.top} data-page-keys>
       <div className={s.title}>{appName ?? "OmniKrux"}{crumb && <><span className={s.sep} aria-hidden="true"> / </span><span className={s.crumb}>{crumb}</span></>}</div>
+      {production.length > 0 && <ProductionChip title={production.join(", ")} />}
       {nav && <><button className={`okx-btn okx-btn--ghost okx-btn--sm ${s.wide}`} aria-label="Back" title="Back (Alt ←)" disabled={!nav.canBack} onClick={nav.back}>←</button><button className={`okx-btn okx-btn--ghost okx-btn--sm ${s.wide}`} aria-label="Forward" title="Forward (Alt →)" disabled={!nav.canForward} onClick={nav.forward}>→</button></>}
       {clusters.length > 0 && (
         // One cluster is named by the breadcrumb: its chip stays for screen readers (state, failing count) but is not drawn.

@@ -161,9 +161,9 @@ function Detail({ record }: { record: AuditRecord }) {
         </div>
       ) : change ? null : (
         <p className={s.none}>
-          {record.app === "monitoring" || record.app === "infra"
-            ? (changeOf(record) ?? "Nothing stored to compare. The details below say what changed.")
-            : details ? "" : "This record has no diff: it did not change a stored object."}
+          {changeOf(record) ?? (record.app === "monitoring" || record.app === "infra"
+            ? "Nothing stored to compare. The details below say what changed."
+            : details ? "" : "This record has no diff: it did not change a stored object.")}
         </p>
       )}
       {record.app === "infra" && record.kind === "environment" && <BuildLink record={record} />}

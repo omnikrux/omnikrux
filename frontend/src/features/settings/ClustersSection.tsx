@@ -22,15 +22,15 @@ function location(cluster: Cluster, confirmation = false): string {
 const ENVIRONMENTS: [Environment, string][] = [["unknown", "Not set"], ["development", "Development"], ["production", "Production"]];
 
 /** Production asks for a typed name before every change, so it can't rest on a guess from the name. */
-function EnvironmentSelect({ cluster }: { cluster: Cluster }) {
+function ClusterSettings({ cluster }: { cluster: Cluster }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  async function save(environment: Environment) {
+  async function save(change: { environment: Environment } | { read_only: boolean }) {
     setSaving(true);
     setError(null);
     try {
-      await patchJson<Cluster>(`/api/clusters/${encodeURIComponent(cluster.id)}`, { environment });
+      await patchJson<Cluster>(`/api/clusters/${encodeURIComponent(cluster.id)}`, change);
     } catch (err) {
       setError(failure(err));
     }
@@ -40,9 +40,14 @@ function EnvironmentSelect({ cluster }: { cluster: Cluster }) {
   return <>
     <label className={h.envPick}>Environment
       <select aria-label={`Environment of ${cluster.name}`} value={cluster.environment} disabled={saving}
-        onChange={e => void save(e.target.value as Environment)}>
+        onChange={e => void save({ environment: e.target.value as Environment })}>
         {ENVIRONMENTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
+    </label>
+    <label className={h.envPick}>
+      <input type="checkbox" role="switch" className="okx-switch" aria-label={`Read only until someone unlocks it: ${cluster.name}`}
+        checked={cluster.read_only ?? false} disabled={saving} onChange={e => void save({ read_only: e.target.checked })} />
+      Read only until someone unlocks it
     </label>
     {error && <p className={s.warning} role="alert">{error}</p>}
   </>;
@@ -98,7 +103,7 @@ export function ClustersSection() {
         </div>
         <span className={ps.control}>
           {cluster.state === "error" && <CheckAgain id={cluster.id} />}
-          <EnvironmentSelect cluster={cluster} />
+          <ClusterSettings cluster={cluster} />
           <RowMenu name={cluster.name} items={[{ id: "remove", label: "Remove", danger: true, onSelect: () => setRemoving(cluster) }]} />
         </span>
       </div>)}

@@ -584,7 +584,7 @@ describe("kinds in the table", () => {
     const data = describeBody({
       events: [{ type: "Normal", reason: "Scheduled", message: "Assigned to worker", count: 1, last_seen: null }],
     });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(data)));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify(data)));
     render(<QueryClientProvider client={new QueryClient()}>
       <Table territories={[terr({ rows: [pod()], total: 1 })]} kind={PODS} onRetry={() => {}} />
     </QueryClientProvider>);

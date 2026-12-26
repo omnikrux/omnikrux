@@ -144,6 +144,21 @@ async def test_reconcile_logs_the_removed_context_names(registry, caplog):
     assert "kept" not in warning.getMessage()
 
 
+async def test_a_cluster_added_again_stays_read_only(cloud_db):
+    from tests.cloud.test_store import account, add, found
+
+    store, registry, _ = cloud_db
+    first = await add(registry, await account(store), found())
+    text = kc([("same", first.server, None), ("other", "https://other.example.test", None)])
+    await registry.set_read_only(first.id, True)
+    added = await registry.upsert_from_kubeconfig(text, rewrite_loopback=False, source="upload")
+    assert {c.name: c.read_only for c in added} == {"same": True, "other": False}
+    [same] = [c for c in added if c.name == "same"]
+    await registry.set_read_only(first.id, False)
+    await registry.set_read_only(same.id, True)
+    assert (await add(registry, await account(store, "aws"), found("again"))).read_only
+
+
 async def test_cloud_cluster_identity_is_resource_id(cloud_db):
     from dataclasses import replace
 

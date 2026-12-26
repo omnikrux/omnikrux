@@ -8,6 +8,7 @@ import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import ad from "./ActionDialog.module.css";
 import { countDocuments, EMPTY_YAML, templateFor } from "./newYaml";
 import { EDITOR_UNAVAILABLE, loadCodeMirror, type MountedEditor } from "./lazyCodeMirror";
+import { ProductionChip } from "./ClusterLock";
 import { ReasonField } from "./ReasonField";
 import { ReviewWait } from "./ReviewWait";
 import { discardPlans, useActions } from "./useActions";
@@ -219,7 +220,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
         <span className={ad.path}>{chosen.name}{writing && ns.trim() && <><span className={ad.sep}> / </span>{ns.trim()}</>}</span>
       </div>}
       <h2 id={`${id}-title`} className={cd.title}>{title}</h2>
-      {chosen?.environment === "production" && !outcomes && <p className={ad.production}><span className={`${ad.env} ${ad.prod}`}>Production</span> This is a production cluster.</p>}
+      {chosen?.environment === "production" && !outcomes && <p className={ad.production}><ProductionChip /> This is a production cluster.</p>}
 
       <div className={ad.scroll}>
       {writing ? <>

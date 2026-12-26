@@ -1015,3 +1015,49 @@ def test_a_rule_for_one_protocol_does_not_read_all_ports():
 
     assert _port_text({"protocol": "UDP"}) == "All UDP ports"
     assert _port_text({}) == "All ports"
+
+
+def test_an_argo_app_says_its_real_state_and_what_is_out_of_sync():
+    from tests.actions.test_gitops import APP
+
+    app = {**APP, "status": {**APP["status"], "conditions": [
+        {"type": "OrphanedResourceWarning", "message": "2 orphans"}]}}  # fmt: skip
+    d = describe_resource(_generic_of("argoproj.io", "applications", "Application"), app, [], {})
+    said = fields(d)
+    assert said["Sync"] == "OutOfSync" and said["Health"] == "Healthy"
+    assert said["Revision"] == "9f1c2d3" and said["Automatic sync"] == "Off"
+    assert said["Last sync"] == "Succeeded older: successfully synced"
+    assert said["Deploys to"] == "this cluster, namespace shop"
+    # its conditions carry no status: said as they are, not as "Unknown"
+    assert said["OrphanedResourceWarning"] == "2 orphans" and d.conditions == []
+    assert [row[2] for row in texts(section(d, "Out of sync"))] == ["web", "old"]
+
+    asked = {**app, "operation": {"sync": {}}}
+    kind = _generic_of("argoproj.io", "applications", "Application")
+    assert (
+        fields(describe_resource(kind, asked, [], {}))["Last sync"] == "Asked for, not started yet"
+    )
+
+
+def test_a_flux_helm_release_says_ready_revision_and_source():
+    release = {
+        "metadata": {"name": "shop", "namespace": "flux", "uid": "u",
+                     "annotations": {"reconcile.fluxcd.io/requestedAt": "now"}},
+        "spec": {"suspend": True, "interval": "5m", "chart": {"spec": {
+            "chart": "web", "version": "1.x", "sourceRef": {"kind": "HelmRepository", "name": "r"}}}},
+        "status": {
+            "conditions": [{"type": "Ready", "status": "False", "message": "upgrade failed"}],
+            "history": [{"chartVersion": "1.2.0"}],
+            "lastAttemptedRevision": "1.3.0",
+        },
+    }  # fmt: skip
+    kind = _generic_of("helm.toolkit.fluxcd.io", "helmreleases", "HelmRelease")
+    d = describe_resource(kind, release, [], {})
+    said = fields(d)
+    assert said["Ready"] == "No: upgrade failed" and said["Suspended"] == "Yes"
+    assert said["Revision"] == "1.2.0" and said["Last tried revision"] == "1.3.0"
+    assert said["Reconcile"] == "Asked for, not done yet"
+    [link] = [f.link for f in d.fields if f.label == "Source"]
+    assert link == Link(
+        kind_key="helmrepositories.source.toolkit.fluxcd.io", namespace="flux", name="r"
+    )

@@ -1,4 +1,6 @@
 import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -60,7 +62,15 @@ class ClusterOut(BaseModel):
     cloud_note: str | None
     state: Literal["unknown", "syncing", "ready", "error"] = "unknown"
     message: str | None = None
+    read_only: bool = False  # refuses changes until the person making one unlocks it
+    unlocked_until: datetime | None = None  # the caller's own unlock
 
+
+PERSON_ONLY = {
+    "code": "person_only",
+    "message": "Only a person signed in here in a browser can open a read-only cluster. The "
+    "assistant, agents and API tokens can't.",
+}
 
 # A kubeconfig is a few KB; one with many clusters and embedded certificates stays far below.
 MAX_KUBECONFIG_CHARS = 4_000_000
@@ -70,8 +80,9 @@ class KubeconfigIn(BaseModel):
     kubeconfig: str
 
 
-class EnvironmentIn(BaseModel):
-    environment: Environment
+class ClusterChangeIn(BaseModel):
+    environment: Environment | None = None
+    read_only: bool | None = None
 
 
 def cluster_out(
@@ -79,6 +90,7 @@ def cluster_out(
     *,
     account_name: str | None = None,
     status: ClusterStatus = UNKNOWN_STATUS,
+    unlocked_until: datetime | None = None,
 ) -> ClusterOut:
     """`status`: what the Kubernetes app says of the cluster's connection (unknown while it
     can't say, for example when it isn't running)."""
@@ -115,6 +127,8 @@ def cluster_out(
         cloud_note=note,
         state=status.state,
         message=status.message,
+        read_only=info.read_only,
+        unlocked_until=unlocked_until,
     )
 
 
@@ -131,12 +145,14 @@ async def list_clusters(request: Request) -> list[ClusterOut]:
         account_names = {
             account.id: account.name for account in await request.app.state.cloud.store.list()
         }
+    unlocks = getattr(request.app.state, "unlocks", None)  # the hub's only
     statuses = await request.app.state.apps.statuses([info.id for info in infos])
     return [
         cluster_out(
             info,
             account_name=account_names.get(info.cloud_account_id),
             status=statuses.get(info.id, UNKNOWN_STATUS),
+            unlocked_until=unlocks.until(identity, info.id) if unlocks else None,
         )
         for info in infos
     ]
@@ -151,42 +167,75 @@ async def retry_cluster(cluster_id: str, request: Request) -> None:
     await request.app.state.apps.retry(cluster_id)
 
 
+def refuse_opening(request: Request, info: ClusterInfo) -> None:
+    """A token may not end a cluster's read-only switch, nor remove the cluster to add it again
+    without: only a person opens a locked cluster."""
+    identity = identity_of(request)
+    if info.read_only and identity is not None and identity.kind != "user":
+        raise HTTPException(status_code=403, detail=PERSON_ONLY)
+
+
 @router.patch("/{cluster_id}")
-async def set_environment(cluster_id: str, body: EnvironmentIn, request: Request) -> ClusterOut:
-    """Production clusters ask for a typed name (and, in compliance mode, more): admins only."""
+async def change_cluster(cluster_id: str, body: ClusterChangeIn, request: Request) -> ClusterOut:
+    """Admins only. Production clusters ask for a typed name (and, in compliance mode, more); a
+    read-only cluster refuses every change until the person making it unlocks it."""
     state = request.app.state
-    audit = state.audit
     try:
         info = await state.registry.get(cluster_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Unknown cluster") from None
-    if info.environment == body.environment:
-        return cluster_out(info)
+    if body.read_only not in (None, info.read_only):
+        refuse_opening(request, info)
+        details = {"on": body.read_only}
+        info = await _change(
+            request,
+            info,
+            "cluster_read_only",
+            details,
+            lambda: state.registry.set_read_only(cluster_id, body.read_only),
+        )
+        if not info.read_only and (unlocks := getattr(state, "unlocks", None)):
+            await unlocks.lock_all(cluster_id, "The cluster is no longer read only.")
+    if body.environment not in (None, info.environment):
+        details = {"from": info.environment.value, "to": body.environment.value}
+        info = await _change(
+            request,
+            info,
+            "cluster_environment",
+            details,
+            lambda: state.registry.set_environment(cluster_id, body.environment),
+        )
+    return cluster_out(info)
+
+
+async def _change(
+    request: Request,
+    info: ClusterInfo,
+    action: Literal["cluster_environment", "cluster_read_only"],
+    details: dict,
+    store: Callable[[], Awaitable[ClusterInfo]],
+) -> ClusterInfo:
+    """One audited change of what OmniKrux keeps about a cluster."""
+    audit = request.app.state.audit
     try:
         record = await audit.begin(
             AuditEntry(
-                actor_of(request),
-                "cluster_environment",
-                cluster_id,
-                None,
-                "clusters",
-                info.name,
-                details={"from": info.environment.value, "to": body.environment.value},
+                actor_of(request), action, info.id, None, "clusters", info.name, details=details
             )
         )
     except AuditUnavailable as exc:
         raise HTTPException(status_code=503, detail=no_audit_message(exc)) from None
     try:
-        info = await state.registry.set_environment(cluster_id, body.environment)
+        info = await store()
     except KeyError:
         await audit.finish(record, "failed", "Unknown cluster")
         raise HTTPException(status_code=404, detail="Unknown cluster") from None
     except Exception:
-        await audit.finish(record, "failed", "The environment could not be stored.")
+        await audit.finish(record, "failed", "The change could not be stored.")
         raise
     await audit.finish(record, "succeeded")
-    await state.apps.clusters_changed()
-    return cluster_out(info)
+    await request.app.state.apps.clusters_changed()
+    return info
 
 
 @router.delete("/{cluster_id}", status_code=204)
@@ -197,6 +246,7 @@ async def delete_cluster(cluster_id: str, request: Request) -> None:
         info = await state.registry.get(cluster_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Unknown cluster") from None
+    refuse_opening(request, info)
     try:
         record = await audit.begin(
             AuditEntry(actor_of(request), "cluster_remove", cluster_id, None, "clusters", info.name)
@@ -216,6 +266,8 @@ async def delete_cluster(cluster_id: str, request: Request) -> None:
                 await audit.finish(record, "failed", message)
                 raise HTTPException(status_code=503, detail=message) from None
             await audit.finish(record, "succeeded")
+            if unlocks := getattr(state, "unlocks", None):
+                await unlocks.lock_all(cluster_id, "The cluster was removed.")
             await state.apps.forget(cluster_id)
 
     await finish_even_if_cancelled(remove())

@@ -17,7 +17,7 @@ export function tagOf(x: Session): string | null {
 /** A session's accessible name, on its tab and its "{n} open" option: "Logs Pinned: cluster / namespace / pod (container)". */
 export function sessionName(x: Session): string {
   const tag = tagOf(x);
-  return `${KIND_LABEL[x.kind]}${tag ? ` ${tag}` : ""}: ${identity(x)}`;
+  return `${KIND_LABEL[x.kind]}${tag ? ` ${tag}` : ""}: ${identity(x)}${x.cluster.environment === "production" ? ", Production" : ""}`;
 }
 
 /**

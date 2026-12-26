@@ -1,5 +1,7 @@
 """Creates, edits and rollbacks an agent never applies by itself, whatever its owner turned off."""
 
+from omnikrux.resources.describe_any import ARGO_REFRESH, FLUX_REQUESTED
+
 # may go by themselves; every other kind asks, custom kinds too
 ALONE = {
     ("", "Namespace"), ("", "ConfigMap"), ("", "Service"), ("", "PersistentVolumeClaim"),
@@ -10,7 +12,25 @@ KUBE = {"kube-system", "kube-public", "kube-node-lease"}
 PLAIN = {"name", "configMap", "emptyDir", "persistentVolumeClaim", "downwardAPI", "ephemeral"}
 
 
+# ask Argo CD or Flux to deploy: what then changes is theirs, so a person always applies these
+GITOPS = {"argo_refresh", "argo_sync", "flux_reconcile"}
+
+
+def asks_gitops(action, before, after) -> bool:
+    """One of those, or a create or edit that writes the same request by hand."""
+
+    def asked(obj) -> tuple:
+        notes = ((obj or {}).get("metadata") or {}).get("annotations") or {}
+        return (obj or {}).get("operation"), notes.get(ARGO_REFRESH), notes.get(FLUX_REQUESTED)
+
+    # an empty annotation asks too: the tools look for the key, not its value
+    asks = any(value is not None for value in asked(after))
+    return action in GITOPS or (asks and asked(after) != asked(before))
+
+
 def needs_person(action, group, kind, target, before, after) -> bool:
+    if action in GITOPS:
+        return True
     if action == "rollback":  # an edit of the pod template, which is all its before and after hold
         action = "edit"
         before, after = {"spec": {"template": before}}, {"spec": {"template": after}}

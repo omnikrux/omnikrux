@@ -16,6 +16,9 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["suspend", "Suspended"],
   ["resume", "Resumed"],
   ["run_now", "Started a run of"],
+  ["argo_refresh", "Refreshed"],
+  ["argo_sync", "Asked Argo CD to sync"],
+  ["flux_reconcile", "Asked Flux to reconcile"],
   ["cordon", "Cordoned"],
   ["uncordon", "Uncordoned"],
   ["drain", "Drained"],
@@ -33,6 +36,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["cluster_remove", "Removed a cluster"],
   ["cluster_dismiss", "Hid a found cluster"],
   ["cluster_environment", "Set a cluster's environment"],
+  ["cluster_read_only", "Changed read only on"],
+  ["cluster_unlock", "Unlocked"],
   ["cloud_account_add", "Connected a cloud account"],
   ["cloud_account_remove", "Removed a cloud account"],
   ["cloud_account_edit", "Edited a cloud account"],
@@ -314,6 +319,7 @@ export function recordActionLabel(r: Pick<AuditRecord, "app" | "action" | "detai
     const fields = ["name", "regions"].filter((f) => r.details && f in r.details);
     if (fields.length) return `Edited a cloud account (${fields.join(", ")})`;
   }
+  if (r.action === "cluster_read_only" && typeof r.details?.on === "boolean") return `Turned ${r.details.on ? "on" : "off"} read only for`;
   return actionLabel(r.action);
 }
 
@@ -352,8 +358,9 @@ export function whatOf(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" |
   return { kind: word, name: r.name ?? "" };
 }
 
-/** The sentence Monitoring wrote for a record that has no diff, or null when it wrote none. */
-export function changeOf(r: Pick<AuditRecord, "app" | "details">): string | null {
+/** What a record without a diff says about itself in words, or null when it says nothing. */
+export function changeOf(r: Pick<AuditRecord, "app" | "action" | "details">): string | null {
+  if (r.action === "cluster_unlock" && typeof r.details?.reason === "string") return `Reason: ${r.details.reason}`;
   if (r.app === "infra") {
     const counts = (r.details?.changes ?? {}) as Record<string, number>;
     const said = Object.entries({ create: "to add", update: "to change", replace: "to replace", delete: "to destroy", import: "to import" })
@@ -418,7 +425,7 @@ export const VERBS: Record<string, string> = {
   Hid: "hide",
   "Rolled back": "roll back", "Backed up": "back up", "Signed in": "sign in", "Joined from an invite": "join from an invite", "Port-forwarded": "port-forward", "Ran": "run", "Wrote": "write", "Made": "make", "Read": "read", "Sent": "send",
   "Undid": "undo", "Took": "take", "Chose": "choose", "Kept": "keep", "Set": "set", "Reset": "reset", "Deleted": "delete", "Saved": "save", "Created": "create", "Moved": "move",
-  "Scaled": "scale", "Restarted": "restart", "Edited": "edit", "Installed": "install", "Uninstalled": "uninstall", "Asked": "ask", "Decided": "decide", "Requested": "request", "Suspended": "suspend",
+  "Scaled": "scale", "Restarted": "restart", "Refreshed": "refresh", "Edited": "edit", "Installed": "install", "Uninstalled": "uninstall", "Asked": "ask", "Decided": "decide", "Requested": "request", "Suspended": "suspend",
   "Resumed": "resume", "Cordoned": "cordon", "Uncordoned": "uncordon", "Drained": "drain", "Changed": "change", "Opened": "open", "Started": "start", "Revealed": "reveal", "Added": "add",
   "Removed": "remove", "Connected": "connect", "Replaced": "replace", "Restored": "restore", "Imported": "import", "Updated": "update", "Exported": "export", "Renamed": "rename", "Answered": "answer",
   "Granted": "grant", "Revoked": "revoke", "Ended": "end", "Invited": "invite", "Cancelled": "cancel", "Joined": "join", "Turned": "turn", "Planned": "plan", "Applied": "apply", "Adopted": "adopt",

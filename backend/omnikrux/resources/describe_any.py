@@ -230,6 +230,7 @@ def describe_resource(
             c
             for c in conditions_of(shown)
             if not (c.type == "FailureTarget" and _failed_job(shown))
+            and ctx.resource != ("argoproj.io", "applications")
         ],
         labels=md.get("labels") or {},
         annotations=md.get("annotations") or {},
@@ -1114,6 +1115,184 @@ def _generic(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     return fields, [note]
 
 
+# --- Argo CD and Flux ---------------------------------------------------------------------------
+
+ARGO_REFRESH = "argocd.argoproj.io/refresh"
+FLUX_REQUESTED = "reconcile.fluxcd.io/requestedAt"
+THIS_CLUSTER = ("https://kubernetes.default.svc", "in-cluster")
+FLUX_SOURCES = {
+    "GitRepository": "gitrepositories",
+    "OCIRepository": "ocirepositories",
+    "HelmRepository": "helmrepositories",
+    "HelmChart": "helmcharts",
+    "Bucket": "buckets",
+}
+
+
+def out_of_sync(app: dict) -> list[dict]:
+    """The objects of an Application that differ from its source. `extra`: only in the cluster."""
+    return [
+        {
+            "kind": r.get("kind") or "",
+            "namespace": r.get("namespace") or "",
+            "name": r.get("name") or "",
+            "extra": r.get("requiresPruning") is True,
+        }
+        for r in (app.get("status") or {}).get("resources") or []
+        if r.get("status") == "OutOfSync"
+    ]
+
+
+def named(r: dict) -> str:
+    return (
+        f"{r['kind']} {r['namespace']}/{r['name']}"
+        if r["namespace"]
+        else f"{r['kind']} {r['name']}"
+    )
+
+
+def argo_revisions(app: dict) -> list[str]:
+    """What the last comparison was made with, one per source."""
+    sync = (app.get("status") or {}).get("sync") or {}
+    return [r for r in sync.get("revisions") or [sync.get("revision")] if r]
+
+
+def argo_target(app: dict, this: str = "this cluster") -> tuple[str, bool]:
+    """(where an Application deploys to in words, whether that is the cluster it lives in)."""
+    to = (app.get("spec") or {}).get("destination") or {}
+    cluster = to.get("name") or to.get("server") or "an unknown cluster"
+    here = cluster in THIS_CLUSTER
+    where = this if here else f"cluster {cluster}"
+    return where + (f", namespace {to['namespace']}" if to.get("namespace") else ""), here
+
+
+def flux_target(obj: dict, this: str = "this cluster") -> tuple[str, bool]:
+    spec = obj.get("spec") or {}
+    here = not spec.get("kubeConfig")
+    where = this if here else "another cluster, set by its own kubeConfig"
+    namespace = spec.get("targetNamespace")
+    return where + (f", namespace {namespace}" if namespace else ""), here
+
+
+def flux_revision(obj: dict) -> str | None:
+    status = obj.get("status") or {}
+    history = status.get("history") or [{}]  # a HelmRelease's, newest first
+    artifact = (status.get("artifact") or {}).get("revision")
+    return status.get("lastAppliedRevision") or history[0].get("chartVersion") or artifact
+
+
+def flux_waiting(obj: dict) -> bool:
+    """Someone asked for a reconcile that Flux has not done yet."""
+    asked = ((obj.get("metadata") or {}).get("annotations") or {}).get(FLUX_REQUESTED)
+    return bool(asked) and asked != (obj.get("status") or {}).get("lastHandledReconcileAt")
+
+
+def _argo_source(source: dict) -> str:
+    at = source.get("chart") or source.get("path") or source.get("ref") or ""
+    parts = [source.get("repoURL"), at, source.get("targetRevision")]
+    return " ".join(str(p) for p in parts if p)
+
+
+def _argo_result(app: dict) -> str | None:
+    if app.get("operation"):
+        return "Asked for, not started yet"
+    last = (app.get("status") or {}).get("operationState") or {}
+    if not last.get("phase"):
+        return None
+    when = last.get("finishedAt") or last.get("startedAt")
+    result = last.get("syncResult") or {}
+    revision = ", ".join(result.get("revisions") or [result.get("revision") or ""])
+    head = " ".join(p for p in (last["phase"], revision, f"({when})" if when else "") if p)
+    return f"{head}: {last['message']}" if last.get("message") else head
+
+
+def _argo_automatic(policy: dict) -> str:
+    auto = policy.get("automated")
+    if auto is None or auto.get("enabled") is False:
+        return "Off"
+    extras = [
+        words
+        for key, words in (
+            ("prune", "deletes objects gone from the source"),
+            ("selfHeal", "undoes changes made in the cluster"),
+        )
+        if auto.get(key)
+    ]
+    return ", ".join(["On", *extras])
+
+
+def _application(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    spec, status = obj.get("spec") or {}, obj.get("status") or {}
+    health, policy = status.get("health") or {}, spec.get("syncPolicy") or {}
+    sources = spec.get("sources") or [spec.get("source") or {}]
+    refreshing = ARGO_REFRESH in ((obj.get("metadata") or {}).get("annotations") or {})
+    state = (status.get("sync") or {}).get("status")
+    healthy = ": ".join(p for p in (health.get("status"), health.get("message")) if p)
+    fields = [
+        Field(label="Sync", value=f"{state or 'Unknown'}{', refresh asked for' * refreshing}"),
+        Field(label="Health", value=healthy or None),
+        Field(label="Revision", value=", ".join(argo_revisions(obj)) or None),
+        Field(label="Last sync", value=_argo_result(obj)),
+        Field(label="Compared", value=_text(status.get("reconciledAt"))),
+        Field(label="Source", value="; ".join(_argo_source(s) for s in sources) or None),
+        Field(label="Deploys to", value=argo_target(obj)[0]),
+        Field(label="Automatic sync", value=_argo_automatic(policy)),
+        Field(label="Sync options", value=", ".join(policy.get("syncOptions") or []) or None),
+    ]
+    # Argo CD's conditions are problems without a status, so they are not the inspector's conditions
+    for c in status.get("conditions") or []:
+        fields.append(Field(label=c.get("type") or "Problem", value=_text(c.get("message"))))
+    out = out_of_sync(obj)
+    rows = [
+        [Cell(text=r["kind"]), Cell(text=r["namespace"]), Cell(text=r["name"]),
+         Cell(text="Not in the source" if r["extra"] else "Differs or missing")]
+        for r in out[:POD_ROWS]
+    ]  # fmt: skip
+    note = None if out else "Argo CD names no object that is out of sync."
+    if len(out) > POD_ROWS:
+        note = f"Showing {POD_ROWS} of {len(out)} objects."
+    columns = ["Kind", "Namespace", "Name", "Why"]
+    return fields, [Section(title="Out of sync", columns=columns, rows=rows, note=note)]
+
+
+def _flux(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    spec, status = obj.get("spec") or {}, obj.get("status") or {}
+    ready = next((c for c in conditions_of(obj) if c.type == "Ready"), None)
+    words = {"True": "Yes", "False": "No"}.get(ready.status, "Not known yet") if ready else None
+    if ready and ready.message:
+        words = f"{words}: {ready.message}"
+    fields = [
+        Field(label="Ready", value=words),
+        Field(label="Suspended", value="Yes" if spec.get("suspend") else "No"),
+        Field(label="Revision", value=_text(flux_revision(obj))),
+    ]
+    tried = status.get("lastAttemptedRevision")
+    if tried and tried != flux_revision(obj):
+        fields.append(Field(label="Last tried revision", value=str(tried)))
+    if flux_waiting(obj):
+        fields.append(Field(label="Reconcile", value="Asked for, not done yet"))
+    chart = (spec.get("chart") or {}).get("spec") if isinstance(spec.get("chart"), dict) else None
+    ref = spec.get("sourceRef") or spec.get("chartRef") or (chart or {}).get("sourceRef")
+    if chart:
+        text = " ".join(str(p) for p in (chart.get("chart"), chart.get("version")) if p)
+        fields.append(Field(label="Chart", value=text or None))
+    if ref:
+        plural = FLUX_SOURCES.get(ref.get("kind"))
+        key = f"{plural}.source.toolkit.fluxcd.io" if plural else None
+        link = link_to(key, ref.get("namespace") or ctx.namespace, ref.get("name"))
+        text = f"{ref.get('kind') or ''} {ref.get('name') or ''}".strip()
+        fields.append(Field(label="Source", value=text or None, link=link))
+    if spec.get("url"):
+        fields.append(Field(label="URL", value=str(spec["url"])))
+    if ctx.resource[0] != "source.toolkit.fluxcd.io":
+        fields.append(Field(label="Deploys to", value=flux_target(obj)[0]))
+    fields.append(Field(label="Interval", value=_text(spec.get("interval"))))
+    if ctx.resource[1] == "kustomizations":
+        prune = "Yes" if spec.get("prune") else "No"
+        fields.append(Field(label="Deletes objects gone from the source", value=prune))
+    return fields, []
+
+
 _DESCRIBERS = {
     **{resource: _workload for resource in WORKLOADS},
     ("", "nodes"): _node,
@@ -1133,4 +1312,8 @@ _DESCRIBERS = {
     ("rbac.authorization.k8s.io", "clusterroles"): _role,
     ("rbac.authorization.k8s.io", "rolebindings"): _binding,
     ("rbac.authorization.k8s.io", "clusterrolebindings"): _binding,
+    ("argoproj.io", "applications"): _application,
+    ("kustomize.toolkit.fluxcd.io", "kustomizations"): _flux,
+    ("helm.toolkit.fluxcd.io", "helmreleases"): _flux,
+    **{("source.toolkit.fluxcd.io", plural): _flux for plural in FLUX_SOURCES.values()},
 }

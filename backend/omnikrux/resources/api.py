@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
+from omnikrux.actions.lock import refuse_if_locked
 from omnikrux.actions.workloads import Revision, deployment_revisions
 from omnikrux.audit.store import (
     NO_AUDIT,
@@ -364,6 +365,10 @@ async def _begin_audit(
         )
     except NotAllowed as exc:
         raise exc.http() from exc
+    if entry.action != "secret_reveal":  # a read
+        await refuse_if_locked(
+            request.app.state, cluster, entry.action, entry.namespace, object_kind, object_name
+        )
     entry.details = entry.details | compliance.reason_details(on, reason)
     try:
         return await request.app.state.audit.begin(entry)

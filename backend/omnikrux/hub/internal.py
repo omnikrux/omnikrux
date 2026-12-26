@@ -129,6 +129,19 @@ async def cluster(cluster_id: str, request: Request) -> dict:
         raise HTTPException(status_code=404, detail="unknown_cluster") from None
 
 
+class UnlockedIn(BaseModel):
+    ref: str = Field(max_length=4096)
+
+
+@router.post("/clusters/{cluster_id}/unlocked")
+async def unlocked(cluster_id: str, body: UnlockedIn, request: Request) -> dict[str, bool]:
+    """Whether the person behind this ref, still signed in, unlocked this read-only cluster."""
+    if caller(request) not in CLUSTER_APPS:
+        raise not_yours("This app doesn't change clusters.")
+    who = await request.app.state.people.by_ref(body.ref)
+    return {"unlocked": request.app.state.unlocks.until(who, cluster_id) is not None}
+
+
 class CredentialsIn(BaseModel):
     reject: str | None = Field(default=None, max_length=65536)  # a token the cluster refused
 
@@ -518,7 +531,8 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
             who = named and await request.app.state.people.by_ref(named.ref)
             if named is not None and (who is None or who.id != named.id):
                 raise _relay_error(401, "signed_out", "The caller is signed out.")
-            who = who and who.for_app(app_id)
+            # with their ref: the Kubernetes app asks whether they unlocked the cluster
+            who = who and replace(who.for_app(app_id), ref=named.ref)
         if who is None:
             raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
         extra = {IDENTITY_HEADER: who.encode()}

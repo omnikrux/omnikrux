@@ -4,6 +4,7 @@ import type { Plan } from "../../api/types";
 import { ReviewSheet } from "../shell/ReviewSheet";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import cd from "../dock/ConfirmDialog.module.css";
+import { ProductionChip, UnlockButton } from "./ClusterLock";
 import { DiffView } from "./DiffView";
 import { ReasonField } from "./ReasonField";
 import type { DrainFlags } from "./forms";
@@ -40,7 +41,7 @@ const RISKS = [
   { re: /^\d+ pods? keeps? data in emptyDir/, flag: "delete_emptydir_data", label: "Delete emptyDir data" },
 ] as const;
 
-type Failure = { message: string; review: boolean };
+type Failure = { message: string; review: boolean; locked?: boolean };
 
 /**
  * Reviews one plan and applies it. Everything it names comes from the plan, never from what is
@@ -126,7 +127,7 @@ export function ActionDialog({
     } catch (err) {
       const review = err instanceof HttpError && (err.status === 409 || err.status === 404);
       if (needsReason(err)) setAsked(true);
-      setError({ message: failure(err), review });
+      setError({ message: failure(err), review, locked: err instanceof HttpError && err.code === "cluster_locked" });
       setPhase("idle");
     } finally {
       applying.current = false;
@@ -252,7 +253,7 @@ export function ActionDialog({
       warning={
         production && (
           <p className={s.production} data-tone="warn">
-            <span className={`${s.env} ${s.prod}`}>Production</span>
+            <ProductionChip />
             {PRODUCTION}
           </p>
         )
@@ -263,10 +264,12 @@ export function ActionDialog({
       danger={DESTRUCTIVE.has(plan.action)}
       disabled={!canApply}
       extra={
-        error?.review && (
+        error?.review ? (
           <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review()} disabled={busy}>
             {phase === "reviewing" ? "Reviewing…" : "Review again"}
           </button>
+        ) : error?.locked && (
+          <UnlockButton cluster={cluster} className={`${s.btn} ${s.again}`} onUnlocked={() => setError(null)} />
         )
       }
     >

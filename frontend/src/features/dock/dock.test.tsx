@@ -1551,11 +1551,11 @@ describe("one row of tabs and the open menu", () => {
     const plain = screen.getByRole("tab", { name: /crasher/ });
     // About ten letters of a pod beside its badge (not a three-letter stub); the follow tab also
     // keeps its marker, and grows further to keep its name while it is selected.
-    expect(getComputedStyle(wrapper(plain)).minWidth).toBe("148px");
+    expect(getComputedStyle(wrapper(plain)).minWidth).toBe("236px");
     // 10ch, which jsdom computes at half the 13px tab font a ch.
     expect(getComputedStyle(plain.querySelector(`.${tabStyles.pod}`)!).minWidth).toBe("65px");
-    expect(getComputedStyle(wrapper(follow)).minWidth).toBe("232px");
-    expect(getComputedStyle(wrapper(follow)).maxWidth).toBe("280px");
+    expect(getComputedStyle(wrapper(follow)).minWidth).toBe("320px");
+    expect(getComputedStyle(wrapper(follow)).maxWidth).toBe("368px");
     expect(screen.getByRole("button", { name: "All 21 open logs and shells" }).textContent).toBe("21 open");
   });
 
@@ -1631,7 +1631,7 @@ describe("one row of tabs and the open menu", () => {
     expect(only.textContent).toBe("AKScrasher-7f9c6d-x2kq9 · demo");
     expect(only.getAttribute("title")).toBe("aks-prod-weu / demo / crasher-7f9c6d-x2kq9 (app)");
     // Named as its tab is, not by the badge, marker and pod run together.
-    expect(only.getAttribute("aria-label")).toBe("Logs: aks-prod-weu / demo / crasher-7f9c6d-x2kq9 (app)");
+    expect(only.getAttribute("aria-label")).toBe("Logs: aks-prod-weu / demo / crasher-7f9c6d-x2kq9 (app), Production");
     expect(find.getAttribute("aria-activedescendant")).toBe(only.id);
 
     fireEvent.keyDown(find, { key: "Enter" });
@@ -1681,7 +1681,7 @@ describe("one row of tabs and the open menu", () => {
     const find = screen.getByRole("combobox", { name: "Find a log or shell" });
     fireEvent.change(find, { target: { value: "pinned" } });
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["AKS📌stuck · payments"]);
-    expect(screen.getByRole("option", { name: "Logs Pinned: aks-prod-weu / payments / stuck (app)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Logs Pinned: aks-prod-weu / payments / stuck (app), Production" })).toBeTruthy();
     fireEvent.change(find, { target: { value: "shell" } });
     expect(screen.queryAllByRole("option")).toHaveLength(0);
     fireEvent.change(find, { target: { value: "logs" } });
@@ -1765,10 +1765,10 @@ describe("one row of tabs and the open menu", () => {
     open(logs("a", { pod: "payments-api-xk2pq", container: "app" }));
     open(logs("b", { pod: "payments-api-xk2pq", previous: true }));
     const [plain, previous] = screen.getAllByRole("tab");
-    expect(plain.textContent).toBe("AKSpayments-api-xk2pq");
+    expect(plain.textContent).toBe("AKSpayments-api-xk2pqProduction");
     expect(plain.getAttribute("title")).toBe("Logs: aks-prod-weu / payments / payments-api-xk2pq (app)");
-    expect(plain.getAttribute("aria-label")).toBe("Logs: aks-prod-weu / payments / payments-api-xk2pq (app)");
-    expect(previous.textContent).toBe("AKSPreviouspayments-api-xk2pq");
-    expect(previous.getAttribute("aria-label")).toBe("Logs Previous: aks-prod-weu / payments / payments-api-xk2pq (app)");
+    expect(plain.getAttribute("aria-label")).toBe("Logs: aks-prod-weu / payments / payments-api-xk2pq (app), Production");
+    expect(previous.textContent).toBe("AKSPreviouspayments-api-xk2pqProduction");
+    expect(previous.getAttribute("aria-label")).toBe("Logs Previous: aks-prod-weu / payments / payments-api-xk2pq (app), Production");
   });
 });

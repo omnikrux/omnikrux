@@ -242,6 +242,25 @@ PACK = {
         _change(
             "run_now", "Start a CronJob's run now, outside its schedule (kind_key cronjobs).", _NONE
         ),
+        _change(
+            "argo_refresh",
+            "Ask Argo CD to compare an app with its source again (kind_key applications.argoproj.io).",
+            _NONE,
+        ),
+        _change(
+            "argo_sync",
+            "Ask Argo CD to apply an app's source to the cluster, without deleting extra objects"
+            " (kind_key applications.argoproj.io). It can replace running things.",
+            _NONE,
+            destructive=True,
+        ),
+        _change(
+            "flux_reconcile",
+            "Ask Flux to reconcile a Kustomization, HelmRelease or source now (kind_key such as"
+            " kustomizations.kustomize.toolkit.fluxcd.io).",
+            _NONE,
+            destructive=True,
+        ),
         _change("cordon", "Mark a node unschedulable (kind_key nodes).", _NONE, destructive=True),
         _change("uncordon", "Mark a node schedulable again (kind_key nodes).", _NONE),
         _change("delete", "Delete an object. It is gone for good.", _NONE, destructive=True),

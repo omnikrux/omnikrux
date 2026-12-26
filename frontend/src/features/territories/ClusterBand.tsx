@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Cluster, ClusterState, KindInfo, NodePool } from "../../api/types";
+import { ClusterLock, ProductionChip } from "../actions/ClusterLock";
 import { clusterPoolSummary, countNoun, hasStatus, type Territory } from "./model";
 import { PROVIDER_CODE, ProviderBadge, knownProvider } from "./ProviderBadge";
 import s from "./ClusterBand.module.css";
@@ -145,8 +146,9 @@ export function ClusterBand({
           : <span className={s.loc} title={loc}>{loc}</span>)}
         {version && <span className={s.loc} title={version}>{version}</span>}
         {pools && <span className={s.loc} title={poolsTitle(cluster, pools)}>{pools}</span>}
-        {cluster.environment === "production" && <span className={`${s.env} ${s.prod}`}>Production</span>}
+        {cluster.environment === "production" && <ProductionChip />}
         {cluster.environment === "development" && <span className={`${s.env} ${s.dev}`}>Development</span>}
+        <ClusterLock cluster={cluster} />
         <Summary t={t} kind={kind} emptyBy={emptyBy} shown={shown === "error"} onToggle={() => toggle("error")} />
         {metricsNote && t.state === "ready" && (
           <span className={s.metricsNote} data-testid="band-metrics" title={metricsNote}>{metricsNote}</span>

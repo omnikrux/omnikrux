@@ -80,11 +80,12 @@ class ClusterInfo:
     cloud_account_id: str | None = None
     cloud_resource_id: str | None = None
     cloud_missing_since: datetime | None = None
+    read_only: bool = False  # refuses changes until the person making one unlocks it
 
 
 def info_json(info: ClusterInfo) -> dict:
     """A cluster as the hub sends it to an app (no kubeconfig in it)."""
-    return {
+    out = {
         **{k: getattr(info, k) for k in ClusterInfo.__dataclass_fields__},
         "provider": info.provider.value,
         "environment": info.environment.value,
@@ -93,6 +94,9 @@ def info_json(info: ClusterInfo) -> dict:
             info.cloud_missing_since.isoformat() if info.cloud_missing_since else None
         ),
     }
+    if not info.read_only:  # an app older than the switch fails on a locked cluster only
+        del out["read_only"]
+    return out
 
 
 def info_from_json(data: dict) -> ClusterInfo:
@@ -129,7 +133,17 @@ def _info(row: ClusterRecord) -> ClusterInfo:
             if row.cloud_missing_since is not None
             else None
         ),
+        read_only=row.read_only,
     )
+
+
+async def _read_only(session: AsyncSession, server: str) -> bool:
+    """A cluster added a second time stays read only: another record is no way around the lock.
+
+    shortcut: the same address written differently counts as another cluster, compare the clusters'
+    own ids when that matters."""
+    found = select(ClusterRecord.id).where(ClusterRecord.server == server, ClusterRecord.read_only)
+    return await session.scalar(found.limit(1)) is not None
 
 
 class ClusterRegistry:
@@ -180,6 +194,7 @@ class ClusterRegistry:
                         region=None,
                         environment=ctx.environment.value,
                         kubeconfig_encrypted=blob,
+                        read_only=await _read_only(session, ctx.server),
                     )
                     session.add(row)
                 else:
@@ -269,7 +284,8 @@ class ClusterRegistry:
                 )
             )
             if row is None:
-                row = ClusterRecord(source=SOURCE_CLOUD, context_name=name)
+                read_only = await _read_only(session, server)
+                row = ClusterRecord(source=SOURCE_CLOUD, context_name=name, read_only=read_only)
                 session.add(row)
             elif row.cloud_account_id != ref.account_id:
                 raise DiscoveryChanged
@@ -312,6 +328,12 @@ class ClusterRegistry:
         async with self._sessionmaker.begin() as session:
             row = await self._row(session, cluster_id)
             row.environment = environment.value
+            return _info(row)
+
+    async def set_read_only(self, cluster_id: str, read_only: bool) -> ClusterInfo:
+        async with self._sessionmaker.begin() as session:
+            row = await self._row(session, cluster_id)
+            row.read_only = read_only
             return _info(row)
 
     async def delete(self, cluster_id: str) -> None:

@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnikrux.actions import authz
+from omnikrux.actions.lock import refuse_if_locked
 from omnikrux.actions.pipeline import (
     ENVIRONMENT_CHANGED,
     ApplyOut,
@@ -389,6 +390,15 @@ async def approve(request_id: str, body: DecisionIn, request: Request) -> ApplyO
     state, store = request.app.state, _store(request)
     req = store.get(request_id)
     approver = await _may_decide(state, identity_of(request), req)
+    target = req.plan.target
+    try:
+        info = await state.registry.get(target.cluster_id)
+    except KeyError:
+        pass  # said below, where the request ends
+    else:  # the approver applies it: the cluster must be open for them; the request still waits
+        await refuse_if_locked(
+            state, info, req.plan.action, target.namespace, target.kind_key, target.name
+        )
     store.claim(req)
     reason = _reason(body)
     try:
