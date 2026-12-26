@@ -274,7 +274,7 @@ export function CommandPalette({
             autoComplete="off"
             value={query}
             onChange={(e) => {
-              setSaved(null); setProblem(null);
+              setSaved(null); setProblem(null); setWholeFor(null);
               setQuery(e.target.value);
               setActive(0);
             }}

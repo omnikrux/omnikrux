@@ -453,6 +453,16 @@ describe("a task from the search box", () => {
     await screen.findByText(/Task added/);
     expect(posts[0].body).toMatchObject({ title: "call bank fri", due_date: null });
   });
+  it("typing the same words again after Tab reads the date again", async () => {
+    open();
+    type("task call bank fri");
+    await screen.findByText(/^Add task: call bank,/);
+    fireEvent.keyDown(input(), { key: "Tab" });
+    await screen.findByText("Add task: call bank fri, No date");
+    type("task call bank fr");
+    type("task call bank fri");
+    expect(await screen.findByText(/^Add task: call bank,/)).toBeTruthy();
+  });
   it("keeps the words and says why when saving fails", async () => {
     answer(() => Promise.resolve(new Response(JSON.stringify({ detail: { code: "x", message: "Calendar is not answering." } }), { status: 502, headers: { "content-type": "application/json" } })));
     open();
