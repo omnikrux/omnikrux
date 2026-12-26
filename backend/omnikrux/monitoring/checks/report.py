@@ -51,7 +51,7 @@ def lines_of(rows: list[dict]) -> list[tuple[str, str]]:
             text += f", {span(r['planned_seconds'])} more in a quiet window"
         if r["since"]:
             text += f", counted since {datetime.strptime(r['since'], '%Y-%m-%d'):%d %b}"
-        if r["measured_percent"] < 100:
+        if r["measured_percent"] is not None and r["measured_percent"] < 100:
             text += f", measured {r['measured_percent']:.2f}% of the time"
         out.append((r["name"], text))
     return out

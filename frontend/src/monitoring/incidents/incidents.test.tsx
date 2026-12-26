@@ -292,7 +292,11 @@ describe("the On call link", () => {
 describe("the public status page", () => {
   it("an Operator switches an incident on with a public text", async () => {
     const one = inc({ status_page: true, on_status_page: false, public_text: null });
-    const { calls } = setup("operator", { "PUT /api/monitoring/incidents/i1/status-page": () => json({ ...one, on_status_page: true }) }, one);
+    let now = one;
+    const { calls } = setup("operator", {
+      "GET /api/monitoring/incidents/i1": () => json(now),
+      "PUT /api/monitoring/incidents/i1/status-page": () => json((now = { ...one, on_status_page: true, public_text: "Payments are slow." })),
+    }, one);
     const u = userEvent.setup();
     await u.click(await screen.findByLabelText("Show on the status page"));
     expect(screen.getByText("Write what the public reads before you show it.")).toBeTruthy();
@@ -300,6 +304,32 @@ describe("the public status page", () => {
     await u.click(screen.getByRole("button", { name: "Save for the status page" }));
     await screen.findByText("Saved.");
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ show: true, text: "Payments are slow.", was_show: false, was_text: null });
+  });
+
+  it("keeps unsaved words when somebody else changes the text, and shows theirs", async () => {
+    let now = inc({ status_page: true, on_status_page: true, public_text: "Payments are slow." });
+    const { calls } = setup("operator", {
+      "GET /api/monitoring/incidents/i1": () => json(now),
+      "PUT /api/monitoring/incidents/i1/status-page": () => json({ detail: { code: "changed", message: "Somebody changed this meanwhile. Look again, then save." } }, 409),
+    }, now);
+    const u = userEvent.setup();
+    const box = await screen.findByLabelText<HTMLTextAreaElement>(/What the public reads/);
+    await u.type(box, " We are on it.");
+    now = { ...now, public_text: "Payments are down." };
+    await u.click(screen.getByRole("button", { name: "Save for the status page" }));
+    await screen.findByText(/the public text is: “Payments are down.”/);
+    expect(screen.getByRole("alert").textContent).toContain("Somebody changed this meanwhile");
+    expect(box.value).toBe("Payments are slow. We are on it.");
+    await u.click(screen.getByRole("button", { name: "Keep mine" }));
+    expect(document.activeElement).toBe(box);
+    await u.click(screen.getByRole("button", { name: "Save for the status page" }));
+    const sent = calls.filter((c) => c.method === "PUT").map((c) => (c.body as { was_text: string }).was_text);
+    expect(sent).toEqual(["Payments are slow.", "Payments are down."]);
+    now = { ...now, public_text: "Fixed." };
+    await u.click(screen.getByRole("button", { name: "Save for the status page" }));
+    await u.click(await screen.findByRole("button", { name: "Use theirs" }));
+    expect(box.value).toBe("Fixed.");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("asks nothing while the page is not set up, and nothing of a Viewer", async () => {
