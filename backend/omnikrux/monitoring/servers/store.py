@@ -11,11 +11,13 @@ import math
 import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.monitoring.models import ServerRow, ServerSampleRow, utc
+from omnikrux.monitoring.servers.changes import ServerChanges
 
 KEY = "server:"
 MOST = 100
@@ -139,9 +141,12 @@ def _bucket(moment: datetime) -> datetime:
 
 
 class ServerStore:
-    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]):
+    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], data_dir: Path):
         self._sessionmaker = sessionmaker
         self._lock = asyncio.Lock()  # names stay unique, a report and a new key never cross
+        self.changes = ServerChanges(
+            data_dir / "timeline-servers.json"
+        )  # told to the hub by the incident watch
 
     async def list(self) -> list[ServerRow]:
         async with self._sessionmaker() as session:
@@ -216,13 +221,15 @@ class ServerStore:
             if last is not None and timedelta(0) <= at - last < SPAM:
                 return True  # known, not stored
             facts, latest, sample = clean(report, at)
+            id, before = row.id, json.loads(row.facts)
             row.facts, row.latest, row.last_at = json.dumps(facts), json.dumps(latest), at
             if row.state != "ok":
                 row.state, row.state_since = "ok", at
             session.add(ServerSampleRow(server_id=row.id, step=MINUTE, at=at, **sample))
             await session.flush()
             await self._average(session, row.id, at)
-            return True
+        self.changes.reported(id, before, facts, last, at)  # only what was saved
+        return True
 
     @staticmethod
     async def _average(session: AsyncSession, id: str, at: datetime) -> None:

@@ -72,6 +72,10 @@ class HubCloud:
         """An Oracle login's Customer Secret Key for one run with state in a bucket: never cached."""
         return await self._call("POST", f"/internal/cloud/accounts/{_seg(account_id)}/state-key")
 
+    async def changes(self, body: dict) -> None:
+        """What one environment's watch saw, for the hub's change timeline."""
+        await self._hub.call("POST", "/internal/changes", body)
+
     async def notify(
         self, title: str, link: str, environment: str | None = None, level: str = "warning"
     ) -> bool:

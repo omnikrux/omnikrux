@@ -3,7 +3,8 @@
 checks for drift only the environments holding a resource they touched, through `drift.check_soon`, so a run always wins.
 A change made inside one of OmniKrux's own applies is not drift. A read that fails is a watch
 problem on its account, never "no drift". The full check (`drift.py`) stays as the safety net.
-What it has read lives in memory: after a restart it looks back one interval and a margin."""
+What it has read lives in memory: after a restart it looks back one interval and a margin.
+The same writes go to the hub's change timeline (`changes.py`)."""
 
 import asyncio
 import json
@@ -14,6 +15,7 @@ from sqlalchemy import or_, select
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import drift
+from omnikrux.infra.changes import OFF, SKEW, Changes
 from omnikrux.infra.decisions import LATE
 from omnikrux.infra.environments import managed_ids
 from omnikrux.infra.models import (
@@ -28,7 +30,6 @@ from omnikrux.infra.models import (
 from omnikrux.infra.providers.aws_debug import _rid as short
 
 INTERVAL = timedelta(minutes=5)
-SKEW = timedelta(seconds=30)  # between the cloud's clock and the app's, around an apply
 UNREADABLE = "OmniKrux couldn't read this activity log."
 NO_REGION = "This account scans no region, so its activity log is not read."
 NO_PLACE = "No project or compartment of this account has been scanned yet, so its log is not read."
@@ -65,26 +66,44 @@ class Watcher:
         self.pending: dict[str, set[datetime]] = {}  # environment id to write times to check
         self.watched_at: datetime | None = None
         self.tried = 0  # accounts the last round had something to read for
+        self.changes = Changes(state)
 
     async def loop(self) -> None:
         while True:
+            started = self.state.clock()
             try:
                 await self.tick()
             except CloudError as err:  # the hub not up yet: a line, not a traceback
                 log.warning("The drift watcher could not read: %s", err)
             except Exception:
                 log.exception("The drift watcher failed; trying again later")
-            await asyncio.sleep(INTERVAL.total_seconds())
+            # the hub shows a gap after 5 minutes without a report, so a round starts before that
+            took = self.state.clock() - started
+            await asyncio.sleep(max(60.0, (INTERVAL - SKEW - took).total_seconds()))
 
     async def tick(self) -> None:
         state = self.state
         async with state.sessionmaker() as session:
-            if not (await drift.setting_of(session)).drift_watch:
+            watching = (await drift.setting_of(session)).drift_watch
+            index = await self.index(session)
+            environments = {
+                e.id: f"{e.service}/{e.name}" for e in await session.scalars(select(Environment))
+            }
+            held_by: dict[str, set[str]] = {}  # environment id to the accounts holding it
+            for account_id, names in index.items():
+                for ids in names.values():
+                    for environment_id in ids:
+                        held_by.setdefault(environment_id, set()).add(account_id)
+            watched = {i: environments[i] for i in held_by}
+            if not watching:
                 await session.commit()
                 self.read, self.problems, self.pending, self.watched_at = {}, {}, {}, None
                 self.tried = 0
+                why = dict.fromkeys(watched, OFF)
+                await self.changes.report(
+                    self.state.clock(), watched, why, set(), set(environments)
+                )
                 return
-            index = await self.index(session)
             regions = {
                 a.id: [r["region"] for r in a.regions if r.get("enabled")]
                 for a in await session.scalars(select(Account))
@@ -99,9 +118,18 @@ class Watcher:
                     continue  # OCI identity resources (compartments, users) have no region
                 place = (region, scope) if provider == "oci" else scope
                 places.setdefault(account_id, set()).add(place)
+            resources: dict[str, tuple[str, str]] = {}  # an event's name to (name, type)
+            for native_id, name, kind in await session.execute(
+                select(Resource.native_id, Resource.name, Resource.type)
+            ):
+                native_id = native_id.lower()
+                resources[native_id] = (name, kind)
+                if native_id.startswith("arn:"):
+                    resources.setdefault(short(native_id), (name, kind))
             await session.commit()
         listed = await state.hub_cloud.accounts()
-        now, problems, tried = state.clock(), {}, 0
+        now, problems, tried, cut_off = state.clock(), {}, 0, set()
+        read: set[str] = set()
         for account in listed:
             held = index.get(account["id"])
             reader = getattr(state.debuggers.get(account["provider"]), "writes", None)
@@ -133,14 +161,27 @@ class Watcher:
                 problems[account["id"]] = UNREADABLE
                 continue
             self.read[account["id"]] = now
+            read.add(account["id"])
+            for at, names in events:
+                every = [m for n in names for m in names_of(n)]
+                for environment_id in {e for m in every for e in held.get(m, ())}:
+                    known = next((resources[m] for m in every if m in resources), None)
+                    name, kind = known or (short(names[0]).rsplit("/", 1)[-1], "Resource")
+                    self.changes.add(environment_id, utc(at), name or names[0], kind)
             if cut:  # more events than read: every environment there may have changed since
                 for environment_id in {e for ids in held.values() for e in ids}:
                     self.pending.setdefault(environment_id, set()).add(since)
+                    cut_off.add(environment_id)
                 continue
             for at, names in events:
                 for environment_id in {e for n in names for m in names_of(n) for e in held.get(m, ())}:  # fmt: skip
                     self.pending.setdefault(environment_id, set()).add(utc(at))
         self.problems, self.watched_at, self.tried = problems, now, tried
+        why = {
+            environment_id: next((problems.get(a, UNREADABLE) for a in sorted(accounts) if a not in read), None)
+            for environment_id, accounts in held_by.items()
+        }  # fmt: skip
+        await self.changes.report(now, watched, why, cut_off, set(environments))
         await self.check_pending()
 
     async def index(self, session) -> dict[str, dict[str, set[str]]]:

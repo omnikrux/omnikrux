@@ -329,6 +329,8 @@ def _owner(since: datetime, until: datetime) -> ColumnElement[int | None]:
         .where(
             AuditRecord.app == "kubernetes",
             AuditRecord.action.in_(KUBE_CHANGES),
+            # A failed one changed nothing, so it is nobody's author. A drain cordons before it can fail.
+            or_(AuditRecord.outcome != "failed", AuditRecord.action == "drain"),
             AuditRecord.started_at >= since,
             AuditRecord.started_at < until,
             # For the index on name and time. shortcut: a record that ran for over a day does not take the

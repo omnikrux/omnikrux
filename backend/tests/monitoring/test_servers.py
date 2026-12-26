@@ -10,12 +10,13 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from omnikrux.appkit import HubUnreachable
+from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.hub_share import ServerReport, server_report
 from omnikrux.monitoring.incidents.store import IncidentSettings
 from omnikrux.monitoring.incidents.watch import over
 from omnikrux.monitoring.models import ServerSampleRow
 from omnikrux.monitoring.quiet import Ask, quiet_answer
+from omnikrux.monitoring.servers.changes import ServerChanges
 from omnikrux.monitoring.servers.store import MINUTE, TEN, clean
 from tests.monitoring.test_checks import T0
 from tests.monitoring.test_hub_share import asked
@@ -465,3 +466,125 @@ async def test_with_the_engine_off_old_samples_go_and_a_stopped_server_reads_sil
     assert got["state_since"].startswith(
         after(-60).strftime("%Y-%m-%dT%H:%M")
     )  # the last report, not the day it became ok
+
+
+# What servers tell the hub's change timeline
+
+
+class Timeline:
+    def __init__(self) -> None:
+        self.bodies: list[dict] = []
+        self.down = False
+        self.fail: set[str] = set()  # server names answered with a 500
+
+    async def call(self, method, path, body=None, *, person=None):
+        assert (method, path) == ("POST", "/internal/changes")
+        if self.down:
+            raise HubUnreachable("down")
+        if body["place"]["name"] in self.fail:
+            raise HubAnswered(500, "broken")
+        self.bodies.append(body)
+        return {"stored": len(body["changes"])}
+
+
+async def told(services, hub, minutes: float) -> dict:
+    await services.servers.changes.send(hub, await services.servers.list(), after(minutes))
+    return hub.bodies[-1]
+
+
+async def send_reports(services, *steps) -> None:
+    for minutes, more in steps:  # the uptime follows the clock unless a step says otherwise
+        body = report(**({"uptime": 3600 + minutes * 60} | more))
+        assert await services.servers.report(digest("k1"), body, after(minutes))
+
+
+async def test_a_restart_with_a_kernel_update_is_one_restart_and_one_change(monitoring_app):
+    _, app = monitoring_app
+    services, hub = app.state.monitoring, Timeline()
+    row = await add(services)
+    await send_reports(services, (0, {}))
+    body = await told(services, hub, 0)
+    assert body["changes"] == []  # the first report is the baseline
+    assert body["place"] == {"kind": "server", "id": row.id, "name": "shop-1"}
+    await send_reports(services, (1, {"uptime": 3600 + 59}), (2, {"uptime": 3600 + 125}))
+    assert (await told(services, hub, 2))["changes"] == []  # the clock's jitter
+    await send_reports(services, (10, {"uptime": 60, "kernel": "6.2.0", "host": "shop-2"}))
+    restarted, changed = (await told(services, hub, 10))["changes"]
+    assert (restarted["action"], restarted["at"]) == ("restarted", after(9).isoformat())
+    assert (changed["action"], changed["after"], changed["name"]) == (
+        "changed",
+        after(2).isoformat(),
+        "shop-1",
+    )
+    assert changed["what"] == [
+        {"field": "host name", "before": "shop-1", "after": "shop-2"},
+        {"field": "kernel", "before": "6.1.0", "after": "6.2.0"},
+    ]
+    assert (await told(services, hub, 11))["changes"] == []  # sent once
+
+
+async def test_a_silent_or_paused_server_is_a_gap_and_a_removed_one_is_told_once(monitoring_app):
+    _, app = monitoring_app
+    services, hub = app.state.monitoring, Timeline()
+    row = await add(services)
+    await send_reports(services, (0, {}), (1, {}))
+    first = (await told(services, hub, 1))["watch"]
+    assert (first["state"], first["since"], first["at"]) == (
+        "watching",
+        T0.isoformat(),
+        after(1).isoformat(),
+    )
+    silent = (await told(services, hub, 30))["watch"]
+    assert (silent["state"], silent["why"]) == ("not_watching", "The server does not report.")
+    await send_reports(services, (40, {}))
+    again = (await told(services, hub, 40))["watch"]
+    assert (again["state"], again["since"]) == ("watching", after(40).isoformat())
+    await services.servers.remove(row.id)
+    removed = await told(services, hub, 41)
+    assert removed["watch"]["why"] == "It was removed from OmniKrux."
+    count = len(hub.bodies)
+    await services.servers.changes.send(hub, [], after(42))
+    assert len(hub.bodies) == count
+
+
+async def test_a_hub_that_does_not_answer_keeps_the_report_and_the_change(monitoring_app):
+    _, app = monitoring_app
+    services, hub = app.state.monitoring, Timeline()
+    await add(services)
+    hub.down = True
+    await send_reports(services, (0, {}), (1, {"cores": 8}))
+    await services.servers.changes.send(hub, await services.servers.list(), after(1))
+    assert hub.bodies == []
+    assert json.loads((await services.servers.list())[0].facts)["cores"] == 8
+    hub.down = False
+    (change,) = (await told(services, hub, 2))["changes"]
+    assert change["what"] == [{"field": "processor cores", "before": "4", "after": "8"}]
+
+
+async def test_a_server_removed_before_a_restart_is_still_told(monitoring_app):
+    _, app = monitoring_app
+    services, hub = app.state.monitoring, Timeline()
+    row = await add(services)
+    await send_reports(services, (0, {}))
+    await told(services, hub, 0)
+    await services.servers.remove(row.id)
+    path = services.servers.changes.told.path
+    services.servers.changes = ServerChanges(path)  # the app starts again
+    removed = await told(services, hub, 1)
+    assert removed["place"] == {"kind": "server", "id": row.id, "name": "shop-1"}
+    assert removed["watch"]["why"] == "It was removed from OmniKrux."
+    count = len(hub.bodies)
+    await ServerChanges(path).send(hub, [], after(2))
+    assert len(hub.bodies) == count  # told once, then forgotten
+
+
+async def test_one_server_the_hub_fails_on_does_not_hold_up_the_others(monitoring_app):
+    _, app = monitoring_app
+    services, hub = app.state.monitoring, Timeline()
+    await add(services)
+    await add(services, name="shop-2", key="k2")
+    await send_reports(services, (0, {}))
+    assert await services.servers.report(digest("k2"), report(), after(0))
+    hub.fail = {"shop-1"}
+    await services.servers.changes.send(hub, await services.servers.list(), after(0))
+    assert [b["place"]["name"] for b in hub.bodies] == ["shop-2"]

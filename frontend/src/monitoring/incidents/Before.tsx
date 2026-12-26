@@ -1,12 +1,14 @@
-// What was changed through OmniKrux in the hour before an incident opened (M24). It reads the audit
-// log, so it is for people who may read it; it knows only changes made through OmniKrux, never ones
-// made somewhere else, and says so.
+// What changed in the hour before an incident opened, from the hub's change timeline (X244). A hub
+// too old to keep one answers 404: then this is the audit log, for people who may read it, which
+// knows only changes made through OmniKrux and says so (M24).
 
 import { useQuery } from "@tanstack/react-query";
 import { useCan } from "../../api/useCan";
 import { UNREADABLE_ANSWER } from "../api/query";
 import { sentenceOf } from "../../features/audit/labels";
 import type { AuditPage } from "../../api/types";
+import { ChangeTimeline } from "../../features/changes/ChangeTimeline";
+import { changesHash } from "../../features/changes/words";
 import { clockTime } from "../alerts/page/words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "./Incidents.module.css";
@@ -26,6 +28,17 @@ async function read(openedAt: string, signal?: AbortSignal): Promise<AuditPage> 
 }
 
 export function ChangesBefore({ openedAt }: { openedAt: string }) {
+  const end = new Date(openedAt).getTime();
+  const window = { since: new Date(end - HOUR).toISOString(), until: new Date(end).toISOString() };
+  return (
+    <div className={s.section}>
+      <h3 className={s.sectionTitle}>Changed just before</h3>
+      <ChangeTimeline {...window} limit={LIMIT} seeMore={changesHash(window)} older={<FromAuditLog openedAt={openedAt} />} />
+    </div>
+  );
+}
+
+function FromAuditLog({ openedAt }: { openedAt: string }) {
   const auditor = useCan("omnikrux", "auditor");
   const query = useQuery<AuditPage, Error>({
     queryKey: ["monitoring", "incidents", "before", openedAt], queryFn: ({ signal }) => read(openedAt, signal), enabled: auditor, retry: false, staleTime: 60_000,
@@ -46,11 +59,10 @@ export function ChangesBefore({ openedAt }: { openedAt: string }) {
     </ul>
   );
   return (
-    <div className={s.section}>
-      <h3 className={s.sectionTitle}>Changed just before</h3>
+    <>
       {body}
       {query.data?.next_before != null && <p className={s.reason}>The list stops at {LIMIT} changes. <a href="#/audit">More in the audit log</a>.</p>}
       <p className={s.reason}>{ONLY_OMNIKRUX}</p>
-    </div>
+    </>
   );
 }

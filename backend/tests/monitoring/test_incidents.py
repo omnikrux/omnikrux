@@ -38,6 +38,8 @@ class FakeHub:
         self.calls: list[tuple[str, str, dict | None]] = []
 
     async def call(self, method, path, body=None):
+        if path == "/internal/changes":  # the change timeline, tested in test_servers.py
+            return {"stored": 0}
         self.calls.append((method, path, body))
         if path == "/internal/relay/calendar/oncall":
             if self.relay_error is not None:

@@ -267,7 +267,7 @@ def build_services(
         grafana_client=GrafanaClient(transports),
         incidents=IncidentStore(sessionmaker),
         checks=CheckStore(sessionmaker),
-        servers=ServerStore(sessionmaker),
+        servers=ServerStore(sessionmaker, (settings or Settings()).data_dir),
         hub=hub,
     )
     services.quiet = QuietWindows(services)

@@ -187,6 +187,7 @@ class IncidentWatch:
             set()
         )  # checks and servers paused now (other gone ones are deleted)
         self._asked_at: datetime | None = None
+        self._told_at: datetime | None = None  # the change timeline, once a minute
         self._waiting: dict[str, datetime] = {}  # check id: when its wait began (this round)
         self._waited: dict[str, datetime] = {}  # the same, from the round before
         self._heard_at: datetime | None = None  # the hub's last answer, None after it gave none
@@ -236,6 +237,16 @@ class IncidentWatch:
         for row in await self._store.watched():
             await self._tell(row, at, settings)
         await self.housekeep(at)
+        await self._tell_timeline(at)
+
+    async def _tell_timeline(self, at: datetime) -> None:
+        """The servers' changes and watched times, to the hub's change timeline."""
+        hub = self._services.hub
+        if hub is None or (self._told_at is not None and at - self._told_at < ASK_HUB_EVERY):
+            return
+        self._told_at = at
+        servers = self._services.servers
+        await servers.changes.send(hub, await servers.list(), at)
 
     async def housekeep(self, at: datetime) -> None:
         """Old closed incidents and server samples go once an hour (also with the engine off)."""

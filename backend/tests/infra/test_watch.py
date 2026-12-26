@@ -435,3 +435,149 @@ def test_an_event_names_what_holds_it():
     assert "db" in watch.names_of("projects/p1/instances/db")  # Cloud SQL: a bare name
     pool = watch.names_of("projects/p1/zones/z1/clusters/k/nodePools/np")
     assert "projects/p1/locations/z1/clusters/k" in pool
+
+
+def reports(t, environment_id: str) -> list[dict]:
+    return [r for r in t.infra.hub.changes if r["place"]["id"] == environment_id]
+
+
+def arrived(t, environment_id: str) -> list[tuple]:
+    return [(c["kind"], c["name"]) for r in reports(t, environment_id) for c in r["changes"]]
+
+
+def later(t, minutes: int) -> None:
+    t.state.clock = lambda: NOW + timedelta(minutes=minutes)
+
+
+async def test_an_outside_change_reaches_the_timeline_once_though_reads_overlap(infra):
+    t = await setup(infra)
+    t.logs["aws"].events = [(NOW - timedelta(minutes=2), [ARN, "i-web"]),
+                            (NOW - timedelta(minutes=1), [BUCKET])]  # fmt: skip
+    await t.state.watcher.tick()
+    later(t, 5)
+    await t.state.watcher.tick()
+    assert arrived(t, "a") == [("Resource", "i-web")]  # one event, two names: one change
+    assert arrived(t, "m") == [("s3:bucket", "logs")]  # the scan's name and type
+    assert arrived(t, "b") == []
+    first, second = reports(t, "b")  # watched and quiet: still told, in one stretch
+    assert first["place"] == {"kind": "environment", "id": "b", "name": "shop/b"}
+    assert first["watch"]["state"] == "watching"
+    assert first["watch"]["since"] == second["watch"]["since"] == NOW.isoformat()
+    assert second["watch"]["at"] == (NOW + timedelta(minutes=5)).isoformat()
+
+
+async def test_an_apply_of_omnikrux_is_not_on_the_timeline_even_while_it_runs(infra):
+    t = await setup(infra)
+    t.logs["aws"].events = [(NOW - timedelta(minutes=2), ["i-web"])]
+    t.state.runs.busy.add("a")  # the apply has no history yet
+    await t.state.watcher.tick()
+    assert arrived(t, "a") == []
+    t.state.runs.busy.discard("a")
+    async with t.state.sessionmaker() as session:
+        session.add(History(id="h1", environment_id="a", kind="apply", actor="admin",
+                            started_at=NOW - timedelta(minutes=3), finished_at=NOW,
+                            result="done"))  # fmt: skip
+        await session.commit()
+    later(t, 5)
+    t.logs["aws"].events = []
+    await t.state.watcher.tick()
+    assert arrived(t, "a") == []
+
+
+async def test_switch_off_account_problem_and_cut_each_end_the_stretch(infra):
+    t = await setup(infra)
+    watcher, log = t.state.watcher, t.logs["aws"]
+    await watcher.tick()
+    for minutes, cut, error in ((5, True, None), (10, False, CloudError(GRANT))):
+        later(t, minutes)
+        log.cut, log.error = cut, error
+        await watcher.tick()
+    later(t, 15)
+    log.error = None
+    await watcher.tick()
+    off = {"watch": False}
+    assert (await t.infra.client.put("/api/infra/drift/settings", json=off)).status_code == 200
+    later(t, 20)
+    await watcher.tick()
+    watches = [r["watch"] for r in reports(t, "a")]
+    assert [(w["state"], w["why"]) for w in watches] == [
+        ("watching", None),
+        ("watching", None),
+        ("not_watching", GRANT),
+        ("watching", None),
+        ("not_watching", "The drift watch is off in Cloud's settings."),
+    ]
+    assert [w["since"] for w in watches] == [w["at"] for w in watches]  # each starts anew
+
+
+async def test_a_hub_without_the_route_never_stops_the_check_and_the_change_waits(infra):
+    t = await setup(infra)
+    t.infra.hub.changes_down = True
+    t.logs["aws"].events = [(NOW - timedelta(minutes=2), ["i-web"])]
+    await t.state.watcher.tick()
+    assert t.checked == ["a"] and t.infra.hub.changes == []
+    t.infra.hub.changes_down = False
+    t.logs["aws"].events = []
+    later(t, 5)
+    await t.state.watcher.tick()
+    assert arrived(t, "a") == [("Resource", "i-web")]
+    async with t.state.sessionmaker() as session:
+        await session.delete(await session.get(Environment, "b"))
+        await session.commit()
+    later(t, 10)
+    await t.state.watcher.tick()
+    assert reports(t, "b")[-1]["watch"]["why"] == "It was removed from OmniKrux."
+
+
+async def test_an_environment_that_held_nothing_for_a_while_starts_a_new_stretch(infra):
+    t = await setup(infra)
+    await t.state.watcher.tick()
+
+    async def hold(state):
+        async with t.state.sessionmaker() as session:
+            (await session.get(Environment, "b")).state = state
+            await session.commit()
+
+    async with t.state.sessionmaker() as session:
+        before = (await session.get(Environment, "b")).state
+    await hold(None)
+    later(t, 5)
+    await t.state.watcher.tick()
+    await hold(before)
+    later(t, 60)
+    await t.state.watcher.tick()
+    assert reports(t, "b")[-1]["watch"]["since"] == (NOW + timedelta(minutes=60)).isoformat()
+
+
+async def test_an_environment_removed_before_a_restart_is_still_told(infra):
+    t = await setup(infra)
+    await t.state.watcher.tick()
+    async with t.state.sessionmaker() as session:
+        await session.delete(await session.get(Environment, "b"))
+        await session.commit()
+    t.state.watcher = watch.Watcher(t.state)  # the app starts again
+    later(t, 5)
+    await t.state.watcher.tick()
+    removed = reports(t, "b")[-1]
+    assert removed["place"]["name"] == "shop/b"
+    assert (removed["watch"]["state"], removed["watch"]["why"]) == (
+        "not_watching",
+        "It was removed from OmniKrux.",
+    )
+    count = len(reports(t, "b"))
+    t.state.watcher = watch.Watcher(t.state)
+    await t.state.watcher.tick()
+    assert len(reports(t, "b")) == count  # told once, then forgotten
+
+
+async def test_one_environment_the_hub_fails_on_does_not_hold_up_the_others(infra):
+    t = await setup(infra)
+    t.infra.hub.changes_fail = {"a"}
+    t.logs["aws"].events = [(NOW - timedelta(minutes=2), ["i-web"])]
+    await t.state.watcher.tick()
+    assert reports(t, "a") == [] and reports(t, "b") and reports(t, "m") and reports(t, "z")
+    t.infra.hub.changes_fail = set()
+    t.logs["aws"].events = []
+    later(t, 5)
+    await t.state.watcher.tick()
+    assert arrived(t, "a") == [("Resource", "i-web")]
