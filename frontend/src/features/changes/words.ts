@@ -29,7 +29,11 @@ export const timeWords = (c: Pick<Change, "at" | "after">) =>
   c.after ? `between ${timeNear(c.after, c.at)} and ${clock(Date.parse(c.at))}` : clock(Date.parse(c.at));
 
 export const gapWords = (place: string, g: Gap) => `OmniKrux did not see ${place} from ${dateTime(g.from)} to ${timeNear(g.to, g.from)}`;
-export const firstWords = (p: Watched) => `Watching ${p.name} since ${dateTime(p.first)}. Earlier changes are not known.`;
+/** A gap that starts at `first` means the watching did not start then. */
+export const firstWords = (p: Watched) =>
+  p.gaps.some((g) => g.from === p.first)
+    ? `Nothing is known about ${p.name} before ${dateTime(p.first)}.`
+    : `Watching ${p.name} since ${dateTime(p.first)}. Earlier changes are not known.`;
 
 export function fieldWords(f: Field): string {
   if (f.before !== null && f.after !== null) return `${f.field} went from ${f.before} to ${f.after}`;

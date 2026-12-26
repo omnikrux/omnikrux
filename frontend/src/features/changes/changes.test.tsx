@@ -96,6 +96,13 @@ describe("the change timeline", () => {
     expect(screen.queryByText(/^Watching prod-eu since/)).toBeNull();
   });
 
+  it("never says it watches a place that was unseen from the start", async () => {
+    const first = mins(120);
+    list({ places: [watched({ first, gaps: [{ from: first, to: mins(50), why: null }] })] });
+    expect(await screen.findByText(`Nothing is known about prod-eu before ${dateTime(first)}.`)).toBeTruthy();
+    expect(screen.queryByText(/^Watching prod-eu since/)).toBeNull();
+  });
+
   it("with no places says what gets watched", async () => {
     list({ places: [] });
     expect(await screen.findByText(NOTHING_WATCHED)).toBeTruthy();
