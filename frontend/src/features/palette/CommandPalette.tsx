@@ -135,6 +135,7 @@ export function CommandPalette({
   const canChange = useStartAction() !== null;
   const me = useSignedIn();
   const [when, setWhen] = useState<WhenReader | null>(null);
+  const [noReader, setNoReader] = useState(false); // the date reader did not load
   const [wholeFor, setWholeFor] = useState<string | null>(null); // Tab: keep every word as the title
   const [saved, setSaved] = useState<{ id: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -158,8 +159,8 @@ export function CommandPalette({
   const split = splitQuery(query);
   const kindsOnly = mode === "kinds" || split.kindsOnly;
   const taskWords = taskOk && !kindsOnly && TASK_WORDS.test(query);
-  useEffect(() => { if (taskWords && !when) loadWhen().then(setWhen, () => undefined); }, [taskWords, when]);
-  const quick = useMemo(() => taskWords && when ? readTask(query, new Date(), when, wholeFor === query) : null, [taskWords, when, query, wholeFor]);
+  useEffect(() => { if (taskWords && !when) loadWhen().then(setWhen, () => setNoReader(true)); }, [taskWords, when]);
+  const quick = useMemo(() => taskWords && (when || noReader) ? readTask(query, new Date(), when, wholeFor === query) : null, [taskWords, when, noReader, query, wholeFor]);
   const quickCommand = useMemo<Command[]>(() => quick ? [{ id: "quick:task", group: "Create", keywords: [], label: `Add task: ${quick.title}, ${quick.label}`, run: () => {
     if (saving.current) return; // Enter pressed twice saves one task
     saving.current = true;
@@ -222,7 +223,7 @@ export function CommandPalette({
     } else if (e.key === "Enter") {
       if (e.nativeEvent.isComposing) return; // Enter confirms an IME composition, it is not "run"
       e.preventDefault();
-      if (saved || (taskWords && !quick)) return; // a task was just added, or its date reader is not here yet
+      if ((saved && query === "") || (taskWords && !quick)) return; // a task was just added, or its date reader is not here yet
       run(ordered[at]);
     } else if (e.key === "Tab") {
       e.preventDefault();
@@ -323,6 +324,7 @@ export function CommandPalette({
               </div>
             );
           })}
+          {noReader && taskWords && <p className={s.empty} role="alert">The date reader did not load, so the task is saved without a date. Close the search box and try again to add one.</p>}
           {problem && <p className={s.empty} role="alert">{problem}</p>}
           {saved && <p className={s.empty} role="status">Task added. <a href={`#/calendar/task/${encodeURIComponent(saved.id)}`} onClick={onClose}>Open it</a></p>}
           {!saved && query === "" && taskOk && <p className={s.empty}>{`Add a task: ${TASK_EXAMPLE}`}</p>}

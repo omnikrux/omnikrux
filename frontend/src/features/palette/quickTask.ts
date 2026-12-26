@@ -12,13 +12,13 @@ export interface QuickTask { title: string; due: string | null; label: string }
 
 /**
  * The last four, three, two, then one word are tried as a date, and only a whole tail counts; the title keeps at
- * least one word. `now` is the person's own wall clock, so `fri` is the Friday of their own day.
+ * least one word. Without the reader (it did not load) every word is the title. `now` is the person's own wall clock, so `fri` is the Friday of their own day.
  */
-export function readTask(text: string, now: Date, when: WhenReader, keepWords = false): QuickTask | null {
+export function readTask(text: string, now: Date, when: WhenReader | null, keepWords = false): QuickTask | null {
   const words = TASK_WORDS.exec(text)?.[1].trim().split(/\s+/);
   if (!words) return null;
-  const wall = when.wall(now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes());
-  for (let n = keepWords ? 0 : Math.min(4, words.length - 1); n > 0; n--) {
+  const wall = when?.wall(now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes());
+  for (let n = keepWords || !when || !wall ? 0 : Math.min(4, words.length - 1); n > 0; n--) {
     const day = when.parseWhen(words.slice(-n).join(" "), wall, wall, "date");
     if (day) {
       let d = when.startOfDay(day);

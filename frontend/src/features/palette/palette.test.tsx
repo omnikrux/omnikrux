@@ -9,8 +9,10 @@ import { seedPodsWorkspace } from "../../test/seedWorkspace";
 import { describeBody } from "../../test/describe";
 import { KINDS, PODS, SECRETS } from "../../test/kinds";
 import { CommandPalette } from "./CommandPalette";
+import { loadWhen } from "./quickTask";
 import { hubApp, hubFixture } from "../../test/hubApps";
 
+vi.mock("./quickTask", async (orig) => { const m = await orig<typeof import("./quickTask")>(); return { ...m, loadWhen: vi.fn(m.loadWhen) }; });
 vi.mock("@xterm/xterm", () => ({ Terminal: class {} }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
@@ -411,6 +413,34 @@ describe("a task from the search box", () => {
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(screen.getByText(/Task added/)).toBeTruthy();
     expect(posts).toHaveLength(1);
+  });
+  it("saves the next task typed while the first was still saving", async () => {
+    let finish: () => void = () => {};
+    answer(() => new Promise<Response>((r) => { finish = () => r(new Response(JSON.stringify({ id: "t_1" }), { status: 200, headers: { "content-type": "application/json" } })); }));
+    open();
+    type("task first");
+    await screen.findByText("Add task: first, No date");
+    fireEvent.keyDown(input(), { key: "Enter" });
+    type("task second");
+    finish();
+    await screen.findByText(/Task added/);
+    await screen.findByText("Add task: second, No date");
+    posts.length = 0;
+    answer(() => json({ id: "t_2" }));
+    fireEvent.keyDown(input(), { key: "Enter" });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toMatchObject({ title: "second" });
+  });
+  it("saves without a date, and says so, when the date reader does not load", async () => {
+    vi.mocked(loadWhen).mockRejectedValueOnce(new Error("chunk"));
+    answer(() => json({ id: "t_4" }));
+    open();
+    type("task call bank fri");
+    expect(await screen.findByText("Add task: call bank fri, No date")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/date reader did not load/);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    await screen.findByText(/Task added/);
+    expect(posts[0].body).toMatchObject({ title: "call bank fri", due_date: null });
   });
   it("says No date, and Tab keeps every word as the title", async () => {
     answer(() => json({ id: "t_2" }));
