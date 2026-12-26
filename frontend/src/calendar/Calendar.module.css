@@ -97,9 +97,9 @@
 .week { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .weekRow { display: grid; grid-template-columns: 56px repeat(var(--nd, 7), minmax(0, 1fr)); flex: none; }
 .weekHead { position: sticky; top: 0; z-index: 4; background: var(--okx-surface-1); }
-.dayHead { padding: 0 8px 8px; display: flex; gap: 6px; align-items: center; font-size: 14px; font-weight: 500; color: var(--okx-text-muted); }
+.dayHead { padding: 0 8px 8px; display: flex; flex-wrap: wrap; gap: 0 6px; align-items: center; font-size: 14px; font-weight: 500; color: var(--okx-text-muted); }
 .dayHead b { font-size: 20px; font-weight: 600; color: var(--okx-text); font-variant-numeric: tabular-nums; }
-.dayHead[data-today="true"] b { color: var(--today-fg); background: var(--today-bg); border-radius: 50%; width: 32px; height: 32px; display: inline-grid; place-items: center; font-size: 16px; }
+.dayHead[data-today="true"] b { color: var(--today-fg); background: var(--today-bg); border-radius: 50%; width: 32px; height: 32px; flex: none; display: inline-grid; place-items: center; font-size: 16px; }
 .rowLab { font-size: 12px; color: var(--okx-text-faint); text-align: right; padding-right: 8px; align-self: center; }
 .allDay { display: grid; grid-template-columns: 56px repeat(var(--nd, 7), minmax(0, 1fr)); border-top: 1px solid var(--okx-border); border-bottom: 1px solid var(--okx-border); }
 .allDay > div { padding: 5px 4px; display: grid; gap: 3px; align-content: start; min-height: 32px; min-width: 0; }
