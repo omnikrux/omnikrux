@@ -481,3 +481,5 @@
   .what { order: -1; flex: 1 0 100%; white-space: normal; overflow: visible; }
   .outcome { flex-direction: row; flex-wrap: wrap; gap: 8px; }
 }
+.outside { display: inline-flex; align-items: center; min-height: 24px; font-size: 13px; color: var(--focus); }
+@media (max-width: 600px) { .outside { min-height: 40px; } }

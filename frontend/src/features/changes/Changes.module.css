@@ -1,0 +1,37 @@
+/* What changed: one rail down the left, a dot for each change, and a hatched break where OmniKrux
+   was not looking. Territories tokens only. */
+.page { height: 100%; overflow: auto; padding: 20px 24px 32px; box-sizing: border-box; font-size: 13.5px; }
+.column { max-width: 860px; margin: 0 auto; }
+.top h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.top p { margin: 4px 0 16px; color: var(--ink-2); }
+.filters, .own { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.filters { margin-bottom: 16px; }
+.filters label { display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
+.filters :is(select, input) { min-height: 32px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--surf-2); color: inherit; font: inherit; }
+
+.timeline { min-width: 0; overflow-wrap: anywhere; }
+.note { margin: 0 0 10px; color: var(--ink-2); }
+.problem { margin: 0 0 10px; color: var(--warn); }
+.day { margin: 18px 0 8px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.rail { margin: 0; padding: 0; list-style: none; }
+.rail li { position: relative; padding: 8px 0 8px 22px; }
+.rail li p { margin: 0; }
+.rail li::before { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; border-left: 2px solid var(--rule); }
+.row::after, .first::after { content: ""; position: absolute; left: 2px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--focus); }
+.first { color: var(--ink-2); }
+.first::after { background: var(--surf-2); box-shadow: 0 0 0 2px var(--ink-3); }
+.rail .gap { margin: 4px 0; padding-block: 12px; background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--warn) 9%, transparent) 7px 14px); }
+.rail .gap::before { border-left: 2px dashed var(--warn); }
+.sentence { font-weight: 600; }
+.fields { margin: 2px 0 0; padding: 0; list-style: none; color: var(--ink-2); }
+.rail .fields li { padding: 0; }
+.rail .fields li::before { content: none; }
+.showAll { min-height: 24px; padding: 0; border: 0; background: none; font: inherit; color: var(--focus); cursor: pointer; }
+.meta { display: flex; flex-wrap: wrap; column-gap: 14px; color: var(--ink-3); font-size: 12.5px; }
+
+@media (max-width: 600px) {
+  .page { padding: 16px 12px 28px; }
+  .filters > label { flex: 1 1 140px; }
+  .own, .own label { width: 100%; }
+  .filters :is(select, input), .showAll, .page :global(.okx-btn) { min-height: 40px; }
+}

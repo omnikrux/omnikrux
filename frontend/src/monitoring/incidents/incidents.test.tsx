@@ -23,6 +23,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 const auditAnswer = { current: { records: [] as unknown[], next_before: null as number | null } };
 const auditor = { current: false };
+// null: a hub from before the change timeline, which answers 404.
+const changesAnswer = { current: null as object | null };
 function setup(role: "viewer" | "operator" | "admin", routes: Record<string, (init?: RequestInit) => Response> = {}, one = inc()) {
   const calls: { method: string; url: string; body: unknown }[] = [];
   grantsFixture.current = [{ app: "monitoring", role, scope: null }, ...(auditor.current ? [{ app: "omnikrux", role: "auditor" as const, scope: null }] : [])];
@@ -34,6 +36,7 @@ function setup(role: "viewer" | "operator" | "admin", routes: Record<string, (in
     if (url === "/api/hub/me") return Promise.resolve(json({ setup: "done", user: null, grants: [{ app: "monitoring", role, scope: null }], sso: { configured: false, provider: null, label: null } }));
     if (url.startsWith("/api/monitoring/incidents?state=open")) return Promise.resolve(json({ items: [one], next: null, told: "on" }));
     if (url.startsWith("/api/monitoring/incidents?state=closed")) return Promise.resolve(json({ items: [], next: null, told: "on" }));
+    if (url.startsWith("/api/changes?")) return Promise.resolve(changesAnswer.current ? json(changesAnswer.current) : json({ detail: "Not Found" }, 404));
     if (url.startsWith("/api/audit?")) return Promise.resolve(json(auditAnswer.current));
     if (url === "/api/monitoring/incidents/i1") return Promise.resolve(json(one));
     if (url === "/api/hub/across/agenda" || url.startsWith("/api/hub/across/agenda")) return Promise.resolve(json({ read_at: mins(0), apps: [] }));
@@ -96,6 +99,30 @@ describe("the incident page", () => {
     const link = await screen.findByRole("link", { name: "https://wiki.test/runbook" });
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noreferrer");
+  });
+
+  it("shows the hub's timeline for the hour before, to everyone who sees the incident", async () => {
+    const one = inc();
+    changesAnswer.current = {
+      changes: [{ id: "s1", source: "seen", at: mins(40), after: null, action: "changed", place: { kind: "cluster", id: "c1", name: "dev" }, kind: "Deployment", namespace: "demo", name: "web", by: null, what: [{ field: "image of web", before: "web:1", after: "web:2" }], record: null }],
+      next_before: "n1", places: [{ kind: "cluster", id: "c1", name: "dev", state: "watching", why: null, blind: [], first: mins(9000), gaps: [] }], audit: "not_allowed", keep_days: 90,
+    };
+    const { calls } = setup("viewer", {}, one);
+    expect(await screen.findByText("Deployment web in demo: image of web went from web:1 to web:2")).toBeTruthy();
+    const url = new URL(calls.find((c) => c.url.startsWith("/api/changes?"))!.url, "http://x");
+    expect(url.searchParams.get("until")).toBe(one.opened_at);
+    expect(url.searchParams.get("since")).toBe(new Date(Date.parse(one.opened_at) - 3_600_000).toISOString());
+    expect(url.searchParams.get("limit")).toBe("20");
+    expect(screen.getByRole("link", { name: "See more" }).getAttribute("href")).toContain("#/changes?since=");
+    expect(calls.some((c) => c.url.startsWith("/api/audit"))).toBe(false);
+    changesAnswer.current = null;
+  });
+
+  it("says when nothing changed, or for which places it cannot tell", async () => {
+    changesAnswer.current = { changes: [], next_before: null, places: [{ kind: "cluster", id: "c1", name: "dev", state: "watching", why: null, blind: [], first: mins(9000), gaps: [] }], audit: "included", keep_days: 90 };
+    setup("viewer");
+    expect(await screen.findByText("No change seen in this time.")).toBeTruthy();
+    changesAnswer.current = null;
   });
 
   it("lists the changes made just before, asking for the hour before it opened", async () => {

@@ -475,6 +475,7 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
     <section className={s.view} aria-label="Audit log">
       <div className={s.bar}>
         <h1 className={s.title}>Audit log</h1>
+        <a href="#/changes" className={s.outside}>What changed, also outside OmniKrux</a>
         <div className={s.modes} role="group" aria-label="Audit outcome">
           <button type="button" className={s.btn} aria-pressed={filters.outcome === ""} onClick={() => changeOutcome("")}>
             All activity

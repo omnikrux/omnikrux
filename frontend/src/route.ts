@@ -121,6 +121,8 @@ export function parseHash(hash: string): HashTarget {
   if (audit) return { app: "audit", query: Object.fromEntries(new URLSearchParams(audit[1])) };
   if (hash === "#/today") return { app: "today" };
   if (hash === "#/incidents") return { app: "incidents" };
+  // The page reads its own filters from the address.
+  if (hash === "#/changes" || hash.startsWith("#/changes?")) return { app: "changes" };
   if (hash === "#/settings") return { app: "settings" };
   // Addresses from before the section menu still open: General was the first page, Accounts held mail.
   if (hash === "#/settings/general") return { app: "settings" };

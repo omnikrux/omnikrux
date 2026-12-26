@@ -192,6 +192,7 @@ describe("the Today page", () => {
       serve({ ...quiet, ...apps(monitoring), "/api/hub/me": me([{ role, app: "monitoring" }]) });
       show();
       await screen.findByText("web-1");
+      expect(screen.getByRole("link", { name: "What changed around web-1" }).getAttribute("href")).toMatch(/^#\/changes(\?since=|$)/);
       const open = screen.queryByRole("link", { name: "Open an incident for web-1" });
       expect(Boolean(open)).toBe(shown);
       if (open) expect(parseHash(open.getAttribute("href")!)).toEqual({ app: "monitoring", newIncident: { title: "web-1 (shop, kind-dev)", severity: "warning", link: pod.link } });

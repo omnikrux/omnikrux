@@ -15,6 +15,7 @@ import { READERS, useInstalled } from "../shell/installedApps";
 import { ago } from "../shell/NoticeBell";
 import { incidentDraftHash } from "../../route";
 import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, incidentWords, myWork, setupOf, startOfDay, useAgenda, useAttention, useIncidentLines, useTakeIncident, useWork, type Severity } from "./today";
+import { changesHash } from "../changes/words";
 import s from "./TodayView.module.css";
 import { madeBy } from "../people/OwnerPicker";
 
@@ -97,6 +98,7 @@ function Attention({ q, admin }: { q: ReturnType<typeof useAttention>; admin: bo
               {r.at ? <time dateTime={r.at}>{ago(r.at)}</time> : <span className={s.noTime} />}
               {r.app === "monitoring" && r.id.startsWith("incident:") && r.detail?.startsWith("Nobody has it") && <IAmOnIt id={r.id.slice("incident:".length)} take={take} />}
               {mayOpen && r.app === "kubernetes" && <a href={incidentDraftHash({ title: (r.id.startsWith("pod:") && r.detail ? `${r.title} (${r.detail})` : r.title).slice(0, 200), severity: r.severity, link: r.link })} aria-label={`Open an incident for ${r.title}`}>Open an incident</a>}
+              {r.app === "kubernetes" && <a href={r.at ? changesHash({ since: new Date(Date.parse(r.at) - 3_600_000).toISOString(), until: new Date().toISOString() }) : "#/changes"} aria-label={`What changed around ${r.title}`}>What changed</a>}
               <a href={r.link} aria-label={`Open ${r.title}`}>Open</a>
             </span>
           </li>)}</ul></section>)}
