@@ -17,8 +17,9 @@ export interface QuickTask { title: string; due: string | null; label: string }
 export function readTask(text: string, now: Date, when: WhenReader | null, keepWords = false): QuickTask | null {
   const words = TASK_WORDS.exec(text)?.[1].trim().split(/\s+/);
   if (!words) return null;
-  const wall = when?.wall(now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes());
-  for (let n = keepWords || !when || !wall ? 0 : Math.min(4, words.length - 1); n > 0; n--) {
+  if (!when || keepWords) return { title: words.join(" ").slice(0, TASK_TITLE_MAX), due: null, label: "No date" };
+  const wall = when.wall(now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes());
+  for (let n = Math.min(4, words.length - 1); n > 0; n--) {
     const day = when.parseWhen(words.slice(-n).join(" "), wall, wall, "date");
     if (day) {
       let d = when.startOfDay(day);
