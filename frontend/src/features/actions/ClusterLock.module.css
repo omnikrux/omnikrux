@@ -46,3 +46,8 @@
 @container (max-width: 430px) {
   [role="rowheader"] .state:not(:last-child) { display: none; }
 }
+
+/* On a phone the band scrolls sideways with its table: the sign comes first, so it is in view. */
+@media (max-width: 480px) {
+  [role="rowheader"] > .prod { order: -1; }
+}
