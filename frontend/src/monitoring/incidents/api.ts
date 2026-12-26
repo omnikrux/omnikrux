@@ -43,7 +43,15 @@ export interface Incident {
   down_seconds?: number | null;
 }
 export interface IncidentEvent { id: number; at: string; kind: EventKind; who: string | null; text: string }
-export type IncidentDetail = Incident & { events: IncidentEvent[]; instructions_url?: string | null };
+export type IncidentDetail = Incident & {
+  events: IncidentEvent[];
+  instructions_url?: string | null;
+  /** M25: what the public status page says about it; `status_page` says whether the page is set up. */
+  on_status_page?: boolean;
+  public_text?: string | null;
+  status_page?: boolean;
+};
+export interface StatusPageSetup { title: string | null; checks: { id: string; name: string }[] }
 export interface IncidentPage { items: Incident[]; next: string | null; told: "off" | "on" }
 export interface IncidentSettings { open_for: "critical" | "warning" | "none"; channel_id: string | null; wait_minutes: number; everybody: boolean }
 export interface ChannelChoice { id: string; kind: string; name: string }
@@ -75,10 +83,10 @@ async function failureOf(res: Response): Promise<IncidentError> {
   return new IncidentError(res.status, "bad_request", UNREADABLE_ANSWER);
 }
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, {
+    res = await fetch(path.startsWith("/api/") ? path : `${BASE}${path}`, {
       method,
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       ...(signal ? { signal } : {}),
@@ -88,6 +96,11 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new IncidentError(0, "network", NETWORK_MESSAGE);
   }
   if (!res.ok) throw await failureOf(res);
+  return res;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await send(method, path, body, signal);
   try { return (await res.json()) as T; } catch { throw new IncidentError(res.status, "bad_request", UNREADABLE_ANSWER); }
 }
 
@@ -102,6 +115,13 @@ export const closeIncident = (id: string, what: string | null) => request<Incide
 export const getSettings = (signal?: AbortSignal) => request<IncidentSettings>("GET", "/settings", undefined, signal);
 export const putSettings = (body: IncidentSettings) => request<IncidentSettings>("PUT", "/settings", body);
 export const getChannels = (signal?: AbortSignal) => request<{ channels: ChannelChoice[] }>("GET", "/channels", undefined, signal);
+
+export const STATUS_PAGE = "/api/monitoring/status-page";
+export const STATUS_FILE = `${STATUS_PAGE}/file`;
+export const statusKeys = { all: ["monitoring", "status-page"] as const, setup: ["monitoring", "status-page", "setup"] as const, file: ["monitoring", "status-page", "file"] as const };
+
+export interface PublicBody { show: boolean; text: string; was_show: boolean; was_text: string | null }
+export const setPublic = (id: string, body: PublicBody) => request<IncidentDetail>("PUT", `/${enc(id)}/status-page`, body);
 
 export const incidentKeys = {
   all: ["monitoring", "incidents"] as const,
@@ -131,6 +151,7 @@ export const useChannelChoices = (enabled: boolean) =>
 export function refreshIncidents(client: QueryClient): Promise<unknown> {
   return Promise.all([
     client.invalidateQueries({ queryKey: incidentKeys.all }),
+    client.invalidateQueries({ queryKey: statusKeys.all }),
     client.invalidateQueries({ queryKey: ["hub", "across"] }),
     client.invalidateQueries({ queryKey: ["hub", "incidents"] }),
     client.invalidateQueries({ queryKey: ["audit"] }),
@@ -157,3 +178,12 @@ export const useAddNote = () => useChange((v: { id: string; text: string }) => a
 export const useSetSeverity = () => useChange((v: { id: string; severity: Severity }) => setSeverity(v.id, v.severity));
 export const useClose = () => useChange((v: { id: string; what: string | null }) => closeIncident(v.id, v.what));
 export const useSaveSettings = () => useChange(putSettings);
+export const useSetPublic = () => useChange(({ id, ...body }: PublicBody & { id: string }) => setPublic(id, body));
+export const useStatusPage = () =>
+  useQuery<StatusPageSetup, IncidentError>({ queryKey: statusKeys.setup, queryFn: ({ signal }) => request<StatusPageSetup>("GET", STATUS_PAGE, undefined, signal), retry: false });
+/** The file exactly as it is handed out, for the preview. */
+export const useStatusFile = (enabled: boolean) =>
+  useQuery<string, IncidentError>({ queryKey: statusKeys.file, queryFn: async ({ signal }) => (await send("GET", STATUS_FILE, undefined, signal)).text(), enabled, retry: false });
+/** null turns the page off. */
+export const useSaveStatusPage = () =>
+  useChange((body: { title: string; checks: StatusPageSetup["checks"] } | null) => request<StatusPageSetup>(body ? "PUT" : "DELETE", STATUS_PAGE, body ?? undefined));

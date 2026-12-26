@@ -31,6 +31,7 @@ async def begin_change(
         "incident",
         "check",
         "server",
+        "status_page",
     ],
     name: str,
     details: dict | None = None,

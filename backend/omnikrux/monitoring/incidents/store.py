@@ -251,6 +251,17 @@ class IncidentStore:
             )
             return list(found)
 
+    async def public(self, since: datetime) -> list[IncidentRow]:
+        """Those switched on for the status page: the open ones and those closed since `since`."""
+        async with self._sessionmaker() as session:
+            found = await session.scalars(
+                select(IncidentRow).where(
+                    IncidentRow.on_status_page.is_(True),
+                    or_(IncidentRow.closed_at.is_(None), IncidentRow.closed_at >= since),
+                )
+            )
+            return list(found)
+
     async def change(self, id: str, values: dict, *lines: IncidentEventRow, **where) -> bool:
         """Set `values` on the incident when every `where` column still holds its value (None
         means NULL); add `lines` only then. False when it changed in between or is gone."""
