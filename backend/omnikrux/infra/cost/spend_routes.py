@@ -2,16 +2,18 @@
 
 import re
 from collections import defaultdict
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
+from typing import Annotated, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.cost import spend
-from omnikrux.infra.models import Spend, SpendLimit, SpendSource
+from omnikrux.infra.models import Environment, History, Spend, SpendLimit, SpendSource, utc
 from omnikrux.infra.routes import Session, fail, iso
 from omnikrux.stamp import check, guard, stamp
 
@@ -96,7 +98,7 @@ async def spend_page(request: Request, session: Session) -> dict:
     sources = {s.account_id: s for s in await session.scalars(select(SpendSource))}
     limits = {s.account_id: s for s in await session.scalars(select(SpendLimit))}
     held: dict[str, list[Spend]] = defaultdict(list)
-    for r in await session.scalars(select(Spend)):
+    for r in await session.scalars(select(Spend).where(Spend.day >= min(since, month_start))):
         held[r.account_id].append(r)
     out, totals = [], defaultdict(lambda: [0.0, 0.0])
     for a in accounts:
@@ -155,6 +157,121 @@ async def spend_page(request: Request, session: Session) -> dict:
         "running": bool(state.spend_tasks),
         "read_at": iso(now),
     }
+
+
+def _periods(to: date, period: str, kept_since: date) -> tuple[date, date, date, date] | None:
+    """This period and the one before, ending on the newest full day, cut so both hold the same
+    days and none from before the first day kept; None when no day of the one before is kept."""
+    if period == "week":
+        now_from, before_from, before_to = (
+            to - timedelta(days=6),
+            to - timedelta(days=13),
+            to - timedelta(days=7),
+        )
+    else:  # this month so far against the same days of last month
+        now_from = to.replace(day=1)
+        before_from = (now_from - timedelta(days=1)).replace(day=1)
+        before_to = min(before_from + timedelta(days=to.day - 1), now_from - timedelta(days=1))
+    cut = max(before_from, kept_since)
+    if cut > before_to:
+        return None
+    now_from += cut - before_from
+    return now_from, min(to, now_from + (before_to - cut)), cut, before_to
+
+
+def _moves(sums: dict[str, list[float]]) -> list[dict]:
+    """The ten biggest moves, up or down. New and Stopped are named, never a percent of zero."""
+    rows = []
+    for name, (now, before) in sums.items():
+        now, before = round(now, 2), round(before, 2)
+        if now == before:
+            continue
+        state = "new" if not before else "stopped" if not now else "up" if now > before else "down"
+        rows.append({"name": name, "now": now, "before": before, "change": round(now - before, 2),
+                     "state": state})  # fmt: skip
+    return sorted(rows, key=lambda x: (-abs(x["change"]), x["name"]))[:10]
+
+
+@router.get("/spend/change")
+async def spend_change(
+    request: Request,
+    session: Session,
+    period: Literal["week", "month"] = "week",
+    account: Annotated[str | None, Query(max_length=100)] = None,
+) -> dict:
+    """What moved the bill: this period against the one before, per service and environment,
+    from the days already kept (no billing call). An account whose last read failed is left
+    out and says why; amounts in different currencies are never added."""
+    state = request.app.state
+    try:
+        accounts = await state.hub_cloud.accounts()
+    except CloudError:
+        raise fail(
+            503, "hub_down", "OmniKrux's hub is not answering, so the accounts are unknown."
+        ) from None
+    today = state.clock().date().isoformat()
+    sources = {s.account_id: s for s in await session.scalars(select(SpendSource))}
+    held: dict[str, list[Spend]] = defaultdict(list)
+    for r in await session.scalars(select(Spend)):
+        held[r.account_id].append(r)
+    skipped, ready = [], {}
+    for a in accounts:
+        if a["provider"] not in spend.SUPPORTED or account not in (None, a["id"]):
+            continue
+        source = sources.get(a["id"])
+        days = sorted({r.day for r in held[a["id"]] if r.kind == "total" and r.day < today})
+        if source is None or source.error or source.fetched_at is None or not days:
+            why = (
+                source.error["message"]
+                if source and source.error
+                else "No spend has been read yet."
+            )
+            skipped.append({"id": a["id"], "name": a["name"], "message": why})
+        else:
+            ready[a["id"]] = (source.currency or "USD", days)
+    out = {"period": period, "from": None, "to": None, "before_from": None, "before_to": None,
+           "kept_since": None, "currencies": [], "skipped": skipped}  # fmt: skip
+    if not ready:
+        return out
+    # the account that is furthest behind ends the period, so none is cut short
+    to = date.fromisoformat(min(d[-1] for _, d in ready.values()))
+    kept_since = date.fromisoformat(max(d[0] for _, d in ready.values()))
+    out["kept_since"] = kept_since.isoformat()
+    span = _periods(to, period, kept_since)
+    if span is None:
+        return out
+    nf, nt, bf, bt = (x.isoformat() for x in span)
+    out |= {"from": nf, "to": nt, "before_from": bf, "before_to": bt}
+    sums: dict[str, dict[str, dict[str, list[float]]]] = {}
+    for account_id, (currency, _) in ready.items():
+        by = sums.setdefault(
+            currency,
+            {k: defaultdict(lambda: [0.0, 0.0]) for k in ("total", "service", "environment")},
+        )
+        for r in held[account_id]:
+            if nf <= r.day <= nt:
+                by[r.kind][r.name][0] += r.amount
+            elif bf <= r.day <= bt:
+                by[r.kind][r.name][1] += r.amount
+    envs = {e.id: e for e in await session.scalars(select(Environment))}
+    applied = await session.scalars(
+        select(History).where(History.kind == "apply", History.result == "done",
+                              History.environment_id.in_(envs), History.finished_at >= datetime.combine(span[0], time.min),
+                              History.finished_at < datetime.combine(span[1] + timedelta(days=1), time.min))
+        .order_by(History.finished_at.desc()).limit(20)
+    )  # fmt: skip
+    changes = [{"at": iso(utc(h.finished_at)), "who": h.actor,
+                "what": f"Applied changes to {envs[h.environment_id].service}/{envs[h.environment_id].name}",
+                "link": f"#/infra/canvas/service/{quote(envs[h.environment_id].service, safe='')}/{quote(envs[h.environment_id].name, safe='')}"}
+               for h in applied]  # fmt: skip
+    for currency, by in sorted(sums.items()):
+        now, before = by["total"].get("", [0.0, 0.0])
+        out["currencies"].append({
+            "currency": currency, "now": round(now, 2), "before": round(before, 2),
+            "services": _moves(by["service"]), "environments": _moves(by["environment"]),
+            "changes": changes,
+        })  # fmt: skip
+    return out
 
 
 @router.post("/spend/refresh", status_code=202)

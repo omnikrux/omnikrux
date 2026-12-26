@@ -1,6 +1,7 @@
 """The grade end to end: a scan grades its account, findings open, resolve, dismiss and reopen,
 reads the scan missed are not checked, and a grading failure never fails the scan."""
 
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -361,3 +362,71 @@ async def test_each_rule_that_did_not_run_is_named_once_and_counted(infra):
     named = {(w["rule"], w["title"]) for w in body["not_checked_why"]}
     assert body["not_checked"] == len(named) > 1
     assert ("public-storage", grade.RULES["public-storage"].title) in named
+
+
+async def _put_aside(infra, until: str | None):
+    """One open finding (a public database), dismissed through the API."""
+    await _aws(infra, [aws("db-open", "rds:db", {"PubliclyAccessible": True})])
+    [finding] = await _findings(infra)
+    body = {"reason": "Behind a VPN"} | ({"until": until} if until else {})
+    answer = await infra.client.post(
+        f"/api/infra/grade/findings/{finding['id']}/dismiss", json=body
+    )
+    return finding, answer
+
+
+async def test_until_takes_a_day_from_tomorrow_to_a_year(infra):
+    for day in ("2026-12-07", "2026-12-06", "2027-12-09", "soon"):
+        _, answer = await _put_aside(infra, day)
+        assert answer.status_code == 422, day
+    _, answer = await _put_aside(infra, "2027-12-07")
+    assert answer.status_code == 200 and answer.json()["dismissed_until"] == "2027-12-07"
+    assert infra.hub.audit[-1]["details"]["until"] == "2027-12-07"
+
+
+async def test_a_finding_put_aside_comes_back_after_its_last_day_once(infra):
+    finding, answer = await _put_aside(infra, "2027-01-31")
+    assert answer.json()["dismissed_until"] == "2027-01-31"
+    infra.app.state.clock = lambda: NOW.replace(year=2027, month=1, day=31)  # the last day
+    assert await _findings(infra) == []
+    infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
+    reads = await asyncio.gather(*[infra.client.get("/api/infra/grade/findings") for _ in range(4)])
+    assert all(r.status_code == 200 for r in reads)
+    [back] = await _findings(infra)
+    assert back["id"] == finding["id"] and back["status"] == "open"
+    assert back["dismissed_until"] is None and back["reason"] is None
+    expired = [a for a in infra.hub.audit if a["action"] == "infra_finding_expire"]
+    assert len(expired) == 1 and expired[0]["outcome"] == "succeeded"
+    assert "reason" not in expired[0]["details"]
+
+
+async def test_a_finding_whose_problem_is_gone_by_then_resolves_and_stays_gone(infra):
+    db = aws("db-open", "rds:db", {"PubliclyAccessible": True})
+    await _aws(infra, [db])
+    [finding] = await _findings(infra)
+    url = f"/api/infra/grade/findings/{finding['id']}/dismiss"
+    await infra.client.post(url, json={"reason": "Later", "until": "2027-01-31"})
+    infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
+    db.props["PubliclyAccessible"] = False
+    await infra.synced("aws1")
+    assert await _findings(infra) == []
+    assert [f["id"] for f in await _findings(infra, status="resolved")] == [finding["id"]]
+    assert not [a for a in infra.hub.audit if a["action"] == "infra_finding_expire"]
+
+
+async def test_a_finding_still_there_on_the_first_of_february_counts_as_new(infra):
+    await _put_aside(infra, "2027-01-31")
+    infra.hub.notices.clear()
+    infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
+    await infra.synced("aws1")  # the scan reopens it before the page is read
+    assert [f["status"] for f in await _findings(infra)] == ["open"]
+    assert [n["title"] for n in infra.hub.notices] == ["Cloud found 1 new problem"]
+
+
+async def test_a_finding_stays_aside_when_the_audit_is_down(infra):
+    await _put_aside(infra, "2027-01-31")
+    infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
+    infra.hub.audit_down = True
+    assert await _findings(infra) == []
+    infra.hub.audit_down = False
+    assert len(await _findings(infra)) == 1

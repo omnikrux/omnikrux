@@ -34,3 +34,14 @@
 .limit[data-tone="bad"] .meter span { background: var(--okx-danger); }
 .words { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
 .actions { display: flex; gap: 8px; }
+
+/* What changed (L58): bars beside the biggest moves up and down. */
+.change { padding: 14px 18px; display: grid; gap: 10px; }
+.currency { display: grid; gap: 10px; }
+.moves h4, .currency h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.moves ul { display: grid; gap: 4px; }
+.moves li { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(60px, 2fr) auto; align-items: center; gap: 10px; font-size: 13px; }
+.moveName { overflow-wrap: anywhere; }
+.bar { height: 8px; border-radius: 4px; background: var(--okx-border); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--okx-warning); }
+.moves li[data-move="down"] .bar span { background: var(--okx-success, var(--okx-text-muted)); }

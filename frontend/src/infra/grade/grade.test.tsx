@@ -59,6 +59,21 @@ describe("grade", () => {
     await screen.findByText("No findings. 40 rules passed across 12 resources.");
   });
 
+  it("puts a finding aside for a number of days or until a date", async () => {
+    open();
+    const soon = new Date(Date.now() + 10 * 864e5).toISOString().slice(0, 10);
+    const card = within((await screen.findByRole("heading", { name: "SSH is open to the internet" })).closest("li")!);
+    fireEvent.click(card.getByRole("button", { name: "Dismiss" }));
+    fireEvent.change(card.getByLabelText("Why is this fine?"), { target: { value: "later" } });
+    fireEvent.change(card.getByLabelText("How long"), { target: { value: "date" } });
+    const send = card.getByRole("button", { name: "Dismiss finding" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true); // a date must be picked
+    fireEvent.change(card.getByLabelText("Last day it stays aside"), { target: { value: soon } });
+    fireEvent.click(send);
+    await screen.findByText("Dismissed: SSH is open to the internet on web-sg");
+    expect(calls.find(c => c.method === "POST")).toMatchObject({ body: { reason: "later", until: soon } });
+  });
+
   it("says one rule once for many resources and dismisses them all with one reason", async () => {
     items = [finding, { ...finding, id: "f2", resource_id: "res2", resource_name: "db-sg" }];
     open();

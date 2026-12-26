@@ -29,6 +29,8 @@ export interface Finding {
   resource_id: string; resource_name: string; resource_type: string; provider: Provider; region: string | null;
   environment_id: string | null; environment_name: string | null; environment_service?: string | null;
   found_at: string; dismissed_by: string | null; dismissed_at: string | null; reason: string | null;
+  /** The last day it stays aside; after it the finding opens again. */
+  dismissed_until?: string | null;
   fixable?: boolean;
   expires?: string | null;
   /** Monthly dollars saved by cleaning this up (public list price); null when no price is known. */
@@ -50,5 +52,5 @@ export const useGrade = (f: Pick<Filters, "environment" | "resource"> = {}) =>
 export const useFindings = (f: Filters) =>
   useQuery({ queryKey: [...GRADE_KEY, "findings", f], queryFn: () => getJson<Findings>(`${BASE}/findings${query(f)}`), refetchInterval: 60_000 });
 export const fix = (id: string) => postJson<{ plan: Plan; environment_id: string }>(`${BASE}/findings/${encodeURIComponent(id)}/fix`, {});
-export const dismiss = (id: string, reason: string) => postJson<Finding>(`${BASE}/findings/${encodeURIComponent(id)}/dismiss`, { reason });
+export const dismiss = (id: string, reason: string, until?: string | null) => postJson<Finding>(`${BASE}/findings/${encodeURIComponent(id)}/dismiss`, until ? { reason, until } : { reason });
 export const reopen = (id: string) => postJson<Finding>(`${BASE}/findings/${encodeURIComponent(id)}/reopen`, {});

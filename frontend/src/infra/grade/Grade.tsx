@@ -21,15 +21,25 @@ export function pulledBy(g: Pick<Summary, "categories">): string | null {
   return worst ? `${cap(worst.category)} has the lowest score: ${plural(worst.open, "open finding")}.` : null;
 }
 
-/** Why a dismissal is fine: one reason, asked the same way for one finding or many. */
-function Reason({ submit, busy, label, onSubmit, onCancel }: { submit: string; busy: boolean; label: string; onSubmit(reason: string): void; onCancel(): void }) {
+const day = (ahead: number) => { const d = new Date(); d.setDate(d.getDate() + ahead); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const FOR = [["", "Until I open it again"], ["30", "30 days"], ["90", "90 days"], ["date", "Until a date"]] as const;
+
+/** Why a dismissal is fine, and for how long: asked the same way for one finding or many. */
+function Reason({ submit, busy, label, onSubmit, onCancel }: { submit: string; busy: boolean; label: string; onSubmit(reason: string, until: string | null): void; onCancel(): void }) {
   const [reason, setReason] = useState("");
-  const send = (e: FormEvent) => { e.preventDefault(); if (reason.trim()) onSubmit(reason.trim()); };
+  const [span, setSpan] = useState("");
+  const [date, setDate] = useState("");
+  const until = span === "date" ? date : span ? day(Number(span)) : null;
+  const send = (e: FormEvent) => { e.preventDefault(); if (reason.trim() && (span !== "date" || date)) onSubmit(reason.trim(), until); };
   return (
     <form className={styles.acts} onSubmit={send} onKeyDown={e => { if (e.key === "Escape") onCancel(); }}>
       <label className={styles.reason}><span>{label}</span>
         <input autoFocus className={shared.field} value={reason} maxLength={500} required onChange={e => setReason(e.target.value)} /></label>
-      <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !reason.trim()}>{submit}</button>
+      <label className={styles.reason}><span>How long</span>
+        <select className={shared.field} value={span} onChange={e => setSpan(e.target.value)}>{FOR.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+      {span === "date" && <label className={styles.reason}><span>Last day it stays aside</span>
+        <input className={shared.field} type="date" value={date} min={day(1)} max={day(365)} required onChange={e => setDate(e.target.value)} /></label>}
+      <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !reason.trim() || (span === "date" && !date)}>{submit}</button>
       <button type="button" className={`${shared.btn} ${shared.btnGhost}`} onClick={onCancel}>Cancel</button>
     </form>
   );
@@ -46,7 +56,7 @@ function Same({ list, cut, onOpen, onDone }: { list: Finding[]; cut: boolean; on
   const count = list.length.toLocaleString();
   const act = useMutation({
     // One at a time: the database takes one writer, and a refusal stops the rest.
-    mutationFn: async (reason: string) => { for (const x of mine) await dismiss(x.id, reason); },
+    mutationFn: async (v: { reason: string; until: string | null }) => { for (const x of mine) await dismiss(x.id, v.reason, v.until); },
     onSuccess: () => onDone(`Dismissed ${mine.length.toLocaleString()}: ${f.title}`),
     onSettled: () => client.invalidateQueries({ queryKey: GRADE_KEY }),
   });
@@ -62,7 +72,7 @@ function Same({ list, cut, onOpen, onDone }: { list: Finding[]; cut: boolean; on
         <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? "Hide" : "Show"} all {count}</button>
         {mine.length > 1 && !asking && <button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss all {mine.length.toLocaleString()}{cut ? " shown" : ""}</button>}
       </div>
-      {asking && mine.length > 0 && <Reason label={`Why are these ${mine.length.toLocaleString()} fine?`} submit="Dismiss findings" busy={act.isPending} onSubmit={r => act.mutate(r)} onCancel={() => setAsking(false)} />}
+      {asking && mine.length > 0 && <Reason label={`Why are these ${mine.length.toLocaleString()} fine?`} submit="Dismiss findings" busy={act.isPending} onSubmit={(reason, until) => act.mutate({ reason, until })} onCancel={() => setAsking(false)} />}
       {act.isError && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{failure(act.error)}</p>}
       {shown && <ul className={`${shared.plain} ${styles.cards} ${styles.inner}`}>{list.map(x => <Card key={x.id} f={x} onOpen={onOpen} onDone={onDone} />)}</ul>}
     </li>
@@ -75,7 +85,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
   const client = useQueryClient();
   const operator = useCanChange(f.environment_id ? { id: f.environment_id, service: f.environment_service ?? "" } : undefined);
   const act = useMutation({
-    mutationFn: (reason: string) => (f.status === "dismissed" ? reopen(f.id) : dismiss(f.id, reason)),
+    mutationFn: (v: { reason: string; until: string | null }) => (f.status === "dismissed" ? reopen(f.id) : dismiss(f.id, v.reason, v.until)),
     onSuccess: () => onDone(`${f.status === "dismissed" ? "Reopened" : "Dismissed"}: ${f.title} on ${f.resource_name}`),
     // A refusal (already dismissed, already open) means the card is old.
     onSettled: () => client.invalidateQueries({ queryKey: GRADE_KEY }),
@@ -95,11 +105,11 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
       {f.category === "cost" && <p className={styles.note}>{f.saves_usd == null ? "Price not known" : `About ${money(f.saves_usd, "USD")} a month, public list price`}</p>}
       {f.expires && <p className={styles.note}>Expiry date: {new Date(f.expires).toLocaleDateString()}</p>}
       <p className={styles.fix}><b>Fix</b> {f.fix}</p>
-      {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}</p>}
+      {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}{f.dismissed_until && ` It opens again after ${new Date(`${f.dismissed_until}T00:00`).toLocaleDateString()}.`}</p>}
       {f.status === "resolved" && <p className={styles.note}>Resolved: a later scan no longer found this.</p>}
       {operator && f.status === "open" && !asking && <div className={styles.acts}>{f.fixable && <FixButton id={f.id} title={f.title} environment={f.environment_id} service={f.environment_service} />}<button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
-      {f.status === "open" && asking && <Reason label="Why is this fine?" submit="Dismiss finding" busy={act.isPending} onSubmit={r => act.mutate(r)} onCancel={() => setAsking(false)} />}
-      {operator && f.status === "dismissed" && <div className={styles.acts}><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={act.isPending} onClick={() => act.mutate("")}>Reopen</button></div>}
+      {f.status === "open" && asking && <Reason label="Why is this fine?" submit="Dismiss finding" busy={act.isPending} onSubmit={(reason, until) => act.mutate({ reason, until })} onCancel={() => setAsking(false)} />}
+      {operator && f.status === "dismissed" && <div className={styles.acts}><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={act.isPending} onClick={() => act.mutate({ reason: "", until: null })}>Reopen</button></div>}
       {act.isError && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{failure(act.error)}</p>}
     </li>
   );
