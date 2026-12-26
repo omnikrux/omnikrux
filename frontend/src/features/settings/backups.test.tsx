@@ -63,10 +63,10 @@ it("shows the next backup after saving, and hides the time while off", async () 
   wrap();
   await screen.findByLabelText(/^Back up/);
   expect(screen.queryByLabelText("At")).toBeNull();
-  expect(screen.queryByText(/Next backup/)).toBeNull();
+  expect(screen.queryByText(/Next planned backup/)).toBeNull();
   cleanup();
   fakeHub({ "GET /backups": body({ every: "day", hour: 3, keep: 3 }) });
   wrap();
-  expect(await screen.findByText(/Next backup:/)).toBeTruthy();
+  expect(await screen.findByText(/Next planned backup:/)).toBeTruthy();
   expect(screen.getByLabelText("At")).toBeTruthy();
 });

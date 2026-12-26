@@ -72,7 +72,7 @@ export function BackupsCard() {
             {Array.from({ length: 14 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
           </select>
         </SettingsField>
-        {next && <p className={s.sm}>Next backup: {WHEN.format(next)}.</p>}
+        {next && <p className={s.sm}>Next planned backup: {WHEN.format(next)}.</p>}
         <ul className={s.sm} aria-label="Backups by app">
           {d.apps.map(a => <li key={a.app}>
             <strong>{name(a.app)}</strong>: {ago(a.last_backup) ? `last backup ${ago(a.last_backup)}` : "no backup yet"}, {ago(a.last_restore_test) ? `last restore test ${ago(a.last_restore_test)}` : "no restore test yet"}.

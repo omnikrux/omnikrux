@@ -581,6 +581,9 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
                                 "ORDER BY u.created_at"
                             )
                         ]
+                    except sqlite3.Error:  # only the message is lost: the restore goes on
+                        back = []
+                    try:
                         # Same person, other password: the backup's old one works again.
                         changed = [
                             email or name
@@ -589,8 +592,8 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
                                 "WHERE u.password_hash IS NOT n.password_hash ORDER BY u.created_at"
                             )
                         ]
-                    except sqlite3.Error:  # only the message is lost: the restore goes on
-                        back, changed = [], []
+                    except sqlite3.Error:
+                        changed = []
                 columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
                 if {"applies_since", "asks_delete"} <= columns:
                     con.execute(
