@@ -87,7 +87,9 @@ function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", title 
 }
 
 // What a row says about a record before it is opened.
-const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner"];
+const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner", "review_due"];
+/** Vendors: the soonest review first, those without a date last. */
+export const byReview = (a: Rec, b: Rec) => (a.fields.review_due || "9999").localeCompare(b.fields.review_due || "9999");
 
 /** A risk's rating is likelihood times impact, as the lede promises. */
 const LEVEL = ["low", "medium", "high"];
@@ -108,12 +110,12 @@ function RecordList({ kind }: { kind: RecordKind }) {
     <>
       <p className={s.lede}>{kind.hint}</p>
       <Load q={q} what={kind.title}>{() => kept.rows.length === 0 ? <p className={s.empty}>Nothing here yet.{operator && " Add the first one below."}</p> : (
-        <ul className={s.list}>{(kind.id === "risk" ? [...kept.rows].sort(byRating) : kept.rows).map(r => {
+        <ul className={s.list}>{(kind.id === "risk" ? [...kept.rows].sort(byRating) : kind.id === "supplier" ? [...kept.rows].sort(byReview) : kept.rows).map(r => {
           const status = r.fields.status ?? r.fields.result;
           const risk = kind.id === "risk";
           const glance = risk ? [status && cap(status), r.fields.owner && `Owner: ${r.fields.owner}`, r.fields.treatment && `Treatment: ${cap(r.fields.treatment)}`, r.fields.due && `Due ${day(r.fields.due)}`].filter(Boolean).join(", ")
             : kind.fields.filter(f => AT_A_GLANCE.includes(f.name) && r.fields[f.name]).map(f => `${f.label}: ${shown(f.type, r.fields[f.name])}`).join(", ");
-          const late = risk && status !== "closed" && !!r.fields.due && r.fields.due < inDays(0);
+          const late = (risk && status !== "closed" && !!r.fields.due && r.fields.due < inDays(0)) || (kind.id === "supplier" && !!r.fields.review_due && r.fields.review_due < inDays(0));
           const [word, tone] = RATING(score(r));
           return (
             <li key={r.id} onChange={() => kept.typed(r.id)}>

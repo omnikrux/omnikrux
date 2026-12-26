@@ -7,9 +7,10 @@ import { hubApp, hubFixture } from "../test/hubApps";
 import ComplianceApp from "./ComplianceApp";
 import { useChange, useScanRunning } from "./api";
 import { RevokeAt } from "./Access";
-import { countedOver, RecordForm } from "./Isms";
+import { byReview, countedOver, RecordForm } from "./Isms";
 import { dueGroup, since, when } from "./Process";
 import { controlState, readiness, stateWord } from "./Readiness";
+import { decode, itemState } from "./Frameworks";
 
 const library = {
   frameworks: {
@@ -60,6 +61,7 @@ function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/record-kinds") return [{ id: "risk", title: "Risk register", hint: "Company risks.", controls: ["GOV-1"], fields: [{ name: "title", label: "Risk", type: "text", required: true, choices: [] }, { name: "impact", label: "Impact", type: "choice", required: true, choices: ["low", "high"] }] }];
   if (url === "/api/compliance/records/risk" || url === "/api/compliance/records/soa") return [];
   if (url === "/api/compliance/policies") return { people: 3, counted_over: { list: "signed_in", provider: null, read_at: null, failed_at: null, error: null, group: null, stale: false }, policies: [{ id: "access-control", title: "Access control", controls: ["OPS-3"], accepted_by_people: true, draft: "Least access.", owner: null, review_due: null, version: 1, published_at: SCAN.started_at, published_by: "u-ada", unpublished: false, accepted: 2 }] };
+  if (url === "/api/compliance/frameworks") return [];
   if (url === "/api/compliance/me/channel") return { known: true, channel: null };
   if (url === "/api/compliance/evidence") return [{ id: "e-1", name: "restore-test.pdf", size: 10, sha256: "ab", controls: ["OPS-3"], note: null, evidence_date: "2026-11-02", added_at: SCAN.started_at, added_by: "Ada" }];
   return {};
@@ -1115,5 +1117,57 @@ describe("One task (X158)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Change owner or due date" }));
     expect(await screen.findByText(/people could not be read/)).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});
+
+describe("Own frameworks", () => {
+  const item = (id: string, controls: string[]) => ({ id, position: 0, ref: id.toUpperCase(), title: `Rule ${id}`, text: "", controls, version: "v" });
+  const passed = (...c: string[]) => ({ ...fresh, scan: SCAN, passed: c.map(x => ({ check: x, title: x, found: "", controls: [x] })) }) as never;
+
+  it("never counts an unmapped item as covered, and a two-control item only when both are met", () => {
+    expect(itemState([], passed("GOV-1", "OPS-3"))).toBe("unmapped");
+    expect(itemState(["GOV-1", "OPS-3"], passed("GOV-1", "OPS-3"))).toBe("covered");
+    expect(itemState(["GOV-1", "OPS-3"], passed("GOV-1"))).toBe("unchecked");
+    expect(itemState(["GOV-1", "OPS-3"], { ...scanned, passed: scanned.passed } as never)).toBe("open");
+  });
+
+  it("reads a Windows file as Windows-1252 and a UTF-8 file as UTF-8", () => {
+    expect(decode(new Uint8Array([0x4d, 0xe4, 0x72, 0x7a]).buffer)).toBe("März");
+    expect(decode(new TextEncoder().encode("März").buffer as ArrayBuffer)).toBe("März");
+  });
+
+  it("explains the columns and offers an example when there is none yet", async () => {
+    location.hash = "#/compliance/frameworks";
+    show();
+    expect(await screen.findByText("No own framework yet.")).toBeTruthy();
+    expect(screen.getByText("ref")).toBeTruthy();
+    expect(screen.getByText("controls")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy an example" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save framework" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("names each problem of a pasted list and keeps Save off", async () => {
+    extra["POST /api/compliance/frameworks/preview"] = { rows: [], problems: [{ row: 3, reason: "Ref R1 is already on row 2." }] };
+    location.hash = "#/compliance/frameworks";
+    show();
+    fireEvent.change(await screen.findByLabelText("Cells"), { target: { value: "ref;title\nR1;A\nR1;B" } });
+    expect(await screen.findByText(/Row 3: Ref R1 is already on row 2/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save framework" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says how many items are covered and how many are not mapped", async () => {
+    view = scanned;
+    extra["GET /api/compliance/frameworks/f-1"] = { id: "f-1", title: "Customer rules", version: null, created_at: SCAN.started_at, created_by: "Ada", items: [item("a", ["GOV-1"]), item("b", []), item("c", ["GOV-1", "OPS-3"])] };
+    location.hash = "#/compliance/frameworks/f-1";
+    show();
+    expect(await screen.findByText("1 of 3 covered, 1 not mapped")).toBeTruthy();
+    expect(screen.getByText("Not mapped, not checked")).toBeTruthy();
+  });
+});
+
+describe("Vendor reviews", () => {
+  it("lists the soonest review first and vendors without a date last", () => {
+    const v = (id: string, review_due?: string) => ({ id, fields: review_due ? { review_due } : {} }) as never;
+    expect([v("a"), v("b", "2027-05-01"), v("c", "2026-01-01")].sort(byReview).map((r: { id: string }) => r.id)).toEqual(["c", "b", "a"]);
   });
 });

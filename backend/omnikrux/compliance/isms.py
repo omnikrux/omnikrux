@@ -4,7 +4,7 @@ Admins publish and delete. No audit record, no change."""
 
 import hashlib
 import re
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Annotated
 from urllib.parse import quote
@@ -719,6 +719,39 @@ async def coverage(period: str, request: Request) -> dict:
     for v in found["policies"]:
         add(found["docs"][v.policy_id].controls, "policies")
     return {"period": _record(row), "controls": counts}
+
+
+# Reviews that are late
+
+
+@dataclass
+class LateReview:
+    """A vendor or policy review past its date; `owner` and `owner_id` read like a task's."""
+
+    key: str
+    title: str
+    due: date
+    owner: str | None
+    owner_id: str | None
+    link: str
+
+
+async def late_reviews(session, today: date) -> list[LateReview]:
+    """Overdue vendor reviews and overdue policy reviews, oldest first."""
+    out = []
+    for r in await session.scalars(select(Record).where(Record.kind == "supplier")):
+        due = r.fields.get("review_due")
+        if due and due < today.isoformat():
+            out.append(LateReview(f"vendor:{r.id}", f"Review vendor {r.fields['title']}",
+                                  date.fromisoformat(due), r.fields.get("owner"), None,
+                                  "#/compliance/records"))  # fmt: skip
+    docs, rows = await all_policies(session)
+    for row in rows.values():
+        if row.review_due and row.review_due < today and row.id in docs:
+            out.append(LateReview(f"policy:{row.id}", f"Review policy {docs[row.id].title}",
+                                  row.review_due, row.owner, row.owner_id,
+                                  f"#/compliance/policies/{row.id}"))  # fmt: skip
+    return sorted(out, key=lambda x: x.due)
 
 
 # My tasks

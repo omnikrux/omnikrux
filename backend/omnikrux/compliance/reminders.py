@@ -33,6 +33,7 @@ async def waiting(state: Any) -> dict[tuple[str, str], str] | None:
         acks = {(a.item, a.version, a.person_id) for a in await session.scalars(select(Ack))}
         late = await session.scalars(select(Task).where(Task.done_at.is_(None), Task.due < today))
         owners = [(t.id, t.owner.strip(), t.owner_id) for t in late if (t.owner or "").strip()]
+        reviews = await isms.late_reviews(session, today)
     wanted = [
         v for i, v in versions.items() if i in docs and i != isms.DESCRIPTION.id
     ]  # fmt: skip
@@ -50,6 +51,10 @@ async def waiting(state: Any) -> dict[tuple[str, str], str] | None:
         person = owner_id or by_name.get(owner.casefold())
         name = (users.get(person, {}).get("name") if person else None) or owner
         out[person or f"owner:{owner.casefold()}", f"task:{task}"] = name
+    for r in reviews:  # one line in the shared notice, whoever the owner is
+        person = r.owner_id or by_name.get((r.owner or "").strip().casefold())
+        name = (users.get(person, {}).get("name") if person else None) or (r.owner or "").strip()
+        out[person or (f"owner:{name.casefold()}" if name else "no-owner"), r.key] = name or UNNAMED
     return out
 
 

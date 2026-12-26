@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select
 
 from omnikrux import team
-from omnikrux.compliance.isms import mine_task, my_tasks
+from omnikrux.compliance.isms import late_reviews, mine_task, my_tasks
 from omnikrux.compliance.library import AREAS, CONTROLS
 from omnikrux.compliance.models import Task
 from omnikrux.compliance.router import process
@@ -102,6 +102,24 @@ async def hub_agenda(request: Request, start: str, end: str) -> dict:
                     "start": due.isoformat(),
                     "end": None,
                     "link": "#/compliance/mine",
+                    "shared": False,
+                }
+            )
+    who = identity_of(request)
+    today = request.app.state.clock().date()
+    async with request.app.state.sessionmaker() as session:
+        late = await late_reviews(session, today)
+    for r in late:  # a review already late shows on today, when the window has today
+        if first.date() <= today < last.date() and mine_task(r, who):
+            items.append(
+                {
+                    "id": f"review:{r.key}",
+                    "kind": "task",
+                    "title": r.title[:200],
+                    "detail": f"Review was due {r.due.isoformat()}",
+                    "start": datetime.combine(today, time.min, first.tzinfo).isoformat(),
+                    "end": None,
+                    "link": r.link,
                     "shared": False,
                 }
             )

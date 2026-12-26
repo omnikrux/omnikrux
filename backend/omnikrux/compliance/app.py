@@ -24,6 +24,7 @@ from omnikrux.compliance import (
     assistant_pack,
     assistant_plan,
     export,
+    frameworks,
     hub_share,
     isms,
     reminders,
@@ -91,6 +92,7 @@ def create_app(
     app.include_router(tasks.router)
     app.include_router(isms.router)
     app.include_router(isms.mine)
+    app.include_router(frameworks.router)
     app.include_router(reviews.router)
     app.include_router(reviews.mine)
     app.include_router(export.router)

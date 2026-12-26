@@ -199,3 +199,19 @@ export const cancelReview = ({ id, reason }: { id: string; reason: string }) => 
 export const decideItem = ({ id, ...body }: { id: string; key: string; decision: "keep" | "remove"; reason: string | null }) => postEmpty(`/api/compliance/me/reviews/${encodeURIComponent(id)}/decide`, body);
 /** Removes an OmniKrux grant through the hub's own audited route, as the signed-in person (Admin on OmniKrux). */
 export const removeGrant = (id: string) => deleteEmpty(`/api/hub/grants/${encodeURIComponent(id)}`);
+
+// Own frameworks (compliance/frameworks.py): a company's own list of rules, each mapped to controls.
+export interface FwItem { id: string; position: number; ref: string; title: string; text: string; controls: string[]; version: string }
+export interface FwHead { id: string; title: string; version: string | null; created_at: string; created_by: string; items?: number; mapped?: number }
+export interface FwPreview { rows: { ref: string; title: string; text: string; controls: string[] }[]; problems: { row: number; reason: string }[] }
+const FW = ["compliance", "frameworks"];
+export const useFrameworks = () => useQuery({ queryKey: FW, queryFn: () => getJson<FwHead[]>("/api/compliance/frameworks") });
+export const useFramework = (id: string) => useQuery({ queryKey: [...FW, id], queryFn: () => getJson<FwHead & { items: FwItem[] }>(`/api/compliance/frameworks/${encodeURIComponent(id)}`), retry: false });
+export function useFwChange<T, R = unknown>(send: (body: T) => Promise<R>) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: send, onSettled: () => client.invalidateQueries({ queryKey: FW }) });
+}
+export const previewFramework = (text: string) => postJson<FwPreview>("/api/compliance/frameworks/preview", { text });
+export const saveFramework = (body: { title: string; version?: string; text: string }) => postJson<FwHead>("/api/compliance/frameworks", body);
+export const mapFwItem = ({ id, item, ...body }: { id: string; item: string; controls: string[]; version: string }) => putJson<FwItem>(`/api/compliance/frameworks/${encodeURIComponent(id)}/items/${encodeURIComponent(item)}`, body);
+export const deleteFramework = (id: string) => deleteEmpty(`/api/compliance/frameworks/${encodeURIComponent(id)}`);
