@@ -71,10 +71,11 @@ export function exploreFrom(view: MonitoringView, tree: TreeOut | undefined): Mo
   return { page: "explore" };
 }
 
-const ICONS: Record<"home" | "explore" | "alerts" | "sources", ReactNode> = {
+const ICONS: Record<"home" | "explore" | "alerts" | "servers" | "sources", ReactNode> = {
   home: <path d="M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5H9.5V10h-3v3.5H3a.5.5 0 0 1-.5-.5Z" />,
   explore: <><circle cx="8" cy="8" r="5.5" /><path d="m10.25 5.75-1.4 3.1-3.1 1.4 1.4-3.1Z" /></>,
   alerts: <path d="M4 11.5V7.25a4 4 0 0 1 8 0v4.25l1 1H3ZM6.75 14h2.5" />,
+  servers: <><rect x="2.5" y="3" width="11" height="4" rx="1" /><rect x="2.5" y="9" width="11" height="4" rx="1" /><path d="M5 5h.01M5 11h.01" /></>,
   sources: <><ellipse cx="8" cy="4" rx="5" ry="1.75" /><path d="M3 4v8c0 .97 2.24 1.75 5 1.75s5-.78 5-1.75V4M3 8c0 .97 2.24 1.75 5 1.75S13 8.97 13 8" /></>,
 };
 
@@ -320,6 +321,7 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
         {navItem({ page: "alerts" }, "Alerts", "alerts",
           firing > 0 && <span className={s.firingCount} aria-hidden="true">{firing}</span>,
           firing > 0 ? `Alerts, ${firing} firing` : undefined)}
+        {navItem({ page: "servers" }, "Servers", "servers")}
         {navItem({ page: "sources" }, "Sources", "sources",
           tree && <span className={s.count}>{tree.source_count}</span>,
           tree ? `Sources (${tree.source_count})` : undefined)}

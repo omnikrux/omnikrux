@@ -13,10 +13,12 @@ interface Props {
   mayFocus(): boolean;
   onSetup(clusterId?: string): void;
   onOpenSettings(): void;
+  /** A server that reports itself needs no project: a way in for someone with nothing connected. */
+  onAddServer(): void;
 }
 
 /** No project yet: a way to make the first one, from a known cluster in one click. */
-export function FirstUse({ clusters, mayFocus, onSetup, onOpenSettings }: Props) {
+export function FirstUse({ clusters, mayFocus, onSetup, onOpenSettings, onAddServer }: Props) {
   const first = useRef<HTMLButtonElement>(null);
   const list = clusters.data;
   const admin = useCan("monitoring", "admin");
@@ -63,6 +65,14 @@ export function FirstUse({ clusters, mayFocus, onSetup, onOpenSettings }: Props)
           <div className={s.actions}>
             <button ref={first} type="button" className={s.secondary} onClick={onOpenSettings}>Open Settings</button>
             <button type="button" className={s.primary} onClick={() => onSetup()}>Set up a project</button>
+          </div>
+        </div>
+      )}
+      {admin && (
+        <div className={s.note}>
+          <p>Only want to watch a server? It needs no project.</p>
+          <div className={s.actions}>
+            <button type="button" className={s.secondary} onClick={onAddServer}>Add a server</button>
           </div>
         </div>
       )}
