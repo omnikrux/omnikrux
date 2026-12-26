@@ -182,7 +182,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   const send = () => {
     ended.current = true; setBusy(true); setError(null);
     const v = latest.current;
-    const reopen: ComposeInit = { ...init, account_id: v.account, to: v.to, cc: v.cc, bcc: v.bcc, subject: v.subject, body: v.body, files: v.files, kept: v.kept, draft_id: draft.current };
+    const reopen: ComposeInit = { ...init, account_id: v.account, from: v.from, to: v.to, cc: v.cc, bcc: v.bcc, subject: v.subject, body: v.body, files: v.files, kept: v.kept, draft_id: draft.current };
     onSending(save().then(
       (id) => api.send(v.account, id, init.thread_id).then(
         (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),

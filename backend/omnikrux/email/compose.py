@@ -139,10 +139,11 @@ def build_message(
     tz: str | None = None,
     thread: tuple[str, str] | None = None,
     mine: list[str] | None = None,
+    from_name: str = "",
 ) -> EmailMessage:
     message = EmailMessage()
     to, cc = recipients(draft, from_addr, original, mode, mine)
-    message["From"] = from_addr
+    message["From"] = formataddr((from_name, from_addr)) if from_name else from_addr
     if to:
         message["To"] = ", ".join(to)
     if cc:

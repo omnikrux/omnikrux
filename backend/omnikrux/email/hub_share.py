@@ -1,13 +1,14 @@
 """What Email tells the hub's palette (X73): the person's own mail whose subject or sender matches.
 Read only, never audited, from the headers Email already holds; the mail server is never asked."""
 
-from datetime import UTC
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import or_, select
 
 from omnikrux.email.cache import UNFLAGGED
+from omnikrux.email.invites import _utc_naive
 from omnikrux.email.models import FolderRow, HeaderRow, InviteAnswerRow, InviteFactRow, JobRow
 from omnikrux.email.router import gaps, hidden, hub_accounts
 from omnikrux.security.identity import can, identity_of
@@ -57,8 +58,8 @@ async def attention(request: Request) -> dict:
             )
         rows = (
             await session.execute(
-                select(InviteFactRow, HeaderRow)
-                .join(
+                select(InviteFactRow, HeaderRow, FolderRow.role)
+                .outerjoin(
                     HeaderRow,
                     (HeaderRow.account_id == InviteFactRow.account_id)
                     & (HeaderRow.message_id == InviteFactRow.message_id),
@@ -68,30 +69,41 @@ async def attention(request: Request) -> dict:
                     (FolderRow.account_id == HeaderRow.account_id)
                     & (FolderRow.folder_id == HeaderRow.folder_id),
                 )
-                .where(
-                    InviteFactRow.account_id.in_(mine),
-                    InviteFactRow.uid != "",
-                    or_(FolderRow.role.is_(None), FolderRow.role.not_in(UNFLAGGED)),
-                )
+                .where(InviteFactRow.account_id.in_(mine), InviteFactRow.uid != "")
             )
         ).all()
-        answered = set(
-            (await session.execute(select(InviteAnswerRow.account_id, InviteAnswerRow.uid))).all()
-        )
+        answers = (
+            await session.execute(
+                select(InviteAnswerRow.account_id, InviteAnswerRow.uid, InviteAnswerRow.start)
+            )
+        ).all()
+    answered = set()
+    for account_id, uid, start in answers:
+        try:  # an answer without a time covers every occurrence of its invitation
+            answered.add((account_id, uid, _utc_naive(start)[0] if start else None))
+        except ValueError:
+            answered.add((account_id, uid, None))
     # the newest version of each invitation decides: an update replaces the older mail, a
-    # cancellation ends it. shortcut: the occurrences of one series count as one invitation.
+    # cancellation ends it, and a mail that is gone or in Trash ends it too (the older mail
+    # never comes back). shortcut: the occurrences of one series count as one invitation.
     newest: dict[tuple[str, str], tuple] = {}
-    for fact, header in rows:
+    for fact, header, role in rows:
         key = (fact.account_id, fact.uid)
-        rank = (fact.sequence, header.sent_at)
+        rank = (fact.sequence, header.sent_at if header else datetime.min)
         if key not in newest or rank > newest[key][0]:
-            newest[key] = (rank, fact, header)
+            newest[key] = (rank, fact, header, role)
     now = state.now().replace(tzinfo=None)
     open_ones = sorted(
         (
             (fact, header)
-            for key, (_, fact, header) in newest.items()
-            if not fact.cancelled and not fact.answered and key not in answered and fact.end > now
+            for key, (_, fact, header, role) in newest.items()
+            if header is not None
+            and role not in UNFLAGGED
+            and not fact.cancelled
+            and not fact.answered
+            and (key[0], key[1], None) not in answered
+            and (key[0], key[1], fact.start) not in answered
+            and fact.end > now
         ),
         key=lambda pair: pair[0].start,
     )

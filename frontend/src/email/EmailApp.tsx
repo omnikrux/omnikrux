@@ -434,7 +434,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length).replace(/\n-- \n$/, "");  // signature after a quote: its line goes too
       body = body.trimEnd();
       const note = await take?.();  // read first: a mail that cannot be opened stays scheduled
-      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject: subject || c.subject, body, kept: m.attachments.map((a) => a.filename), ...extra });
+      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, from: m.from_addr || undefined, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject: subject || c.subject, body, kept: m.attachments.map((a) => a.filename), ...extra });
     } catch (e) { say(words(e), true); }
   };
   const newMail = () => {

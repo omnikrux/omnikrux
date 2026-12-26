@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi import Query as QueryParam
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
@@ -1054,14 +1054,20 @@ async def save_draft(
     state = request.app.state
     account = await account_of(request, account_id)
     address = account["address"]
-    list_ = await senders.listed(state, account_id, account["provider"], address, account["name"])
-    used = address
+    # the list is only needed to pick another address or to know every own address of a reply
+    list_ = (
+        await senders.listed(state, account_id, account["provider"], address, account["name"])
+        if fields.from_address or mode != "new"
+        else [{"address": address, "name": account["name"]}]
+    )
+    used, used_name = address, ""
     if fields.from_address and fields.from_address.lower() != address.lower():
-        used = next(
-            (s["address"] for s in list_ if s["address"].lower() == fields.from_address.lower()), ""
+        found = next(
+            (s for s in list_ if s["address"].lower() == fields.from_address.lower()), None
         )
-        if not used:
+        if found is None:
             raise fail(422, "sender_not_yours", senders.NOT_YOURS)
+        used, used_name = found["address"], found["name"]
     uploads: list[compose.Upload] = []
     left = compose.LIMIT
     for f in files:
@@ -1133,6 +1139,7 @@ async def save_draft(
         message = compose.build_message(
             compose.DraftIn(to, cc, bcc, subject, body),
             from_addr=used,
+            from_name=used_name,
             mine=[s["address"] for s in list_],
             signature=signature.text if signature and signature.text else None,
             original=original,
@@ -1269,8 +1276,14 @@ async def put_signature(account_id: str, body: SignatureIn, request: Request) ->
     return {"text": body.text, "version": stamp(body.text)}
 
 
+class SenderIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    address: str = Field(max_length=320)
+    name: str = Field(max_length=100)
+
+
 class SendersIn(BaseModel):
-    senders: list[dict[str, str]] = Field(max_length=senders.MAX)
+    senders: list[SenderIn] = Field(max_length=senders.MAX)
     version: str | None = None
 
 
@@ -1298,9 +1311,7 @@ async def put_senders(account_id: str, body: SendersIn, request: Request) -> dic
     if not now["editable"]:
         raise fail(403, "not_editable", "These addresses can't be changed here.")
     account = await account_of(request, account_id)
-    if any(set(i) != {"address", "name"} for i in body.senders):
-        raise fail(422, "invalid_sender", "Each address needs an address and a name.")
-    items = senders.clean(body.senders, account["address"])
+    items = senders.clean([i.model_dump() for i in body.senders], account["address"])
     if items is None:
         raise fail(
             422,

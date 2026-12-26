@@ -53,11 +53,18 @@ async def _send(state, account_id: str, draft_id: str, actor: str, thread_id) ->
     count = sum(1 for _, address in getaddresses(heads) if address)
     if count == 0:
         raise NoRecipient
-    used = (getaddresses([str(message["From"] or "")])[0][1] or creds["address"]).lower()
-    # the address may have been taken off the list since the draft was saved: nothing goes out then
-    await senders.check(
-        state, account_id, creds["provider"], creds["address"], creds.get("name", ""), used
-    )
+    # every address the mail says it is from (From and Sender, even a draft made elsewhere) must
+    # be one of the account's right now: the list may have changed since the draft was saved
+    said = [
+        a for h in ("From", "Sender") for _, a in getaddresses(message.get_all(h, [])) if a
+    ] or [creds["address"]]
+    if len(message.get_all("From", [])) > 1 or len(said) > 2:
+        raise senders.SenderNotYours
+    used = said[0].lower()
+    for one in said:
+        await senders.check(
+            state, account_id, creds["provider"], creds["address"], creds.get("name", ""), one
+        )
     record = await audit.record(
         state,
         actor,

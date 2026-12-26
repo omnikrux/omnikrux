@@ -2,7 +2,7 @@
 
 from datetime import UTC, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from omnikrux.email import cache, invites
 from omnikrux.email.models import HeaderRow, InviteAnswerRow, InviteFactRow, JobRow
@@ -217,3 +217,36 @@ async def test_today_ignores_a_pending_or_done_scheduled_mail(start_email, fake_
                 )
         assert [i["id"][:7] for i in await today(client)] == ["mailjob"]
         assert UTC
+
+
+async def test_a_moved_meeting_is_listed_again_and_a_deleted_cancellation_still_ends_one(
+    start_email, fake_hub
+):
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url)) as client,
+    ):
+        ids = await synced(client, fake_hub, graph, 4)
+        mails = {
+            ids[0]: ics(uid="m", seq=0),  # answered, then the organizer moved it
+            ids[1]: ics(uid="m", seq=1, start="20990103T100000Z", end="20990103T110000Z"),
+            ids[2]: ics(uid="x", seq=0),
+            ids[3]: ics(uid="x", seq=1, method="CANCEL"),
+        }
+        await step(client, Server(mails))
+        async with client.email.state.sessionmaker() as session, session.begin():
+            session.add(
+                InviteAnswerRow(
+                    account_id="acc_1",
+                    message_id=ids[0],
+                    uid="m",
+                    start="2099-01-01T10:00:00+00:00",
+                    answer="accepted",
+                    in_calendar=False,
+                )
+            )
+            await session.execute(
+                delete(HeaderRow).where(HeaderRow.message_id == ids[3])  # the cancellation is gone
+            )
+        items = await today(client)
+        assert [i["id"] for i in items] == ["invite:acc_1:m"]

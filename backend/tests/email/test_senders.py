@@ -80,6 +80,15 @@ async def test_a_removed_address_stops_the_send_and_the_record_names_the_one_use
     assert record["details"]["from"] == ALIAS and ALIAS.encode() in app.graph.sent[0]
 
 
+async def test_a_draft_made_elsewhere_with_a_second_from_is_refused(app, fake_hub):
+    did = await draft(app)
+    raw = app.graph.messages[did]["_raw"]
+    app.graph.messages[did]["_raw"] = raw.replace(b"From: ", b"From: boss@example.com, ", 1)
+    answer = await send(app, did)
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "sender_not_yours"
+    assert not app.graph.sent
+
+
 def test_reply_all_leaves_out_every_address_of_ours():
     orig = original()
     orig.replace_header("To", f"{ME}, {ALIAS}, Ben <ben@example.com>")

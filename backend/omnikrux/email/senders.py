@@ -22,14 +22,20 @@ class SenderNotYours(MailSendError):
         super().__init__("rejected", NOT_YOURS)
 
 
-async def listed(state, account_id: str, provider: str, address: str, name: str) -> list[dict]:
-    """`[{"address", "name"}]`, the account's own address first."""
+async def listed(
+    state, account_id: str, provider: str, address: str, name: str, soft: bool = True
+) -> list[dict]:
+    """`[{"address", "name"}]`, the account's own address first. `soft`: when Google does not answer,
+    only the own address is listed; otherwise the `ProviderError` goes on (a send must not be
+    refused for a short outage)."""
     out = [{"address": address, "name": name}]
     if provider == "google":
         try:
             found = await state.sync.use(account_id, lambda p: p.send_as())
         except ProviderError:
-            found = []  # Google did not answer: only the account's own address counts for now
+            if not soft:
+                raise
+            found = []
     else:
         async with state.sessionmaker() as session:
             rows = await session.scalars(
@@ -49,7 +55,8 @@ async def listed(state, account_id: str, provider: str, address: str, name: str)
 async def check(state, account_id: str, provider: str, address: str, name: str, used: str) -> None:
     """Raises `SenderNotYours` unless `used` is one of the account's addresses right now."""
     if used.lower() != address.lower() and used.lower() not in {
-        s["address"].lower() for s in await listed(state, account_id, provider, address, name)
+        s["address"].lower()
+        for s in await listed(state, account_id, provider, address, name, soft=False)
     }:
         raise SenderNotYours
 
