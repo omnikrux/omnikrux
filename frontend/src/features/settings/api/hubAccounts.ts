@@ -77,6 +77,10 @@ export const getAddress = () => call<Address>("GET", "/address");
 export interface Alive { set: boolean; host: string | null; last_ok_at: string | null; last_message: string | null }
 export const getAlive = () => call<Alive>("GET", "/alive");
 export const putAlive = (url: string | null) => call<Alive>("PUT", "/alive", { url });
+/** "Links without sign-in": the Calendar feed and shared board addresses, and where they point. */
+export interface OpenLinks { on: boolean; address: string }
+export const getOpenLinks = () => call<OpenLinks>("GET", "/open-links");
+export const putOpenLinks = (on: boolean) => call<OpenLinks>("PUT", "/open-links", { on });
 export interface BackupPlan { every: "off" | "day" | "week"; hour: number; keep: number }
 export interface BackupApp { app: string; last_backup: string | null; last_restore_test: string | null; failed_at: string | null; message: string | null }
 export interface Backups { plan: BackupPlan; version: string; apps: BackupApp[] }

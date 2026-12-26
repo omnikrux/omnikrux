@@ -40,6 +40,8 @@ async def test_feed_is_one_per_person_shown_once_and_only_its_digest_is_kept(cal
     assert [r.secret_digest for r in stored] == [dig(made["secret"])]
     listed = (await cal.client.get(API)).json()
     assert listed["feed"]["id"] == made["id"] and "secret" not in listed["feed"]
+    opened = await cal.client.post(OPEN, json={"digest": dig(made["secret"]), "kind": "feed"})
+    assert opened.json()["known"] is True  # its answer is now cached
     again = (await make(cal, kind="feed", parts=["oncall"])).json()
     assert [r.id for r in await rows(cal)] == [again["id"]]  # the old address stops at once
     gone = await cal.client.post(OPEN, json={"digest": dig(made["secret"]), "kind": "feed"})

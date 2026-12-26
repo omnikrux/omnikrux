@@ -3,7 +3,6 @@ board links made by a Calendar Admin. Only the digest of an address is kept; the
 once. The hub serves both addresses, checks its switch and the person, and asks here by digest
 (`/internal/hub/open-link`), so nothing here is reached without the hub."""
 
-import asyncio
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -198,20 +197,18 @@ async def open_link(body: OpenLink, request: Request) -> dict:
             await session.commit()
         link_id, kind, person = row.id, row.kind, row.person_id or row.created_by
         parts, title = list(row.parts), row.title
-    if getattr(state, "link_answers", None) is None:
-        state.link_answers, state.link_lock = {}, asyncio.Lock()
-    async with state.link_lock:  # one answer worked out at a time; the others wait and reuse it
-        at = monotonic()
-        # answers older than a minute are dropped, so a removed link's answer is not kept
-        state.link_answers = {
-            k: v for k, v in state.link_answers.items() if at - v[0] < WORKED_EVERY
-        }
-        if link_id not in state.link_answers:
-            answer = (
-                await feed.build(state, person, parts)
-                if kind == "feed"
-                else await _board(state, title)
-            )
-            state.link_answers[link_id] = (at, answer)
+    # No lock: two opens of one link at once may both build it, which is cheaper than
+    # making every other link wait behind a slow one.
+    at = monotonic()
+    # answers older than a minute are dropped, so a removed link's answer is not kept
+    state.link_answers = {
+        k: v for k, v in getattr(state, "link_answers", {}).items() if at - v[0] < WORKED_EVERY
+    }
+    if link_id in state.link_answers:
         answer = state.link_answers[link_id][1]
+    else:
+        answer = (
+            await feed.build(state, person, parts) if kind == "feed" else await _board(state, title)
+        )
+        state.link_answers[link_id] = (at, answer)
     return {"known": True, "person": person, "answer": answer}

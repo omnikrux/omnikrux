@@ -97,3 +97,11 @@ export const putOncallSettings = (body: Pick<OncallSettings, "handover">) => put
 export const getInviteCalendar = () => getJson<InviteCalendarOut>(`${BASE}/invite-calendar`);
 export const putInviteCalendar = (choice: { account_id: string; calendar_id: string } | null) =>
   putJson<unknown>(`${BASE}/invite-calendar`, choice ?? { account_id: null, calendar_id: null });
+
+/** C21: links without sign-in. `boards` is null for someone who may not make board links. */
+export type LinkPart = "tasks" | "oncall" | "daysoff" | "team";
+export interface LinkOut { id: string; kind: "feed" | "board"; parts: LinkPart[]; title: string; ends_at: string | null; created_at: string; last_used_at: string | null }
+export const listLinks = () => getJson<{ feed: LinkOut | null; boards: LinkOut[] | null }>(`${BASE}/links`);
+/** The answer holds the secret once; it is never shown again. */
+export const makeLink = (body: { kind: "feed"; parts: LinkPart[] } | { kind: "board"; title: string; days: number }) => postJson<LinkOut & { secret: string }>(`${BASE}/links`, body);
+export const removeLink = (id: string) => deleteEmpty(`${BASE}/links/${enc(id)}`);
