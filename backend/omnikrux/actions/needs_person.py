@@ -10,7 +10,13 @@ KUBE = {"kube-system", "kube-public", "kube-node-lease"}
 PLAIN = {"name", "configMap", "emptyDir", "persistentVolumeClaim", "downwardAPI", "ephemeral"}
 
 
+# ask Argo CD or Flux to deploy: what then changes is theirs, so a person always applies these
+GITOPS = {"argo_refresh", "argo_sync", "flux_reconcile"}
+
+
 def needs_person(action, group, kind, target, before, after) -> bool:
+    if action in GITOPS:
+        return True
     if action == "rollback":  # an edit of the pod template, which is all its before and after hold
         action = "edit"
         before, after = {"spec": {"template": before}}, {"spec": {"template": after}}

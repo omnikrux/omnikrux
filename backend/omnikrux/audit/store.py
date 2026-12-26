@@ -53,6 +53,9 @@ Action = Literal[
     "suspend",
     "resume",
     "run_now",
+    "argo_refresh",
+    "argo_sync",
+    "flux_reconcile",
     "wazuh_install",  # S6: the Wazuh Security asks the Kubernetes app for
     "wazuh_agents",
     "wazuh_config",
@@ -381,7 +384,8 @@ HOW_TO_CHECK = (
 # The audit actions that change a cluster or a cloud environment (G6b, OPS-17), through the action
 # pipeline or Cloud's plans. Compliance judges them; Monitoring lists them next to an incident.
 KUBE_CHANGES = ("create", "edit", "scale", "restart", "rollback", "delete", "evict", "cordon",
-                "uncordon", "drain", "suspend", "resume", "run_now")  # fmt: skip
+                "uncordon", "drain", "suspend", "resume", "run_now", "argo_sync",
+                "flux_reconcile")  # fmt: skip
 CHANGES = or_(
     and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(KUBE_CHANGES)),
     AuditRecord.action.in_(("infra_apply", "infra_protect")),

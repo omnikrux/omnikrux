@@ -19,6 +19,7 @@ from tests.actions.clusters import plan, records, target
 from tests.actions.test_approvals import WHY, ask, decide, operator, replicas, switch  # noqa: F401
 from tests.exec.test_api import until_stdout
 from tests.exec.test_session import BrowserSocket
+from tests.fakekube import FakeResource
 from tests.logs.test_stream import pod
 
 
@@ -79,6 +80,9 @@ CHANGES = {
     "suspend": {"kind_key": "cronjobs.batch"},
     "resume": {"kind_key": "cronjobs.batch"},
     "run_now": {"kind_key": "cronjobs.batch"},
+    "argo_refresh": {"kind_key": "applications.argoproj.io"},
+    "argo_sync": {"kind_key": "applications.argoproj.io"},
+    "flux_reconcile": {"kind_key": "helmreleases.helm.toolkit.fluxcd.io"},
     "create": {"kind_key": "configmaps"},
 }
 
@@ -90,6 +94,10 @@ def test_every_registered_action_is_in_the_list():
 
 @pytest.mark.parametrize("action", CHANGES)
 async def test_no_change_can_be_planned(env, action):
+    env.fakes["dev-a"].resources += [
+        FakeResource("argoproj.io", "v1alpha1", "applications", "Application", True),
+        FakeResource("helm.toolkit.fluxcd.io", "v2", "helmreleases", "HelmRelease", True),
+    ]
     await set_lock(env)
     r = await plan(env, action, "dev-a", {}, **CHANGES[action])
     assert refused(r), r.text
