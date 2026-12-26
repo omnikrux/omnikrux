@@ -32,11 +32,14 @@ export function Shown({ url, label }: { url: string; label: string }) {
   async function copyIt() {
     try { await navigator.clipboard.writeText(url); setCopy("done"); } catch { setCopy("failed"); }
   }
-  return <div className={c.shown}>
-    <SettingsField label={label} hint="Copy it now: it is shown only this once. Anyone who has it can read what it shows.">
-      <input className={c.mono} readOnly value={url} spellCheck={false} onFocus={e => e.target.select()} />
-    </SettingsField>
-    <button type="button" className={h.btn} onClick={() => void copyIt()}>{copy === "done" ? "Copied" : "Copy"}</button>
+  return <div>
+    <div className={c.shown}>
+      <SettingsField label={label}>
+        <input className={c.mono} readOnly value={url} spellCheck={false} onFocus={e => e.target.select()} />
+      </SettingsField>
+      <button type="button" className={h.btn} onClick={() => void copyIt()}>{copy === "done" ? "Copied" : "Copy"}</button>
+    </div>
+    <p className={a.note}>Copy it now: it is shown only this once. Anyone who has it can read what it shows.</p>
     <span className={`${a.note} ${a.live}`} role="status">{copy === "failed" ? "This browser did not allow copying. Select the address and copy it." : ""}</span>
   </div>;
 }

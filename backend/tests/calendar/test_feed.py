@@ -47,6 +47,7 @@ async def test_only_my_open_tasks_with_a_date_and_titles_stay_text(cal):
     text = await feed.build(cal.app.state, "u-ada", ["tasks"])
     assert "the note" not in text and "certs" not in text and "t1" not in text
     assert text.split("\r\n").count("BEGIN:VEVENT") == 1  # the title never starts a line
+    assert "\r\nX-PUBLISHED-TTL:PT1H\r\n" in text and "REFRESH-INTERVAL;VALUE=DURATION:PT1H" in text
     again = await read(cal, ["tasks"])
     assert again[0]["UID"] == e["UID"]  # the same each time, so the phone moves it
 

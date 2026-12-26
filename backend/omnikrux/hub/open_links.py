@@ -144,8 +144,8 @@ h1{font-size:22px;margin:0 0 4px;overflow-wrap:anywhere}
 .read{color:var(--soft);margin:0 0 20px;font-size:13px}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;align-items:start}
 section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
-h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--soft);margin:0 0 10px}
-h2 span{font-weight:400}
+h2{font-size:14px;margin:0 0 10px}
+h2 span{font-weight:400;color:var(--soft)}
 ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 li{border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
 .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:12px;color:var(--soft)}

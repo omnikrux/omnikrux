@@ -44,7 +44,7 @@ async def build(state, person: str, parts: list[str]) -> str:
     cal.add("version", "2.0")
     cal.add("x-wr-calname", "OmniKrux")
     cal.add("refresh-interval", timedelta(hours=1), parameters={"VALUE": "DURATION"})
-    cal.add("x-published-ttl", timedelta(hours=1))
+    cal.add("x-published-ttl", "PT1H")
     async with state.sessionmaker() as session:
         zone = await get_zone(session)
         today = now.astimezone(zone).date()
