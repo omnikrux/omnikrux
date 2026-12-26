@@ -317,7 +317,7 @@ describe("the public status page", () => {
     await u.type(box, " We are on it.");
     now = { ...now, public_text: "Payments are down." };
     await u.click(screen.getByRole("button", { name: "Save for the status page" }));
-    await screen.findByText(/the public text is: “Payments are down.”/);
+    await screen.findByText(/the public text is: “Payments are down\.”$/);
     expect(screen.getByRole("alert").textContent).toContain("Somebody changed this meanwhile");
     expect(box.value).toBe("Payments are slow. We are on it.");
     await u.click(screen.getByRole("button", { name: "Keep mine" }));

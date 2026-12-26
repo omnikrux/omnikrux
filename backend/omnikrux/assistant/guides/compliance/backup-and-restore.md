@@ -38,15 +38,16 @@ kubectl exec deploy/omnikrux-omnikrux-hub -- rm -rf /data/backups/manual
 
 ## On a schedule
 
-OmniKrux can back itself up. In Settings, Address and secret key, an administrator opens Backups and chooses "Every day" or "Every week" (Sunday), the hour in UTC and how many backups to keep per app (1 to 14). It is off until then.
+OmniKrux can do this itself. In Settings, Address and secret key, open Backups and choose "Every day" or "Every week" (Sunday), the hour in UTC, and how many backups to keep for each app (1 to 14). It is off until an administrator turns it on. Once it is on, the card shows the next planned backup in your own time.
 
-- The hub and each app that keeps data back up their own database while they run, into `/data/scheduled-backups` on their own volume. Mount another disk there to keep them off the data disk.
-- An old backup is deleted only after a new one is complete, and only folders OmniKrux made for that app. Anything else in the folder stays.
-- Once a month the newest backup gets a restore test. Both show in the audit log as made by "schedule" and in the Compliance facts.
-- A failed run gives one notice, and Settings shows the reason until a run works. A failed backup is tried again an hour later; a failed restore test, with the next backup.
-- The copies are on the same disk as the data and do not hold the secret key: export it once and keep it elsewhere. Restoring stays the command in this guide.
+- The hub and each app that keeps data back up their own database, while they run, without a restart. The first backup is made within minutes of turning it on.
+- The copies are in `/data/scheduled-backups` on each app's own volume, as `<app>-<time>` folders. With Compose or Helm, mount another disk on `/data/scheduled-backups` if you want them off the data disk.
+- An old backup is deleted only after a new one is complete, and only folders that OmniKrux made for that app: your own folders and backups of other apps in the same place stay.
+- Once a month the newest backup of each app gets a restore test. Both the backups and the tests appear in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log) as made by "schedule", and in the Compliance facts.
+- If a run fails (for example the disk is nearly full), you get one notice, and Settings shows the reason until a run works. A failed backup is tried again an hour later. A failed restore test is tried again with the next backup.
+- These copies are on the same disk as the data. They help against a broken database or a bad update, not against a lost disk. They do not hold the secret key: export it once and keep it somewhere safe (see below). Restoring stays the command in this guide.
 
-To use your own scheduler instead, for example every night at 02:00:
+To run it from your own scheduler instead, for example every night at 02:00:
 
 ```text
 0 2 * * * cd /srv/omnikrux && docker compose exec -T hub python -m omnikrux.backup backup /data/backups/manual --by cron && docker compose cp hub:/data/backups/manual/. /srv/backups && docker compose exec -T hub rm -rf /data/backups/manual
@@ -101,7 +102,7 @@ After restoring the hub:
 
 - Everyone is signed out.
 - Agent connections ask you again before applying and before deleting. A connection keeps "Ask me before applying changes" and "Ask me before deleting" off only if the replaced database had them off.
-- Grants removed, people disabled and service tokens revoked after the backup are back. Review them. The restore command lists the people who are back, with their hub role.
+- Grants removed, people disabled and service tokens revoked after the backup are back. Review them. The restore command lists the people who are back, with their hub role, and the people who got a new password since the backup (their old password works again).
 - If the replaced database can't be read, all access tokens and open invites are cancelled, and the answer says so. Make new ones.
 - Audit records written after the backup are only in the replaced database. Keep it, or export before you restore.
 - The backup's own audit record shows as interrupted, because it was still open when the copy was made.

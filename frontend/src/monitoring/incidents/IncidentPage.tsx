@@ -225,7 +225,7 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
         <>
           <p className={v.hint} role="status">
             Somebody else changed this while you were editing. {now.show ? "It is on the status page" : "It is not on the status page"}
-            {now.text ? `, and the public text is: “${now.text}”` : ", with no public text"}.
+            {now.text ? `, and the public text is: “${now.text}”` : ", with no public text."}
           </p>
           <div className={s.buttons}>
             <button type="button" className={v.secondary} onClick={() => settle(take)}>Use theirs</button>

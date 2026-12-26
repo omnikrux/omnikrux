@@ -67,6 +67,9 @@ Type in the search box (press `/` to jump to it). The hint under it shows what y
 - **Snooze** moves a conversation to a Snoozed folder and brings it back to the top of the inbox, unread, at the time you chose. The Snoozed list groups conversations by the day they come back. A snoozed conversation says "Snoozed until ..." above the message, with an **Unsnooze** button, and the notice after snoozing has **Undo**.
 - **Templates** are reply texts you insert at the cursor. Manage them from the reply templates entry in the left column. While writing, type `/` and the start of a template name to pick one: **Enter** or **Tab** inserts it, **Escape** keeps what you typed. Each account has its own **signature**, added when the mail is saved.
 
+- **Send as** appears under From when the mailbox has more than one address. The mailbox's own address is first; a reply to a mail sent to another of its addresses starts from that one. Gmail lists the aliases Google accepts. For other accounts, the owner of the mailbox (or an Email admin) types the list in Settings, Email, Send from. Your mail server decides whether it lets you send from an address, and Microsoft may put the main address back. The server refuses an address that is not on the list, both when the draft is saved and when it is sent; if an address is taken off the list after you saved a draft, the send is refused with a sentence and the draft stays.
+- **Make a task** (in the reading pane, for people who may use Calendar) makes a Calendar task from the mail. The title is the subject, cut to 200 characters, and everyone who can open Calendar sees it. The task links back to the mail; someone who cannot open that mailbox is told the mail is not in their mailboxes.
+
 Scheduled mail and snoozed mail are run by the Email app itself, so Email has to be running at that time. If it was stopped, it catches up when it starts, under the same one hour rule.
 
 ## Meeting invitations
@@ -77,9 +80,17 @@ With Calendar installed, accepting or answering Tentative to an invitation from 
 
 Email answers an invitation only when its organizer sent the mail (the From or Reply-To address). An invitation forwarded by someone else, or one naming an organizer who did not send it, shows the card but refuses the answer and says why; answer it from the organizer's own mail or in your calendar.
 
+## On Today
+
+Today lists meeting invitations you have not answered, and scheduled mails that did not go out (missed, failed or unsure), only from mailboxes you may open. A cancelled, answered or already finished invitation is not listed, and an updated one is listed once, at its new time. Today reads Email's own store and never waits for a mail server. An invitation answered in another program counts as answered only when its own mail says so.
+
+## I have this
+
+On a mailbox that more than one person may open, a button above the mail says **I have this**. Press it and your name shows on the conversation, in the list and in the reading pane, for everyone who shares the mailbox, so two people do not answer the same mail. **Give back** removes your name. When someone else has it, the button says **Take over**: Email first asks, naming that person, and only then moves the name to you. If two people press at the same moment, one gets it and the other sees whose it is. A new mail in the conversation or moving it to another folder keeps the name; a person who loses access to the mailbox loses the name too. Nothing changes on the mail server, and a mailbox only you can open shows no button. Taking, taking over and giving back are in the audit log with the account address, never the subject.
+
 ## What Email records
 
-The audit log records sending mail, moving it to Trash, deleting it for good, answering an invitation and changes to templates, creating, renaming and deleting folders, with the account address and the number of recipients, never the text of a message.
+The audit log records sending mail, moving it to Trash, deleting it for good, answering an invitation, changes to the addresses a mailbox can send from, taking, taking over and giving back a conversation, changes to templates, and creating, renaming and deleting folders, with the account address and the number of recipients, never the text of a message.
 
 ## Limits in this version
 

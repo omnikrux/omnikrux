@@ -82,6 +82,10 @@ Under **Look**, pick a theme from the tiles: **Dark**, **Light**, **Dim** (a sof
 
 Says where the key that encrypts stored credentials comes from: the `OMNIKRUX_SECRET_KEY` environment variable, or a key file created in the data directory on first start. Keep the key with the data volume: without it, stored credentials cannot be read. An empty or damaged `secret.key` stops the start with a plain message instead of making a new key.
 
+### Links without sign-in (Address and secret key)
+
+Off by default. When an Admin turns it on, people can make a private calendar address for their phone and Calendar Admins can share the task board read only (see [Calendar](https://omnikrux.com/docs/user/calendar)). Turning it off stops every such link at once without deleting it; turning it on again brings back the ones that have not ended. The change is in the audit log.
+
 ### Pinned kinds
 
 The kind tabs above every Kubernetes table, in this order. The defaults are Pods, Deployments, StatefulSets, DaemonSets, Jobs, Services, Ingresses, Secrets, Nodes, Events and Helm releases.

@@ -59,6 +59,24 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 The later commands on this page run inside the `omnikrux` folder.
 
+### A sample cluster to look around
+
+No cluster of your own? Ask for a small local one, with three apps that work and four that are broken on purpose, each for you to find:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/omnikrux/omnikrux/main/install.sh | sh -s -- --sample
+```
+
+It needs [kind](https://kind.sigs.k8s.io/docs/user/quick-start/), which the script does not download. The first time, it downloads about 430 MB, and the cluster uses about 900 MB of memory while it runs. It appears in OmniKrux as the cluster **Sample**. It has its own kubeconfig file in the `omnikrux` folder: your `~/.kube/config`, your current context and your other clusters are not touched. It has no metrics-server, so CPU and memory readings are not shown for it.
+
+To add it later, or to remove it, run these inside the `omnikrux` folder (on Windows, in Git Bash):
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/omnikrux/omnikrux/main/scripts/sample-cluster.sh
+sh sample-cluster.sh
+sh sample-cluster.sh remove
+```
+
 ### What it takes
 
 Measured on 25 December 2026 on one machine (12 cores, 16 GB of memory, Windows with Docker Desktop), with a small demo cluster. Your numbers will differ.

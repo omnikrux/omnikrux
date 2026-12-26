@@ -61,7 +61,7 @@ Each account is a card in Settings.
 
 A mail or calendar account belongs to the person who connected it. Only they see it in Settings, and Email and Calendar show its mail and events only to them. A card says "Yours. Only you can use it." or, for an account someone shares with you, "Shared with you by" and the owner's name. Only the owner can sign in again, edit, rename, share or remove it. Adding or changing an account, and testing its server, also takes Operator on Email or Calendar, or Admin on OmniKrux; a Viewer or Auditor only sees the list.
 
-- **Share:** opens a panel where you add people, or groups from single sign-on (pick one and press Add, or type a group name), then Save sharing. The people you share with can use the account in Email and Calendar, with the role their grant gives them there. Remove someone from the list and save to stop sharing.
+- **Share:** opens a panel where you add people, or groups from single sign-on (pick one and press Add, or type a group name), then Save sharing. The people you share with can use the account in Email and Calendar, with the role their grant gives them there. Remove someone from the list and save to stop sharing. For an account with a calendar, each person or group can be set to "Everything" or "Only when I am busy": the second shows them blocks of time in Calendar and nothing else, not even in Email, search or the assistant.
 - **Hand over:** in the same panel, gives the account to another person who can open Accounts in Settings (Viewer or higher on OmniKrux, Email or Calendar). You no longer see it unless they share it back.
 - **Accounts from before sign-in** belong to the local administrator after the install is claimed. Sign in as that administrator and hand each one to its owner.
 - **Notices about an account**, such as a scheduled mail sent late, show in the bell only for the people who may use it, and never go to the default channel.
@@ -76,6 +76,10 @@ In Settings, "Channels" decides where notices go. Each channel form has a **How 
 | Email | A connected account and a recipient |
 | Slack | An incoming webhook address, starting `https://hooks.slack.com/` |
 | Microsoft Teams | An incoming webhook or Workflows webhook address |
+| Discord | A webhook address, starting `https://discord.com/api/webhooks/` |
+| Mattermost | An incoming webhook address on your server |
+| Telegram | A bot token from BotFather and a chat id |
+| Matrix | Your server address, a room id starting with `!` and an access token |
 | ntfy | Server (default `https://ntfy.sh`), a topic, an optional token |
 | Webhook | An https address and an optional bearer token |
 
@@ -84,6 +88,10 @@ The Webhook channel posts JSON with the fields `app`, `title`, `when`, `link`, `
 Use "Send test" on a channel to check it, and "Make default" to choose where notices go when an app does not name a channel.
 
 Only the title, the time and a link leave OmniKrux. Times in outside messages are in UTC for now. A channel that fails shows a warning in the bell.
+
+## Who watches OmniKrux
+
+If the server stops, it cannot warn you itself. Under Settings, Channels, "Who watches OmniKrux?", paste a check address from a service outside, for example a free Healthchecks project or an uptime monitor. OmniKrux calls it once a minute, and that service warns you when the calls stop. The address is stored encrypted and the card shows only its host and when the last call worked. Remove the address to stop the calls.
 
 ## The bell
 
