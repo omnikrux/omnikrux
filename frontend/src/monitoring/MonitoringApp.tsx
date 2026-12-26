@@ -151,7 +151,7 @@ function recordOpened(view: MonitoringView) {
  * project, source, query and time; the Alerts tab and the selected rule).
  */
 function samePageAndItem(a: MonitoringView, b: MonitoringView): boolean {
-  return a.page === b.page && (a.page === "explore" || a.page === "alerts" || a.page === "servers" || ("id" in a && "id" in b && a.id === b.id));
+  return a.page === b.page && (a.page === "explore" || a.page === "alerts" || (a.page === "servers" && b.page === "servers" && a.server === b.server && a.add === b.add) || ("id" in a && "id" in b && a.id === b.id));
 }
 
 /** The key a project, group, source or dashboard view's last known name is kept under; null for other pages. */

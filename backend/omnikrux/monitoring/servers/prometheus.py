@@ -16,6 +16,7 @@ from omnikrux.monitoring.sources.transport import SourceUnreachable
 from omnikrux.monitoring.sources.types import SourceConfig
 
 SOURCE_SECONDS = 6.0
+LINKS_SECONDS = 2.0
 KEPT_SECONDS = 30.0
 SHOWN = 200
 # The same file systems left out as in the nodes dashboard (`ready_made._FS`).
@@ -82,13 +83,15 @@ async def _read(services: MonitoringServices, source: SourceConfig) -> list[dict
     return list(servers.values())
 
 
-async def _links(services: MonitoringServices, source: SourceConfig, rows: list[dict]) -> None:
+async def _links(
+    services: MonitoringServices, source: SourceConfig, rows: list[dict], *, logs: bool = True
+) -> None:
     """Dashboard, logs and Grafana links, set on each row (null when there is none)."""
     projects = [p for p in await services.projects.list() if any(
         link.source_id == source.id for link in p.links)]  # fmt: skip
     dashboard = ready_id(projects[0].id, "nodes") if projects else None
     grafana = next((g.url for g in await services.grafana.list() if g.url), None)
-    loki = [s for s in await services.sources.list() if s.type == "loki"]
+    loki = [s for s in await services.sources.list() if logs and s.type == "loki"]
     # Which log label holds the host: read once per Loki, never per server.
     known: list[tuple[str, str, set[str]]] = []
     for tool in loki[:2]:
@@ -123,9 +126,13 @@ async def _one(services: MonitoringServices, source: SourceConfig) -> dict:
     try:
         async with asyncio.timeout(SOURCE_SECONDS):
             rows = await _read(services, source)
-        rows.sort(key=lambda r: (r["host"].lower(), r["instance"]))
-        await _links(services, source, rows)
+            rows.sort(key=lambda r: (r["host"].lower(), r["instance"]))
         out["servers"] = rows
+        try:
+            async with asyncio.timeout(LINKS_SECONDS):
+                await _links(services, source, rows)
+        except TimeoutError:  # a Loki that is slow costs the Logs link, never the servers
+            await _links(services, source, rows, logs=False)
     except TimeoutError:
         out["error"] = DID_NOT_ANSWER.format(name=source.name)
     except (QueryError, SourceUnreachable) as exc:
@@ -139,6 +146,8 @@ async def from_sources(services: MonitoringServices, find: str = "") -> list[dic
     kept: dict[str, tuple[float, dict]] = services.__dict__.setdefault("_servers_kept", {})
     sources = [s for s in await services.sources.list() if s.type == "prometheus"]
     now = time.monotonic()
+    for gone in set(kept) - {s.id for s in sources}:
+        del kept[gone]
     stale = [s for s in sources if s.id not in kept or kept[s.id][0] < now]
     for source, got in zip(stale, await asyncio.gather(*(_one(services, s) for s in stale))):
         # a source that failed is asked again next time, not remembered

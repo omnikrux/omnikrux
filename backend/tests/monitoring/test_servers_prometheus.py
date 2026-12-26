@@ -82,3 +82,21 @@ def test_a_host_name_with_quotes_is_escaped():
 async def test_a_search_is_short(monitoring_app):
     http, _ = monitoring_app
     assert (await http.get(URL, params={"find": "x" * 101})).status_code == 422
+
+
+async def test_a_hanging_loki_costs_the_logs_link_not_the_servers(
+    monitoring_app, fake_prometheus, monkeypatch
+):
+    from tests.monitoring.fakes import serve_fake_loki
+
+    http, _ = monitoring_app
+    monkeypatch.setattr(prometheus, "LINKS_SECONDS", 0.5)
+    async with serve_fake_loki() as loki:
+        loki.mode = "hang"
+        await add_source(http, fake_prometheus.url, name="Prod")
+        await add_source(http, loki.url, name="Logs", type="loki")
+        seed(fake_prometheus, ["a"])
+        [source] = (await http.get(URL)).json()["sources"]
+        loki.release.set()
+    assert source["error"] is None and source["total"] == 1
+    assert source["servers"][0]["logs"] is None
