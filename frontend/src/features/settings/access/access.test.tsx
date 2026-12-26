@@ -294,7 +294,7 @@ describe("Read tokens", () => {
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Security" }));
     fireEvent.click(create);
     expect(((await screen.findByLabelText("Token")) as HTMLInputElement).value).toBe("okx_read_secret");
-    const curl = (screen.getByLabelText("Example command") as HTMLInputElement).value;
+    const curl = (screen.getByLabelText("Example command") as HTMLTextAreaElement).value;
     expect(curl).toContain("$OMNIKRUX_TOKEN");
     expect(curl).toContain("/api/secops/findings");
     expect(curl).not.toContain("okx_read_secret");

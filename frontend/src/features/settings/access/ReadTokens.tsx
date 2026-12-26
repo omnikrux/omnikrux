@@ -80,7 +80,7 @@ function CreateReadToken({ offered, onClose }: { offered: [string, string][]; on
       <div className={a.form}>
         <div className={h.copy}><input readOnly aria-label="Token" value={token} onFocus={e => e.target.select()} /><CopyButton className={h.btn} text={token} /></div>
         <p className={h.sm}>Put it in the variable <span className={h.mono}>OMNIKRUX_TOKEN</span>, then try it:</p>
-        <div className={h.copy}><input readOnly aria-label="Example command" value={curl} onFocus={e => e.target.select()} /><CopyButton className={h.btn} text={curl} label="Copy command" /></div>
+        <div className={h.copy}><textarea readOnly rows={3} aria-label="Example command" value={curl} onFocus={e => e.target.select()} /><CopyButton className={h.btn} text={curl} label="Copy command" /></div>
         <div className={h.foot}><span /><button type="button" className={h.primary} onClick={onClose}>Done</button></div>
       </div>
     </Drawer>;
