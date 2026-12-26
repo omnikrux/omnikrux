@@ -95,7 +95,10 @@ for want in "$@"; do
     fi
 done
 # shellcheck disable=SC2086
-[ -z "$raise" ] || go get $raise
+# The package too: a raised library can need go.sum lines for packages the tool did not use before.
+[ -z "$raise" ] || go get "$package" $raise
+# Only go.mod and go.sum may differ from the tag. Unmarked, Go adds "+dirty" to the version (cosign prints it).
+git update-index --assume-unchanged go.mod go.sum
 tree=clean
 [ -z "$(git status --porcelain)" ] || tree=dirty
 date=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)
@@ -160,6 +163,7 @@ ARG KYVERNO_VERSION=1.19.2
 ARG KYVERNO_COMMIT=e63308f1e16c05cd009ac4864be6ec25c66b49be
 # One tool after another (separate stages would build at once), each with its release's flags.
 # cosign's licence text already ships in licenses/cosign.
+# Kyverno also gets rekor 1.5.4: 1.5.3 imports x/crypto/openpgp, which the x/crypto pulled in by x/net 0.64.0 lacks.
 RUN set -eu; export GOARCH="$TARGETARCH"; \
     build-go-tool aquasecurity/trivy "v${TRIVY_VERSION}" "$TRIVY_COMMIT" ./cmd/trivy trivy \
         "-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=${TRIVY_VERSION}" \
@@ -167,10 +171,12 @@ RUN set -eu; export GOARCH="$TARGETARCH"; \
     build-go-tool sigstore/cosign "v${COSIGN_VERSION}" "$COSIGN_COMMIT" ./cmd/cosign cosign \
         "-buildid= -X sigs.k8s.io/release-utils/version.gitVersion=v${COSIGN_VERSION} -X sigs.k8s.io/release-utils/version.gitCommit=${COSIGN_COMMIT} -X sigs.k8s.io/release-utils/version.gitTreeState=@TREE@ -X sigs.k8s.io/release-utils/version.buildDate=@DATE@" \
         "$GO_XNET" "$GO_COMPRESS"; \
-    rm -r /out/licenses/cosign; \
+    rm -r /out/licenses/cosign
+# Its own layer, so a change here does not rebuild the other two.
+RUN set -eu; GOARCH="$TARGETARCH" \
     build-go-tool kyverno/kyverno "v${KYVERNO_VERSION}" "$KYVERNO_COMMIT" ./cmd/cli/kubectl-kyverno kyverno \
         "-s -w -X github.com/kyverno/kyverno/pkg/version.BuildVersion=${KYVERNO_VERSION}" \
-        "$GO_XNET" "$GO_COMPRESS" "$GO_JOSE"
+        "$GO_XNET" "$GO_COMPRESS" "$GO_JOSE" github.com/sigstore/rekor@v1.5.4
 
 # The Python dependencies, built once for all the images. uv and its cache never reach them.
 # shortcut: one venv for all apps, split it when an app's dependencies bring a CVE the others do not need.
