@@ -570,6 +570,12 @@ class CheckRow(Base):
     through_id: Mapped[str | None] = mapped_column(
         String
     )  # M28: the check this one is reached through
+    # X231: the certificate's end date kept in Calendar. `owner_id` is who owns it there; `sent`
+    # is the day Calendar holds, `next` the day to send (a new one seen twice in a row)
+    cert_owner_id: Mapped[str | None] = mapped_column(String)
+    cert_date_sent: Mapped[str | None] = mapped_column(String)
+    cert_date_next: Mapped[str | None] = mapped_column(String)
+    cert_date_tried_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CheckChangeRow(Base):

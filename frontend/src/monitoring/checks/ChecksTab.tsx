@@ -109,6 +109,7 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
         {c.instructions_url && <a className={s.link} href={c.instructions_url} target="_blank" rel="noreferrer">Instructions</a>}
         {c.incident_id && <a className={s.link} href="#incident" onClick={(e) => { e.preventDefault(); write({ tab: "incidents", incident: c.incident_id }); }}>Open incident</a>}
       </p>
+      {c.cert_calendar && <p className={s.reason}>{c.cert_calendar === "in" ? "The certificate's end date is in Calendar." : "The certificate's end date is not in Calendar yet. It is sent when Calendar can take it."}</p>}
       {c.last_error && c.state === "failing" && <p className={s.reason}>{c.last_error}</p>}
       {job && c.state === "new" && <p className={v.empty}>Waiting for the first call. It is not judged before.</p>}
       <h3 className={s.group}>Changes</h3>

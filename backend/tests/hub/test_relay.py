@@ -434,3 +434,9 @@ def test_quiet_windows_travel_only_between_monitoring_and_calendar():
 
     assert RELAY_ALLOWED["calendar"]["windows"] == ("monitoring",)
     assert RELAY_ALLOWED["monitoring"]["quiet"] == ("calendar",)
+
+
+def test_certificate_dates_travel_only_from_monitoring_to_calendar():
+    from omnikrux.hub.internal import RELAY_ALLOWED
+
+    assert RELAY_ALLOWED["calendar"]["managed-dates"] == ("monitoring",)

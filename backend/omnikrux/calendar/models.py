@@ -4,7 +4,7 @@
 from datetime import UTC, date, datetime
 from typing import ClassVar
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
@@ -201,7 +201,11 @@ class KeyDate(Base):
     note: Mapped[str] = mapped_column(Text)
     state: Mapped[str] = mapped_column(String)  # active, done, cancelled
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    # X231: set when another app keeps the name and date (the app's id, and its own id for it)
+    source: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_id: Mapped[str | None] = mapped_column(String, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    __table_args__ = (Index("uq_calendar_key_date_source", "source", "source_id", unique=True),)
     __mapper_args__: ClassVar[dict] = {"version_id_col": version}
 
 

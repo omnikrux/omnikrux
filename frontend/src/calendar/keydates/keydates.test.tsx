@@ -54,6 +54,20 @@ describe("Key dates", () => {
     await waitFor(() => expect(calls.find(c => c.method === "PUT")?.body).toMatchObject({ owner_id: "p1", version: 3, notice_days: 60, link: "" }));
   });
 
+  it("shows a date Monitoring keeps as read only, with its link to the check, and a gone owner as no owner", async () => {
+    const was = { ...date };
+    Object.assign(date, { managed: true, link: "#/monitoring/alerts", owner: { id: "gone", name: "Old" } });
+    try {
+      await open("Key dates");
+      await userEvent.click(await screen.findByRole("button", { name: /Accounting software/ }));
+      const form = screen.getByRole("form", { name: "Key date" });
+      expect(within(form).getByText(/Monitoring keeps the name, date and link/)).toBeTruthy();
+      expect((within(form).getByLabelText("Name") as HTMLInputElement).readOnly).toBe(true);
+      expect(within(form).getByRole("link", { name: "Open the check" }).getAttribute("href")).toBe("#/monitoring/alerts");
+      expect(screen.getAllByText(/No owner/).length).toBeGreaterThan(0);
+    } finally { Object.assign(date, was); }
+  });
+
   it.each(["Week", "Month"])("shows the date in the %s view when nothing else is there", async (view) => {
     const d = new Date();
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

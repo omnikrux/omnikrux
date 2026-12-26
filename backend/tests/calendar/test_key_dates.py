@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, select, text
 from omnikrux.calendar import key_dates
 from omnikrux.calendar.models import KeyDateRun, Reminder
 from omnikrux.db import CALENDAR_CHAIN, upgrade_chain
+from omnikrux.security.identity import HEADER
 from tests.signin import as_person
 
 API = "/api/calendar"
@@ -300,3 +301,113 @@ def test_old_tasks_stay_without_an_owner(tmp_path):
         upgrade_chain(conn, CALENDAR_CHAIN)
         kept = conn.execute(text("SELECT title, owner_id, owner FROM calendar_tasks")).all()
     assert [tuple(r) for r in kept] == [("Old", None, None)]
+
+
+# X231: Monitoring keeps a certificate's end date here
+
+MANAGED = "/internal/managed-dates"
+
+
+def cert(source_id="chk1", **over):
+    return {"source_id": source_id, "name": "Certificate of shop", "date": "2026-12-20",
+            "owner_id": "u-ana", "link": "#/monitoring/alerts"} | over  # fmt: skip
+
+
+async def send(cal, *items, person="Ana", role="operator"):
+    if person:
+        return await cal.client.post(
+            MANAGED, json={"items": list(items)}, headers=who(person, role)
+        )
+    saved = cal.client.headers.pop(HEADER)  # Monitoring's own call: no person goes along
+    try:
+        return await cal.client.post(MANAGED, json={"items": list(items)})
+    finally:
+        cal.client.headers[HEADER] = saved
+
+
+async def test_a_person_turns_it_on_and_the_date_is_a_key_date_with_an_owner(team):
+    got = await send(team, cert())
+    assert got.json() == {"saved": ["chk1"]}
+    [made] = await listed(team)
+    assert (made["name"], made["date"], made["notice_days"], made["repeats"]) == (
+        "Certificate of shop", "2026-12-20", 14, "never",
+    )  # fmt: skip
+    assert made["managed"] is True and made["owner"] == {"id": "u-ana", "name": "Ana"}
+    [task] = await tasks(team)  # the last day to act (6 December) is near
+    assert task["owner"]["id"] == "u-ana"
+
+
+async def test_only_an_operator_makes_one_and_monitoring_alone_may(team):
+    assert (await send(team, cert(), person="Vic", role="viewer")).status_code == 403
+    assert await listed(team) == []
+    assert (await send(team, cert(), person=None)).json() == {"saved": ["chk1"]}
+    assert len(await listed(team)) == 1
+
+
+async def test_a_renewed_certificate_moves_the_date_and_closes_the_old_task(team):
+    await send(team, cert())
+    [old] = await tasks(team)
+    got = await send(team, cert(date="2027-03-10", owner_id=None), person=None)
+    assert got.json() == {"saved": ["chk1"]}
+    [moved] = await listed(team)  # no second key date
+    assert moved["date"] == "2027-03-10" and moved["task"] is None
+    assert moved["owner"]["id"] == "u-ana"  # no owner sent: it keeps its owner
+    [closed] = await tasks(team)
+    assert closed["id"] == old["id"] and closed["done"] is True and "Renewed" in closed["notes"]
+    assert all(r.settled for r in await rows(team, KeyDateRun))
+
+
+async def test_an_owner_or_note_a_person_set_is_kept_but_not_the_date(team):
+    await send(team, cert())
+    [made] = await listed(team)
+    edit = body(name="Mine", date="2030-01-01", repeats="yearly", link="https://x.test/a",
+                owner_id="u-vic", note="my note", version=made["version"])  # fmt: skip
+    got = await team.client.put(f"{API}/key-dates/{made['id']}", json=edit, headers=who("Ana"))
+    assert got.status_code == 200, got.text
+    kept = got.json()
+    assert (kept["name"], kept["date"], kept["repeats"], kept["link"]) == (
+        "Certificate of shop", "2026-12-20", "never", "#/monitoring/alerts",
+    )  # fmt: skip
+    assert kept["owner"]["id"] == "u-vic" and kept["note"] == "my note"
+    await send(team, cert(date="2027-03-10", owner_id=None), person=None)
+    assert (await listed(team))[0]["owner"]["id"] == "u-vic"
+
+
+async def test_removing_it_deletes_the_key_date_but_a_finished_task_stays(team):
+    await send(team, cert())
+    await send(team, cert(date="2027-03-10", owner_id=None), person=None)  # closes the task
+    assert (await send(team, {"source_id": "chk1", "date": None}, person=None)).json() == {
+        "saved": ["chk1"]
+    }
+    assert await listed(team) == []
+    assert len(await tasks(team)) == 1
+    again = await send(team, {"source_id": "chk1", "date": None}, person=None)
+    assert again.json() == {"saved": ["chk1"]}  # nothing there is also done
+
+
+async def test_one_gone_owner_does_not_hold_back_the_other_dates(team):
+    got = await send(team, cert("bad", owner_id="u-nobody"), cert("good"), person=None)
+    assert got.json() == {"saved": ["good"]}
+    assert [k["name"] for k in await listed(team)] == ["Certificate of shop"]
+
+
+async def test_a_date_a_person_deleted_stays_gone_until_the_owner_is_sent_again(team):
+    await send(team, cert())
+    [made] = await listed(team)
+    assert (await team.client.delete(f"/api/calendar/key-dates/{made['id']}")).status_code == 204
+    got = await send(team, cert(date="2027-12-20", owner_id=None), person=None)
+    assert got.json() == {"saved": ["chk1"]} and await listed(team) == []
+
+
+async def test_monitoring_cannot_touch_a_key_date_a_person_made(team):
+    mine = await add(team)
+    for item in ({"source_id": mine["id"], "date": None}, cert(mine["id"], date="2030-01-01")):
+        await send(team, item, person=None)
+    [still] = [k for k in await listed(team) if k["id"] == mine["id"]]
+    assert (still["name"], still["date"], still["managed"]) == (mine["name"], mine["date"], False)
+
+
+async def test_the_audit_names_the_action_and_holds_no_text(team):
+    await send(team, cert(name="Certificate of SECRET-SHOP"))
+    [sync] = [a for a in team.hub.audits if a.get("action") == "calendar_key_date_sync"]
+    assert "SECRET" not in str(sync) and sync["details"] == {"count": 1}

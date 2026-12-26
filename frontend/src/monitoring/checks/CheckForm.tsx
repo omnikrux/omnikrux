@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useAddCheck, useChangeCheck, useChecks, type Check, type CheckInput, type CheckKind } from "./api";
+import { OwnerPicker } from "../../features/people/OwnerPicker";
+import { useInstalled } from "../../features/shell/installedApps";
 import v from "../alerts/silences/Silences.module.css";
 import s from "../incidents/Incidents.module.css";
 
@@ -28,6 +30,9 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
   const [grace, setGrace] = useState(String(check?.grace_minutes ?? 30));
   const [guide, setGuide] = useState(check?.instructions_url ?? "");
   const [through, setThrough] = useState(check?.through_id ?? "");
+  const [certOwner, setCertOwner] = useState<string | null>(check?.cert_owner_id ?? null);
+  const calendar = useInstalled().has("calendar");
+  const secure = /^https:\/\//i.test(url.trim());
   const others = (useChecks().data ?? []).filter((c) => c.kind === "web" && c.id !== check?.id);
   const [problem, setProblem] = useState<string | null>(null);
   const busy = add.isPending || change.isPending;
@@ -42,7 +47,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     if (!Number.isInteger(certDays) || certDays < 0 || certDays > 90) return setProblem("Warn about the certificate 0 to 90 days before it ends.");
     if (code !== null && (!Number.isInteger(code) || code < 100 || code > 599)) return setProblem("The answer code is a number from 100 to 599.");
     setProblem(null);
-    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused, instructions_url: guide.trim() || null, through_id: through || null };
+    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused, instructions_url: guide.trim() || null, through_id: through || null, cert_owner_id: secure ? certOwner : null };
     const opts = { onSuccess: () => done(), onError: (e: Error) => setProblem(e.message) };
     if (check) change.mutate({ id: check.id, body }, opts); else add.mutate(body, opts);
   };
@@ -153,6 +158,12 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
             <option value="warning">Warning</option>
           </select>
         </label>
+        {secure && calendar && (
+          <>
+            <OwnerPicker name="cert_owner_id" optional className={v.field} label="Put the certificate's end date in Calendar, owned by" id={certOwner} onPick={setCertOwner} selectClass={v.input} />
+            <span className={s.reason}>A task is made 14 days before it ends. When the certificate is renewed the date moves by itself. Nobody: the date is not put in Calendar.</span>
+          </>
+        )}
         {throughField}
         {instructionsField}
         <label className={s.check}>

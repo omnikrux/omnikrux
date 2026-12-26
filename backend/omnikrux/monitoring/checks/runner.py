@@ -21,6 +21,7 @@ import httpx
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.addresses import resolves_blocked
+from omnikrux.monitoring.checks import certdates
 from omnikrux.monitoring.checks.store import CheckStore, Result
 from omnikrux.monitoring.models import CheckRow, now
 
@@ -139,6 +140,7 @@ class CheckRunner:
         self._running: set[asyncio.Task] = set()
         self._tls = ssl.create_default_context()  # built once: building it takes real time
         self._asked_at: datetime | None = None
+        self._dating = False  # one send of dates to Calendar at a time
 
     def start(self) -> None:
         if self.enabled and (self._task is None or self._task.done()):
@@ -160,6 +162,11 @@ class CheckRunner:
             task = asyncio.create_task(self._services.uptime_report.tick(self._clock()))
             self._running.add(task)  # a mail that is tried again must not hold the checks
             task.add_done_callback(self._running.discard)
+            if not self._dating:  # Calendar slow or off must never hold the checks
+                self._dating = True
+                task = asyncio.create_task(self.sync_dates(self._clock()))
+                self._running.add(task)
+                task.add_done_callback(self._running.discard)
             await asyncio.sleep(EVERY_SECONDS)
 
     async def tick(self, at: datetime, *, wait: bool = True) -> None:
@@ -193,6 +200,25 @@ class CheckRunner:
             pass
         await self._store.listening(at)
         await self._store.late(at)
+
+    async def sync_dates(self, at: datetime) -> None:
+        """Sends the certificate dates Calendar does not have yet (a few checks, once an hour
+        each); only what Calendar says it saved is marked as sent."""
+        try:
+            hub = self._services.hub
+            rows = await self._store.dates_due(at, certdates.MOST) if hub is not None else []
+            if rows:
+                saved = await certdates.send(hub, [certdates.item(r) for r in rows])
+                if saved:
+                    gone = {
+                        r.id: (r.cert_owner_id, r.cert_date_next if r.cert_owner_id else None)
+                        for r in rows
+                    }
+                    await self._store.dates_sent({i: gone[i] for i in saved if i in gone})
+        except Exception:
+            log.exception("The certificate dates could not be sent; they are tried again")
+        finally:
+            self._dating = False
 
     async def run_now(self, id: str) -> None:
         row = await self._store.get(id)
