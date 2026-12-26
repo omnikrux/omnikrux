@@ -25,6 +25,7 @@ SPAM = timedelta(seconds=30)  # one sample per server per this long
 # The program waits up to 300 s (and its offset) after a failure: after OmniKrux was not
 # listening, nobody is silent before this much has passed.
 AFTER_START = timedelta(minutes=6)
+KINDS = ("silent", "disk", "memory", "cpu", "temperature")  # one incident each
 COLUMNS = ("cpu", "memory", "swap", "disk", "load1", "rx", "tx", "read", "written", "temperature")
 DEFAULT_LIMITS = {"silent_minutes": 5, "disk": 90, "memory": 95, "cpu": None, "temperature": None}
 TEXT, DISKS, TEMPERATURES, SERVICES = 120, 32, 32, 20
@@ -276,6 +277,18 @@ class ServerStore:
                     .order_by(ServerSampleRow.at, ServerSampleRow.id)
                 )
             )
+
+    async def recent(self, since: datetime) -> dict[str, list[ServerSampleRow]]:
+        """Every server's minute samples since `since`, oldest first, in one read."""
+        found: dict[str, list[ServerSampleRow]] = {}
+        async with self._sessionmaker() as session:
+            for r in await session.scalars(
+                select(ServerSampleRow)
+                .where(ServerSampleRow.step == MINUTE, ServerSampleRow.at >= since)
+                .order_by(ServerSampleRow.at, ServerSampleRow.id)
+            ):
+                found.setdefault(r.server_id, []).append(r)
+        return found
 
     async def history(self, id: str, hours: int, at: datetime) -> dict:
         """The points of the last `hours`, with a null point in every gap: a chart never joins

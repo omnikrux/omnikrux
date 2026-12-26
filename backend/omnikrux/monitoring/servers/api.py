@@ -13,10 +13,9 @@ from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.checks.api import _new_secret
 from omnikrux.monitoring.made import who_of
 from omnikrux.monitoring.models import ServerRow, now, utc
-from omnikrux.monitoring.servers.store import DEFAULT_LIMITS, KEY, MOST, ServerStore
+from omnikrux.monitoring.servers.store import DEFAULT_LIMITS, KEY, KINDS, MOST, ServerStore
 
 router = APIRouter()
-KINDS = ("silent", "disk", "memory", "cpu", "temperature")
 
 
 class Limits(BaseModel):

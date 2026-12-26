@@ -10,6 +10,7 @@ not changed: this reads the stored states, as the alerts overview does."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -18,11 +19,13 @@ from typing import TYPE_CHECKING, Any
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.alerts.api import read_overview, shown_state
 from omnikrux.monitoring.alerts.silences import matches
+from omnikrux.monitoring.checks.store import GAP, SAID, clock, overdue
 from omnikrux.monitoring.checks.store import KEY as CHECK
-from omnikrux.monitoring.checks.store import SAID, clock, overdue
 from omnikrux.monitoring.incidents.instructions import instructions_for, with_instructions
 from omnikrux.monitoring.incidents.store import IncidentSettings, IncidentStore, line
-from omnikrux.monitoring.models import IncidentRow, now, utc
+from omnikrux.monitoring.models import IncidentRow, ServerRow, now, utc
+from omnikrux.monitoring.servers.store import KEY as SERVER
+from omnikrux.monitoring.servers.store import KINDS
 
 if TYPE_CHECKING:
     from omnikrux.monitoring.services import MonitoringServices
@@ -42,6 +45,47 @@ AUTO_GONE = "Closed by itself: the alert rule was deleted and nobody had taken i
 DOWN, ENDS = "", ":cert"  # a check's incident keys: the site down, its certificate ending
 AUTO_GONE_CHECK = "Closed by itself: the check was deleted or paused and nobody had taken it"
 ROLE = {1: "Primary", 2: "Secondary"}
+AUTO_GONE_SERVER = "Closed by itself: the server was deleted or paused, or the limit turned off, and nobody had taken it"
+ASK_HUB_EVERY = timedelta(minutes=1)  # servers report through the hub: judged only while it answers
+OVER = timedelta(minutes=10)  # a server's number this long over its limit opens, under it closes
+FRESH = timedelta(minutes=3)  # a newer sample than this, or the server's numbers are not judged
+SAYS = {
+    "memory": "Memory on {name} is {v:.0f}% used (limit {limit}%)",
+    "cpu": "Processor on {name} is {v:.0f}% busy (limit {limit}%)",
+    "temperature": "Temperature on {name} is {v:.0f} °C (limit {limit} °C)",
+}
+
+
+def over(samples: list, kind: str, limit: float, at: datetime) -> tuple[str | None, float | None]:
+    """firing when every sample of the last 10 minutes is at or over the limit, ok when every one
+    is under it, else None (no change). A gap, an unknown number or old samples judge nothing."""
+    before = [s for s in samples if utc(s.at) <= at - OVER]  # type: ignore[operator]
+    if not before or at - utc(samples[-1].at) > FRESH:  # type: ignore[operator]
+        return None, None
+    values = [getattr(s, kind) for s in [before[-1], *samples[len(before) :]]]
+    if None in values:
+        return None, None
+    seen = "firing" if min(values) >= limit else "ok" if max(values) < limit else None
+    return seen, values[-1]
+
+
+def server_words(kind: str, row: ServerRow, limit: float, value: float | None, at: datetime):
+    """The title and the first line of a server's incident: the server and the number."""
+    if kind == "silent":
+        last = utc(row.last_at) or at
+        minutes = int((at - last).total_seconds() // 60)
+        return (
+            f"{row.name} has not reported for {minutes} minutes",
+            f"No report since {clock(last)}.",
+        )
+    if kind == "disk":
+        disks = json.loads(row.latest).get("disks") or []
+        full = max(disks, key=lambda d: (d["used"] or 0) / (d["total"] or 1), default=None)
+        where = f" {full['mount']}" if full else ""
+        title = f"Disk{where} on {row.name} is {value:.0f}% full (limit {limit}%)"
+    else:
+        title = SAYS[kind].format(name=row.name, v=value, limit=limit)
+    return title, "Over the limit for 10 minutes."
 
 
 def first_step(settings: IncidentSettings, at: datetime, tell: bool = True) -> tuple[dict, list]:
@@ -70,7 +114,13 @@ class IncidentWatch:
         self._pruned_at: datetime | None = None
         self._on_call: tuple[dict | None, str | None] | None = None
         self._channels: dict[str, dict] | None = None
-        self._paused: set[str] = set()  # checks paused now (the others that are gone are deleted)
+        self._paused: set[str] = (
+            set()
+        )  # checks and servers paused now (other gone ones are deleted)
+        self._asked_at: datetime | None = None
+        self._heard_at: datetime | None = None  # the hub's last answer, None after it gave none
+        self._listening_since: datetime | None = None
+        self._servers_firing: list[tuple[str, str, ServerRow, float, float | None]] = []
 
     def start(self) -> None:
         if self.enabled and (self._task is None or self._task.done()):
@@ -93,11 +143,13 @@ class IncidentWatch:
     async def tick(self, at: datetime) -> None:
         self._on_call = self._channels = None  # read at most once a round, when needed
         settings = await self._store.settings()
+        await self._hear(at)
         states, overview, rules = await self._look(at)
         watched = await self._store.watched()
         held = {r.holds for r in watched}
         await self._open_new(at, settings, states, overview, rules, held)
         await self._open_checks(at, settings, held)
+        await self._open_servers(at, settings, held)
         for row in watched:
             await self._follow(row, at, states)
         for row in await self._store.watched():
@@ -105,8 +157,59 @@ class IncidentWatch:
         if self._pruned_at is None or at - self._pruned_at >= PRUNE_EVERY:
             self._pruned_at = at
             await self._store.prune(at)
+            await self._services.servers.thin(at)
 
     # What the targets do
+
+    async def _hear(self, at: datetime) -> None:
+        """The rule of job checks (M23): servers are judged silent only right after the hub
+        answered, and after a gap only once every program has had the time to try again."""
+        hub = self._services.hub
+        if hub is None or (self._asked_at is not None and at - self._asked_at < ASK_HUB_EVERY):
+            return
+        if not await self._services.servers.list():
+            return  # nothing to judge: no call at all
+        self._asked_at = at
+        try:
+            await hub.call("GET", "/internal/public-address")
+        except HubUnreachable:
+            self._heard_at = None
+            return
+        except HubAnswered:  # the hub answered, with an error: it is listening
+            pass
+        if self._heard_at is None or at - self._heard_at >= GAP:
+            self._listening_since = at
+        self._heard_at = at
+        await self._services.servers.judge(at, self._listening_since)  # type: ignore[arg-type]
+
+    async def _look_servers(self, at: datetime, states: dict) -> None:
+        """Five keys per server. While it is silent only `silent` changes: the others stay."""
+        self._servers_firing = []
+        recent = await self._services.servers.recent(at - OVER - FRESH)
+        for row in await self._services.servers.list():
+            keys = [f"{SERVER}{row.id}:{k}" for k in KINDS]
+            if row.paused:
+                self._paused.update(keys)
+                states.update(dict.fromkeys(keys, "gone"))
+                continue
+            limits = json.loads(row.limits)
+            quiet = await self._services.quiet.for_check(at, row.name) is not None
+            for key, kind in zip(keys, KINDS, strict=True):
+                limit = limits.get("silent_minutes" if kind == "silent" else kind)
+                value = None
+                if limit is None:
+                    seen = "gone"
+                elif kind == "silent":
+                    seen = {"silent": "firing", "ok": "ok"}.get(row.state)
+                elif row.state == "silent":
+                    seen = None
+                else:
+                    seen, value = over(recent.get(row.id, []), kind, limit, at)
+                if seen == "firing" and quiet:  # a quiet window: nobody is told, nothing opens
+                    seen = "silenced"
+                states[key] = seen
+                if seen == "firing":
+                    self._servers_firing.append((key, kind, row, limit, value))
 
     async def _look(self, at):
         """Each target's state for incidents: firing, silenced (every firing series muted), ok,
@@ -137,6 +240,7 @@ class IncidentWatch:
                 for k in (main, cert):
                     if states[k] == "firing":
                         states[k] = "silenced"
+        await self._look_servers(at, states)
         for target in await alerts.targets():
             rule = rules.get(target.rule_id)
             if rule is None or target.leaving:
@@ -207,6 +311,17 @@ class IncidentWatch:
                 continue
             await self._start(at, settings, title, severity, key, first)
 
+    async def _open_servers(self, at, settings, held) -> None:
+        """Silent is critical, a number over its limit a warning."""
+        if settings.open_for == "none":
+            return
+        for key, kind, row, limit, value in self._servers_firing:
+            severity = "critical" if kind == "silent" else "warning"
+            if key in held or (severity == "warning" and settings.open_for == "critical"):
+                continue
+            title, first = server_words(kind, row, limit, value, at)
+            await self._start(at, settings, title, severity, key, first)
+
     async def _start(
         self, at, settings, title, severity, target_id, first, rule_id=None, project_name=None
     ) -> None:
@@ -248,12 +363,14 @@ class IncidentWatch:
                 closed_at=None,
             ):
                 row.seen, row.seen_since = seen, at
-        if (
-            row.seen in ("ok", "gone") and not row.taken_by and at - utc(row.seen_since) >= SETTLE  # type: ignore[operator]
-        ):
+        server = row.target_id.startswith(SERVER)  # its own 10 minutes are already waited
+        settle = timedelta(0) if server else SETTLE
+        if row.seen in ("ok", "gone") and not row.taken_by and at - utc(row.seen_since) >= settle:  # type: ignore[operator]
             text = AUTO_OK if row.seen == "ok" else AUTO_GONE
-            if row.seen == "gone" and (row.target_id or "").startswith(CHECK):
+            if row.seen == "gone" and row.target_id.startswith(CHECK):
                 text = AUTO_GONE_CHECK
+            if row.seen == "gone" and server:
+                text = AUTO_GONE_SERVER
             await self._store.change(
                 row.id,
                 {"closed_at": at, "holds": None, "next_at": None},
@@ -274,6 +391,10 @@ class IncidentWatch:
                 )
             return "cant_check", "Can't check the alert now, so it may still be firing"
         if seen == "gone":
+            if (row.target_id or "").startswith(SERVER):
+                if row.target_id in self._paused:
+                    return "rule_deleted", "The server was paused"
+                return "rule_deleted", "The server was deleted, or its limit turned off"
             if (row.target_id or "").startswith(CHECK):
                 paused = row.target_id in self._paused
                 return "rule_deleted", "The check was paused" if paused else "The check was deleted"
@@ -290,6 +411,10 @@ class IncidentWatch:
         if target_id.startswith(CHECK):  # a check: the quiet window that names it
             check = (await self._services.checks.states()).get(target_id.removesuffix(ENDS))
             w = check and await self._services.quiet.for_check(at, check.name)
+            return [f"quiet window {w.title}"] if w else []
+        if target_id.startswith(SERVER):
+            server = await self._services.servers.get(target_id[len(SERVER) :].split(":")[0])
+            w = server and await self._services.quiet.for_check(at, server.name)
             return [f"quiet window {w.title}"] if w else []
         active = await self._services.silences.active(at)
         series = [

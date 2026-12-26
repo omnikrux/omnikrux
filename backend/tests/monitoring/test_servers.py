@@ -2,6 +2,7 @@
 Times are fixed: nothing sleeps."""
 
 import hashlib
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -9,11 +10,17 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
+from omnikrux.appkit import HubUnreachable
 from omnikrux.monitoring.hub_share import ServerReport, server_report
+from omnikrux.monitoring.incidents.store import IncidentSettings
 from omnikrux.monitoring.models import ServerSampleRow
+from omnikrux.monitoring.quiet import Ask, quiet_answer
 from omnikrux.monitoring.servers.store import MINUTE, TEN, clean
 from tests.monitoring.test_checks import T0
+from tests.monitoring.test_hub_share import asked
+from tests.monitoring.test_incidents import watch
 from tests.monitoring.test_job_checks import ADDRESS, FakeHub
+from tests.monitoring.test_quiet import Calendar, _operator, window
 from tests.monitoring.test_rules_api import monitoring_records, refusal
 
 API = "/api/monitoring/servers"
@@ -290,3 +297,124 @@ async def test_the_internal_route_takes_a_digest_and_never_a_key(monitoring_app)
     ):
         with pytest.raises(ValidationError):
             ServerReport(**bad)
+
+
+# Incidents: silent, and numbers over their limit
+
+
+class Hub(Calendar):
+    """The hub answering its lightest call, with Calendar behind it; `off` cuts it."""
+
+    def __init__(self):
+        super().__init__()
+        self.off = False
+
+    async def call(self, method, path, body=None, **kw):
+        if path == "/internal/public-address":
+            if self.off:
+                raise HubUnreachable("ClientConnectorError")
+            return {"address": ADDRESS, "saved": True, "servers": True}
+        return await super().call(method, path, body)
+
+
+async def watched(monitoring_app, **limits):
+    services = monitoring_app[1].state.monitoring
+    services.hub = hub = Hub()
+    await services.incidents.put_settings(IncidentSettings(channel_id="c1", open_for="warning"))
+    return services, hub, await add(services, **limits), watch(services)
+
+
+def full(percent: float) -> dict:
+    return report(disks=[{"mount": "/", "used": percent * GIB, "total": 100 * GIB}])
+
+
+async def minutes(services, w, start, end, sent=None):
+    """Each minute: the report (when `sent` gives one for that minute), then a round."""
+    for m in range(start, end):
+        if sent is not None and (body := sent(m)) is not None:
+            assert await services.servers.report(digest("k1"), body, after(m))
+        await w.tick(after(m))
+
+
+async def opened(services) -> list:
+    return [r for r in await services.incidents.watched() if r.closed_at is None]
+
+
+async def test_omnikrux_off_for_an_hour_calls_nobody_silent_and_wakes_nobody(monitoring_app):
+    services, hub, row, w = await watched(monitoring_app)
+    await minutes(services, w, 0, 10, lambda m: report())
+    # OmniKrux is off from minute 10 to 70; the program waits up to 5 minutes between tries
+    w = watch(services)
+    await minutes(services, w, 70, 80, lambda m: report() if m >= 75 else None)
+    # the hub cannot be reached for 30 minutes: no report can come, nobody is judged
+    hub.off = True
+    await minutes(services, w, 80, 110)
+    hub.off = False
+    await minutes(services, w, 110, 120, lambda m: report() if m >= 114 else None)
+    assert await opened(services) == [] and hub.notices() == []
+    assert (await services.servers.get(row.id)).state == "ok"
+    # it really stops: silent after its 5 minutes, told, and the next report closes it
+    await minutes(services, w, 120, 126)
+    [incident] = await opened(services)
+    assert incident.severity == "critical" and incident.holds == f"server:{row.id}:silent"
+    assert incident.title == "shop-1 has not reported for 5 minutes"
+    assert len(hub.notices()) == 1
+    await minutes(services, w, 126, 127, lambda m: report())
+    assert (await services.incidents.get(incident.id)).closed_at is not None
+
+
+async def test_a_number_around_its_limit_opens_one_incident(monitoring_app):
+    services, _hub, row, w = await watched(monitoring_app)
+    await minutes(services, w, 0, 10, lambda m: full(93))
+    assert await opened(services) == []  # not yet 10 minutes over
+    await minutes(services, w, 10, 11, lambda m: full(93))
+    [incident] = await opened(services)
+    assert incident.title == "Disk / on shop-1 is 93% full (limit 90%)"
+    assert incident.severity == "warning"
+    await minutes(services, w, 11, 40, lambda m: full(85 if m % 2 else 93))
+    assert [r.id for r in await opened(services)] == [incident.id]
+    await minutes(services, w, 40, 51, lambda m: full(85))  # 10 minutes under: closed at once
+    assert (await services.incidents.get(incident.id)).closed_at is not None
+    assert await services.incidents.holding(f"server:{row.id}:disk") is None
+
+
+async def test_the_quiet_form_knows_server_names(monitoring_app):
+    app = monitoring_app[1]
+    await add(app.state.monitoring, name="Shop-1")
+    answer = await quiet_answer(Ask(names=[" shop-1 ", "shop-2"]), asked(app, _operator()))
+    assert answer == {"allowed": True, "known": [" shop-1 "]}
+
+
+async def test_in_a_quiet_window_nothing_opens_and_its_end_lets_it_open(monitoring_app):
+    services, hub, _row, w = await watched(monitoring_app)
+    hub.windows = [window(["  SHOP-1 "], T0, after(20))]
+    await minutes(services, w, 0, 20, lambda m: full(95))
+    assert await opened(services) == [] and hub.notices() == []
+    await minutes(services, w, 20, 21, lambda m: full(95))
+    [incident] = await opened(services)
+    assert incident.title.startswith("Disk / on shop-1 is 95% full")
+
+
+async def test_a_paused_server_opens_nothing_and_its_incidents_close(monitoring_app):
+    services, _hub, row, w = await watched(monitoring_app)
+    await minutes(services, w, 0, 11, lambda m: full(95))
+    [incident] = await opened(services)
+    await services.servers.change(
+        row.id, {"name": "shop-1", "limits": json.loads(row.limits), "paused": True}
+    )
+    await minutes(services, w, 11, 40, lambda m: full(95))
+    assert await opened(services) == []
+    said = [e.text for e in await services.incidents.events(incident.id)]
+    assert "The server was paused" in said and said[-1].startswith("Closed by itself: the server")
+
+
+async def test_while_silent_only_silent_opens_and_the_others_stay(monitoring_app):
+    services, _hub, _row, w = await watched(monitoring_app)
+    await minutes(services, w, 0, 11, lambda m: full(95))
+    [disk] = await opened(services)
+    await minutes(services, w, 11, 30)  # the server stops
+    rows = await opened(services)
+    assert {r.holds.rsplit(":", 1)[1] for r in rows} == {"disk", "silent"}
+    await minutes(services, w, 30, 31, lambda m: full(50))  # back, and the disk was cleaned
+    [left] = await opened(services)
+    assert left.id == disk.id  # closed after 10 minutes under, not before
