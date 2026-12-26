@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ReviewSheet } from "../features/shell/ReviewSheet";
 import { useCan } from "../api/useCan";
 import { failure } from "../api/http";
 import { ChangedNotice, isChanged } from "../api/Changed";
@@ -79,6 +80,7 @@ export function FrameworkPage({ id }: { id: string }) {
   const library = useLibrary();
   const admin = useCan("compliance", "admin");
   const remove = useFwChange(deleteFramework);
+  const [asked, setAsked] = useState(false);
   const view = process.data?.scan ? process.data : undefined;
   return (
     <section className={s.island} aria-labelledby="cmp-fwp">
@@ -89,7 +91,10 @@ export function FrameworkPage({ id }: { id: string }) {
           <div className={s.head}><h2 id="cmp-fwp">{f.title}</h2></div>
           <p className={s.lede}>{f.version && `${f.version}. `}{view ? summary(f.items, view) : `${f.items.length} items. Run a scan to see which are covered.`}</p>
           <ul className={s.list}>{f.items.map(i => <ItemRow key={i.id} fw={id} item={i} view={view} ids={library.data?.controls.map(c => c.id) ?? []} />)}</ul>
-          {admin && <div className={s.act}><button type="button" className={s.btn} onClick={() => { if (confirm("Remove this framework? Controls, answers and evidence stay.")) remove.mutate(id, { onSuccess: () => { location.hash = "#/compliance/frameworks"; } }); }}>Remove framework</button><Failed error={remove.error} /></div>}
+          {admin && <div className={s.act}><button type="button" className={s.btn} onClick={() => { remove.reset(); setAsked(true); }}>Remove framework</button>
+            {asked && <ReviewSheet title={`Remove “${f.title}”?`} busy={remove.isPending} confirmLabel="Remove it" cancelLabel="Keep it" danger
+              onConfirm={() => remove.mutate(id, { onSuccess: () => { setAsked(false); location.hash = "#/compliance/frameworks"; } })} onCancel={() => setAsked(false)} error={remove.error && failure(remove.error)}
+              facts={[["What changes", "The framework and its mapping are removed."], ["What stays", "Controls, answers and evidence."]]} />}</div>}
         </>;
       }}</Load>
     </section>

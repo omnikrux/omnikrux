@@ -124,10 +124,37 @@ async def test_rights_limits_and_the_audit_trail(comp, app_for):
 def test_trailing_separators_blank_lines_and_extra_cells():
     text = "\n\nref;title;text;controls;\nA1;One;;ACC-1\n\nA2;Two;;ACC-1; ACC-2\n"
     _, problems = frameworks.parse(text)
-    # the blank line counts as a row, as in the spreadsheet
+    # leading and inner blank lines count as rows, as in the spreadsheet
     assert problems == [
         {
-            "row": 4,
+            "row": 6,
             "reason": "Has more cells than the header, put control lists with commas in quotes.",
         }
     ]
+
+
+def test_an_unclosed_quote_is_refused_by_name_not_swallowed():
+    rows, problems = frameworks.parse(
+        'ref/title\nA = "strong passwords\nB = Two\nC = Three\n'.replace("/", ";").replace(
+            " = ", ";"
+        )
+    )
+    assert rows == [] and "quote is never closed" in problems[0]["reason"]
+
+
+def test_controls_and_the_problem_list_are_capped():
+    _, problems = frameworks.parse("ref;title;controls\nA;One;" + "ACC-1, " * 200 + "\n")
+    assert problems == [{"row": 2, "reason": "Controls is over 1000 characters."}]
+    bad = "ref;title\n" + "".join(f";x{n}\n" for n in range(300))
+    _, problems = frameworks.parse(bad)
+    assert len(problems) == 201 and problems[-1]["reason"] == "100 more problems are not shown."
+
+
+async def test_an_iso_number_is_taken_in_the_item_editor_like_in_the_import(app_for):
+    admin = await app_for("admin")
+    fw = (await made(admin)).json()
+    item = (await admin.get(f"{P}/{fw['id']}")).json()["items"][1]
+    got = await admin.put(
+        f"{P}/{fw['id']}/items/{item['id']}", json={"controls": ["5.1"], "version": item["version"]}
+    )
+    assert got.status_code == 200 and got.json()["controls"]

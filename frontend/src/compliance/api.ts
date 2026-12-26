@@ -116,6 +116,8 @@ export interface MyTasks {
   policies: { id: string; title: string; version: number; body: string; accepted: boolean }[];
   training: { id: string; title: string; link?: string; due?: string; done: boolean }[];
   tasks: { id: string; title: string; due: string | null; check: string; target: string | null }[];
+  /** Vendor and policy reviews past their date that are the caller's. */
+  late?: { id: string; title: string; due: string; link: string }[];
 }
 
 const ISMS = ["compliance", "isms"];

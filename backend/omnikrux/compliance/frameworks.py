@@ -18,7 +18,8 @@ from omnikrux.security.identity import require
 from omnikrux.stamp import check, guard, stamp
 
 MAX_BYTES, MAX_ROWS, MAX_FRAMEWORKS = 1_000_000, 500, 10
-LIMITS = {"ref": 40, "title": 300, "text": 4_000}
+LIMITS = {"ref": 40, "title": 300, "text": 4_000, "controls": 1_000}
+SHOWN = 200  # problems returned; a huge bad list must not make a huge answer
 COLUMNS = ("ref", "title", "text", "controls")
 CONTROL_IDS = {c.id for c in library.CONTROLS}
 BY_ISO: dict[str, list[str]] = {}
@@ -50,22 +51,32 @@ def _translate(token: str) -> list[str] | str:
 
 
 def parse(text: str) -> tuple[list[dict], list[dict]]:
+    rows, problems = _parse(text)
+    if len(problems) > SHOWN:
+        more = len(problems) - SHOWN
+        problems = [*problems[:SHOWN], {"row": 0, "reason": f"{more} more problems are not shown."}]
+    return rows, problems
+
+
+def _parse(text: str) -> tuple[list[dict], list[dict]]:
     """Rows and problems of pasted cells or a CSV. Row 1 is the header, as in the spreadsheet."""
     problems: list[dict] = []
     if len(text.encode()) > MAX_BYTES:
         return [], [{"row": 0, "reason": "The text is over 1 MB. Split it into smaller lists."}]
-    text = text.lstrip("\ufeff\r\n ")
-    first = text.split("\n", 1)[0]
+    text = text.lstrip("\ufeff")
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
     sep = max("\t;,", key=lambda c: (first.count(c), c == ","))  # a header line has no quotes
     try:
         # the number is the spreadsheet row, blank rows included
-        records = [
-            (n, r)
-            for n, r in enumerate(csv.reader(io.StringIO(text, newline=""), delimiter=sep), 1)
-            if any(c.strip() for c in r)
-        ]
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter=sep, strict=True)
+        records = [(n, r) for n, r in enumerate(reader, 1) if any(c.strip() for c in r)]
     except csv.Error as exc:
-        return [], [{"row": 0, "reason": f"The text can't be read as a table ({exc})."}]
+        why = (
+            "A quote is never closed, or text follows a closing quote"
+            if "end of data" in str(exc) or "expected" in str(exc)
+            else str(exc)
+        )
+        return [], [{"row": 0, "reason": f"{why}. Check the quotes near line {reader.line_num}."}]
     if not records:
         return [], [
             {"row": 0, "reason": "There is nothing to read. Paste the header line and the rows."}
@@ -75,17 +86,17 @@ def parse(text: str) -> tuple[list[dict], list[dict]]:
         header.pop()
     for name in ("ref", "title"):
         if name not in header:
-            problems.append({"row": 1, "reason": f'The header has no "{name}" column.'})
+            problems.append({"row": records[0][0], "reason": f'The header has no "{name}" column.'})
     for h in header:
         if h not in COLUMNS:
             problems.append(
                 {
-                    "row": 1,
+                    "row": records[0][0],
                     "reason": f'Column "{h}" is not known. Use ref, title, text and controls.',
                 }
             )
     if len(set(header)) != len(header):
-        problems.append({"row": 1, "reason": "A column name is used twice."})
+        problems.append({"row": records[0][0], "reason": "A column name is used twice."})
     if problems:
         return [], problems
     if len(records) - 1 > MAX_ROWS:
@@ -109,7 +120,11 @@ def parse(text: str) -> tuple[list[dict], list[dict]]:
             found.append(f'"{cell["ref"]}" is already on row {seen[ref]}')
         seen.setdefault(ref, n)
         controls: set[str] = set()
-        for token in filter(None, re.split(r"[,;\s]+", cell.get("controls", ""))):
+        listed = cell.get("controls", "")
+        if len(listed) > LIMITS["controls"]:
+            found.append(f"controls is over {LIMITS['controls']} characters")
+            listed = ""
+        for token in filter(None, re.split(r"[,;\s]+", listed)):
             got = _translate(token)
             if isinstance(got, str):
                 found.append(got)
@@ -227,19 +242,31 @@ class MapIn(BaseModel):
 @router.put("/{framework_id}/items/{item_id}", dependencies=WRITE)
 async def map_item(framework_id: str, item_id: str, body: MapIn, request: Request) -> dict:
     require(request, "compliance", "operator")
-    if not set(body.controls) <= CONTROL_IDS:
-        raise fail(422, "bad_control", "Pick controls from the library.")
+    after: set[str] = set()
+    for token in body.controls:
+        got = _translate(token)
+        if isinstance(got, str):
+            raise fail(422, "bad_control", got)
+        after.update(got)
     state = request.app.state
     async with guard(f"fwitem:{item_id}"), state.sessionmaker() as session:
         row = await session.get(FrameworkItem, item_id)
         if row is None or row.framework_id != framework_id:
             raise fail(404, "not_found", "That item doesn't exist.")
         check(body.version, stamp(row.controls))
-        before, after = row.controls, sorted(set(body.controls))
+        before, after = row.controls, sorted(after)
 
         async def work() -> None:
-            row.controls = after
-            await session.commit()
+            async with guard("frameworks"):  # the same lock as removing the framework
+                if (
+                    await session.scalar(
+                        select(FrameworkItem.id).where(FrameworkItem.id == item_id)
+                    )
+                    is None
+                ):
+                    raise fail(404, "not_found", "That item doesn't exist.")
+                row.controls = after
+                await session.commit()
 
         fw = await _one(session, framework_id)
         await scan.audited(state, actor_of(request), "compliance_framework_change", "Framework item",

@@ -80,3 +80,57 @@ async def test_a_late_review_is_on_the_owners_today_only(comp, app_for):
     assert (
         await (await app_for("member", email=ME)).get("/internal/hub/agenda", params=away)
     ).json()["items"] == []
+
+
+async def test_the_notice_names_a_late_review_and_says_when_it_has_no_owner(comp, app_for):
+    facts(comp)
+    clock(comp, NOW)
+    admin = await app_for("admin")
+    await admin.post(f"{API}/records/supplier", json=vendor("Nobody's", review_due="2029-12-01"))
+    await reminders.remind(comp.app.state)
+    notice = comp.hub.notices[0]
+    assert notice["title"] == "Reminder: a review past due has no owner"
+    assert notice["link"] == "/#/compliance/mine" and len(notice["title"]) <= 200
+    await admin.post(
+        f"{API}/records/supplier", json=vendor("Owned", owner=ME, review_due="2029-12-01")
+    )
+    clock(comp, NOW + timedelta(days=7))
+    await reminders.remind(comp.app.state)
+    assert comp.hub.notices[1]["title"].startswith("Reminder: 1 person has a review past due")
+    assert comp.hub.notices[1]["title"].endswith("(and some with no owner)")
+
+
+async def test_my_tasks_lists_my_late_reviews_and_not_other_peoples(comp, app_for):
+    clock(comp, NOW)
+    admin = await app_for("admin")
+    await admin.post(
+        f"{API}/records/supplier", json=vendor("Mine", owner=ME, review_due="2029-12-01")
+    )
+    await admin.post(
+        f"{API}/records/supplier",
+        json=vendor("Theirs", owner="bob@example.com", review_due="2029-12-01"),
+    )
+    got = (await (await app_for("member", email=ME)).get(f"{API}/me")).json()
+    assert [r["title"] for r in got["late"]] == ["Review vendor Mine"]
+    assert got["late"][0]["link"] == "#/compliance/records"
+
+
+def test_a_next_review_in_the_future_does_not_date_the_vendor():
+    from omnikrux.compliance.isms import record_date
+    from omnikrux.compliance.models import Record
+
+    r = Record(kind="supplier", fields={"title": "V", "review_due": "2031-01-01"}, created_at=NOW)
+    assert record_date(r) == NOW.date()
+
+
+def test_the_notice_wording_for_each_mix_of_late_things():
+    t = reminders._title
+    assert t([reminders.NOOWNER], {"review-vendor:1"}) == "Reminder: a review past due has no owner"
+    assert (
+        t(["Ann"], {"policy:a:1", "task:2"})
+        == "Reminder: 1 person has a policy to accept or a task past due: Ann"
+    )
+    assert t(["Ann", reminders.NOOWNER], {"review-policy:1"}).endswith(
+        "a review past due: Ann (and some with no owner)"
+    )
+    assert len(t([f"Person {n}" * 20 for n in range(9)], {"task:1"})) <= 200

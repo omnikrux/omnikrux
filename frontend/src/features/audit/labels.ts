@@ -147,6 +147,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["directory_read", "Read the sign-in directory"],
   ["session_settings_change", "Changed session timeouts"],
   ["backup", "Backed up OmniKrux's data"],
+  ["backup_plan_change", "Changed the backup plan"],
   ["restore", "Restored OmniKrux's data"],
   ["restore_test", "Ran a restore test"],
   ["key_export", "Exported a secret key"],

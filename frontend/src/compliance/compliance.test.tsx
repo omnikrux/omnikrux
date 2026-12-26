@@ -1163,6 +1163,27 @@ describe("Own frameworks", () => {
     expect(await screen.findByText("1 of 3 covered, 1 not mapped")).toBeTruthy();
     expect(screen.getByText("Not mapped")).toBeTruthy();
   });
+
+  it("asks in a sheet before removing a framework", async () => {
+    extra["GET /api/compliance/frameworks/f-1"] = { id: "f-1", title: "Customer rules", version: null, created_at: SCAN.started_at, created_by: "Ada", items: [item("a", [])] };
+    extra["DELETE /api/compliance/frameworks/f-1"] = {};
+    location.hash = "#/compliance/frameworks/f-1";
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove framework" }));
+    expect(calls.some(c => c.method === "DELETE")).toBe(false);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Remove it", hidden: true })); });
+    expect(calls.find(c => c.method === "DELETE")?.url).toContain("/api/compliance/frameworks/f-1");
+  });
+});
+
+describe("Late reviews in My tasks", () => {
+  it("lists a late review with a link to it and counts it", async () => {
+    extra["GET /api/compliance/me"] = { policies: [], training: [], tasks: [], late: [{ id: "review-vendor:v1", title: "Review vendor Acme", due: "2020-01-01", link: "#/compliance/records" }] };
+    location.hash = "#/compliance/mine";
+    show();
+    expect(await screen.findByText("1 thing is waiting for you.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Review vendor Acme" }).getAttribute("href")).toBe("#/compliance/records");
+  });
 });
 
 describe("Vendor reviews", () => {
