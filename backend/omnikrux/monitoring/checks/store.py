@@ -510,6 +510,15 @@ class CheckStore:
         if gone:
             await session.execute(delete(CheckChangeRow).where(CheckChangeRow.id.in_(gone)))
 
+    async def days(self, ids: list[str], since: str) -> tuple[dict[str, str], list[CheckDayRow]]:
+        """For these checks: the first day counted at all, and the days from `since` on."""
+        mine = CheckDayRow.check_id.in_(ids)
+        async with self._sessionmaker() as session:
+            first = select(CheckDayRow.check_id, func.min(CheckDayRow.day)).where(mine)
+            began = dict((await session.execute(first.group_by(CheckDayRow.check_id))).all())
+            found = await session.scalars(select(CheckDayRow).where(mine, CheckDayRow.day >= since))
+            return began, list(found)
+
     async def uptime(self, month: str, at: datetime) -> list[dict]:
         """Every website check's month: what it was up, down and planned, and when counting began
         (`since`, only when that is in this month). Time not measured is in neither."""

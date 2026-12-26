@@ -88,7 +88,7 @@ export function WorkspaceTabs({ app, tabs, active, clusters, kinds, onActivate, 
               setMenu({ anchor: menuAnchor(refs.current[i] ?? e.currentTarget, e), id: tab.id });
             }}>
             <div className={s.stripe}>
-              {view.page === "home" ? <span style={{ background: "var(--focus)" }} />
+              {view.page !== "kind" ? <span style={{ background: "var(--focus)" }} />
                 : scope.map((cluster) => <span key={cluster.id} style={{ background: colors[cluster.provider] }} />)}
             </div>
             <button
@@ -99,7 +99,7 @@ export function WorkspaceTabs({ app, tabs, active, clusters, kinds, onActivate, 
               aria-haspopup={hasMenu ? "menu" : undefined}
               tabIndex={focused === i ? 0 : -1}
               className={s.tab}
-              title={view.page === "home" ? "Home" : `${label.split(" · ")[0]} on ${scopeTitle}`}
+              title={view.page !== "kind" ? label : `${label.split(" · ")[0]} on ${scopeTitle}`}
               onClick={() => onActivate(tab.id)}
               onKeyDown={(e) => onKeyDown(e, i)}
             >

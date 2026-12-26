@@ -293,3 +293,16 @@ def test_on_macos_port_forwards_move_only_without_the_second_loopback(tmp_path, 
     assert done.returncode == 0, done.stdout + done.stderr
     assert read_env(work / "omnikrux" / ".env").get("OMNIKRUX_PORT_FORWARD_HOST") == host
     assert ("other containers on this Mac" in done.stdout) == (host is not None)
+
+
+def test_the_sample_cluster_only_when_asked_and_it_brings_kubernetes(install):
+    if install.kind == "ps1":
+        pytest.skip("install.sh only")
+    ran = install.env_file.parent / "ran"
+    (install.env_file.parent / "sample-cluster.sh").write_bytes(b"echo >>ran\n")
+    done, _ = install("monitoring")
+    assert done.returncode == 0 and not ran.exists(), done.stdout + done.stderr
+    done, ups = install("--sample", "monitoring")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert ups == ["compose --profile monitoring --profile kubernetes up -d --build"]
+    assert ran.exists()

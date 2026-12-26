@@ -1,7 +1,7 @@
 import { exploreHash, type PodRef } from "./route";
 
 /** A PromQL label value between double quotes: backslash, quote and line breaks escaped. */
-const label = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+export const label = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
 
 const selector = (p: PodRef) => `{namespace="${label(p.namespace)}",pod="${label(p.name)}",container!=""}`;
 

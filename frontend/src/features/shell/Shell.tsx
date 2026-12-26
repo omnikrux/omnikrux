@@ -362,6 +362,7 @@ export function Shell() {
     ...APPS.filter((a) => listedApp(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
     ...(appById("kubernetes") ? clusters.map((c) => ({ id: `cluster:${c.id}`, label: `Pods on ${c.name}`, keywords: [c.name, "cluster"],
       run: () => { switchApp("kubernetes"); nav.navigate((v) => kindView(v, "pods", [c.id]), "push"); } })) : []),
+    ...(appById("kubernetes") ? [{ id: "usage", label: "Requested against used", keywords: ["usage", "requests", "limits", "cpu", "memory"], run: () => { switchApp("kubernetes"); nav.navigate(() => ({ page: "usage" }), "push"); } }] : []),
   ];
   usePaletteKeys((mode) => {
     if (noAccess || (placesOnly && mode === "kinds")) return;

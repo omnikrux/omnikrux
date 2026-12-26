@@ -23,6 +23,7 @@ from omnikrux.monitoring.incidents.store import (
 from omnikrux.monitoring.incidents.watch import first_step
 from omnikrux.monitoring.made import who_of
 from omnikrux.monitoring.models import IncidentRow, now
+from omnikrux.monitoring.status_page import is_set_up
 
 router = APIRouter()
 
@@ -39,6 +40,9 @@ class IncidentPage(BaseModel):
 class IncidentDetail(Incident):
     events: list[Event]
     instructions_url: str | None = None
+    on_status_page: bool = False
+    public_text: str | None = None
+    status_page: bool = False  # an admin has set the public page up
 
 
 class _In(BaseModel):
@@ -82,6 +86,13 @@ class CloseIn(_In):
     what: str | None = Field(default=None, max_length=2000)
 
 
+class PublicIn(_In):
+    show: bool
+    text: str = Field(max_length=1000)
+    was_show: bool  # what the person saw: a text somebody took back never returns by an old form
+    was_text: str | None
+
+
 def _store(request: Request) -> IncidentStore:
     return request.app.state.monitoring.incidents
 
@@ -104,6 +115,9 @@ async def _detail(request: Request, id: str) -> IncidentDetail:
         **incident_out(row).model_dump(),
         events=events,
         instructions_url=await instructions_for(request.app.state.monitoring, row),
+        on_status_page=row.on_status_page,
+        public_text=row.public_text,
+        status_page=await is_set_up(request.app.state.monitoring),
     )
 
 
@@ -283,4 +297,20 @@ async def close(id: str, body: CloseIn, request: Request) -> IncidentDetail:
     change = lambda: _store(request).change(id, values, written, closed_at=None)
     if not await _audited(request, "incident_close", row.title, {"what": bool(what)}, change):
         raise _fail(409, "closed", "This incident is closed already.")
+    return await _detail(request, id)
+
+
+@router.put("/incidents/{id}/status-page")
+async def set_public(id: str, body: PublicIn, request: Request) -> IncidentDetail:
+    """Off keeps the words and never touches the incident itself."""
+    row = await _found(request, id)
+    text = body.text.strip() or None
+    if body.show and text is None:
+        raise _fail(422, "no_text", "Write what the public should read.")
+    values = {"on_status_page": body.show, "public_text": text}
+    seen = {"on_status_page": body.was_show, "public_text": body.was_text}
+    change = lambda: _store(request).change(id, values, **seen)
+    details = {"show": body.show, "text": text}
+    if not await _audited(request, "incident_status_page", row.title, details, change):
+        raise _fail(409, "changed", "Somebody changed this meanwhile. Look again, then save.")
     return await _detail(request, id)

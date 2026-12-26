@@ -493,6 +493,9 @@ class IncidentRow(Base):
     by_hand: Mapped[bool] = mapped_column(Boolean)
     # Where it happens, a "#..." address inside this OmniKrux (X240)
     link: Mapped[str | None] = mapped_column(String)
+    # M25: shown on the public status page, with words written for the public
+    on_status_page: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    public_text: Mapped[str | None] = mapped_column(Text)
     holds: Mapped[str | None] = mapped_column(String)
     # What the watch last saw of the target (firing, silenced, ok, cant_check, gone), and since
     seen: Mapped[str | None] = mapped_column(String)
@@ -534,6 +537,16 @@ class IncidentSettingsRow(Base):
     channel_id: Mapped[str | None] = mapped_column(String)
     wait_minutes: Mapped[int] = mapped_column(Integer)
     everybody: Mapped[bool] = mapped_column(Boolean)
+
+
+class StatusPageRow(Base):
+    """The one row (id 1) of the public status page (M25); none means it is not set up."""
+
+    __tablename__ = "monitoring_status_page"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
+    checks: Mapped[str] = mapped_column(Text)  # JSON: [{"id": ..., "name": the public one}]
 
 
 class CheckRow(Base):

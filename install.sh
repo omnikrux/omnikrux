@@ -5,6 +5,7 @@
 #   sh install.sh                        the hub and Kubernetes
 #   sh install.sh monitoring calendar    add apps
 #   sh install.sh all                    every app
+#   sh install.sh --sample               also a small local cluster with broken apps to find (needs kind)
 # Settings, as environment variables:
 #   OMNIKRUX_REF    the branch or tag to install (default main)
 #   OMNIKRUX_PORT   the port on this machine (default 8080)
@@ -33,6 +34,13 @@ add_to_env() {
 
 # All the work is in a function, so a half downloaded script piped to sh runs nothing.
 main() {
+  sample=""
+  n=$#
+  while [ "$n" -gt 0 ]; do
+    if [ "$1" = --sample ]; then sample=1; else set -- "$@" "$1"; fi
+    shift
+    n=$((n - 1))
+  done
   for app in "$@"; do
     case " all $APPS " in
       *" $app "*) ;;
@@ -64,8 +72,10 @@ main() {
     app=${app%-*}
     case " $APPS " in *" $app "*) apps="$apps $app" ;; esac
   done
+  apps=${apps:-kubernetes}
+  [ -z "$sample" ] || apps="$apps kubernetes"
   chosen=""
-  for app in ${apps:-kubernetes}; do
+  for app in $apps; do
     case "$chosen " in *" $app "*) ;; *) chosen="$chosen --profile $app" ;; esac
   done
 
@@ -153,6 +163,15 @@ main() {
   say "OmniKrux is at http://localhost:$port"
   say "On a new install it asks for the setup code. Read it with:"
   say "  cd \"$(pwd)\" && docker compose logs hub | grep \"Setup code\""
+
+  [ -n "$sample" ] || return 0
+  say ""
+  if [ ! -f sample-cluster.sh ]; then
+    curl -fsSL -o sample-cluster.sh.part "https://raw.githubusercontent.com/$REPO/$ref/scripts/sample-cluster.sh" </dev/null ||
+      fail "Could not download sample-cluster.sh of \"$ref\"."
+    mv sample-cluster.sh.part sample-cluster.sh
+  fi
+  sh sample-cluster.sh </dev/null
 }
 
 main "$@"
