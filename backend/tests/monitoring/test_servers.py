@@ -568,7 +568,7 @@ async def test_a_server_removed_before_a_restart_is_still_told(monitoring_app):
     await send_reports(services, (0, {}))
     await told(services, hub, 0)
     await services.servers.remove(row.id)
-    path = services.servers.changes.path
+    path = services.servers.changes.told.path
     services.servers.changes = ServerChanges(path)  # the app starts again
     removed = await told(services, hub, 1)
     assert removed["place"] == {"kind": "server", "id": row.id, "name": "shop-1"}

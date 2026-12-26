@@ -605,3 +605,12 @@ def test_a_failed_action_does_not_take_over_somebody_elses_change(hub, clusters)
     failed, seen = sorted(read(hub)["changes"], key=lambda c: c["source"])
     assert (failed["source"], failed["what"]) == ("omnikrux", [])
     assert (seen["source"], seen["by"]) == ("seen", "kubectl")
+
+
+def test_a_failed_drain_still_owns_the_cordon_it_made(hub, clusters):
+    here = clusters[0]
+    node = {"cluster_id": here, "kind": "nodes", "namespace": None, "name": "n1"}
+    record(hub, ago(minutes=2), action="drain", outcome="failed", **node)
+    seen = change(at=ago(minutes=2), kind="Node", namespace=None, name="n1")
+    stored(hub, seen, place=here)
+    assert [c["source"] for c in read(hub)["changes"]] == ["omnikrux"]

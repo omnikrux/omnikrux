@@ -63,7 +63,6 @@ def compare(old: dict, new: dict, last: datetime, at: datetime) -> list[dict]:
 
 class ServerChanges:
     def __init__(self, path: Path) -> None:
-        self.path = path
         self.told = RememberedNames(path)
         self.waiting: dict[str, list[dict]] = {}  # server id to its unsent changes
         self.watching: dict[str, datetime] = {}  # since when it reports without a gap
