@@ -69,6 +69,7 @@ from omnikrux.hub.ping import router as ping_router
 from omnikrux.hub.proxy import CONNECT_SECONDS
 from omnikrux.hub.proxy import router as proxy_router
 from omnikrux.hub.secops import internal as secops_internal
+from omnikrux.hub.server_report import router as server_report_router
 from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
 from omnikrux.joinkey import InternalGate
 from omnikrux.kube.connections import ClusterConnections
@@ -356,6 +357,7 @@ def create_app(
     for app_id in KNOWN_APPS:
         mount_ui(app, app_id, settings.ui_root / app_id)
     app.include_router(ping_router)
+    app.include_router(server_report_router)
     app.include_router(proxy_router)  # after the hub's own routes: it takes the rest of /api
     if settings.static_dir is not None and settings.static_dir.is_dir():
         mount_spa(app, settings.static_dir)  # last: must not shadow /api/* or /apps/*

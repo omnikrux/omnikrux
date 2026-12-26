@@ -3,10 +3,13 @@ Times are fixed: nothing sleeps."""
 
 import hashlib
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
+from omnikrux.monitoring.hub_share import ServerReport, server_report
 from omnikrux.monitoring.models import ServerSampleRow
 from omnikrux.monitoring.servers.store import MINUTE, TEN, clean
 from tests.monitoring.test_checks import T0
@@ -272,3 +275,18 @@ async def test_same_name_is_refused_and_history_takes_four_spans(monitoring_app)
         assert (await http.get(f"{API}/{first['id']}/history?hours={hours}")).status_code == 200
     assert (await http.get(f"{API}/{first['id']}/history?hours=2")).status_code == 422
     assert (await http.get(f"{API}/nope/history")).status_code == 404
+
+
+async def test_the_internal_route_takes_a_digest_and_never_a_key(monitoring_app):
+    _, app = monitoring_app
+    await add(app.state.monitoring)
+    good = ServerReport(digest=digest("k1"), report=report())
+    assert await server_report(good, SimpleNamespace(app=app)) == {"known": True}
+    other = ServerReport(digest=digest("zz"), report=report())
+    assert await server_report(other, SimpleNamespace(app=app)) == {"known": False}
+    for bad in (
+        {"digest": "k1", "report": {}},
+        {"digest": digest("k1"), "report": {}, "key": "k1"},
+    ):
+        with pytest.raises(ValidationError):
+            ServerReport(**bad)
