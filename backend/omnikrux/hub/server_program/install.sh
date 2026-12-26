@@ -76,6 +76,10 @@ if [ -z "$KEEP" ]; then
     [ "${#KEY}" -eq 43 ] || fail "That is not a key from OmniKrux. Nothing was changed."
 fi
 
+case "$ADDRESS" in
+    http://*) echo "Warning: $ADDRESS is not HTTPS. Without HTTPS, someone on the same network could change this program. Use HTTPS when you can." >&2 ;;
+esac
+
 TMP=$(mktemp)
 trap 'rm -f "$TMP"; stty echo </dev/tty 2>/dev/null || true' EXIT
 curl -fsS --max-redirs 0 --proto '=https,http' -o "$TMP" "$ADDRESS/server/omnikrux-server.py" ||

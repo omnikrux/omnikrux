@@ -328,3 +328,8 @@ def test_the_unit_is_hardened_and_runs_as_its_own_user():
         assert line in script
     assert "OMNIKRUX_KEY" in script and "stty -echo" in script and "--max-redirs 0" in script
     assert "text=True" not in SOURCE.read_text(encoding="utf-8")  # Python 3.6 has no text=
+
+
+def test_the_installer_warns_about_plain_http():
+    script = (PROGRAM / "install.sh").read_text(encoding="utf-8")
+    assert 'http://*) echo "Warning:' in script and "someone on the same network" in script

@@ -18,7 +18,7 @@ export function AliveCard() {
     try { client.setQueryData(["hub", "alive"], await putAlive(url)); setTyped(""); setSaved(true); } catch (err) { setError(words(err)); } finally { setBusy(false); }
   }
   const d = q.data;
-  return <SettingsSection id="alive" title="Who watches OmniKrux?" hint="If this server stops, it cannot warn you itself. Paste a check address from a service outside, for example a free Healthchecks project or an Uptime Kuma push monitor on another machine. OmniKrux calls it every minute, and that service warns you when the calls stop.">
+  return <SettingsSection id="alive" title="Who watches OmniKrux?" hint="If this server stops, it cannot warn you itself. Paste a check address from a service outside, for example a free Healthchecks project or an Uptime Kuma push monitor on another machine, reached over https. OmniKrux calls it every minute, and that service warns you when the calls stop.">
     {q.isPending && <p className={s.sm}>Loading…</p>}
     {q.isError && <p className={s.err} role="alert">{words(q.error)} <button type="button" className={s.btn} data-reads onClick={() => void q.refetch()}>Retry</button></p>}
     {d && <form data-unsaved={typed.trim() !== "" || undefined} onSubmit={e => { e.preventDefault(); if (typed.trim()) void send(typed.trim()); }} onChange={() => setError(null)}>

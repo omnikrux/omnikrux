@@ -20,6 +20,7 @@ export function readTask(text: string, now: Date, when: WhenReader | null, keepW
   if (!when || keepWords) return { title: words.join(" ").slice(0, TASK_TITLE_MAX), due: null, label: "No date" };
   const wall = when.wall(now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes());
   for (let n = Math.min(4, words.length - 1); n > 0; n--) {
+    if (n === 1 && /^\d+\.\d+$/.test(words[words.length - 1])) continue; // a version number, not 11 March
     const day = when.parseWhen(words.slice(-n).join(" "), wall, wall, "date");
     if (day) {
       let d = when.startOfDay(day);

@@ -10,6 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.audit.models import AuditRecord
@@ -63,17 +64,24 @@ async def record(state: Any, app: str, kind: str, ok: bool, message: str) -> Non
     """The end of a run made by the schedule: a success clears the app's open failure of that
     kind; a failure is saved, and said once (the first one, not each night)."""
     key = f"{kind}_failed:{app}"
+    first = False
     async with state.sessionmaker() as session:
-        row = await session.get(HubSetting, key)
-        old = json.loads(row.value) if row else None
         if ok:
-            if old:
-                await session.execute(delete(HubSetting).where(HubSetting.key == key))
+            await session.execute(delete(HubSetting).where(HubSetting.key == key))
         else:
             value = {"kind": kind, "at": datetime.now(UTC).isoformat(), "message": message[:300]}
-            await session.merge(HubSetting(key=key, value=json.dumps(value)))
+            row = HubSetting(key=key, value=json.dumps(value))
+            # One writer wins the insert and tells: two tabs settling at once tell once.
+            made = await session.execute(
+                sqlite_insert(HubSetting)
+                .values(key=key, value=row.value)
+                .on_conflict_do_nothing()
+            )
+            first = made.rowcount == 1
+            if not first:
+                await session.merge(row)  # keep the newest time and words
         await session.commit()
-    if not ok and old is None:
+    if first:
         from omnikrux.hub.compliance import security_event
 
         await security_event(state, f"{TITLES[kind]}: {app}", always=True)
@@ -84,6 +92,10 @@ async def _settled(state: Any, app: str) -> dict[str, Any]:
     audit record became `unknown` and nothing reported it) counts as a failure."""
     now = await _app_state(state.sessionmaker, app)
     async with state.sessionmaker() as session:
+        # Nothing at or before the last told result matters: the rule below skips it anyway,
+        # and the bound keeps the scan off the whole table.
+        told = [datetime.fromisoformat(t) for t in (now["last_backup"], now["failed_at"]) if t]
+        later = [AuditRecord.started_at > max(told).astimezone(UTC).replace(tzinfo=None)] if told else []
         cut = await session.scalar(
             select(AuditRecord)
             .where(
@@ -91,6 +103,7 @@ async def _settled(state: Any, app: str) -> dict[str, Any]:
                 AuditRecord.actor == ACTOR,
                 AuditRecord.action == "backup",
                 AuditRecord.outcome == "unknown",
+                *later,
             )
             .order_by(AuditRecord.id.desc())
             .limit(1)
@@ -125,7 +138,7 @@ async def after_finish(state: Any, record_id: int) -> None:
             row = await session.get(AuditRecord, record_id)
         if (
             row is None
-            or row.actor != ACTOR
+            or (row.actor != ACTOR and row.outcome == "failed")  # a good one by hand clears too
             or row.action not in NOTED
             or row.app not in CHAINS
             or row.opened_by != row.app

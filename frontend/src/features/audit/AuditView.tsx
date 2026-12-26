@@ -263,7 +263,7 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
     return [...live.map(c => ({ id: c.id, name: c.name })), ...gone];
   }, [clusters.data, recorded.data]);
   const setFilters = onFilters;
-  const actors = useQuery({ queryKey: ["audit", "actors"], queryFn: () => getJson<string[]>("/api/audit/actors") });
+  const actors = useQuery({ queryKey: ["audit", "actors"], queryFn: () => getJson<string[]>("/api/audit/actors"), staleTime: 5 * 60_000 });
   // Two sign-ins of one name are told apart by the whole actor.
   const people = useMemo(() => {
     const known = Array.isArray(actors.data) ? actors.data : [];

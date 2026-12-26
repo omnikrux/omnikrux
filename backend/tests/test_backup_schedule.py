@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import time
+from pathlib import Path
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
@@ -12,6 +13,7 @@ import pytest
 
 from omnikrux import backup, db
 from omnikrux import backup_schedule as sched
+from omnikrux.backup_schedule import FOLDER
 from omnikrux.config import Settings
 from omnikrux.security.secrets import SecretBox
 
@@ -140,7 +142,7 @@ async def test_a_real_hub_backup_and_restore_test_end_in_the_facts(tmp_path):
 
     await sched.run_once(settings, DAY | FRESH, report)
     assert told == [("backup", True), ("restore_test", True)]
-    [made] = (settings.data_dir / "backups" / "scheduled").glob("hub-*")
+    [made] = (settings.data_dir / FOLDER).glob("hub-*")
     assert made.is_dir()
     with closing(sqlite3.connect(settings.data_dir / "omnikrux.db")) as con:
         actions = list(con.execute("SELECT action, actor, outcome FROM audit"))
@@ -187,12 +189,12 @@ async def test_not_enough_space_writes_nothing_and_says_how_much(tmp_path, monke
     [(kind, ok, message)] = told  # no restore test on a backup that failed
     assert (kind, ok) == ("backup", False)
     assert "5 MB are free" in message and "needs about" in message
-    assert list((settings.data_dir / "backups" / "scheduled").glob("*")) == []
+    assert list((settings.data_dir / FOLDER).glob("*")) == []
 
 
 async def test_an_old_backup_stays_when_the_new_one_fails(tmp_path, monkeypatch):
     settings = _database(tmp_path / "hub")
-    folder = settings.data_dir / "backups" / "scheduled"
+    folder = settings.data_dir / FOLDER
     old = [_backup(folder, "hub", s) for s in S[:2]]
     monkeypatch.setattr(backup.shutil, "disk_usage", lambda p: type("U", (), {"free": 0})())
     await sched.run_once(settings, DAY | FRESH | {"keep": 1}, None)
@@ -262,3 +264,7 @@ async def test_the_hub_away_means_no_run_and_no_crash(tmp_path, monkeypatch):
     assert not task.done() and looks >= 3
     task.cancel()
     assert not (tmp_path / "backups").exists()
+
+
+def test_the_folder_is_outside_the_one_the_old_cron_recipe_deleted():
+    assert not (Path("/data") / FOLDER).is_relative_to(Path("/data/backups"))

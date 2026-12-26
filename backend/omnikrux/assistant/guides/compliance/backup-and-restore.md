@@ -40,7 +40,7 @@ kubectl exec deploy/omnikrux-omnikrux-hub -- rm -rf /data/backups/manual
 
 OmniKrux can back itself up. In Settings, Address and secret key, an administrator opens Backups and chooses "Every day" or "Every week" (Sunday), the hour in UTC and how many backups to keep per app (1 to 14). It is off until then.
 
-- The hub and each app that keeps data back up their own database while they run, into `/data/backups/scheduled` on their own volume. Mount another disk there to keep them off the data disk.
+- The hub and each app that keeps data back up their own database while they run, into `/data/scheduled-backups` on their own volume. Mount another disk there to keep them off the data disk.
 - An old backup is deleted only after a new one is complete, and only folders OmniKrux made for that app. Anything else in the folder stays.
 - Once a month the newest backup gets a restore test. Both show in the audit log as made by "schedule" and in the Compliance facts.
 - A failed run gives one notice, and Settings shows the reason until a run works. A failed backup is tried again an hour later; a failed restore test, with the next backup.
@@ -66,7 +66,7 @@ Keep the key in your secret manager, never next to the backups. If you set `OMNI
 
 ## Restore test
 
-A restore test restores a backup into a scratch folder, opens it, checks that the key matches and, for the hub, checks the audit chain. It changes no data. It needs free space on the volume of about twice the backup's size. Run it at least once a year, and after an upgrade. To test or copy a scheduled backup, use its folder in `/data/backups/scheduled` instead of `/data/backups/manual`:
+A restore test restores a backup into a scratch folder, opens it, checks that the key matches and, for the hub, checks the audit chain. It changes no data. It needs free space on the volume of about twice the backup's size. Run it at least once a year, and after an upgrade. To test or copy a scheduled backup, use its folder in `/data/scheduled-backups` instead of `/data/backups/manual`:
 
 ```bash
 docker compose exec -T hub python -m omnikrux.backup test /data/backups/manual/<folder>
@@ -101,7 +101,7 @@ After restoring the hub:
 
 - Everyone is signed out.
 - Agent connections ask you again before applying and before deleting. A connection keeps "Ask me before applying changes" and "Ask me before deleting" off only if the replaced database had them off.
-- Grants removed, people disabled and service tokens revoked after the backup are back. Review them.
+- Grants removed, people disabled and service tokens revoked after the backup are back. Review them. The restore command lists the people who are back, with their hub role.
 - If the replaced database can't be read, all access tokens and open invites are cancelled, and the answer says so. Make new ones.
 - Audit records written after the backup are only in the replaced database. Keep it, or export before you restore.
 - The backup's own audit record shows as interrupted, because it was still open when the copy was made.

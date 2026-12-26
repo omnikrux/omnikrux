@@ -63,10 +63,10 @@ async def switch(s, on: bool) -> None:
         await session.commit()
 
 
-async def person_with_calendar(s) -> tuple[str, dict]:
+async def person_with_calendar(s, role: str = "admin") -> tuple[str, dict]:
     people = s.hub.state.people
     user = await people.sso_user("https://idp.example", "u1", "ana@example.com", "Ana", [])
-    grant = await people.add_grant("user", user.id, Grant("viewer", "calendar"))
+    grant = await people.add_grant("user", user.id, Grant(role, "calendar"))
     return user.id, grant
 
 
@@ -150,6 +150,18 @@ async def test_board_page_is_text_with_no_script_and_misses_look_alike(tmp_path)
     assert "Read only" in page and "Due 9 Dec 2026" in page
     assert "set-cookie" not in r.headers and r.headers["cache-control"] == "private, no-store"
     assert ended[:2] == bad[:2] == (404, "There is no such address.")
+
+
+async def test_a_board_link_needs_its_maker_to_still_be_admin(tmp_path):
+    async with split(tmp_path, apps=(), signed_in=False) as s:
+        sock, person = bind(), {}
+        async with serving(calendar_fake(person), [sock]):
+            await register(s, "calendar", sock)
+            person["id"], _ = await person_with_calendar(s, "viewer")
+            await switch(s, True)
+            board = await take("GET", f"{s.public}/shared-board/{BOARD}")
+            feed = await take("GET", f"{s.public}/calendar-feed/{FEED}.ics")
+    assert board[:2] == (404, "There is no such address.") and feed[0] == 200
 
 
 async def test_wrong_tries_lock_one_address_out(tmp_path):

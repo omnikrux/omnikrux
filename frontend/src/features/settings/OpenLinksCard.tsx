@@ -22,7 +22,7 @@ export function OpenLinksCard() {
       <fieldset className={s.keep}>
         <label><input type="checkbox" checked={q.data.on} disabled={busy} onChange={e => void flip(e.target.checked)} /> Allow links without sign-in</label>
       </fieldset>
-      <p className={s.sm} role="status">{q.data.on ? "On. Each link shows only what it was made for, and anyone holding it can read that." : "Off. No link opens."}</p>
+      <p className={s.sm} role="status">{q.data.on ? "On. Each link shows only what it was made for, and anyone holding it can read that." : "Off. No link opens. Links made before work again when this is turned on, so remove the ones you no longer want in Calendar first."}</p>
       {error && <p className={s.err} role="alert">{error}</p>}
     </SettingsCard>}
   </SettingsSection>;
