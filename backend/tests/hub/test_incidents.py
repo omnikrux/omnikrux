@@ -57,10 +57,15 @@ async def read_as_nobody(tmp_path, answer):
 
 
 async def test_a_person_without_monitoring_grants_reads_only_the_listed_fields(tmp_path):
-    extra = ITEM | {"labels": {"pod": "db-0"}, "notes": ["secret plan"], "rule_id": "r1"}
+    extra = ITEM | {
+        "recovered": True,
+        "labels": {"pod": "db-0"},
+        "notes": ["secret plan"],
+        "rule_id": "r1",
+    }
     body = await read_as_nobody(tmp_path, {"everybody": True, "items": [extra]})
     assert body["state"] == "answered" and body["read_at"]
-    assert body["items"] == [ITEM | {"since": "2026-12-24T02:15:00Z"}]
+    assert body["items"] == [ITEM | {"since": "2026-12-24T02:15:00Z", "recovered": True}]
     assert "db-0" not in str(body) and "secret plan" not in str(body)
 
 

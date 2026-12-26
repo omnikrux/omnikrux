@@ -1,6 +1,6 @@
 // The Monitoring app's workspace tabs. Loaded with the shell (the only Monitoring module in the
 // initial bundle), so its only run-time import is the shell's own route.ts; the rest is types.
-import { podRef, type PodRef } from "../../route";
+import { incidentDraft, podRef, type IncidentDraft, type PodRef } from "../../route";
 import type { AppTabs, Tab } from "../../features/shell/workspace";
 
 export type MonitoringView =
@@ -49,6 +49,8 @@ export interface AlertsView {
   rule?: string;
   /** The incident shown in the Incidents tab. */
   incident?: string;
+  /** New incident, filled from an address: the tab opens the form once, then drops this. */
+  newIncident?: IncidentDraft;
   /** The website check shown in the Websites tab. */
   check?: string;
   /** Silence this alert: the page opens New silence prefilled once, then drops it. */
@@ -271,6 +273,7 @@ function parseAlerts(x: Record<string, unknown>): AlertsView {
   if (validId(x.rule)) view.rule = x.rule;
   if (validId(x.incident)) view.incident = x.incident;
   if (validId(x.check)) view.check = x.check;
+  if (record(x.newIncident)) view.newIncident = incidentDraft(x.newIncident);
   const ask = x.silence;
   if (record(ask) && validId(ask.rule) && validId(ask.target)) view.silence = { rule: ask.rule, target: ask.target };
   return view;

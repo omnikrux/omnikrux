@@ -491,6 +491,8 @@ class IncidentRow(Base):
     target_id: Mapped[str | None] = mapped_column(String)
     project_name: Mapped[str | None] = mapped_column(String)
     by_hand: Mapped[bool] = mapped_column(Boolean)
+    # Where it happens, a "#..." address inside this OmniKrux (X240)
+    link: Mapped[str | None] = mapped_column(String)
     holds: Mapped[str | None] = mapped_column(String)
     # What the watch last saw of the target (firing, silenced, ok, cant_check, gone), and since
     seen: Mapped[str | None] = mapped_column(String)
