@@ -51,11 +51,11 @@ Sources, all read on 26 December 2026: Radar at [radarhq.io](https://radarhq.io)
 
 - **No ready images for Monitoring, Cloud and Security.** Those three build from source. The install script builds every app you name.
 - **No traffic map, no desktop app, no traces, no plugins.**
-- **No Docker, Swarm or Podman management** and no agent on your servers.
+- **No Docker, Swarm or Podman management.** A small program you can install on a Linux server only sends its numbers to Monitoring (on the main branch, not in a release yet).
 - **No support contract.** It is an open source project, and help comes through GitHub.
 - **No track record.** It is an early alpha. We cannot tell you how many people use it or for how long it has run in production.
-- **Only partly:** the Today screen lists failing Pods, but it does not group them by cause, and there is no timeline of what changed before a failure. Argo CD and Flux resources open like any other resource, with no sync or refresh buttons.
-- **Not in a release yet:** website, certificate and job checks, more notification channels, a spending limit for cloud accounts, scheduled backup and restore tests, and starting without a cluster are on the main branch and wait for the next release.
+- **Only partly:** the Today screen lists failing Pods, but it does not group them by cause. The details of a Pod say why it fails, and an incident lists what was changed through OmniKrux in the hour before it, but not changes made outside OmniKrux.
+- **Not in a release yet:** website, certificate and job checks, more notification channels, a spending limit for cloud accounts, scheduled backup and restore tests, why a Pod fails, the Argo CD and Flux sync buttons, a public status page, and starting without a cluster are on the main branch and wait for the next release.
 
 ## How this page was made
 
