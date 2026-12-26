@@ -33,9 +33,16 @@ def compare(old: dict, new: dict, last: datetime, at: datetime) -> list[dict]:
 
     def change(action: str, moment: datetime, after: datetime | None, what: list) -> None:
         found.append(
-            {"key": f"{action} {at.isoformat()}", "at": moment.isoformat(),
-             "after": after.isoformat() if after else None, "action": action,
-             "kind": "Server", "namespace": "", "by": None, "what": what}  # fmt: skip
+            {
+                "key": f"{action} {at.isoformat()}",
+                "at": moment.isoformat(),
+                "after": after.isoformat() if after else None,
+                "action": action,
+                "kind": "Server",
+                "namespace": "",
+                "by": None,
+                "what": what,
+            }
         )
 
     if old.get("boot_at") and new.get("boot_at"):
@@ -59,9 +66,7 @@ class ServerChanges:
         self.quiet: dict[str, datetime] = {}  # since when it does not
         self.names: dict[str, str] = {}  # the ones the hub was told about
 
-    def reported(
-        self, id: str, old: dict, new: dict, last: datetime | None, at: datetime
-    ) -> None:
+    def reported(self, id: str, old: dict, new: dict, last: datetime | None, at: datetime) -> None:
         if last is None:  # the first report is the baseline
             self.watching[id] = at
             return
@@ -92,9 +97,13 @@ class ServerChanges:
             changes = list(self.waiting.get(id, ()))
             body = {
                 "place": {"kind": "server", "id": id, "name": name},
-                "watch": {"state": "not_watching" if why else "watching",
-                          "since": since.isoformat(), "at": at.isoformat(), "why": why,
-                          "blind": []},  # fmt: skip
+                "watch": {
+                    "state": "not_watching" if why else "watching",
+                    "since": since.isoformat(),
+                    "at": at.isoformat(),
+                    "why": why,
+                    "blind": [],
+                },
                 "changes": [c | {"name": name} for c in changes] if row else [],
             }
             try:
