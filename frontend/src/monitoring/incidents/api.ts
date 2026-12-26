@@ -120,7 +120,8 @@ export const STATUS_PAGE = "/api/monitoring/status-page";
 export const STATUS_FILE = `${STATUS_PAGE}/file`;
 export const statusKeys = { all: ["monitoring", "status-page"] as const, setup: ["monitoring", "status-page", "setup"] as const, file: ["monitoring", "status-page", "file"] as const };
 
-export const setPublic = (id: string, body: { show: boolean; text: string }) => request<IncidentDetail>("PUT", `/${enc(id)}/status-page`, body);
+export interface PublicBody { show: boolean; text: string; was_show: boolean; was_text: string | null }
+export const setPublic = (id: string, body: PublicBody) => request<IncidentDetail>("PUT", `/${enc(id)}/status-page`, body);
 
 export const incidentKeys = {
   all: ["monitoring", "incidents"] as const,
@@ -177,7 +178,7 @@ export const useAddNote = () => useChange((v: { id: string; text: string }) => a
 export const useSetSeverity = () => useChange((v: { id: string; severity: Severity }) => setSeverity(v.id, v.severity));
 export const useClose = () => useChange((v: { id: string; what: string | null }) => closeIncident(v.id, v.what));
 export const useSaveSettings = () => useChange(putSettings);
-export const useSetPublic = () => useChange((v: { id: string; show: boolean; text: string }) => setPublic(v.id, { show: v.show, text: v.text }));
+export const useSetPublic = () => useChange(({ id, ...body }: PublicBody & { id: string }) => setPublic(id, body));
 export const useStatusPage = () =>
   useQuery<StatusPageSetup, IncidentError>({ queryKey: statusKeys.setup, queryFn: ({ signal }) => request<StatusPageSetup>("GET", STATUS_PAGE, undefined, signal), retry: false });
 /** The file exactly as it is handed out, for the preview. */

@@ -299,7 +299,7 @@ describe("the public status page", () => {
     await u.type(screen.getByLabelText(/What the public reads/), "Payments are slow.");
     await u.click(screen.getByRole("button", { name: "Save for the status page" }));
     await screen.findByText("Saved.");
-    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ show: true, text: "Payments are slow." });
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ show: true, text: "Payments are slow.", was_show: false, was_text: null });
   });
 
   it("asks nothing while the page is not set up, and nothing of a Viewer", async () => {

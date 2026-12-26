@@ -184,11 +184,13 @@ function OnStatusPage({ i }: { i: IncidentDetail }) {
   const [show, setShow] = useState(i.on_status_page ?? false);
   const [text, setText] = useState(i.public_text ?? "");
   const [saved, setSaved] = useState(false);
+  // Somebody else changed it: show what it says now, never keep an old choice to save over it.
+  useEffect(() => { setShow(i.on_status_page ?? false); setText(i.public_text ?? ""); }, [i.on_status_page, i.public_text]);
   const ok = !show || text.trim().length > 0;
   return (
     <form className={`${s.section} ${s.noteForm}`} aria-label="Status page" onSubmit={(e) => {
       e.preventDefault();
-      if (ok && !save.isPending) save.mutate({ id: i.id, show, text }, { onSuccess: () => setSaved(true) });
+      if (ok && !save.isPending) save.mutate({ id: i.id, show, text, was_show: i.on_status_page ?? false, was_text: i.public_text ?? null }, { onSuccess: () => setSaved(true) });
     }}>
       <h3 className={s.sectionTitle}>Status page</h3>
       <label className={s.check}>

@@ -19,13 +19,14 @@ DATE = r"\d{1,2} \w+ \d{4}"
 WHEN = DATE + r", \d\d:\d\d UTC"
 FIXED = (
     r"Written on " + WHEN + r"\. This page does not update by itself\.",
-    r"Something is not working\.|There is an open incident\.|No incident is open\.",
+    r"Something is not working\.|There is an open incident\.|No incident is listed here\.",
     r"The state of some services is not known\.|Every service listed here works\.",
     r"Services|Happening now|Ended in the last 14 days",
     r"Works|Does not work|Not known",
     r"It is not being checked at the moment\.|There is no fresh result\.",
+    r"The last look failed and it is being checked again\.",
     r"Uptime, (7|30|90) days|\d+\.\d\d%|Not measured",
-    r"since " + DATE + r"|watched \d+% of the time|.+ of planned work not counted",
+    r"since " + DATE + r"|watched \d+\.\d\d% of the time|.+ of planned work not counted",
     r"Since " + WHEN + r"|From " + WHEN + r" to " + WHEN,
 )
 ATTRS = {"lang", "charset", "name", "content", "http-equiv", "class", "data-state"}
@@ -76,7 +77,14 @@ async def opened(http, title, **more) -> str:
 
 
 async def publish(http, id, text, show=True):
-    return await http.put(f"{INCIDENTS}/{id}/status-page", json={"show": show, "text": text})
+    now_says = (await http.get(f"{INCIDENTS}/{id}")).json()
+    body = {
+        "show": show,
+        "text": text,
+        "was_show": now_says.get("on_status_page", False),
+        "was_text": now_says.get("public_text"),
+    }
+    return await http.put(f"{INCIDENTS}/{id}/status-page", json=body)
 
 
 def test_render_takes_nothing_but_these_fields():
@@ -145,6 +153,9 @@ async def test_off_until_set_up_and_off_again(monitoring_app):
     assert (await publish(http, "nope", "x")).status_code == 404
     on = (await publish(http, id, "We are on it.")).json()
     assert (on["on_status_page"], on["public_text"]) == (True, "We are on it.")
+    stale = {"show": True, "text": "Old words", "was_show": False, "was_text": None}
+    refused = await http.put(f"{INCIDENTS}/{id}/status-page", json=stale)
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "changed")
     await publish(http, id, "We are on it.", show=False)
     assert "We are on it." not in (await http.get(f"{API}/file")).text
     kept = (await http.get(f"{INCIDENTS}/{id}")).json()
@@ -155,7 +166,7 @@ async def test_off_until_set_up_and_off_again(monitoring_app):
     assert (await http.delete(API)).json() == {"title": None, "checks": []}
     assert (await http.get(f"{API}/file")).status_code == 404
     actions = [r["action"] for r in await monitoring_records(http)]
-    assert actions.count("status_page") == 2 and actions.count("incident_status_page") == 2
+    assert actions.count("status_page") == 2 and actions.count("incident_status_page") == 3
 
 
 async def test_state_uptime_and_the_14_days(monitoring_app):
@@ -191,6 +202,43 @@ async def test_state_uptime_and_the_14_days(monitoring_app):
     assert f"since {long_ago.day} {long_ago:%B %Y}" in good_words
     assert "All fixed." in page
     assert "All fixed." not in await build(services, now() + timedelta(days=15))
+
+
+async def test_time_not_watched_and_planned_work_are_said(monitoring_app):
+    http, app = monitoring_app
+    services = app.state.monitoring
+    check = await made(services, every_minutes=60)
+    evening = now().replace(hour=20, minute=0, second=0, microsecond=0) - timedelta(days=3)
+    for hour in range(49):  # first looked at 20:00, then every hour: nothing was missed
+        await services.checks.record(check.id, GOOD, evening + timedelta(hours=hour))
+    await put(http, Shop=check.id)
+    last = evening + timedelta(hours=48)
+    words = Page(await build(services, last)).words
+    assert not [w for w in words if w.startswith("watched")], words
+
+    for hour, result in ((1, BAD), (2, BAD), (3, BAD)):
+        quiet = hour == 3
+        await services.checks.record(check.id, result, last + timedelta(hours=hour), quiet=quiet)
+    words = Page(await build(services, last + timedelta(hours=3))).words
+    assert "1 h 0 min of planned work not counted" in words, words
+    later = Page(await build(services, last + timedelta(hours=12))).words
+    assert any(re.fullmatch(r"watched \d\d\.\d\d% of the time", w) for w in later), later
+
+
+async def test_one_failed_look_is_not_green_and_no_check_claims_nothing(monitoring_app):
+    http, app = monitoring_app
+    services = app.state.monitoring
+    check = await made(services)
+    at = now()
+    await services.checks.record(check.id, GOOD, at - timedelta(minutes=6))
+    await services.checks.record(check.id, GOOD, at - timedelta(minutes=1))
+    await services.checks.record(check.id, BAD, at)
+    await put(http, Shop=check.id)
+    words = Page(await build(services, at)).words
+    assert words[words.index("Shop") + 1] == "Not known"
+    await opened(http, "open but not published")
+    await put(http)
+    assert "No incident is listed here." in Page(await build(services, at)).words
 
 
 def test_a_read_token_may_fetch_the_file():

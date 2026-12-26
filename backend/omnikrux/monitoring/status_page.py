@@ -94,12 +94,21 @@ async def read_setup(services: MonitoringServices) -> Setup:
     return Setup(title=row.title, checks=[c for c in json.loads(row.checks) if c["id"] in there])
 
 
+async def is_set_up(services: MonitoringServices) -> bool:
+    async with services.sessionmaker() as session:
+        return await session.get(StatusPageRow, 1) is not None
+
+
 def _state(row: CheckRow, at: datetime) -> tuple[str, str | None]:
     if row.paused:
         return "unknown", "It is not being checked at the moment."
     if row.state == "new" or row.last_at is None or overdue(row, at):
         return "unknown", "There is no fresh result."  # never green without one
-    return ("down" if row.state == "failing" else "up"), None
+    if row.state == "failing":
+        return "down", None
+    if row.fails:
+        return "unknown", "The last look failed and it is being checked again."
+    return "up", None
 
 
 def _window(
@@ -111,12 +120,18 @@ def _window(
     began = datetime.strptime(first, "%Y-%m-%d").replace(tzinfo=UTC) if first else None
     measured = None
     if began:
-        watched = (at - max(start, began)).total_seconds()
+        whole = mine
+        if began >= start:  # counting began partway through that day: nothing was missed before
+            began_at = began + timedelta(days=1)
+            whole = [d for d in mine if d.day > first]
+        else:
+            began_at = start
+        watched = (at - began_at).total_seconds()
         if row.last_at is not None and row.state != "new":  # the look not made yet is not missed
             waiting = max(0.0, (at - utc(row.last_at)).total_seconds())
             watched -= min(waiting, 2 * row.every_minutes * 60)
         if watched >= 1:
-            measured = cut(up + down + planned, int(watched))
+            measured = cut(sum(d.up + d.down + d.planned for d in whole), int(watched))
     return Window(
         days=n,
         percent=cut(up, up + down) if up + down else None,
@@ -199,8 +214,8 @@ def _uptime(w: Window) -> str:
     notes = []
     if w.since and w.percent is not None:
         notes.append(f"since {_day(w.since)}")
-    if w.percent is not None and w.measured is not None and w.measured < 99:
-        notes.append(f"watched {int(w.measured)}% of the time")
+    if w.percent is not None and w.measured is not None and w.measured < 100:
+        notes.append(f"watched {w.measured:.2f}% of the time")
     if w.planned >= 60:
         notes.append(f"{span(w.planned)} of planned work not counted")
     small = "".join(f"<small>{n}</small>" for n in notes)
@@ -241,7 +256,7 @@ def render(title: str, shown: list[Service], notices: list[Notice], at: datetime
     elif shown:
         overall = "Every service listed here works."
     else:
-        overall = "No incident is open."
+        overall = "No incident is listed here."
     listed = f"<h2>Services</h2><ul>{''.join(map(_service, shown))}</ul>" if shown else ""
     name = html.escape(title)
     return (

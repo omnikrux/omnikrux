@@ -23,7 +23,7 @@ from omnikrux.monitoring.incidents.store import (
 from omnikrux.monitoring.incidents.watch import first_step
 from omnikrux.monitoring.made import who_of
 from omnikrux.monitoring.models import IncidentRow, now
-from omnikrux.monitoring.status_page import read_setup
+from omnikrux.monitoring.status_page import is_set_up
 
 router = APIRouter()
 
@@ -88,7 +88,9 @@ class CloseIn(_In):
 
 class PublicIn(_In):
     show: bool
-    text: str = Field(default="", max_length=1000)
+    text: str = Field(max_length=1000)
+    was_show: bool  # what the person saw: a text somebody took back never returns by an old form
+    was_text: str | None
 
 
 def _store(request: Request) -> IncidentStore:
@@ -115,7 +117,7 @@ async def _detail(request: Request, id: str) -> IncidentDetail:
         instructions_url=await instructions_for(request.app.state.monitoring, row),
         on_status_page=row.on_status_page,
         public_text=row.public_text,
-        status_page=(await read_setup(request.app.state.monitoring)).title is not None,
+        status_page=await is_set_up(request.app.state.monitoring),
     )
 
 
@@ -306,8 +308,9 @@ async def set_public(id: str, body: PublicIn, request: Request) -> IncidentDetai
     if body.show and text is None:
         raise _fail(422, "no_text", "Write what the public should read.")
     values = {"on_status_page": body.show, "public_text": text}
-    change = lambda: _store(request).change(id, values)
+    seen = {"on_status_page": body.was_show, "public_text": body.was_text}
+    change = lambda: _store(request).change(id, values, **seen)
     details = {"show": body.show, "text": text}
     if not await _audited(request, "incident_status_page", row.title, details, change):
-        raise _fail(404, "not_found", "That incident is not there.")
+        raise _fail(409, "changed", "Somebody changed this meanwhile. Look again, then save.")
     return await _detail(request, id)

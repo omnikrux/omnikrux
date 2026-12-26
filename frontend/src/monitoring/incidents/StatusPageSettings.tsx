@@ -22,10 +22,10 @@ export function StatusPageSettings() {
   const data = read.data;
   const offButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!data || title !== null) return;
+    if (!data) return; // filled again only when the saved setup itself changed
     setTitle(data.title ?? "");
     setNames(Object.fromEntries(data.checks.map((c) => [c.id, c.name])));
-  }, [data, title]);
+  }, [data]);
 
   const failed = read.isError && !data ? read : checks.isError && !checks.data ? checks : null;
   if (failed) return <div className={v.note} role="alert"><p>The status page couldn't be read. {failure(failed.error, "try again")}</p><div><button type="button" className={v.small} onClick={() => void failed.refetch()}>Try again</button></div></div>;
@@ -98,7 +98,7 @@ export function StatusPageSettings() {
 
       {off && (
         <DeleteReviewDialog title="Turn off the status page?" action="Turn off" busy={save.isPending} error={null} restoreFocusTo={offButton}
-          onCancel={() => setOff(false)} onConfirm={() => save.mutate(null, { onSuccess: () => { setOff(false); setTitle(null); setNames({}); setSaved(false); }, onError: () => setOff(false) })}>
+          onCancel={() => setOff(false)} onConfirm={() => save.mutate(null, { onSuccess: () => { setOff(false); setSaved(false); }, onError: () => setOff(false) })}>
           <p>The title and the public names are forgotten. A file you already uploaded stays on your web host until you remove it there. Incidents keep their public texts.</p>
         </DeleteReviewDialog>
       )}
