@@ -22,6 +22,10 @@ describe("readTask", () => {
     expect(read("task fri")).toEqual({ title: "fri", due: null, label: "No date" });
     expect(read("task call bank fri", true)).toEqual({ title: "call bank fri", due: null, label: "No date" });
   });
+  it("a version number stays in the title", () => {
+    expect(read("task upgrade grafana 11.3")).toEqual({ title: "upgrade grafana 11.3", due: null, label: "No date" });
+    expect(read("task pay 11/3")?.due).not.toBeNull();
+  });
   it("cuts the title to what the task form allows", () => {
     expect(read(`task ${"a".repeat(300)}`)?.title).toHaveLength(200);
   });

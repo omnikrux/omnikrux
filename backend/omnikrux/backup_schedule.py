@@ -1,5 +1,5 @@
 """Backups and restore tests on a schedule. Every process (the hub and each app that keeps data)
-runs this on its own data; the hub only keeps the plan. Copies go to <data_dir>/backups/scheduled,
+runs this on its own data; the hub only keeps the plan. Copies go to <data_dir>/scheduled-backups,
 so a copy made by hand in <data_dir>/backups is never touched."""
 
 import asyncio
@@ -17,7 +17,7 @@ from omnikrux.config import Settings
 
 log = logging.getLogger(__name__)
 
-FOLDER = "backups/scheduled"
+FOLDER = "scheduled-backups"
 ACTOR = "schedule"
 LOOK_SECONDS = 600
 FIRST_LOOK_SECONDS = 120

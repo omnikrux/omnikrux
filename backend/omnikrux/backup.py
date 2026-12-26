@@ -550,6 +550,7 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
             # An agent asks again, unless the running database still says it may apply.
             con.execute("UPDATE hub_tokens SET applies_since = NULL, asks_delete = 1")
             lost = database.is_file() and not _readable(database)
+            back: list[str] = []
             if lost:  # what was revoked can't be known: cancel everything that was open
                 con.execute(
                     "UPDATE hub_tokens SET revoked_at = ? WHERE revoked_at IS NULL",
@@ -567,6 +568,20 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
                 con.execute(
                     "DELETE FROM hub_invites WHERE id NOT IN (SELECT id FROM now.hub_invites)"
                 )
+                if {r[1] for r in con.execute("PRAGMA now.table_info(hub_users)")}:
+                    try:
+                        # Whoever the running database no longer has comes back with this backup.
+                        back = [
+                            f"{email or name} ({role or 'no hub role'})"
+                            for name, email, role in con.execute(
+                                "SELECT u.name, u.email, (SELECT group_concat(g.role) FROM hub_grants g "
+                                "WHERE g.subject_kind = 'user' AND g.subject = u.id AND g.app = 'hub') "
+                                "FROM hub_users u WHERE u.id NOT IN (SELECT id FROM now.hub_users) "
+                                "ORDER BY u.created_at"
+                            )
+                        ]
+                    except sqlite3.Error:  # only the message is lost: the restore goes on
+                        back = []
                 columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
                 if {"applies_since", "asks_delete"} <= columns:
                     con.execute(
@@ -598,8 +613,15 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
         raise
     async with _audit(settings, "hub", database) as (audit, _):
         await audit.finish(record, "succeeded", message)
+    note = ""
+    if back:
+        note = (
+            " People who are back, with their old password and grants: "
+            + ", ".join(back[:20])
+            + (f" and {len(back) - 20} more." if len(back) > 20 else ".")
+        )
     return (
-        f"{message} Review users, grants and service tokens: "
+        f"{message}{note} Review users, grants and service tokens: "
         "changes made after the backup are undone."
     )
 

@@ -88,12 +88,12 @@ async def _ask_calendar(state, body: dict) -> dict | None:
     return got if isinstance(got, dict) and isinstance(got.get("known"), bool) else None
 
 
-async def _may_use_calendar(state, person: Any) -> bool:
-    """The account is still on and still holds a Calendar role, as it is now."""
+async def _may_use_calendar(state, person: Any, role: str) -> bool:
+    """The account is still on and still holds the Calendar role the link needed to be made."""
     if not isinstance(person, str):
         return False
     who = await state.people.by_id(Identity("user", person, "", "", "sso"))
-    return who is not None and can(who, "calendar", "viewer")
+    return who is not None and can(who, "calendar", role)
 
 
 async def _open(secret: str, kind: str, request: Request) -> tuple[Response | None, Any]:
@@ -113,7 +113,13 @@ async def _open(secret: str, kind: str, request: Request) -> tuple[Response | No
         got = await _ask_calendar(state, {"digest": digest(secret), "kind": kind})
         if got is None:
             return _text("OmniKrux cannot answer now. Try again later.", 503), None
-    if not got or not got["known"] or not await _may_use_calendar(state, got.get("person")):
+    if (
+        not got
+        or not got["known"]
+        or not await _may_use_calendar(
+            state, got.get("person"), "admin" if kind == "board" else "viewer"
+        )
+    ):
         if locked:
             return _text(TOO_MANY, 429), None
         failures.add(who)

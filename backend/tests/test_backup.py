@@ -420,3 +420,18 @@ async def test_a_damaged_hub_database_can_be_restored_over(tmp_path, hub, damage
     assert colour(hub) == [("before",)]
     assert rows(database, "SELECT revoked_at IS NOT NULL FROM hub_tokens") == [(1,)]
     assert rows(database, "SELECT * FROM hub_invites") == []
+
+
+async def test_hub_restore_lists_the_people_who_come_back(tmp_path, hub):
+    database = hub.data_dir / "omnikrux.db"
+    user = "INSERT INTO hub_users (id, kind, issuer, subject, email, name, groups, created_at, totp_step) VALUES ('u1', 'local', 'local', 'ann', 'ann@example.com', 'Ann', '[]', '2026-01-01', 0)"
+    run(database, user)
+    run(
+        database,
+        "INSERT INTO hub_grants (id, subject_kind, subject, role, app, created_at) "
+        "VALUES ('g1', 'user', 'u1', 'admin', 'hub', '2026-01-01')",
+    )
+    made = await backed_up(hub, tmp_path / "out")
+    run(database, "DELETE FROM hub_users WHERE id = 'u1'")
+    message = await backup.restore(hub, made, ACTOR, overwrite=True)
+    assert "ann@example.com (admin)" in message

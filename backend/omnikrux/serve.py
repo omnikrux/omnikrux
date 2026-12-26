@@ -40,8 +40,11 @@ def is_loopback(host: str) -> bool:
         return host.casefold() == "localhost"
 
 
+CALLBACKS = ("/auth/callback", "/api/hub/signin/callback", "/api/hub/oauth/callback")
+
+
 class HideCallback(logging.Filter):
-    """The ChatGPT sign-in's callback carries a one-use code in its query, and the audit log's
+    """The ChatGPT sign-in's callback and the sign-in callbacks carry a one-use code in their query, and the audit log's
     filters name people: the access log keeps neither."""
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -52,7 +55,7 @@ class HideCallback(logging.Filter):
                 record.args = (*args[:2], "/ping/...", *args[3:])
             elif path.startswith(("/calendar-feed/", "/shared-board/")):  # so are these links
                 record.args = (*args[:2], path[: path.index("/", 1)] + "/...", *args[3:])
-            elif path.startswith("/auth/callback") or path == "/api/audit":
+            elif path.startswith(CALLBACKS) or path == "/api/audit":
                 record.args = (*args[:2], path, *args[3:])
         return True
 

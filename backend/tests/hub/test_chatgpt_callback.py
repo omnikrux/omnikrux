@@ -37,3 +37,11 @@ def test_the_access_log_does_not_keep_the_code():
                               ("127.0.0.1:1", "GET", "/api/x?y=1", "1.1", 200), None)  # fmt: skip
     HIDE_CALLBACK.filter(other)
     assert "y=1" in other.getMessage()
+
+
+def test_the_access_log_does_not_keep_sign_in_codes():
+    for path in ("/api/hub/signin/callback", "/api/hub/oauth/callback"):
+        record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                                   ("127.0.0.1:1", "GET", f"{path}?code=SECRET&state=s", "1.1", 302), None)  # fmt: skip
+        HIDE_CALLBACK.filter(record)
+        assert "SECRET" not in record.getMessage()

@@ -1,9 +1,13 @@
 """The backup schedule: one plan, each app reads only its own times, one notice per failure."""
 
+import asyncio
 import json
+
+from sqlalchemy import delete
 
 from omnikrux.audit.store import AppAuditEntry
 from omnikrux.hub.backups import record
+from omnikrux.hub.models import HubSetting
 from omnikrux.security.identity import Grant
 from tests.hub.test_account_owners import _as, _person
 
@@ -154,3 +158,42 @@ def test_a_copy_made_while_a_record_was_open_and_then_restored_is_not_a_failure(
     hub.run(audit.mark_interrupted())
     row = next(a for a in hub.get("/api/hub/backups").json()["apps"] if a["app"] == "hub")
     assert row["failed_at"]
+
+
+def test_two_failures_at_once_tell_once(hub):
+    hub.register("email")
+    state = hub.app.state
+
+    async def both():
+        await asyncio.gather(
+            record(state, "email", "backup", False, "a"),
+            record(state, "email", "backup", False, "b"),
+        )
+
+    hub.run(both())
+    assert _titles(hub).count("A scheduled backup failed: email") == 1
+
+
+async def _clear_failure(state):
+    async with state.sessionmaker() as session:
+        await session.execute(delete(HubSetting).where(HubSetting.key == "backup_failed:email"))
+        await session.commit()
+
+
+def test_an_old_cut_off_run_before_a_good_backup_is_not_told(hub):
+    hub.register("email")
+    entry = {"by": "email", "scope": "app", "actor": "schedule", "action": "backup", "app": "email"}
+    hub.internal("POST", "/internal/audit", app="email", json=entry | {"kind": "Backup"})
+    hub.run(hub.app.state.audit.mark_interrupted())
+    hub.run(_clear_failure(hub.app.state))
+    _run_by_app(hub, "backup", "succeeded")
+    mine = hub.internal("GET", "/internal/backup-plan", app="email").json()
+    assert mine["failed_at"] is None
+
+
+def test_a_backup_by_hand_clears_a_scheduled_failure(hub):
+    hub.register("email")
+    _run_by_app(hub, "backup", "failed", "no space")
+    _run_by_app(hub, "backup", "succeeded", actor="ann")
+    row = next(a for a in hub.get("/api/hub/backups").json()["apps"] if a["app"] == "email")
+    assert row["failed_at"] is None
