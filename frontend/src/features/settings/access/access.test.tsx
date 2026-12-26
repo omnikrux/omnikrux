@@ -267,7 +267,7 @@ describe("Read tokens", () => {
   const me = { id: "u", kind: "user", name: "Me", email: null, method: "sso", actor: "me" } as Me["user"];
   const held = [{ app: "monitoring", role: "viewer", scope: {} }, { app: "secops", role: "operator", scope: {} }, { app: "email", role: "admin", scope: {} }] as never[];
   const mine = [{ id: "r1", name: "weekly report", expires_at: "2099-01-01T00:00:00Z", revoked_at: null, last_used_at: null, read_only: true, grants: [{ app: "monitoring" }] },
-    { id: "a1", name: "Claude Code", expires_at: "2099-01-01T00:00:00Z", revoked_at: null, last_used_at: null, read_only: false, grants: [{ app: "assistant" }] }];
+    { id: "a1", name: "my agent", expires_at: "2099-01-01T00:00:00Z", revoked_at: null, last_used_at: null, read_only: false, grants: [{ app: "assistant" }] }];
   function account(more: Record<string, unknown> = {}) {
     const sent = serve("viewer", false, me, { "/api/hub/my-tokens": mine, ...more });
     cleanup(); // the same answers, on My account alone with this person's own grants
@@ -278,7 +278,7 @@ describe("Read tokens", () => {
   it("lists only read tokens and offers only the apps the person can read", async () => {
     account();
     expect(await screen.findByText("weekly report")).toBeTruthy();
-    expect(screen.queryByText("Claude Code")).toBeNull(); // an agent token stays on the Assistant page
+    expect(screen.queryByText("my agent")).toBeNull(); // an agent token stays on the Assistant page
     fireEvent.click(screen.getByRole("button", { name: "Create read token" }));
     const apps = within(screen.getByRole("group", { name: "Apps it reads" })).getAllByRole("checkbox").map(b => b.closest("label")!.textContent);
     expect(apps).toEqual(["Monitoring", "Security"]); // no Email, no Kubernetes
