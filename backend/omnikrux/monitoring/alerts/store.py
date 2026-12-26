@@ -129,6 +129,7 @@ class RuleSpec:
     origin: Origin = "page"
     dashboard_id: str | None = None
     panel_id: str | None = None
+    instructions_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,7 @@ class RuleRecord:
     updated_at: datetime
     # The query attaching added to the panel ({ref, source, expr}); None when it read one there.
     added_query: Mapping[str, Any] | None = None
+    instructions_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -325,6 +327,7 @@ def _rule_values(spec: RuleSpec) -> dict[str, Any]:
         "origin": spec.origin,
         "dashboard_id": spec.dashboard_id,
         "panel_id": spec.panel_id,
+        "instructions_url": spec.instructions_url,
     }
 
 
@@ -360,6 +363,7 @@ def _rule(row: AlertRuleRow) -> RuleRecord:
         created_at=utc(row.created_at),
         updated_at=utc(row.updated_at),
         added_query=json.loads(row.added_query) if row.added_query else None,
+        instructions_url=row.instructions_url,
     )
 
 
@@ -616,6 +620,8 @@ class AlertStore:
         version). With `base_version`, the rule must still be at it. UnknownRule, RuleChanged
         (nothing changed). A deleted rule reads as UnknownRule."""
         values = _rule_values(spec)
+        if spec.origin == "panel":  # a panel alert has no such field: its sync keeps the link
+            del values["instructions_url"]
         async with self._locked(session) as s:
             row = await _live_rule_row(s, id)
             current = row.version

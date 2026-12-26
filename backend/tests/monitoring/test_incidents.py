@@ -43,6 +43,8 @@ class FakeHub:
             if self.relay_error is not None:
                 raise self.relay_error
             return self.on_call
+        if path == "/internal/relay/calendar/windows":
+            return {"windows": []}
         if path == "/internal/channels":
             return {
                 "channels": [{"id": "c1", "kind": "email", "name": "Ops mail", "is_default": True}],
@@ -65,12 +67,14 @@ class FakeHub:
         return [b for m, p, b in self.calls if p == "/internal/notify"]
 
 
-async def setup(monitoring_app, linked_project, *, hub=None, channel="c1", wait=5):
+async def setup(monitoring_app, linked_project, *, hub=None, channel="c1", wait=5, **rule):
     http, app = monitoring_app
     services = app.state.monitoring
     services.hub = hub
     await services.incidents.put_settings(IncidentSettings(channel_id=channel, wait_minutes=wait))
-    rule = (await add_rule(http, rule_body(linked_project.project_id, severity="critical")))["rule"]
+    rule = (
+        await add_rule(http, rule_body(linked_project.project_id, severity="critical", **rule))
+    )["rule"]
     return http, app, services, rule
 
 
@@ -143,7 +147,7 @@ async def test_primary_then_secondary_then_the_bell_and_then_it_stops(
     assert set(body) == {
         "id", "title", "state", "severity", "opened_at", "taken_by", "taken_at", "ok_since",
         "closed_at", "closed_by", "what", "rule_id", "target_id", "project_name", "by_hand",
-        "firing", "events",
+        "firing", "events", "instructions_url",
     }  # fmt: skip
     assert (body["state"], body["firing"], body["by_hand"]) == ("nobody", True, False)
     assert set(body["events"][0]) == {"id", "at", "kind", "who", "text"}
@@ -654,3 +658,100 @@ async def test_prune_keeps_a_year_and_the_newest_and_any_that_hold_a_target(
     left = {r.id for r in await store.lately(t0 - timedelta(days=9999), 100)}
     assert left == {"new", "mid", "held", "open"}
     assert await store.events("old") == []
+
+
+GUIDE = "https://wiki.example.org/runbooks/api-latency"
+
+
+async def test_the_instructions_link_is_on_the_incident_and_in_every_message(
+    monitoring_app, linked_project
+):
+    hub = FakeHub()
+    http, app, services, rule = await setup(
+        monitoring_app, linked_project, hub=hub, instructions_url=f"  {GUIDE} "
+    )
+    assert rule["instructions_url"] == GUIDE
+    await fire(app, rule)
+    t0 = now()
+    w = watch(services)
+    await w.tick(t0)
+    row = await only(services)
+    assert (await http.get(f"{API}/{row.id}")).json()["instructions_url"] == GUIDE
+    await w.tick(t0 + timedelta(minutes=5))
+    await w.tick(t0 + timedelta(minutes=10))
+    for notice in hub.notices():
+        assert notice["title"].endswith(f" Instructions: {GUIDE}")
+        assert len(notice["title"]) <= 200
+
+
+async def test_a_link_too_long_for_a_notice_title_stays_on_the_incident_page():
+    from omnikrux.monitoring.incidents.instructions import with_instructions
+
+    long = "https://wiki.example.org/" + "a" * 300
+    assert with_instructions("Incident: x", long) == "Incident: x"
+    assert with_instructions("x" * 300, GUIDE).endswith(f" Instructions: {GUIDE}")
+    assert len(with_instructions("x" * 300, GUIDE)) == 200
+
+
+async def test_the_link_is_read_live_so_a_deleted_rule_gives_none_and_a_change_shows(
+    monitoring_app, linked_project
+):
+    http, app, services, rule = await setup(
+        monitoring_app, linked_project, hub=FakeHub(), instructions_url=GUIDE
+    )
+    await fire(app, rule)
+    w = watch(services)
+    await w.tick(now())
+    row = await only(services)
+    rules = "/api/monitoring/alerts/rules"
+    body = rule_body(linked_project.project_id, severity="critical")
+    body |= {"instructions_url": GUIDE + "-2", "base_version": rule["version"]}
+    saved = await http.put(f"{rules}/{rule['id']}", json=body)
+    assert saved.status_code == 200, saved.text
+    assert (await http.get(f"{API}/{row.id}")).json()["instructions_url"] == GUIDE + "-2"
+    review = (await http.get(f"{rules}/{rule['id']}/delete-review")).json()
+    await http.delete(f"{rules}/{rule['id']}", params={"token": review["token"]})
+    assert (await http.get(f"{API}/{row.id}")).json()["instructions_url"] is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "javascript:alert(1)",
+        "https://user:pass@wiki.example.org/x",
+        "https://user@wiki.example.org/x",
+        "ftp://wiki.example.org/x",
+        "https:///nohost",
+        "https://wiki.example.org/" + "a" * 500,
+        "https://wiki.example.org/a b",
+    ],
+)
+async def test_a_bad_instructions_link_is_refused_for_rules_and_checks(
+    monitoring_app, linked_project, bad
+):
+    http, _ = monitoring_app
+    r = await http.post(
+        "/api/monitoring/alerts/rules",
+        json=rule_body(linked_project.project_id, instructions_url=bad),
+    )
+    assert r.status_code == 422 and r.json()["detail"]["field"] == "instructions_url"
+    c = await http.post(
+        "/api/monitoring/checks",
+        json={"name": "Site", "url": "https://site.test/", "instructions_url": bad},
+    )
+    assert c.status_code == 422
+
+
+async def test_a_check_keeps_its_link_and_an_empty_one_clears_it(monitoring_app):
+    http, _ = monitoring_app
+    made = await http.post(
+        "/api/monitoring/checks",
+        json={"name": "Site", "url": "https://site.test/", "instructions_url": GUIDE},
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["instructions_url"] == GUIDE
+    again = await http.put(
+        f"/api/monitoring/checks/{made.json()['id']}",
+        json={"name": "Site", "url": "https://site.test/", "instructions_url": " "},
+    )
+    assert again.json()["instructions_url"] is None

@@ -102,6 +102,7 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
         {!job && <span>Every {c.every_minutes} min</span>}
         {c.last_status !== null && <span>Answer code {c.last_status}</span>}
         {c.cert_ends_at && <span>Certificate ends {new Date(c.cert_ends_at).toLocaleDateString()}</span>}
+        {c.instructions_url && <a className={s.link} href={c.instructions_url} target="_blank" rel="noreferrer">Instructions</a>}
         {c.incident_id && <a className={s.link} href="#incident" onClick={(e) => { e.preventDefault(); write({ tab: "incidents", incident: c.incident_id }); }}>Open incident</a>}
       </p>
       {c.last_error && c.state === "failing" && <p className={s.reason}>{c.last_error}</p>}

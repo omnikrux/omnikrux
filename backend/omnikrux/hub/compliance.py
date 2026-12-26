@@ -17,6 +17,7 @@ from sqlalchemy import and_, or_, select
 
 from omnikrux.audit.api import AUDIT_HOLD_KEY, keep_floor, keep_setting
 from omnikrux.audit.store import (
+    CHANGES,
     LOCAL_ACTOR,
     SYSTEM_ACTOR,
     AppAuditEntry,
@@ -478,14 +479,7 @@ async def period_audit(
     return head | {"records": records, "next": next_page}
 
 
-# The audit actions that change a cluster or a cloud environment (G6b, OPS-17), through the action
-# pipeline or Cloud's plans. UNGATED ones get into a pod or a node past it: listed, not judged.
-KUBE_CHANGES = ("create", "edit", "scale", "restart", "rollback", "delete", "evict", "cordon",
-                "uncordon", "drain", "suspend", "resume", "run_now")  # fmt: skip
-CHANGES = or_(
-    and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(KUBE_CHANGES)),
-    AuditRecord.action.in_(("infra_apply", "infra_protect")),
-)
+# UNGATED ones get into a pod or a node past the action pipeline: listed, not judged.
 SHELLS = ("debug_container", "shell", "node_shell")
 UNGATED = and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(SHELLS))
 # A page ends at whichever comes first, so each answer stays well under the relay's 1.5 MB.

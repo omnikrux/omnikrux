@@ -30,6 +30,7 @@ from omnikrux.monitoring.install.store import InstallStore
 from omnikrux.monitoring.install.tools import ToolsCheck
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.projects.store import GroupStore, ProjectStore
+from omnikrux.monitoring.quiet import QuietWindows
 from omnikrux.monitoring.sources.capability import CapabilityCache
 from omnikrux.monitoring.sources.connector import ConnectorRegistry, default_connectors
 from omnikrux.monitoring.sources.discovery import Discovery
@@ -147,6 +148,8 @@ class MonitoringServices:
     tool_state: ToolStateReader = field(init=False)
     incident_watch: IncidentWatch = field(init=False)
     check_runner: CheckRunner = field(init=False)
+    # Quiet maintenance windows from Calendar (M24).
+    quiet: QuietWindows = field(init=False)
     # The startup pass of `alert_sync.reconcile_all` (`start_alerts`), while it runs.
     startup_reconcile: asyncio.Task | None = field(default=None, init=False)
 
@@ -260,6 +263,9 @@ def build_services(
         checks=CheckStore(sessionmaker),
         hub=hub,
     )
+    services.quiet = QuietWindows(services)
+    sil = services.silences
+    sil.extra = services.quiet.silences
     services.notifier = Notifier(services)
     services.engine = AlertEngine(services, enabled=alert_engine)
     services.loki_ruler = LokiRuler(services)

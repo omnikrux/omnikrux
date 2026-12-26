@@ -150,13 +150,14 @@ describe("the rule form", () => {
     const threshold = screen.getByLabelText("Threshold");
     await user.clear(threshold);
     await user.type(threshold, "2");
+    await user.type(screen.getByLabelText("Instructions link"), "https://wiki.test/run");
     await user.keyboard(saveKeys);
     await waitFor(() => expect(posts(api)).toHaveLength(1));
     const sent = posts(api)[0].body as RuleIn;
     expect(sent).toEqual({
       name: "Errors high", scope: { kind: "project", id: "p1" }, source: { type: "prometheus", id: "s1" },
       expr: "sum by (route) (rate(errors_total[5m]))", condition: { of: "each", op: "above", threshold: 2, for: "5m", every: "1m" },
-      severity: "warning", message: "", contact_point_ids: [], engine: "omnikrux", channel: null,
+      severity: "warning", message: "", contact_point_ids: [], engine: "omnikrux", channel: null, instructions_url: "https://wiki.test/run",
     });
     await waitFor(() => expect(details().textContent).toBe("Errors high"));
     expect(app.current().tabs[0].view).toEqual({ page: "alerts", rule: "r1" });

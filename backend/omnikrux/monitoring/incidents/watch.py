@@ -20,6 +20,7 @@ from omnikrux.monitoring.alerts.api import read_overview, shown_state
 from omnikrux.monitoring.alerts.silences import matches
 from omnikrux.monitoring.checks.store import KEY as CHECK
 from omnikrux.monitoring.checks.store import SAID, clock, overdue
+from omnikrux.monitoring.incidents.instructions import instructions_for, with_instructions
 from omnikrux.monitoring.incidents.store import IncidentSettings, IncidentStore, line
 from omnikrux.monitoring.models import IncidentRow, now, utc
 
@@ -117,6 +118,7 @@ class IncidentWatch:
         states: dict[str, str | None] = {}
         self._paused = set()
         for key, check in (await self._services.checks.states()).items():
+            quiet = await self._services.quiet.for_check(at, check.name)
             # two keys: a site that is down and a certificate that ends soon are two incidents
             main, cert = f"{key}{DOWN}", f"{key}{ENDS}"
             if check.paused:
@@ -131,6 +133,10 @@ class IncidentWatch:
             states[cert] = (
                 "firing" if check.state == "cert_soon" else "ok" if check.state == "ok" else None
             )
+            if quiet is not None:  # a quiet window: still failing, but nobody is told
+                for k in (main, cert):
+                    if states[k] == "firing":
+                        states[k] = "silenced"
         for target in await alerts.targets():
             rule = rules.get(target.rule_id)
             if rule is None or target.leaving:
@@ -173,6 +179,8 @@ class IncidentWatch:
         for key, check in (await self._services.checks.states()).items():
             if check.paused or check.state not in ("failing", "cert_soon") or overdue(check, at):
                 continue  # overdue: nobody has looked lately, a stored answer is old
+            if await self._services.quiet.for_check(at, check.name) is not None:
+                continue  # a quiet window names it: no incident
             if key + (DOWN if check.state == "failing" else ENDS) in held:
                 continue
             if check.state == "failing":
@@ -279,6 +287,10 @@ class IncidentWatch:
 
     async def _silenced_by(self, target_id: str, at: datetime) -> list[str]:
         """Who made the silences that mute its firing series (names, never an address)."""
+        if target_id.startswith(CHECK):  # a check: the quiet window that names it
+            check = (await self._services.checks.states()).get(target_id.removesuffix(ENDS))
+            w = check and await self._services.quiet.for_check(at, check.name)
+            return [f"quiet window {w.title}"] if w else []
         active = await self._services.silences.active(at)
         series = [
             i for i in await self._services.alerts.instances(target_id) if i.state == "firing"
@@ -359,7 +371,9 @@ class IncidentWatch:
         was = {"step": row.step, "sending": 3, "tries": row.tries}
         body = {
             "app": "monitoring",
-            "title": f"Nobody has answered: {row.title}"[:200],
+            "title": with_instructions(
+                f"Nobody has answered: {row.title}", await instructions_for(self._services, row)
+            ),
             "when": at.isoformat(),
             "link": self._link(row),
             "level": "critical",
@@ -422,7 +436,7 @@ class IncidentWatch:
         title = f"For {name}: {title}"  # a channel message names who it is for
         body = {
             "app": "monitoring",
-            "title": title[:200],
+            "title": with_instructions(title, await instructions_for(self._services, row)),
             "link": self._link(row),
             "level": row.severity,
             "channels": [settings.channel_id],

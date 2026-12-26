@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
-import { createWindow, removeWindow, setReminder, updateWindow } from "../api/client";
+import { createWindow, quietNames, removeWindow, setReminder, updateWindow } from "../api/client";
 import { useReminder } from "../api/hooks";
 import { useReread } from "../api/reread";
 import { KIND_HINTS, KIND_NAMES, isFreeze, isFreezeWin } from "../api/kinds";
@@ -58,7 +58,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
       title: x?.title ?? "",
       start: mm ? local(mm.starts_at, zone) : ff ? ff.start_date : freeze ? day : `${day}T22:00`,
       end: mm ? local(mm.ends_at, zone) : ff ? ff.end_date : freeze ? addDays(day, 6) : `${day}T23:00`,
-      changeRef: mm?.change_ref ?? "", systems: mm?.systems ?? [], appliesTo: ff?.applies_to ?? "", exceptions: ff?.exceptions ?? "", notes: x?.notes ?? "", linked: mm?.linked_task_id ?? "",
+      changeRef: mm?.change_ref ?? "", systems: mm?.systems ?? [], appliesTo: ff?.applies_to ?? "", exceptions: ff?.exceptions ?? "", notes: x?.notes ?? "", linked: mm?.linked_task_id ?? "", quiet: !!mm?.quiet,
     };
   };
   const first = seed(w);
@@ -77,6 +77,19 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
   const [exceptions, setExceptions] = useState(first.exceptions);
   const [notes, setNotes] = useState(first.notes);
   const [linked, setLinked] = useState(first.linked);
+  const [quiet, setQuiet] = useState(first.quiet);
+  // Which of the typed names Monitoring knows: null while unknown (not asked yet, or Monitoring did not answer).
+  const [known, setKnown] = useState<{ allowed: boolean; known: string[]; asked: string } | null>(null);
+  const typed = systems.map(s => s.name.trim()).filter(Boolean).slice(0, 50);
+  const typedKey = typed.join("\n");
+  useEffect(() => {
+    if (freeze || !quiet || !typed.length) { setKnown(null); return; }
+    let live = true;
+    const t = setTimeout(() => { quietNames(typed).then(a => { if (live) setKnown({ ...a, asked: typedKey }); }, () => { if (live) setKnown(null); }); }, 400);
+    return () => { live = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freeze, quiet, typedKey]);
+  const found = (name: string) => known?.known.some(k => k.trim().toLowerCase() === name.trim().toLowerCase());
   // The saved version this form started from: the opened copy never moves, so a refresh behind typed text changes nothing here.
   const [version, setVersion] = useState(w?.version);
   const [refused, setRefused] = useState<unknown>(null);
@@ -85,7 +98,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
   const gone = isGone(refused);
   const load = (x: WindowOut) => {
     const v = seed(x);
-    setTitle(v.title); setStart(v.start); setEnd(v.end); setChangeRef(v.changeRef); setSystems(v.systems); setAppliesTo(v.appliesTo); setExceptions(v.exceptions); setNotes(v.notes); setLinked(v.linked);
+    setTitle(v.title); setStart(v.start); setEnd(v.end); setChangeRef(v.changeRef); setSystems(v.systems); setAppliesTo(v.appliesTo); setExceptions(v.exceptions); setNotes(v.notes); setLinked(v.linked); setQuiet(v.quiet);
     setVersion(x.version); setRefused(null);
   };
   const [error, setError] = useState<FormError | null>(null);
@@ -133,7 +146,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
     const body: WindowIn = freeze
       ? { kind, title: title.trim(), start_date: start, end_date: end, applies_to: appliesTo.trim() || null, exceptions: exceptions.trim() || null, notes }
       : { kind, title: title.trim(), starts_at: instant(start, m?.starts_at, zone), ends_at: instant(end, m?.ends_at, zone), change_ref: changeRef.trim() || null,
-          systems: systems.filter(s => s.name.trim()).map(s => ({ name: s.name.trim(), impact: s.impact.trim() })), linked_task_id: linked || null, notes };
+          systems: systems.filter(s => s.name.trim()).map(s => ({ name: s.name.trim(), impact: s.impact.trim() })), linked_task_id: linked || null, quiet, notes };
     return run(() => (w ? updateWindow(w.id, { ...body, version: v }) : createWindow(body)), true);
   };
   // An error about the title or a date shows right under that field, not at the foot of the panel.
@@ -173,6 +186,14 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
                 </div>
               ))}
               <button type="button" className={styles.btn} onClick={() => setSystems(x => [...x, { name: "", impact: "" }])}>Add system</button>
+            </div>
+            <div className={styles.field}>
+              <label><input type="checkbox" checked={quiet} onChange={e => setQuiet(e.target.checked)} /> Keep alerts quiet in Monitoring</label>
+              <span className={styles.hint}>Only the projects and checks named above are kept quiet, and only while the window runs. Alerts sent straight from Prometheus or Grafana are not quieted. Needs the Operator role in Monitoring.</span>
+              {quiet && known && !known.allowed && <span className={styles.hint} role="status">You do not have the Operator role in Monitoring, so this cannot be saved.</span>}
+              {quiet && known?.allowed && systems.filter(s => s.name.trim() && known.asked.split("\n").includes(s.name.trim())).map((s, i) => (
+                <span key={i} className={styles.hint} role="status">{s.name.trim()}: {found(s.name) ? "Found in Monitoring" : "Not found in Monitoring, nothing is kept quiet for it"}</span>
+              ))}
             </div>
             <div className={styles.field}>
               <label htmlFor="w-task">Linked task</label>

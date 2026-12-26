@@ -45,6 +45,16 @@ async def test_window_audit_has_no_notes(cal):
     assert all("SECRET" not in str(a) for a in mine) and mine[0]["kind"] == "maintenance"
 
 
+async def test_the_audit_says_whether_alerts_were_kept_quiet(cal):
+    made = (await post(cal, **QUIET)).json()
+    await cal.client.put(
+        f"/api/calendar/windows/{made['id']}",
+        json={**QUIET, "quiet": False, "version": made["version"]},
+    )
+    mine = [a for a in cal.hub.audits if a["action"].startswith("calendar_window_")]
+    assert [a["details"] for a in mine] == [{"quiet": True}, {"quiet": False}]
+
+
 async def test_freeze_audit_kind_is_freeze(cal):
     await post(
         cal, kind="code_freeze", title="Holiday", start_date="2026-12-21", end_date="2026-12-22"
@@ -93,3 +103,110 @@ async def test_maintenance_freeze_is_a_whole_day_kind_and_its_kind_is_fixed(cal)
         },
     )
     assert clash.status_code == 422
+
+
+QUIET = {**MAINT, "quiet": True, "systems": [{"name": "shop-db", "impact": "SECRET impact"}]}
+
+
+async def test_a_quiet_window_is_saved_when_monitoring_allows_it(cal):
+    made = await post(cal, **QUIET)
+    assert made.status_code == 200 and made.json()["quiet"] is True
+    assert cal.hub.quiet_asked == [["shop-db"]]
+    # the notes and impact text never leave: Monitoring gets names and times only
+    now = (await cal.client.get("/internal/windows")).json()["windows"]
+    assert now == []  # not running yet, and further than 10 minutes away
+    kept = await cal.client.put(
+        f"/api/calendar/windows/{made.json()['id']}",
+        json={**QUIET, "title": "Patch 2", "version": made.json()["version"]},
+    )
+    assert kept.status_code == 200 and len(cal.hub.quiet_asked) == 2
+
+
+async def test_a_person_without_monitoring_operator_cannot_save_a_quiet_window(cal):
+    cal.hub.quiet_allowed = False
+    refused = await post(cal, **QUIET)
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "quiet_needs_operator"
+    assert "Operator" in refused.json()["detail"]["message"]
+    assert (
+        await cal.client.get("/api/calendar/windows?from=2026-12-01&to=2026-12-31")
+    ).json() == []
+    # a window that is not quiet needs only the usual Calendar right
+    assert (await post(cal, **MAINT)).status_code == 200
+
+
+async def test_a_quiet_window_is_not_saved_when_monitoring_does_not_answer(cal):
+    cal.hub.quiet_down = True
+    down = await post(cal, **QUIET)
+    assert down.status_code == 503
+    assert down.json()["detail"]["message"].startswith("Monitoring did not answer")
+    assert (
+        await cal.client.get("/api/calendar/windows?from=2026-12-01&to=2026-12-31")
+    ).json() == []
+
+
+async def test_turning_quiet_off_needs_no_monitoring_right(cal):
+    made = (await post(cal, **QUIET)).json()
+    cal.hub.quiet_allowed = False
+    cal.hub.quiet_down = True
+    off = await cal.client.put(
+        f"/api/calendar/windows/{made['id']}",
+        json={**QUIET, "quiet": False, "version": made["version"]},
+    )
+    assert off.status_code == 200 and off.json()["quiet"] is False
+
+
+async def test_the_form_asks_which_names_monitoring_knows(cal):
+    cal.hub.quiet_known = ["shop-db"]
+    got = await cal.client.get("/api/calendar/windows/quiet?name=shop-db&name=shop%20database")
+    assert got.json() == {"allowed": True, "known": ["shop-db"]}
+
+
+async def test_quiet_rules(cal):
+    freeze = await post(
+        cal,
+        kind="code_freeze",
+        title="F",
+        start_date="2026-12-21",
+        end_date="2026-12-22",
+        quiet=True,
+    )
+    assert freeze.status_code == 422
+    assert (await post(cal, **{**QUIET, "systems": []})).status_code == 422
+    long = await post(cal, **{**QUIET, "ends_at": "2026-12-11T22:00:00Z"})  # over 7 days
+    assert long.status_code == 422
+
+
+async def test_monitoring_reads_the_windows_running_now_or_starting_soon(cal):
+    # the clock is 2026-12-02 10:00 UTC
+    running = {
+        **QUIET,
+        "title": "Running",
+        "starts_at": "2026-12-02T09:00:00Z",
+        "ends_at": "2026-12-02T11:00:00Z",
+    }
+    soon = {
+        **QUIET,
+        "title": "Soon",
+        "starts_at": "2026-12-02T10:05:00Z",
+        "ends_at": "2026-12-02T12:00:00Z",
+    }
+    later = {
+        **QUIET,
+        "title": "Later",
+        "starts_at": "2026-12-02T10:30:00Z",
+        "ends_at": "2026-12-02T12:00:00Z",
+    }
+    over = {
+        **QUIET,
+        "title": "Over",
+        "starts_at": "2026-12-02T07:00:00Z",
+        "ends_at": "2026-12-02T09:00:00Z",
+    }
+    loud = {**running, "title": "Loud", "quiet": False}
+    for body in (running, soon, later, over, loud):
+        assert (await post(cal, **body)).status_code == 200
+    got = (await cal.client.get("/internal/windows")).json()["windows"]
+    assert sorted(w["title"] for w in got) == ["Running", "Soon"]
+    assert set(got[0]) == {"id", "title", "starts_at", "ends_at", "names"}
+    assert "SECRET" not in str(got) and got[0]["names"] == ["shop-db"]

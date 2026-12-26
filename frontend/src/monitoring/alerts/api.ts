@@ -50,6 +50,8 @@ export interface RuleIn {
   contact_point_ids: string[];
   engine: Engine;
   channel: { receiver: string; labels: Record<string, string> } | null;
+  /** M24: a page that says what to do; empty or absent: none. */
+  instructions_url?: string | null;
 }
 
 export interface RuleSaveIn extends RuleIn {
@@ -132,6 +134,7 @@ export interface RuleOut {
   version: number;
   created_at: string;
   updated_at: string;
+  instructions_url?: string | null;
 }
 
 export interface AlertChangeOut {
@@ -176,6 +179,8 @@ export interface FiringOut {
   silenced: number;
   summary: string;
   where: string;
+  /** "Quiet: <window> until <time>" when a maintenance window in Calendar mutes it. */
+  quiet?: string | null;
 }
 
 export interface EngineOut {

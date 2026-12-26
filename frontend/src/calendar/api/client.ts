@@ -72,6 +72,7 @@ export const createKeyDate = (body: KeyDateIn) => postJson<KeyDateOut>(`${BASE}/
 export const updateKeyDate = (id: string, body: KeyDateIn) => putJson<KeyDateOut>(`${BASE}/key-dates/${enc(id)}`, body);
 export const removeKeyDate = (id: string) => deleteEmpty(`${BASE}/key-dates/${enc(id)}`);
 export const decideKeyDate = (id: string, task_id: string, answer: "kept" | "cancelled") => postJson<KeyDateOut>(`${BASE}/key-dates/${enc(id)}/decide`, { task_id, answer });
+export const quietNames = (names: string[]) => getJson<{ allowed: boolean; known: string[] }>(`${BASE}/windows/quiet?${names.map(n => `name=${enc(n)}`).join("&")}`);
 export const createWindow = (body: WindowIn) => postJson<WindowOut>(`${BASE}/windows`, body);
 export const updateWindow = (id: string, body: WindowIn) => putJson<WindowOut>(`${BASE}/windows/${enc(id)}`, body);
 export const removeWindow = (id: string) => deleteEmpty(`${BASE}/windows/${enc(id)}`);

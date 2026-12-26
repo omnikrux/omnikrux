@@ -13,6 +13,7 @@ import { clockTime } from "../alerts/page/words";
 import {
   useAddNote, useClose, useIncident, useSetSeverity, useTake, type IncidentDetail, type IncidentError, type Severity,
 } from "./api";
+import { ChangesBefore } from "./Before";
 import { EVENT_WORDS, NO_ROLE, SEVERITY_WORDS, stateWords, takeAction, timeWords } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "./Incidents.module.css";
@@ -87,6 +88,7 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
       {stale !== null && <p className={v.problem} role="status">Couldn't refresh the incident. Showing what was read {ago(new Date(stale).toISOString())}.</p>}
       {error && <p className={v.formError} role="alert">{error}</p>}
       {i.what && <p className={s.reason}>{i.what}</p>}
+      {i.instructions_url && <p className={s.reason}>What to do: <a className={s.link} href={i.instructions_url} target="_blank" rel="noreferrer">{i.instructions_url}</a></p>}
 
       <div className={s.section}>
         <h3 className={s.sectionTitle}>Who has it</h3>
@@ -142,6 +144,8 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
           </form>
         )}
       </div>
+
+      <ChangesBefore openedAt={i.opened_at} />
 
       {closing && (
         <DeleteReviewDialog title="Close this incident?" action="Close incident" busy={close.isPending} error={null} restoreFocusTo={closeButton}

@@ -410,6 +410,8 @@ class FakeHub:
     async def call(self, method, path, body=None):
         if self.down:
             raise HubUnreachable("ClientConnectionError")
+        if path == "/internal/relay/calendar/windows":
+            return {"windows": []}  # the quiet windows read is not a notice
         self.calls.append((method, path, body))
         return {"notice_id": len(self.calls), "results": []}
 

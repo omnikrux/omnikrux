@@ -26,6 +26,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
   const [often, setOften] = useState(JOB_EVERY.some((o) => o.m === first) ? String(first) : OWN);
   const [own, setOwn] = useState(String(first));
   const [grace, setGrace] = useState(String(check?.grace_minutes ?? 30));
+  const [guide, setGuide] = useState(check?.instructions_url ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const busy = add.isPending || change.isPending;
 
@@ -35,10 +36,11 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     const code = status.trim() === "" ? null : Number(status);
     if (!name.trim() || !url.trim()) return setProblem("Give it a name and an address.");
     if (!/^https?:\/\//i.test(url.trim())) return setProblem("The address starts with http:// or https://.");
+    if (guide.trim() && !/^https?:\/\//i.test(guide.trim())) return setProblem("The instructions link starts with http:// or https://.");
     if (!Number.isInteger(certDays) || certDays < 0 || certDays > 90) return setProblem("Warn about the certificate 0 to 90 days before it ends.");
     if (code !== null && (!Number.isInteger(code) || code < 100 || code > 599)) return setProblem("The answer code is a number from 100 to 599.");
     setProblem(null);
-    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused };
+    const body: CheckInput = { kind: "web", name: name.trim(), url: url.trim(), every_minutes: every, expect_status: code, expect_text: text.trim() || null, cert_days: certDays, severity, paused, instructions_url: guide.trim() || null };
     const opts = { onSuccess: () => done(), onError: (e: Error) => setProblem(e.message) };
     if (check) change.mutate({ id: check.id, body }, opts); else add.mutate(body, opts);
   };
@@ -47,16 +49,24 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     const minutes = often === OWN ? Number(own) : Number(often);
     const wait = Number(grace);
     if (!name.trim()) return setProblem("Give it a name.");
+    if (guide.trim() && !/^https?:\/\//i.test(guide.trim())) return setProblem("The instructions link starts with http:// or https://.");
     if (!Number.isInteger(minutes) || minutes < 5 || minutes > 50400) return setProblem("A job runs every 5 minutes to 5 weeks.");
     if (!Number.isInteger(wait) || wait < 1 || wait > 1440) return setProblem("Wait 1 minute to 24 hours before telling.");
     setProblem(null);
-    const body: CheckInput = { kind: "job", name: name.trim(), every_minutes: minutes, grace_minutes: wait, severity, paused };
+    const body: CheckInput = { kind: "job", name: name.trim(), every_minutes: minutes, grace_minutes: wait, severity, paused, instructions_url: guide.trim() || null };
     const onError = (e: Error) => setProblem(e.message);
     if (check) change.mutate({ id: check.id, body }, { onSuccess: () => done(), onError });
     else add.mutate(body, { onSuccess: (made) => done(made.ping_url ?? undefined, made.name), onError });
   };
 
   const title = `${check ? "Change" : "Add"} ${job ? "job" : "website"}`;
+
+  const instructionsField = (
+    <label className={v.field}>
+      <span className={v.label}>Instructions link (optional)</span>
+      <input className={v.input} type="url" maxLength={500} placeholder="https://wiki.example.com/runbooks/site-down" value={guide} onChange={(e) => setGuide(e.target.value)} />
+    </label>
+  );
 
   return (
     <form className={v.form} aria-label={title} onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
@@ -91,6 +101,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
               <option value="warning">Warning</option>
             </select>
           </label>
+          {instructionsField}
           <label className={s.check}>
             <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
             <span>Paused</span>
@@ -128,6 +139,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
             <option value="warning">Warning</option>
           </select>
         </label>
+        {instructionsField}
         <label className={s.check}>
           <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
           <span>Paused</span>

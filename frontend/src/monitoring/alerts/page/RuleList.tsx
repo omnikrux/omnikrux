@@ -124,13 +124,13 @@ export function RuleList({ rows: all, activeKey, onPick, onEnter, rowRef, detail
             aria-controls={selected ? detailsId : undefined}
             tabIndex={row.key === tabKey ? 0 : -1}
             className={s.row} data-grouped={row.key.startsWith("rule:") || undefined}
-            aria-label={[row.label, row.say ?? row.right, row.group ? `in ${row.group}` : null, row.silenced ? "silenced" : null].filter(Boolean).join(", ")}
+            aria-label={[row.label, row.say ?? row.right, row.group ? `in ${row.group}` : null, row.silenced ? (row.quiet ?? "silenced") : null].filter(Boolean).join(", ")}
             data-rule-row={row.ruleId}
             onClick={() => onPick(row.key, "click")}
           >
             {row.dot && <span className={s.dot} data-tone={row.tone} aria-hidden="true" />}
             <span className={s.rowName}>{row.label}</span>
-            {row.silenced && <span className={s.rowTag} aria-hidden="true">Silenced</span>}
+            {row.silenced && <span className={s.rowTag} title={row.quiet} aria-hidden="true">{row.quiet ? "Quiet" : "Silenced"}</span>}
             <span className={s.rowRight} data-tone={row.tone}>{row.right}</span>
           </div>
         );

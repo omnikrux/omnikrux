@@ -9,15 +9,20 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.calendar.audit import run_audited
 from omnikrux.calendar.models import Reminder, Window, utc
 from omnikrux.calendar.reminders import recompute
 from omnikrux.calendar.status import iso
 from omnikrux.calendar.web import Session, fail, new_id
+from omnikrux.security.identity import identity_of
 from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter()
+internal = APIRouter(prefix="/internal")
 BAD_RANGE = "The end must be after the start."
+QUIET_DAYS = 7
+QUIET_AHEAD = timedelta(minutes=10)  # Monitoring reads a window a little before it starts
 
 
 class System(BaseModel):
@@ -37,6 +42,7 @@ class WindowIn(BaseModel):
     applies_to: str | None = Field(default=None, max_length=300)
     exceptions: str | None = Field(default=None, max_length=300)
     linked_task_id: str | None = Field(default=None, max_length=40)
+    quiet: bool = False
     notes: str = Field(default="", max_length=20_000)
     version: str | None = None
 
@@ -56,6 +62,13 @@ class WindowIn(BaseModel):
         )
         if None in needed:
             raise ValueError("a start and an end are needed")
+        if self.quiet:
+            if self.kind != "maintenance":
+                raise ValueError("only a maintenance window can keep things quiet")
+            if not self.systems:
+                raise ValueError("name at least one system to keep quiet")
+            if self.ends_at - self.starts_at > timedelta(days=QUIET_DAYS):
+                raise ValueError(f"a quiet window lasts at most {QUIET_DAYS} days")
         return self
 
 
@@ -84,6 +97,7 @@ def _window_values(w: Window) -> dict:
         "change_ref": w.change_ref,
         "systems": w.systems,
         "linked_task_id": w.linked_task_id,
+        "quiet": w.quiet,
     }
 
 
@@ -94,6 +108,7 @@ def fill(w: Window, body: WindowIn) -> None:
             raise fail(422, "bad_range", BAD_RANGE)
         w.starts_at, w.ends_at = starts, ends
         w.change_ref, w.linked_task_id = body.change_ref, body.linked_task_id
+        w.quiet = body.quiet
         w.systems = [s.model_dump() for s in body.systems]
     else:
         if body.end_date < body.start_date:
@@ -145,8 +160,83 @@ async def list_windows(
     return [window_out(w) for w in rows]
 
 
+async def monitoring_says(request: Request, names: list[str]) -> dict:
+    """Whether the person asking may keep things quiet in Monitoring (Operator there), and which
+    of `names` Monitoring knows. Nothing is kept quiet on a guess: no answer is a 503."""
+    hub = getattr(request.app.state, "hub", None)
+    down = fail(503, "monitoring_unreachable", "Monitoring did not answer, so nothing was saved.")
+    if hub is None:
+        raise down
+    try:
+        body = await hub.call(
+            "POST",
+            "/internal/relay/monitoring/quiet",
+            {"names": names[:50]},
+            person=identity_of(request),
+        )
+    except (HubUnreachable, HubAnswered):
+        raise down from None
+    if not isinstance(body, dict) or not isinstance(body.get("known"), list):
+        raise down
+    return {"allowed": body.get("allowed") is True, "known": body["known"]}
+
+
+async def may_quiet(request: Request, body: WindowIn) -> None:
+    if not body.quiet:
+        return
+    said = await monitoring_says(request, [s.name for s in body.systems])
+    if not said["allowed"]:
+        raise fail(
+            403,
+            "quiet_needs_operator",
+            "Keeping alerts quiet needs the Operator role in Monitoring. Ask someone who has it.",
+        )
+
+
+@router.get("/windows/quiet")
+async def quiet_names(request: Request, name: Annotated[list[str], Query(max_length=50)]) -> dict:
+    """For the form: which of the typed names Monitoring knows, and may this person quiet them."""
+    return await monitoring_says(request, name)
+
+
+@internal.get("/windows")
+async def quiet_now(request: Request) -> dict:
+    """Quiet maintenance windows running now or starting soon, for Monitoring (hub relay, read
+    only). Names and times only: no notes, no impact text."""
+    now = request.app.state.clock().astimezone(UTC)
+    async with request.app.state.sessionmaker() as session:
+        rows = (
+            await session.scalars(
+                select(Window).where(
+                    Window.kind == "maintenance",
+                    Window.quiet.is_(True),
+                    Window.starts_at <= now + QUIET_AHEAD,
+                    Window.ends_at > now,
+                )
+            )
+        ).all()
+    return {
+        "windows": [
+            {
+                "id": w.id,
+                "title": w.title,
+                "starts_at": iso(utc(w.starts_at)),
+                "ends_at": iso(utc(w.ends_at)),
+                "names": [s["name"] for s in w.systems],
+            }
+            for w in rows
+        ]
+    }
+
+
+def quiet_detail(w: Window) -> dict | None:
+    """Whether alerts are kept quiet in Monitoring: a yes or no, so the log shows who hid them."""
+    return {"quiet": w.quiet} if w.kind == "maintenance" else None
+
+
 @router.post("/windows")
 async def create_window(body: WindowIn, request: Request, session: Session) -> dict:
+    await may_quiet(request, body)
     w = Window(id=new_id("w"))
     fill(w, body)
 
@@ -156,7 +246,7 @@ async def create_window(body: WindowIn, request: Request, session: Session) -> d
         return window_out(w)
 
     return await run_audited(
-        request, session, "calendar_window_add", audit_kind(w), w.title, None, work
+        request, session, "calendar_window_add", audit_kind(w), w.title, quiet_detail(w), work
     )
 
 
@@ -167,6 +257,7 @@ async def change_window(window_id: str, body: WindowIn, request: Request, sessio
         if body.kind != w.kind:
             raise fail(422, "kind_fixed", "A window's kind can't change; make a new one.")
         check(body.version, window_out(w)["version"])
+        await may_quiet(request, body)
         fill(w, body)
 
         async def work() -> dict:
@@ -175,7 +266,13 @@ async def change_window(window_id: str, body: WindowIn, request: Request, sessio
             return window_out(w)
 
         return await run_audited(
-            request, session, "calendar_window_change", audit_kind(w), w.title, None, work
+            request,
+            session,
+            "calendar_window_change",
+            audit_kind(w),
+            w.title,
+            quiet_detail(w),
+            work,
         )
 
 

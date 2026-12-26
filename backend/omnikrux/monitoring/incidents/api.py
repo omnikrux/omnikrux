@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.audit import begin_change, finish_change
+from omnikrux.monitoring.incidents.instructions import instructions_for
 from omnikrux.monitoring.incidents.store import (
     Event,
     Incident,
@@ -33,6 +34,7 @@ class IncidentPage(BaseModel):
 
 class IncidentDetail(Incident):
     events: list[Event]
+    instructions_url: str | None = None
 
 
 class _In(BaseModel):
@@ -86,7 +88,11 @@ async def _found(request: Request, id: str) -> IncidentRow:
 async def _detail(request: Request, id: str) -> IncidentDetail:
     row = await _found(request, id)
     events = [event_out(e) for e in await _store(request).events(id)]
-    return IncidentDetail(**incident_out(row).model_dump(), events=events)
+    return IncidentDetail(
+        **incident_out(row).model_dump(),
+        events=events,
+        instructions_url=await instructions_for(request.app.state.monitoring, row),
+    )
 
 
 async def _audited(request: Request, action, row_title: str, details: dict, change) -> bool:

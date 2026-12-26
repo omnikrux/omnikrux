@@ -62,6 +62,7 @@ beforeEach(() => {
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
+    if (url.startsWith("/api/calendar/windows/quiet")) return answer({ allowed: true, known: ["Shop"] });
     if (url.startsWith("/api/calendar/windows")) return answer(windows);
     if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: null, national_days: null });
     if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
@@ -331,6 +332,24 @@ describe("On call", () => {
     typeDate(panel.getByLabelText("Starts"), "2026-12-11T09:00");
     expect((panel.getByLabelText("Ends") as HTMLInputElement).value).toContain("11 Dec");
     expect((panel.getByLabelText("Ends") as HTMLInputElement).value).toContain("11:30");
+  });
+
+  it("keeps alerts quiet only for names Monitoring knows, and says so for the rest", async () => {
+    const user = await open();
+    await user.click(await screen.findByRole("button", { name: "Add freeze or window" }));
+    await user.click(screen.getByRole("button", { name: "Maintenance window" }));
+    const panel = within(await screen.findByRole("dialog", { name: /new maintenance window/ }));
+    await user.type(panel.getByLabelText("Title"), "Database upgrade");
+    await user.click(panel.getByRole("button", { name: "Add system" }));
+    await user.type(panel.getByLabelText("System 1 name"), "shop-db");
+    await user.click(panel.getByRole("checkbox", { name: /Keep alerts quiet in Monitoring/ }));
+    expect(panel.getByText(/not quieted/)).toBeTruthy();
+    expect(await panel.findByText("shop-db: Not found in Monitoring, nothing is kept quiet for it")).toBeTruthy();
+    await user.clear(panel.getByLabelText("System 1 name"));
+    await user.type(panel.getByLabelText("System 1 name"), "Shop");
+    expect(await panel.findByText("Shop: Found in Monitoring")).toBeTruthy();
+    await user.click(panel.getByRole("button", { name: "Save maintenance window" }));
+    await waitFor(() => expect(posted("/api/calendar/windows")).toMatchObject({ quiet: true }));
   });
 });
 

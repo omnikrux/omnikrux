@@ -36,8 +36,8 @@ const SOURCE_WORDS: Record<SourceType, string> = { prometheus: "Prometheus-compa
 const QUERYABLE: readonly SourceType[] = ["prometheus", "loki"];
 
 /** The fields a refusal can name, and where its words go. */
-type Field = "name" | "query" | "threshold" | "for" | "message" | "contact_point_ids" | "channel" | "source" | "scope";
-const FIELDS: readonly Field[] = ["name", "query", "threshold", "for", "message", "contact_point_ids", "channel", "source", "scope"];
+type Field = "name" | "query" | "threshold" | "for" | "message" | "contact_point_ids" | "channel" | "source" | "scope" | "instructions_url";
+const FIELDS: readonly Field[] = ["name", "query", "threshold", "for", "message", "contact_point_ids", "channel", "source", "scope", "instructions_url"];
 
 type Owner = { kind: ScopeKind; id: string };
 type SourcePick = { type: SourceType; id: string | null };
@@ -90,7 +90,7 @@ function draftOf(rule: RuleOut | undefined, owner: Owner | null, projects: reado
       cond: { ...rule.condition, every: rule.condition.every as SentenceValue["every"] },
       details: {
         name: rule.name, severity: rule.severity, message: rule.message, notify: rule.contact_points.map((c) => c.id),
-        engine: rule.engine, channel: rule.channel,
+        engine: rule.engine, channel: rule.channel, instructions: rule.instructions_url ?? "",
       },
     };
   }
@@ -99,7 +99,7 @@ function draftOf(rule: RuleOut | undefined, owner: Owner | null, projects: reado
     source: prefill?.source ?? defaultSource(owner, projects),
     expr: prefill?.expr ?? "",
     cond: prefill?.cond ?? { of: "each", op: "above", threshold: 0, for: "5m", every: "1m" },
-    details: { name: prefill?.name ?? "", severity: "warning", message: prefill?.message ?? "", notify: [], engine: "omnikrux", channel: null },
+    details: { name: prefill?.name ?? "", severity: "warning", message: prefill?.message ?? "", notify: [], engine: "omnikrux", channel: null, instructions: "" },
   };
 }
 
@@ -119,6 +119,7 @@ function ruleIn(d: Draft, owner: Owner, source: SourcePick, installed: Installed
     name: d.details.name, scope: owner, source, expr: d.expr,
     condition: { ...d.cond }, severity: d.details.severity, message: d.details.message,
     contact_point_ids: contacts, engine: d.details.engine, channel: channel ? d.details.channel : null,
+    instructions_url: d.details.instructions?.trim() || null,
   };
 }
 
@@ -246,6 +247,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
   const thresholdRef = useRef<HTMLInputElement>(null);
   const forRef = useRef<HTMLSelectElement>(null);
   const messageRef = useRef<HTMLInputElement>(null);
+  const instructionsRef = useRef<HTMLInputElement>(null);
   const notifyRef = useRef<HTMLInputElement>(null);
   const channelRef = useRef<HTMLSelectElement>(null);
   const sourceRef = useRef<HTMLSelectElement>(null);
@@ -266,7 +268,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
     if (focusField === null) return;
     const target = {
       name: nameRef, query: queryRef, threshold: thresholdRef, for: forRef, message: messageRef, contact_point_ids: notifyRef,
-      channel: channelRef, source: sourceRef, scope: ownerRef, stale: staleRef,
+      channel: channelRef, source: sourceRef, scope: ownerRef, stale: staleRef, instructions_url: instructionsRef,
     }[focusField].current;
     setFocusField(null);
     (target ?? saveRef.current)?.focus();
@@ -497,10 +499,10 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
       <p className={s.sectionLabel}>Details</p>
       <RuleDetailsFields value={draft.details} contactPoints={contactPoints.data ?? []} channels={channels.data ?? null}
         notifyNote={contactPoints.isError ? failure(contactPoints.error, "try again") : contactPoints.data === undefined ? "Loading…" : null}
-        onChange={(details) => { clearError("name", "message", "contact_point_ids", "channel"); edit({ details }); }}
+        onChange={(details) => { clearError("name", "message", "contact_point_ids", "channel", "instructions_url"); edit({ details }); }}
         onAddContactPoint={onOpenContactPoints ? () => requestClose(onOpenContactPoints) : undefined}
-        errors={{ name: err("name"), message: err("message"), contact_point_ids: err("contact_point_ids"), channel: err("channel") }}
-        refs={{ name: nameRef, message: messageRef, notify: notifyRef, channel: channelRef }} installed={installed} of={draft.cond.of} />
+        errors={{ name: err("name"), message: err("message"), contact_point_ids: err("contact_point_ids"), channel: err("channel"), instructions_url: err("instructions_url") }}
+        refs={{ name: nameRef, message: messageRef, instructions: instructionsRef, notify: notifyRef, channel: channelRef }} installed={installed} of={draft.cond.of} />
 
       <WhereItRuns engine={draft.details.engine} capabilities={capabilities.data ?? []} waiting={capsWaiting}
         onChange={(engine) => edit({ details: { ...draft.details, engine } })} />

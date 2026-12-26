@@ -117,6 +117,7 @@ def _forward_headers(
             "assistant",
             "secops",
             "email",
+            "calendar",  # M24: asks Monitoring, through the relay, what this person may quiet
         ):
             # Kubernetes checks its port-forwards' callers; Compliance names who runs a scan;
             # the Assistant hands it back to reach other apps for this caller (`/internal/assistant`).

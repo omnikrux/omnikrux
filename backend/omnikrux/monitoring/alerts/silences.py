@@ -15,7 +15,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -326,6 +326,8 @@ class SilenceStore:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
         self._sessionmaker = sessionmaker
         self._cached: tuple[float, list[Silence]] | None = None
+        # More silences made elsewhere (quiet maintenance windows), not stored
+        self.extra: Callable[[datetime], Awaitable[list[Silence]]] | None = None
 
     async def _all(self) -> list[Silence]:
         """Every silence; one read serves the checks of the next second (one per check would
@@ -361,7 +363,8 @@ class SilenceStore:
     async def active(self, now: datetime) -> list[Silence]:
         """The silences muting at `now`."""
         moment = _aware(now)
-        return [s for s in await self._all() if s.active_at(moment)]
+        found = [s for s in await self._all() if s.active_at(moment)]
+        return found + await self.extra(moment) if self.extra else found
 
     async def create(
         self,
