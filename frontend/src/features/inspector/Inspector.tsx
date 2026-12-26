@@ -1,5 +1,5 @@
 import { GhostNote } from "../territories/ghost";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useOperatorDenied } from "../actions/access";
 import { ClusterLock, ProductionChip } from "../actions/ClusterLock";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -157,6 +157,19 @@ function useWorkloadLogs(
   return { button, line, open };
 }
 
+const CompareDialog = lazy(() => import("./CompareDialog"));
+
+/** "Compare with…": this object beside another of its kind. */
+function Compare({ row, kindKey, provider }: { row: ResourceRow; kindKey: string; provider: Provider }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={s.btn} onClick={() => setOpen(true)}>Compare with…</button>
+      {open && <Suspense fallback={null}><CompareDialog row={row} kindKey={kindKey} provider={provider} onClose={() => setOpen(false)} /></Suspense>}
+    </>
+  );
+}
+
 const NO_VERBS: readonly string[] = [];
 
 export type WorkloadLogs = (row: ResourceRow, selector: string, opts?: { focus?: boolean }) => void;
@@ -207,6 +220,7 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
       <button type="button" className={s.btn} disabled={!onOpenShell || shellDenied !== null} title={shellDenied ?? undefined} onClick={() => onOpenShell?.(row)}>
         Shell<span className={`${k.k} ${s.k}`} aria-hidden="true">{capsOf("shell")[0]}</span>
       </button>
+      <Compare row={row} kindKey="pods" provider={provider} />
       {change.buttons}
     </>
   );
@@ -216,6 +230,8 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
         <>
           <DescribeView
             data={d}
+            clusterId={row.cluster_id}
+            onEvents={() => setTab("Events")}
             onLink={onLink}
             onNodeShell={onNodeShell && ((node) => onNodeShell(row, node))}
             onOwnerLogs={onOwnerLogs && ((owner) => onOwnerLogs(row, owner))}
@@ -276,6 +292,7 @@ function ResourceInspector({ row, provider, kindKey, verbs = NO_VERBS, intent, o
       tools={
         <>
           {logs.button}
+          <Compare row={row} kindKey={kindKey} provider={provider} />
           {change.buttons}
         </>
       }

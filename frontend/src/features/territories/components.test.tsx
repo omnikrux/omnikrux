@@ -528,7 +528,7 @@ describe("kinds in the table", () => {
   });
 
   it("pod status keeps room for its label and container bullets", () => {
-    expect(gridTemplate(PODS.columns)).toContain("minmax(180px, 1fr)");
+    expect(gridTemplate(PODS.columns)).toContain("minmax(180px, 2fr)");
     expect(minTableWidth(PODS.columns)).toBe(1176);
   });
 

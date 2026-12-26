@@ -49,7 +49,7 @@ export function gridTemplate(columns: readonly ColumnSpec[], titleKey: string = 
       if (fixed !== undefined) return `${fixed}px`;
       if (c.key === titleKey) return "minmax(200px, 2fr)";
       if (c.key === "name") return "1fr";
-      if (podColumns && c.key === "status") return "minmax(180px, 1fr)";
+      if (podColumns && c.key === "status") return "minmax(180px, 2fr)"; // room for the cause
       return c.width === "s" ? `${shortWidth(c)}px` : c.width === "l" ? "2fr" : "1fr";
     })
     .join(" ");
@@ -134,10 +134,12 @@ export function Cell({
         ? row.columns.containers : null;
       // A Normal event is routine: plain muted text, no green dot among the warnings.
       if (row.kind === "Event" && label === "Normal") return <span role="gridcell" className={`${s.cell} ${s.dim}`}>Normal</span>;
+      const cause = podStatus ? textColumn(row, "cause") : null;
+      const why = cause || (podStatus && label === "Pending" ? textColumn(row, "status_reason") : null);
       return (
-        <span role="gridcell" className={`${s.cell} ${s.status}`} title={podStatus ? detail : undefined}>
+        <span role="gridcell" className={`${s.cell} ${s.status}`} title={podStatus ? textColumn(row, "cause_text") || detail : undefined}>
           {containers && <ContainerBullets containers={containers} />}
-          <Status label={podStatus && label === "Pending" && typeof row.columns.status_reason === "string" ? `Pending: ${row.columns.status_reason}` : label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
+          <Status label={why ? `${label ?? "Unknown"}: ${why}` : label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
         </span>
       );
     }

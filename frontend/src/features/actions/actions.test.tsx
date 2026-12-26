@@ -637,7 +637,7 @@ describe("changes from the details", () => {
     );
     // Each button's own words, without its keycap; a schedulable node offers Cordon only.
     const names = within(tools()).getAllByRole("button").map((b) => b.childNodes[0].textContent);
-    expect(names).toEqual(["Edit", "Cordon", "Drain", "Node shell", "Delete"]);
+    expect(names).toEqual(["Compare with…", "Edit", "Cordon", "Drain", "Node shell", "Delete"]);
   });
 
   it("only the cordon or uncordon that applies is offered", () => {

@@ -26,6 +26,12 @@
   color: var(--ink-2);
 }
 
+/* Two objects' names, which a narrow window keeps: they are what tells the sides apart. */
+.named span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .view {
   max-height: min(46vh, 420px);
   overflow: auto;
@@ -52,7 +58,7 @@
 }
 
 @media (max-width: 640px) {
-  .heads {
+  .heads:not(.named) {
     display: none;
   }
 }
