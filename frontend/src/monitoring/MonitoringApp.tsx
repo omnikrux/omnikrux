@@ -117,6 +117,7 @@ export function lazyPage(load: () => Promise<{ default: ComponentType<Monitoring
 }
 const ExplorePage = lazyPage(() => import("./explore/ExplorePage"));
 const AlertsPage = lazyPage(() => import("./alerts/page/AlertsPage"));
+const ServersPage = lazyPage(() => import("./servers/ServersPage"));
 const ToolsPage = lazyPage(() => import("./install/ToolsPage"));
 const ImportPage = lazyPage(() => import("./transfer/ImportPage"));
 
@@ -133,6 +134,7 @@ const PAGES: Record<Page, ComponentType<MonitoringPageProps>> = {
   newGroup: GroupForm,
   explore: ExplorePage,
   alerts: AlertsPage,
+  servers: ServersPage,
   dashboard: DashboardPage,
   tools: ToolsPage,
   import: ImportPage,
@@ -149,7 +151,7 @@ function recordOpened(view: MonitoringView) {
  * project, source, query and time; the Alerts tab and the selected rule).
  */
 function samePageAndItem(a: MonitoringView, b: MonitoringView): boolean {
-  return a.page === b.page && (a.page === "explore" || a.page === "alerts" || ("id" in a && "id" in b && a.id === b.id));
+  return a.page === b.page && (a.page === "explore" || a.page === "alerts" || a.page === "servers" || ("id" in a && "id" in b && a.id === b.id));
 }
 
 /** The key a project, group, source or dashboard view's last known name is kept under; null for other pages. */

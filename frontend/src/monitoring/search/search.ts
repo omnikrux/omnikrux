@@ -34,7 +34,7 @@ function dashboardEntry(d: TreeDashboard, owner: string): SearchEntry {
 
 /** Monitoring's own pages, found by name too. */
 const PAGES: SearchEntry[] = (
-  [["home", "Home"], ["explore", "Explore"], ["alerts", "Alerts"], ["sources", "Sources"], ["import", "Import"]] as const
+  [["home", "Home"], ["explore", "Explore"], ["alerts", "Alerts"], ["servers", "Servers"], ["sources", "Sources"], ["import", "Import"]] as const
 ).map(([page, name]) => ({ kind: "page", id: page, name, subtitle: "Page", view: { page } }));
 
 /**

@@ -8,6 +8,7 @@ export type MonitoringView =
   | ExploreView
   | AlertsView
   | { page: "sources" }
+  | ServersView
   | { page: "source"; id: string }
   | { page: "setup"; clusterId?: string }
   | { page: "tools"; clusterId: string }
@@ -32,6 +33,13 @@ export interface DashboardView {
   panel?: string;
   /** Open edit mode on that panel's Alert tab; the page acts on it and replaces the view without it. */
   editAlert?: true;
+}
+
+/** Servers: the list, one server of ours, or the add flow. */
+export interface ServersView {
+  page: "servers";
+  server?: string;
+  add?: true;
 }
 
 /** Alerts, its tab and the rule shown beside the list. */
@@ -112,6 +120,7 @@ export function sameMonitoringView(a: MonitoringView, b: MonitoringView): boolea
   if (a.page === "dashboard" && b.page === "dashboard") return a.id === b.id && (a.tab ?? "dashboard") === (b.tab ?? "dashboard");
   if ("id" in a && "id" in b) return a.id === b.id;
   if (a.page === "explore" && b.page === "explore") return a.project === b.project;
+  if (a.page === "servers" && b.page === "servers") return a.server === b.server && a.add === b.add;
   if (a.page === "setup" || a.page === "tools") return a.clusterId === (b as typeof a).clusterId;
   // Alerts: the tab and the selected rule are view state, not another place.
   return true;
@@ -294,6 +303,8 @@ function parseView(x: unknown): MonitoringView | null {
       return parseExplore(x);
     case "alerts":
       return parseAlerts(x);
+    case "servers":
+      return { page: "servers", ...(validId(x.server) ? { server: x.server } : {}), ...(x.add === true ? { add: true as const } : {}) };
     case "home": case "sources": case "newGroup":
       return { page: x.page };
     case "source": case "project": case "group":
@@ -369,6 +380,7 @@ export function monitoringTabLabel(view: MonitoringView, names: MonitoringNames)
     case "explore": return "Explore";
     case "alerts": return "Alerts";
     case "sources": return "Sources";
+    case "servers": return "Servers";
     case "project": return names.project?.(view.id) ?? "Project";
     case "group": return names.group?.(view.id) ?? "Group";
     case "source": return names.source?.(view.id) ?? "Source";
