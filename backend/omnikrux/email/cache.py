@@ -10,7 +10,9 @@ from omnikrux.email.models import (
     FolderRow,
     HeaderRow,
     InviteAnswerRow,
+    InviteFactRow,
     JobRow,
+    SenderRow,
     SignatureRow,
     SyncRow,
 )
@@ -238,7 +240,16 @@ async def settle_sent(
             await session.delete(row)
 
 
-PER_ACCOUNT = (HeaderRow, FolderRow, SyncRow, JobRow, SignatureRow, InviteAnswerRow)
+PER_ACCOUNT = (
+    HeaderRow,
+    FolderRow,
+    SyncRow,
+    JobRow,
+    SignatureRow,
+    InviteAnswerRow,
+    InviteFactRow,
+    SenderRow,
+)
 
 
 async def account_ids(session: AsyncSession) -> set[str]:

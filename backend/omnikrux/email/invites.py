@@ -2,14 +2,17 @@
 
 import logging
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import format_datetime, make_msgid
 from typing import Literal, TypedDict
 
 from icalendar import Calendar, Event, vCalAddress, vText
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
 
 from omnikrux.appkit import HubAnswered, HubClient, HubUnreachable
+from omnikrux.email.models import HeaderRow, InviteFactRow
 from omnikrux.mailsend import send_mail
 from omnikrux.security.identity import Identity
 
@@ -36,6 +39,7 @@ class Invite(TypedDict):
     attendee_addr: str  # the address the invitation named, which may be an alias of the account
     answer: str | None
     cancelled: bool
+    sequence: int
 
 
 def calendar_bytes(message: EmailMessage) -> bytes | None:
@@ -115,6 +119,7 @@ def read_invite(message: EmailMessage, own_addr: str) -> Invite | None:
             "attendee_addr": address_of(mine) if mine is not None else own_addr,
             "answer": BACK.get(answered),
             "cancelled": request_event(ics, ("CANCEL",)) is not None,
+            "sequence": int(str(event.get("SEQUENCE", 0))),
         }
     except (AttributeError, ValueError, TypeError, KeyError):
         return None
@@ -237,3 +242,112 @@ async def add_to_calendar(
     if outcome == "ok":
         return {"state": "added", "name": got["calendar_name"]}
     return {"state": outcome, "name": None}
+
+
+# --- Facts for Today: what the person has not answered yet -----------------------------------
+
+UNREADABLE = datetime(1970, 1, 1)
+FACT_DAYS = 30
+FACTS_PER_ROUND = 20
+
+
+def _utc_naive(text: str) -> tuple[datetime, bool]:
+    """(UTC time without a zone, all day) from an invitation's start or end text; a time with no
+    zone is read as UTC. shortcut: a floating time is off by the zone, upgrade if Today needs it."""
+    moment_ = datetime.fromisoformat(text)
+    if "T" not in text:
+        return moment_, True
+    return (moment_.astimezone(UTC).replace(tzinfo=None) if moment_.tzinfo else moment_), False
+
+
+def fact_row(account_id: str, message_id: str, invite: Invite | None) -> InviteFactRow:
+    if invite is None or not invite["uid"]:
+        return InviteFactRow(
+            account_id=account_id,
+            message_id=message_id,
+            uid="",
+            sequence=0,
+            start=UNREADABLE,
+            end=UNREADABLE,
+            all_day=False,
+            cancelled=False,
+            answered=False,
+        )
+    start, all_day = _utc_naive(invite["start"])
+    return InviteFactRow(
+        account_id=account_id,
+        message_id=message_id,
+        uid=invite["uid"][:500],
+        sequence=invite["sequence"],
+        start=start,
+        end=_utc_naive(invite["end"])[0],
+        all_day=all_day,
+        cancelled=invite["cancelled"],
+        answered=invite["answer"] is not None,
+    )
+
+
+async def save_facts(sessionmaker, account_id: str, pairs: list[tuple[str, Invite | None]]):
+    if not pairs:
+        return
+    rows = []
+    for message_id, invite in pairs:
+        try:
+            rows.append(fact_row(account_id, message_id, invite))
+        except (ValueError, TypeError):  # a time that is not one: never read again
+            rows.append(fact_row(account_id, message_id, None))
+    async with sessionmaker() as session, session.begin():
+        for row in rows:  # an upsert: two readers of one mail may race
+            values = {c.name: getattr(row, c.name) for c in InviteFactRow.__table__.columns}
+            await session.execute(
+                insert(InviteFactRow)
+                .values(values)
+                .on_conflict_do_update(index_elements=["account_id", "message_id"], set_=values)
+            )
+
+
+async def read_missing_facts(
+    sessionmaker, now: datetime, provider, account_id: str, own_addr: str
+) -> None:
+    """A small step of the sync: the inbox invitations of the last 30 days that have no facts
+    yet, at most FACTS_PER_ROUND. A mail that cannot be read is stored as not open, so it is not
+    read again. A server that stops answering ends only this account's round."""
+    from omnikrux.email.mail import parse  # the mail module imports this one
+    from omnikrux.email.models import FolderRow
+
+    since = now - timedelta(days=FACT_DAYS)
+    async with sessionmaker() as session:
+        ids = list(
+            await session.scalars(
+                select(HeaderRow.message_id)
+                .join(
+                    FolderRow,
+                    (FolderRow.account_id == HeaderRow.account_id)
+                    & (FolderRow.folder_id == HeaderRow.folder_id),
+                )
+                .outerjoin(
+                    InviteFactRow,
+                    (InviteFactRow.account_id == HeaderRow.account_id)
+                    & (InviteFactRow.message_id == HeaderRow.message_id),
+                )
+                .where(
+                    HeaderRow.account_id == account_id,
+                    HeaderRow.invite.is_(True),
+                    FolderRow.role == "inbox",
+                    HeaderRow.sent_at >= since.replace(tzinfo=None),
+                    InviteFactRow.uid.is_(None),
+                )
+                .order_by(HeaderRow.sent_at.desc())
+                .limit(FACTS_PER_ROUND)
+            )
+        )
+    found: list[tuple[str, Invite | None]] = []
+    try:
+        for message_id in ids:
+            raw = await provider.raw(message_id)
+            try:
+                found.append((message_id, read_invite(parse(raw), own_addr)))
+            except Exception:  # noqa: BLE001 (a mail that cannot be parsed is not an invitation)
+                found.append((message_id, None))
+    finally:
+        await save_facts(sessionmaker, account_id, found)

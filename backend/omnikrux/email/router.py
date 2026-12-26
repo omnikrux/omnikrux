@@ -626,6 +626,11 @@ async def thread(
                 )
             )
         )
+    await invites.save_facts(
+        state.sessionmaker,
+        account_id,
+        [(m["message_id"], m["invite"]) for m in messages if m["invite"]],
+    )
     unread = {r.message_id: r.unread for r in rows}
     for message in messages:
         message["unread"] = unread.get(

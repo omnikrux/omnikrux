@@ -50,6 +50,7 @@ def test_read_invite_fields():
         "answer": None,
         "attendee_addr": "ops@northwind.example.com",
         "cancelled": False,
+        "sequence": 2,
     }
 
 

@@ -106,3 +106,31 @@ class InviteAnswerRow(Base):
     start: Mapped[str] = mapped_column(String, default="")  # which occurrence or time was answered
     answer: Mapped[str] = mapped_column(String)  # accepted | tentative | declined
     in_calendar: Mapped[bool] = mapped_column(Boolean)
+
+
+class InviteFactRow(Base):
+    """What Today needs to know about an invitation mail, kept apart from the mail itself."""
+
+    __tablename__ = "email_invite_fact"
+    __table_args__ = (Index("ix_email_invite_fact_uid", "account_id", "uid"),)
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    message_id: Mapped[str] = mapped_column(String, primary_key=True)
+    uid: Mapped[str] = mapped_column(String)  # empty: the mail could not be read, never listed
+    sequence: Mapped[int] = mapped_column(Integer)
+    start: Mapped[datetime] = mapped_column(DateTime)  # UTC
+    end: Mapped[datetime] = mapped_column(DateTime)  # UTC; an all day event ends at midnight
+    all_day: Mapped[bool] = mapped_column(Boolean)
+    cancelled: Mapped[bool] = mapped_column(Boolean)
+    answered: Mapped[bool] = mapped_column(Boolean)  # the mail's own line for this address
+
+
+class SenderRow(Base):
+    """An address an account may send from, typed by hand (Google lists its own)."""
+
+    __tablename__ = "email_sender"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    address: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    position: Mapped[int] = mapped_column(Integer)

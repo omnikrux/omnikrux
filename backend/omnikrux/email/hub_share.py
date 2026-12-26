@@ -1,17 +1,114 @@
 """What Email tells the hub's palette (X73): the person's own mail whose subject or sender matches.
 Read only, never audited, from the headers Email already holds; the mail server is never asked."""
 
+from datetime import UTC
 from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import or_, select
 
 from omnikrux.email.cache import UNFLAGGED
-from omnikrux.email.models import FolderRow, HeaderRow
+from omnikrux.email.models import FolderRow, HeaderRow, InviteAnswerRow, InviteFactRow, JobRow
 from omnikrux.email.router import gaps, hidden, hub_accounts
 from omnikrux.security.identity import can, identity_of
 
 internal = APIRouter(prefix="/internal")
+
+
+MOST = 20
+STUCK = ("failed", "missed", "unsure")
+
+
+async def usable(request: Request) -> list[dict]:
+    """The accounts the person may use and that are not hidden, as Email's own lists decide."""
+    state = request.app.state
+    return [a for a in await hub_accounts(request) if not hidden(a, state.sync.status(a["id"]))]
+
+
+@internal.get("/hub/attention")
+async def attention(request: Request) -> dict:
+    """Today: scheduled mails that did not go out, then invitations without an answer that are
+    not over. Database only, never the mail server; only mailboxes this person may open."""
+    if not can(identity_of(request), "email", "viewer"):
+        return {"items": [], "partial": []}
+    state = request.app.state
+    mine = {a["id"]: a for a in await usable(request)}
+    items: list[dict] = []
+    async with state.sessionmaker() as session:
+        jobs = await session.scalars(
+            select(JobRow)
+            .where(
+                JobRow.kind == "send_later", JobRow.account_id.in_(mine), JobRow.state.in_(STUCK)
+            )
+            .order_by(JobRow.due_at)
+            .limit(MOST)
+        )
+        for job in jobs:
+            items.append(
+                {
+                    "id": f"mailjob:{job.id}",
+                    "severity": "warning",
+                    "label": "Mail not sent",
+                    "title": "A scheduled mail did not go out",
+                    "detail": f"From {mine[job.account_id]['address']}"[:300],
+                    "link": "#/email/scheduled",
+                    "at": job.due_at.replace(tzinfo=UTC).isoformat(),
+                }
+            )
+        rows = (
+            await session.execute(
+                select(InviteFactRow, HeaderRow)
+                .join(
+                    HeaderRow,
+                    (HeaderRow.account_id == InviteFactRow.account_id)
+                    & (HeaderRow.message_id == InviteFactRow.message_id),
+                )
+                .outerjoin(
+                    FolderRow,
+                    (FolderRow.account_id == HeaderRow.account_id)
+                    & (FolderRow.folder_id == HeaderRow.folder_id),
+                )
+                .where(
+                    InviteFactRow.account_id.in_(mine),
+                    InviteFactRow.uid != "",
+                    or_(FolderRow.role.is_(None), FolderRow.role.not_in(UNFLAGGED)),
+                )
+            )
+        ).all()
+        answered = set(
+            (await session.execute(select(InviteAnswerRow.account_id, InviteAnswerRow.uid))).all()
+        )
+    # the newest version of each invitation decides: an update replaces the older mail, a
+    # cancellation ends it. shortcut: the occurrences of one series count as one invitation.
+    newest: dict[tuple[str, str], tuple] = {}
+    for fact, header in rows:
+        key = (fact.account_id, fact.uid)
+        rank = (fact.sequence, header.sent_at)
+        if key not in newest or rank > newest[key][0]:
+            newest[key] = (rank, fact, header)
+    now = state.now().replace(tzinfo=None)
+    open_ones = sorted(
+        (
+            (fact, header)
+            for key, (_, fact, header) in newest.items()
+            if not fact.cancelled and not fact.answered and key not in answered and fact.end > now
+        ),
+        key=lambda pair: pair[0].start,
+    )
+    for fact, header in open_ones[: MOST - len(items)]:
+        key = quote(f"{header.account_id}|{header.thread_id}", safe="")
+        items.append(
+            {
+                "id": f"invite:{fact.account_id}:{fact.uid}"[:200],
+                "severity": "info",
+                "label": "Invitation",
+                "title": (header.subject.strip() or "(no subject)")[:200],
+                "detail": (header.from_name or header.from_addr)[:300] or None,
+                "link": f"#/email/inbox?open={key}",
+                "at": fact.start.replace(tzinfo=UTC).isoformat(),
+            }
+        )
+    return {"items": items[:MOST], "partial": list((await gaps(request, None)).values())[:20]}
 
 
 @internal.get("/hub/search")
