@@ -10,12 +10,12 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, StringConstraints
-from sqlalchemy import bindparam, delete, select, update
+from sqlalchemy import and_, bindparam, delete, or_, select, update
 
 from omnikrux.audit.store import SYSTEM_ACTOR, AppAuditEntry, AuditUnavailable, actor_of
 from omnikrux.infra import code_edit, rules
@@ -848,6 +848,32 @@ async def reopen_due(
         return done
 
 
+def is_open(today: date | None = None):
+    """Open as the pages show it: open, or put aside until a day that has passed (only a scan
+    writes that change). shortcut: readers without the app's clock use the real UTC day."""
+    today = today or datetime.now(UTC).date()
+    return or_(
+        Finding.status == "open",
+        and_(Finding.status == "dismissed", Finding.dismissed_until < today),
+    )
+
+
+def _status_is(status: str, today: date):
+    if status == "open":
+        return is_open(today)
+    if status == "dismissed":
+        return and_(
+            Finding.status == "dismissed",
+            or_(Finding.dismissed_until.is_(None), Finding.dismissed_until >= today),
+        )
+    return Finding.status == status
+
+
+def shown_status(f: Finding, today: date) -> str:
+    due = f.status == "dismissed" and f.dismissed_until is not None and f.dismissed_until < today
+    return "open" if due else f.status
+
+
 async def _tell_new(state, severities: list[str]) -> None:
     """One notice for the problems this scan found or found again. It holds no names: it goes to
     everybody with a role in Cloud. shortcut: a notice the hub did not take is not sent again (the
@@ -1109,7 +1135,7 @@ async def resource_weights(session, ids) -> dict[str, list]:
     failing = set(
         (await session.execute(
             select(Finding.resource_id, Finding.rule)
-            .where(Finding.account_id.in_(ids), Finding.status == "open")
+            .where(Finding.account_id.in_(ids), is_open())
         )).all()
     )  # fmt: skip
     weights: dict[str, list] = defaultdict(tally)
@@ -1142,10 +1168,6 @@ async def _environments(session, ids: set[str]) -> tuple[dict[str, str], dict[st
 
 async def _scope(request: Request, session, environment: str | None):
     v = await view(request, session)
-    state = request.app.state
-    opened = await reopen_due(state, session, set(v.ids), state.clock())
-    if opened:  # the scan after this finds them already open, so tell now
-        await _tell_new(state, [RULES[rule].severity for _, rule in opened])
     env_of, envs = await _environments(session, v.ids)
     if environment is not None and environment not in envs:
         raise fail(404, "not_found", "This environment no longer exists.")
@@ -1177,7 +1199,9 @@ async def grade(
     grades = list(await session.scalars(select(Grade).where(Grade.account_id.in_(v.ids))))
     open_ = list(
         await session.scalars(
-            select(Finding).where(Finding.account_id.in_(v.ids), Finding.status == "open")
+            select(Finding).where(
+                Finding.account_id.in_(v.ids), is_open(request.app.state.clock().date())
+            )
         )
     )
     failing = {(f.resource_id, f.rule) for f in open_}
@@ -1249,7 +1273,12 @@ async def grade(
 
 
 def finding_out(
-    f: Finding, r: Resource, env_id: str | None, envs: dict, address: str | None = None
+    f: Finding,
+    r: Resource,
+    env_id: str | None,
+    envs: dict,
+    address: str | None = None,
+    today: date | None = None,
 ) -> dict:
     """`address`: the resource's block in written code, when it has one."""
     rule = RULES.get(f.rule)
@@ -1258,7 +1287,8 @@ def finding_out(
         "title": rule.title if rule else f.rule, "why": rule.why if rule else "",
         "expires": r.facts.get("expires") if f.rule == "cert-expiring" else None,
         "fix": rule.fix if rule else "",
-        "category": f.category, "severity": f.severity, "status": f.status,
+        "category": f.category, "severity": f.severity,
+        "status": shown_status(f, today) if today else f.status,
         "resource_id": f.resource_id, "resource_name": r.name, "resource_type": r.type,
         "provider": r.provider, "region": r.region,
         "environment_id": env_id,
@@ -1310,13 +1340,13 @@ async def security(session: Session) -> dict:
     rows = (await session.execute(
         select(Finding, Resource)
         .join(Resource, Resource.id == Finding.resource_id)
-        .where(Finding.status == "open", Finding.category == "security")
+        .where(is_open(), Finding.category == "security")
         .order_by(Finding.found_at, Finding.id)
         .limit(FINDINGS_CAP + 1)
     )).all()  # fmt: skip
     failing = set((await session.execute(  # every one, past the cap too: the score needs them
         select(Finding.resource_id, Finding.rule)
-        .where(Finding.status == "open", Finding.category == "security")
+        .where(is_open(), Finding.category == "security")
     )).all())  # fmt: skip
     found: dict[str, list[dict]] = defaultdict(list)
     for f, r in rows[:FINDINGS_CAP]:
@@ -1361,10 +1391,11 @@ async def findings(
     status: Annotated[Status, Query()] = "open",
 ) -> dict:
     v, env_of, envs = await _scope(request, session, environment)
+    today = request.app.state.clock().date()
     query = (
         select(Finding, Resource)
         .join(Resource, Resource.id == Finding.resource_id)
-        .where(Finding.account_id.in_(v.ids), Finding.status == status)
+        .where(Finding.account_id.in_(v.ids), _status_is(status, today))
     )
     if resource is not None:
         query = query.where(Finding.resource_id == resource)
@@ -1390,7 +1421,7 @@ async def findings(
         },
         "items": [
             finding_out(
-                f, r, env_of.get(f.resource_id), envs, written.get(f.resource_id, (None,))[0]
+                f, r, env_of.get(f.resource_id), envs, written.get(f.resource_id, (None,))[0], today
             )
             for f, r in shown
         ],
@@ -1444,12 +1475,14 @@ async def _move(request, session, f: Finding, r: Resource, action, details: dict
 @router.post("/grade/findings/{finding_id}/dismiss")
 async def dismiss(finding_id: str, body: Dismiss, request: Request, session: Session) -> dict:
     f, r = await _finding(request, session, finding_id)
-    if f.status != "open":
-        raise fail(409, f.status, f"This finding is {f.status}; only an open one can be dismissed.")
     now = request.app.state.clock()
+    if (shown := shown_status(f, now.date())) != "open":
+        raise fail(409, shown, f"This finding is {shown}; only an open one can be dismissed.")
     # a day of slack each way: the browser counts its own local days, the server counts UTC
     today = now.date()
-    if body.until is not None and not today < body.until <= today + timedelta(days=366):
+    if body.until is not None and not today - timedelta(days=1) < body.until <= today + timedelta(
+        days=366
+    ):
         raise fail(422, "bad_date", "Pick a day from tomorrow to a year ahead.")
     return await _move(request, session, f, r, "infra_finding_dismiss",
                        {"reason": body.reason, "until": body.until and body.until.isoformat()},
@@ -1486,8 +1519,8 @@ async def fix(finding_id: str, request: Request, session: Session) -> dict:
     """The rule's safe fix written into the resource's block, as a plan in its state. The finding
     closes when the next scan finds the resource fixed."""
     f, r = await _finding(request, session, finding_id)
-    if f.status != "open":
-        raise fail(409, f.status, f"This finding is {f.status}; only an open one can be fixed.")
+    if (shown := shown_status(f, request.app.state.clock().date())) != "open":
+        raise fail(409, shown, f"This finding is {shown}; only an open one can be fixed.")
     address, state, environment = (await _written(session, {r.id})).get(r.id, (None, None, None))
     fixer = _fixer(f.rule, address)
     try:

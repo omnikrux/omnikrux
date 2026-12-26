@@ -43,7 +43,7 @@ export default function Change() {
       <div className={styles.head}>
         <h3>What changed</h3>
         <span role="group" aria-label="Compare" className={styles.actions}>
-          {(["week", "month"] as const).map(p => <button key={p} type="button" aria-pressed={period === p} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setPeriod(p)}>{p === "week" ? "Week" : "Month"}</button>)}
+          {(["week", "month"] as const).map(p => <button key={p} type="button" aria-pressed={period === p} className="okx-chip" onClick={() => setPeriod(p)}>{p === "week" ? "Week" : "Month"}</button>)}
         </span>
       </div>
       {q.isPending && <Skeleton what="what changed" />}

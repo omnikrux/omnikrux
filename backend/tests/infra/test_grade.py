@@ -376,7 +376,7 @@ async def _put_aside(infra, until: str | None):
 
 
 async def test_until_takes_a_day_from_tomorrow_to_a_year(infra):
-    for day in ("2026-12-07", "2026-12-06", "2027-12-09", "soon"):
+    for day in ("2026-12-06", "2027-12-09", "soon"):
         _, answer = await _put_aside(infra, day)
         assert answer.status_code == 422, day
     _, answer = await _put_aside(infra, "2027-12-07")
@@ -384,20 +384,39 @@ async def test_until_takes_a_day_from_tomorrow_to_a_year(infra):
     assert infra.hub.audit[-1]["details"]["until"] == "2027-12-07"
 
 
-async def test_a_finding_put_aside_comes_back_after_its_last_day_once(infra):
+async def test_tomorrow_in_the_browser_is_taken_when_utc_is_a_day_ahead(infra):
+    # the browser west of UTC offers "tomorrow" = 7 December while the server's UTC day is 7 too
+    _, answer = await _put_aside(infra, "2026-12-07")
+    assert answer.status_code == 200
+
+
+def _expired(infra):
+    return [a for a in infra.hub.audit if a["action"] == "infra_finding_expire"]
+
+
+async def test_a_finding_past_its_day_shows_open_on_a_read_and_only_a_scan_reopens_it(infra):
     finding, answer = await _put_aside(infra, "2027-01-31")
     assert answer.json()["dismissed_until"] == "2027-01-31"
     infra.app.state.clock = lambda: NOW.replace(year=2027, month=1, day=31)  # the last day
     assert await _findings(infra) == []
     infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
+    infra.hub.notices.clear()
     reads = await asyncio.gather(*[infra.client.get("/api/infra/grade/findings") for _ in range(4)])
     assert all(r.status_code == 200 for r in reads)
+    [shown] = await _findings(infra)
+    assert shown["id"] == finding["id"] and shown["status"] == "open"
+    assert await _findings(infra, status="dismissed") == []
+    assert not _expired(infra) and not infra.hub.notices  # a read writes and tells nothing
+    await infra.synced("aws1")
     [back] = await _findings(infra)
-    assert back["id"] == finding["id"] and back["status"] == "open"
     assert back["dismissed_until"] is None and back["reason"] is None
-    expired = [a for a in infra.hub.audit if a["action"] == "infra_finding_expire"]
-    assert len(expired) == 1 and expired[0]["outcome"] == "succeeded"
-    assert "reason" not in expired[0]["details"]
+    assert len(_expired(infra)) == 1 and _expired(infra)[0]["outcome"] == "succeeded"
+    assert "reason" not in _expired(infra)[0]["details"]
+    assert [n["title"] for n in infra.hub.notices] == [
+        "Cloud found 1 new problem"
+    ]  # new for the bell
+    await infra.synced("aws1")
+    assert len(_expired(infra)) == 1 and len(infra.hub.notices) == 1
 
 
 async def test_a_finding_whose_problem_is_gone_by_then_resolves_and_stays_gone(infra):
@@ -411,32 +430,15 @@ async def test_a_finding_whose_problem_is_gone_by_then_resolves_and_stays_gone(i
     await infra.synced("aws1")
     assert await _findings(infra) == []
     assert [f["id"] for f in await _findings(infra, status="resolved")] == [finding["id"]]
-    assert not [a for a in infra.hub.audit if a["action"] == "infra_finding_expire"]
+    assert not _expired(infra)
 
 
-async def test_a_finding_still_there_on_the_first_of_february_counts_as_new(infra):
-    await _put_aside(infra, "2027-01-31")
-    infra.hub.notices.clear()
-    infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
-    await infra.synced("aws1")  # the scan reopens it before the page is read
-    assert [f["status"] for f in await _findings(infra)] == ["open"]
-    assert [n["title"] for n in infra.hub.notices] == ["Cloud found 1 new problem"]
-
-
-async def test_a_finding_stays_aside_when_the_audit_is_down(infra):
+async def test_a_finding_stays_dismissed_in_the_data_when_the_audit_is_down(infra):
     await _put_aside(infra, "2027-01-31")
     infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
     infra.hub.audit_down = True
-    assert await _findings(infra) == []
-    infra.hub.audit_down = False
-    assert len(await _findings(infra)) == 1
-
-
-async def test_a_finding_opened_by_a_page_read_tells_once_and_the_scan_adds_none(infra):
-    await _put_aside(infra, "2027-01-31")
-    infra.hub.notices.clear()
-    infra.app.state.clock = lambda: NOW.replace(year=2027, month=2, day=1)
-    assert len(await _findings(infra)) == 1 and len(await _findings(infra)) == 1
-    assert [n["title"] for n in infra.hub.notices] == ["Cloud found 1 new problem"]
     await infra.synced("aws1")
-    assert len(infra.hub.notices) == 1
+    assert not _expired(infra)
+    infra.hub.audit_down = False
+    await infra.synced("aws1")
+    assert len(_expired(infra)) == 1

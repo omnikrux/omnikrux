@@ -184,3 +184,10 @@ async def test_the_limit_goes_with_the_account(infra):
     await infra.app.state.syncer.forget_unlisted(set(), {"az1"})
     async with infra.app.state.sessionmaker() as s:
         assert await s.get(SpendLimit, "az1") is None
+
+
+async def test_the_state_follows_the_rounded_percent(infra):
+    await _seed(infra, 999.6)
+    await _limit(infra, amount=1000.0)
+    shown = (await _account(infra))["limit"]
+    assert shown["percent"] == 100.0 and shown["state"] == "over"

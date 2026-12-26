@@ -322,8 +322,8 @@ def use(limit: SpendLimit, source: SpendSource | None, month: float) -> tuple[fl
         return None, "unknown"
     if (source.currency or "USD") != limit.currency:
         return None, "currency_changed"
-    percent = month / limit.amount * 100
-    return round(percent, 1), "over" if percent >= 100 else "near" if percent >= 80 else "ok"
+    percent = round(month / limit.amount * 100, 1)  # the state follows the number shown
+    return percent, "over" if percent >= 100 else "near" if percent >= 80 else "ok"
 
 
 def month_total(rows: list[Spend], month_start: str) -> float:
