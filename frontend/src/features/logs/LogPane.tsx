@@ -10,7 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { LogSession } from "../../api/types";
+import type { LogLine, LogSession } from "../../api/types";
+import { fieldsOf, levelOf, messageOf, mostlyJson, parseLine, shown, timeOf, type JsonLine } from "./jsonLog";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { capsOf, inTerminal, isEditable, pressed } from "../chrome/shortcuts";
 import k from "../chrome/key.module.css";
@@ -142,6 +143,30 @@ const Row = memo(function Row({
   );
 });
 
+/** One line in the table: time, level, message and the picked fields; a line that isn't JSON stays one full row. */
+const JsonRow = memo(function JsonRow({ item, object, timestamps, showPod, fields, query, caseSensitive, onOpen }: {
+  item: LogLine;
+  object: JsonLine;
+  timestamps: boolean;
+  showPod: boolean;
+  fields: readonly string[];
+  query: string;
+  caseSensitive: boolean;
+  onOpen: (line: LogLine, from: HTMLElement) => void;
+}) {
+  const level = levelOf(object);
+  const mark = (text: string) => <Highlighted text={text} query={query} caseSensitive={caseSensitive} />;
+  return (
+    <button type="button" className={s.cells} onClick={(e) => onOpen(item, e.currentTarget)}>
+      {timestamps && <span className={s.ts}>{timeOf(object, item.ts)}</span>}
+      {showPod && <span className={s.pod} title={item.pod}>{item.pod}</span>}
+      <span className={`${s.level}${/^(err|fatal|crit|panic)/i.test(level) ? ` ${s.lvlErr}` : /^warn/i.test(level) ? ` ${s.lvlWarn}` : ""}`}>{mark(level)}</span>
+      <span className={`${s.text} ${s.msg}`}>{mark(messageOf(object, item.text))}</span>
+      {fields.map((field) => <span key={field} className={`${s.text} ${s.field}`} title={field}>{mark(shown(object[field]))}</span>)}
+    </button>
+  );
+});
+
 function Rail({ matches, firstSeq, total, currentSeq }: {
   matches: readonly number[];
   firstSeq: number;
@@ -234,6 +259,12 @@ export function LogPane({ session, active = true, visible = true, note = null }:
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [currentSeq, setCurrentSeq] = useState<number | null>(null);
+  const [table, setTable] = useState(false);
+  const [fields, setFields] = useState<readonly string[]>([]);
+  /** The fields the picker offers, read when it opens. */
+  const [offered, setOffered] = useState<readonly string[]>([]);
+  /** The line whose whole object is open, and the row to give focus back to. */
+  const [opened, setOpened] = useState<{ line: LogLine; from: HTMLElement } | null>(null);
 
   const targetKey = targetOf(session);
   const [shownKey, setShownKey] = useState(targetKey);
@@ -243,6 +274,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
     setPrevious(session.previous ?? false);
     setFollow(true);
     setCurrentSeq(null);
+    setOpened(null);
     setQuery(""); // the old pod's search would show 0 of 0 on the new pod
   }
 
@@ -289,7 +321,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
     estimateSize,
     getItemKey,
     overscan: OVERSCAN,
-    paddingStart: 6,
+    paddingStart: table ? 6 + LINE_HEIGHT : 6, // the table's column names
     paddingEnd: 6,
     // A paused reader keeps their lines in view while older ones leave the top of the buffer.
     anchorTo: "end",
@@ -299,7 +331,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
   // Wrapped rows are measured; unwrapped ones are all one height again.
   useEffect(() => {
     virtualizer.measure();
-  }, [virtualizer, wrap, timestamps]);
+  }, [virtualizer, wrap, timestamps, table, fields]);
 
   const toBottom = useCallback(() => {
     const el = scrollRef.current;
@@ -311,7 +343,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
   // Following: the newest line stays in view.
   useLayoutEffect(() => {
     if (follow) toBottom();
-  }, [follow, version, wrap, toBottom]);
+  }, [follow, version, wrap, table, toBottom]);
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -328,6 +360,29 @@ export function LogPane({ session, active = true, visible = true, note = null }:
     setFollow(true);
     toBottom();
   };
+
+  const openLine = useCallback((line: LogLine, from: HTMLElement) => {
+    setFollow(false); // the line being read mustn't run off
+    setOpened({ line, from });
+  }, []);
+  const closeLine = () => {
+    opened?.from.focus();
+    setOpened(null);
+  };
+  /** The last lines kept, which is where the picker looks for fields. */
+  const recent = () => {
+    const out: LogLine[] = [];
+    for (let i = Math.max(0, total - 500); i < total; i++) {
+      const item = buffer.get(i)!;
+      if (!isMarker(item)) out.push(item);
+    }
+    return out;
+  };
+  // Offered when most lines in view are JSON objects; once on, it stays on offer while the reader scrolls.
+  const offerTable = table || mostlyJson(virtualizer.getVirtualItems().flatMap((v) => {
+    const item = buffer.get(v.index);
+    return item && !isMarker(item) ? [item] : [];
+  }));
 
   const goToMatch = (dir: 1 | -1) => {
     if (matches.length === 0) return;
@@ -432,6 +487,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
       const item = buffer.get(v.index);
       if (!item) return null;
       const marker = isMarker(item);
+      const object = table && !isMarker(item) ? parseLine(item) : null;
       const isCurrent = !marker && item.seq === current;
       return (
         <div
@@ -444,13 +500,12 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           className={`${marker ? s.sep : s.line}${isCurrent ? ` ${s.cur}` : ""}`}
           style={{ transform: `translateY(${v.start}px)`, height: wrap ? undefined : v.size }}
         >
-          <Row
-            item={item}
-            timestamps={timestamps}
-            showPod={showPod}
-            query={query}
-            caseSensitive={caseSensitive}
-          />
+          {object && !isMarker(item) ? (
+            <JsonRow item={item} object={object} timestamps={timestamps} showPod={showPod} fields={fields}
+              query={query} caseSensitive={caseSensitive} onOpen={openLine} />
+          ) : (
+            <Row item={item} timestamps={timestamps} showPod={showPod} query={query} caseSensitive={caseSensitive} />
+          )}
         </div>
       );
     });
@@ -521,6 +576,23 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           disabled={previous} title={previous ? "A previous run has ended: there is nothing to follow." : undefined} />
         <Toggle label="Timestamps (UTC)" on={timestamps} onChange={setTimestamps} />
         <Toggle label="Wrap" on={wrap} onChange={setWrap} />
+        {offerTable && <Toggle label="Table" on={table} onChange={(on) => { setTable(on); setOpened(null); }} />}
+        {table && (
+          <details className={s.fields} onToggle={(e) => e.currentTarget.open && setOffered(fieldsOf(recent()))}
+            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); e.currentTarget.open = false; e.currentTarget.querySelector("summary")?.focus(); } }}>
+            <summary className={s.tgl}>{fields.length ? `Fields (${fields.length})` : "Fields"}</summary>
+            <div className={s.fieldList} role="group" aria-label="Fields shown as columns">
+              {[...new Set([...fields, ...offered])].map((field) => (
+                <label key={field}>
+                  <input type="checkbox" checked={fields.includes(field)}
+                    onChange={(e) => setFields(e.target.checked ? [...fields, field] : fields.filter((f) => f !== field))} />
+                  {field}
+                </label>
+              ))}
+              {offered.length === 0 && fields.length === 0 && <span>No other fields</span>}
+            </div>
+          </details>
+        )}
         {href && (
           <a className={s.btn} href={href} download>
             Download
@@ -558,9 +630,25 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           onKeyDown={onLogKey}
         >
           <div className={s.body} style={{ height: virtualizer.getTotalSize() }}>
+            {table && total > 0 && (
+              <div className={s.columns} aria-hidden="true">
+                {timestamps && <span className={s.ts}>Time (UTC)</span>}
+                {showPod && <span className={s.pod}>Pod</span>}
+                <span className={s.level}>Level</span>
+                <span className={s.msg}>Message</span>
+                {fields.map((field) => <span key={field} className={s.field}>{field}</span>)}
+              </div>
+            )}
             {body}
           </div>
         </div>
+        {opened && (
+          <div className={s.object} role="dialog" aria-label="Whole line"
+            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); closeLine(); } }}>
+            <button type="button" className={s.retry} autoFocus onClick={closeLine}>Close</button>
+            <pre tabIndex={0}>{JSON.stringify(parseLine(opened.line), null, 2)}</pre>
+          </div>
+        )}
         <Rail matches={matches} firstSeq={firstSeq} total={total} currentSeq={current} />
         {empty && <div className={s.empty}>{empty}</div>}
         {!follow && total > 0 && (

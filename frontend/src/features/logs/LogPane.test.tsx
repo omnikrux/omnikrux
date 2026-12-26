@@ -367,3 +367,29 @@ it("clears a nonempty log search on the first plain Escape", () => {
   expect(search.value).toBe("");
   expect(document.activeElement).toBe(search);
 });
+
+describe("JSON lines as a table", () => {
+  it("is offered when most lines are JSON, keeps plain lines, and opens the whole object", async () => {
+    render(<LogPane session={session()} />);
+    send([
+      line(0, '{"level":"error","msg":"no database","user":"ada"}'),
+      line(1, "plain panic text"),
+      line(2, '{"level":"info","msg":"ready"}'),
+    ]);
+    fireEvent.click(await screen.findByRole("button", { name: "Table" }));
+    expect(rows()).toHaveLength(3);
+    expect(logArea().textContent).toContain("plain panic text");
+    const row = screen.getByRole("button", { name: /no database/ });
+    fireEvent.click(row);
+    expect(screen.getByRole("dialog", { name: "Whole line" }).textContent).toContain('"user": "ada"');
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("is not offered for plain logs", async () => {
+    render(<LogPane session={session()} />);
+    send([line(0), line(1)]);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "Table" })).toBeNull();
+  });
+});
