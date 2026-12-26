@@ -59,6 +59,7 @@ export function ConversationList({ rows, accounts, selected, now, onSelect, onMo
                     {c.moving && <span className={s.badge} data-tone="neutral">Moving</span>}
                     {c.wake_at && <span className={s.badge} data-tone="neutral">Back {whenText(new Date(c.wake_at))}</span>}
                     {c.back_from_snooze && <span className={s.badge} data-tone="neutral">Back from snooze</span>}
+                    {c.claim && <span className={s.badge} data-tone={c.claim.mine ? undefined : "neutral"}>{c.claim.mine ? "You have this" : `${c.claim.name} has this`}</span>}
                     {c.flagged && <span className={s.badge} data-tone="warning">Flagged</span>}
                     {c.has_attachment && <span className={s.badge} data-tone="neutral">Attachment</span>}
                     {c.invite && <span className={s.badge}>Invitation</span>}

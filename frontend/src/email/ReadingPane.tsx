@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, type Conversation, type MailAccount, type MailFolder, type MailAction, type MailMessage } from "./api";
+import { api, EmailError, type Claim, type Conversation, type MailAccount, type MailFolder, type MailAction, type MailMessage } from "./api";
 import { accountColour } from "./FolderPane";
 import type { Outgoing } from "./Compose";
 import { Confirm } from "./Confirm";
@@ -37,6 +37,11 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());  // older read mail shows as one line until it is opened
   const readAtOpen = useRef<ReadonlySet<string> | null>(null);  // who was read when the conversation opened: later refetches (Show images) never fold a mail under the reader
   const [titleOpen, setTitleOpen] = useState(false);
+  const [claimed, setClaimed] = useState<Claim | null | undefined>(undefined);  // what this person just did; the list's next answer replaces it
+  const [taking, setTaking] = useState<Claim | null>(null);  // the question before taking over from somebody
+  const [claiming, setClaiming] = useState(false);
+  const listed = JSON.stringify(conversation.claim);
+  useEffect(() => setClaimed(undefined), [listed]);
   const [more, setMore] = useState(false);  // a narrow pane: the less used buttons sit in a small menu under More
   const [moving, setMoving] = useState(false);  // the menu shows the folders for Move
   const [narrow, setNarrow] = useState(false);
@@ -97,6 +102,16 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const showImages = useCallback((id: string) => setImages((cur) => new Set(cur).add(id)), []);
   if (!thread.data) return !thread.isError ? <p className={s.empty} role="status">Opening the conversation…</p> : <div className={s.error} role="alert"><p>{thread.error.message}</p><button type="button" className={s.ghost} onClick={() => void thread.refetch()}>Try again</button></div>;
   const { subject } = thread.data;
+  const claim = claimed !== undefined ? claimed : thread.data.claim !== undefined ? thread.data.claim : conversation.claim ?? null;
+  // someone else got there first: show who, and ask nothing more
+  const claimWith = (work: Promise<Claim | null>) => {
+    setClaiming(true);
+    work.then(setClaimed, (e) => {
+      if (e instanceof EmailError && e.status === 409 && e.claim !== undefined) setClaimed(e.claim);
+      onError(e instanceof Error ? e.message : "That did not work. Try again.");
+    }).finally(() => setClaiming(false));
+  };
+  const take = (instead: string | null) => claimWith(api.claim(conversation.account_id, conversation.thread_id, instead).then((r) => r.claim));
   readAtOpen.current ??= new Set(thread.data.messages.filter((m) => m.unread === false && !m.error).map((m) => m.message_id));
   // a mail to yourself sits in Inbox and Sent: the second copy with the same content is not shown again
   const messages = thread.data.messages.filter((m, i, all) => !all.slice(0, i).some((o) => o.from_addr === m.from_addr && o.sent_at === m.sent_at && o.text === m.text && o.html === m.html && o.to.join() === m.to.join()));
@@ -200,6 +215,14 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
       <h2 ref={title} tabIndex={-1} className={s.threadTitle} data-open={titleOpen ? "" : undefined}>{subject || "(no subject)"}</h2>
       {(subject?.length ?? 0) > 120 && <button type="button" className={`${s.link} ${s.titleMore}`} aria-expanded={titleOpen} onClick={() => setTitleOpen((o) => !o)}>{titleOpen ? "Show less" : "Show all"}</button>}
       <p className={`${s.meta} ${accountColour(accounts, conversation.account_id)}`}><i className={s.dot} aria-hidden="true" />{account.address}, {messages.length} {messages.length === 1 ? "message" : "messages"}</p>
+      {account.shared && (
+        <p className={s.claimBar} role="group" aria-label="Who has this">
+          {!claim && <button type="button" className={s.ghost} disabled={claiming} onClick={() => take(null)}>I have this</button>}
+          {claim?.mine && <><span className={s.badge}>You have this</span><button type="button" className={s.ghost} disabled={claiming} onClick={() => claimWith(api.giveBack(conversation.account_id, conversation.thread_id).then((r) => r.claim))}>Give back</button></>}
+          {claim && !claim.mine && <><span className={s.badge} data-tone="neutral">{claim.name} has this</span><button type="button" className={s.ghost} disabled={claiming} onClick={() => setTaking(claim)}>Take over</button></>}
+        </p>
+      )}
+      {taking && <Confirm plain title={`Take over from ${taking.name}?`} text={`${taking.name} has this now. If you take it over, everybody who shares this mailbox sees your name instead.`} action="Take over" onYes={() => { const from = taking; setTaking(null); take(from.person_id); }} onNo={() => setTaking(null)} />}
       {messages.map((m, i) => (
         i < messages.length - 1 && readAtOpen.current?.has(m.message_id) && !unfolded.has(m.message_id) ? (
           <button key={m.message_id} type="button" className={s.folded} aria-expanded="false" aria-label={`Show the message from ${m.from_name || m.from_addr}`} onClick={() => setUnfolded((cur) => new Set(cur).add(m.message_id))}>

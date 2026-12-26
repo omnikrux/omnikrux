@@ -87,6 +87,7 @@ def test_a_mailbox_is_invisible_to_others_until_its_owner_shares_it(hub):
 
 
 def test_a_group_share_follows_the_groups_from_single_sign_on(hub):
+    hub.register("email", ["mail.read", "mail.send", "calendar"])
     ana, cy = _person(hub, "ana"), _person(hub, "cy", groups=["ops"])
     _as(hub, ana)
     account = _caldav(hub)["id"]
@@ -95,6 +96,9 @@ def test_a_group_share_follows_the_groups_from_single_sign_on(hub):
     assert shared["shared_with"] == [{"kind": "group", "id": "ops"}]
     _as(hub, cy)
     assert _listed(hub) == [account]
+    # E18: Email learns who may use the mailbox now, the owner and the group's members
+    [seen] = _for(hub, cy, "GET", "/internal/accounts?app=email").json()["accounts"]
+    assert sorted(seen["people"]) == sorted([ana.id, cy.id])
     _as(hub, ana)
     unknown = {"shared_with": [{"kind": "user", "id": "nobody"}]}
     answer = hub.put(f"/api/hub/accounts/{account}/shares", json=unknown)

@@ -30,6 +30,7 @@ async def test_migrations_create_email_tables_only(tmp_path):
         "email_invite_answer",
         "email_invite_fact",
         "email_sender",
+        "email_claim",
         "email_job",
         "alembic_version_email",
     }
