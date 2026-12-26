@@ -111,6 +111,19 @@ describe("Websites and jobs tab", () => {
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
+  it("names the instructions link when it is not http or https", async () => {
+    const { calls } = setup("admin", []);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a website" }));
+    await user.type(screen.getByLabelText("Name"), "x");
+    await user.type(screen.getByLabelText("Address"), "https://x.example");
+    await user.type(screen.getByLabelText("Instructions link (optional)"), "ftp://wrong.example");
+    await user.click(document.querySelector("form button[type=submit]")!);
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "The instructions link starts with http:// or https://.");
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
   it("says the server's words when it refuses an address", async () => {
     setup("admin", [], {}, { "POST /api/monitoring/checks": () => json({ detail: { code: "blocked_address", message: "That address is not allowed." } }, 422) });
     const user = userEvent.setup();

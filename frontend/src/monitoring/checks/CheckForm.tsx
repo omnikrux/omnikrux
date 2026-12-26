@@ -36,6 +36,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     const code = status.trim() === "" ? null : Number(status);
     if (!name.trim() || !url.trim()) return setProblem("Give it a name and an address.");
     if (!/^https?:\/\//i.test(url.trim())) return setProblem("The address starts with http:// or https://.");
+    if (guide.trim() && !/^https?:\/\//i.test(guide.trim())) return setProblem("The instructions link starts with http:// or https://.");
     if (!Number.isInteger(certDays) || certDays < 0 || certDays > 90) return setProblem("Warn about the certificate 0 to 90 days before it ends.");
     if (code !== null && (!Number.isInteger(code) || code < 100 || code > 599)) return setProblem("The answer code is a number from 100 to 599.");
     setProblem(null);
@@ -48,6 +49,7 @@ export function CheckForm({ check, kind = check?.kind ?? "web", done }: { check?
     const minutes = often === OWN ? Number(own) : Number(often);
     const wait = Number(grace);
     if (!name.trim()) return setProblem("Give it a name.");
+    if (guide.trim() && !/^https?:\/\//i.test(guide.trim())) return setProblem("The instructions link starts with http:// or https://.");
     if (!Number.isInteger(minutes) || minutes < 5 || minutes > 50400) return setProblem("A job runs every 5 minutes to 5 weeks.");
     if (!Number.isInteger(wait) || wait < 1 || wait > 1440) return setProblem("Wait 1 minute to 24 hours before telling.");
     setProblem(null);
