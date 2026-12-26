@@ -30,7 +30,7 @@ TIMINGS = ("initialDelaySeconds", "periodSeconds", "timeoutSeconds", "successThr
 ORDERED = {"args", "command"}  # lists whose order means something
 MAX_FACTS = 500  # of one object: a bigger one is known as one digest, not to fill the memory
 MANY = "settings"
-LOGIN = re.compile(r".*@(?![\w+.-]+:[0-9a-fA-F]{32,}$)", re.DOTALL)  # in an image; not its digest
+LOGIN = re.compile(r"\A.*@(?![\w+.-]+:[0-9a-fA-F]{32,}$)", re.DOTALL)  # in an image; not its digest
 
 Mark = Callable[[Any], bytes]
 

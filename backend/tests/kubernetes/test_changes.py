@@ -262,6 +262,13 @@ def test_a_login_in_an_image_and_a_token_after_a_path_are_not_shown():
     ]
 
 
+def test_a_very_long_image_name_takes_little_time():
+    started = time.perf_counter()
+    facts("Deployment", deployment(image="a" * 1_000_000), KEY)
+    facts("Deployment", deployment(image="a@" * 500_000), KEY)
+    assert time.perf_counter() - started < 2
+
+
 def test_an_object_with_very_many_settings_is_kept_as_one():
     def config(count: int, value: str = "v") -> dict:
         return {"metadata": meta(), "data": {f"k{n}": value for n in range(count)}}

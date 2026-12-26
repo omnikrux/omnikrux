@@ -6,7 +6,7 @@ import copy
 import json
 import logging
 import time
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -101,6 +101,7 @@ class World:
 @pytest.fixture
 def world(fake_api):
     fake_api.objects[DEPLOYMENTS][WEB] = deployment()
+    fake_api.bookmarks = 0.02
     return World(fake_api)
 
 
@@ -244,6 +245,38 @@ async def test_an_expired_watch_lists_again_and_says_between_when(world, heard, 
     assert heard.watch["since"] == since  # one kind catching up is not a gap
 
 
+async def test_a_silent_watch_covers_nothing_although_the_cluster_answers(world, heard, watch):
+    live(world.server, DEPLOYMENTS)
+    watch.start()
+    first = await heard.watching()
+    await until(lambda: heard.watch["at"] > first["at"])
+    world.server.bookmarks = None
+    seen = []
+    for _ in range(2):  # the first time, what was on its way still counts
+        asked = world.server.paths.count("/api")
+        await until(lambda asked=asked: world.server.paths.count("/api") > asked + 5)
+        seen.append(heard.watch)
+    assert seen[0]["at"] == seen[1]["at"] and seen[1]["state"] == "watching"
+
+
+async def test_a_kind_not_heard_for_long_and_listed_again_is_named_for_that_time(
+    world, heard, watch, monkeypatch
+):
+    """What was made and deleted meanwhile is in no list."""
+    monkeypatch.setattr(change_watch, "HOLE", timedelta(0))
+    events = live(world.server, DEPLOYMENTS)
+    watch.start()
+    first = await heard.watching()
+    await until(lambda: heard.watch["at"] > first["at"])
+    failed = datetime.now(UTC)
+    events.put_nowait(("ERROR", {"code": 410, "message": "too old", "metadata": {}}))
+    hole = await until(lambda: next((r["watch"] for r in heard.reports if r["watch"]["blind"]), 0))
+    assert hole["blind"] == ["Deployments"] and when(hole["since"]) <= failed
+    await until(lambda: heard.watch["blind"] == [])
+    assert when(heard.watch["since"]) > failed
+    assert {r["watch"]["state"] for r in heard.reports} == {"watching"}
+
+
 # Review Focus 4
 
 
@@ -368,12 +401,15 @@ async def test_a_value_that_went_back_and_forth_is_not_shown_as_unchanged(
     events = live(world.server, DEPLOYMENTS)
     watch.start()
     await heard.watching()
-    for version in ("1.5", "1.4", "1.5"):
-        events.put_nowait(("MODIFIED", deployment(image=f"web:{version}")))
+    for version, tool in (("1.5", "kubectl"), ("1.4", "kubectl"), ("1.5", "helm")):
+        new = deployment(image=f"web:{version}")
+        new["metadata"]["managedFields"] = [{"manager": tool, "time": "2026-12-01T00:00:00Z"}]
+        events.put_nowait(("MODIFIED", new))
     await arrived(events, heard)
     clock.now += 61
     await until(lambda: len(heard.named("web")) == 2)
     assert image(heard.named("web")[1]) == ("image of web", None, None)
+    assert [c["by"] for c in heard.named("web")] == ["kubectl", None]  # two tools: not a guess
 
 
 async def test_clusters_come_and_go_while_it_runs(world, heard, watch, monkeypatch):

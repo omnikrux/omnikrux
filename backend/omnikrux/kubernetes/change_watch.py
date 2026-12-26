@@ -38,6 +38,7 @@ REPORT_SECONDS = 60
 PROBE_SECONDS = 60
 PROBE_TIMEOUT = 15
 ASLEEP = timedelta(minutes=3)  # this long between two probes: nothing here was running
+HOLE = timedelta(minutes=2)  # a kind not heard for longer (a cluster sends a bookmark a minute)
 GATHER_SECONDS = 1  # changes made together go out in one report
 BASELINES = 2  # clusters read in full at once
 BASELINE_SECONDS = 600  # a cluster this slow lets the next one go first
@@ -51,7 +52,7 @@ STEADY_SECONDS = 30  # a watch that lived this long was a working one
 SETTLE_SECONDS = 5  # a resumed watch first sends what it missed
 FLOOD_SECONDS = 600
 QUIET_SECONDS = 60  # doubled each time it was sent in the same ten minutes
-MAX_SLOTS = 10  # sets of fields of one object that are held apart, the rest together
+MAX_SLOTS = 2  # sets of fields of one object that are held apart, the rest together
 MAX_WAITING = 5000  # changes kept while the hub does not answer
 BATCH = 40  # the longest ones stay under the hub's 5 MB
 CLOSE_SECONDS = 1.5
@@ -105,10 +106,17 @@ class _Kind:
         self.label = kind + ("es" if kind.endswith("s") else "s")
         self.known: dict[Ident, dict[str, Fact] | None] | None = None  # None: never read
         self.heard = _now()  # the last moment everything up to then had arrived
+        self.listed = self.heard
+        self.absent = False  # not installed
+        self.failed = False  # it could not be listed the last time
         self.source: _Source | None = None
         self.odd = False  # some of its objects could not be understood
         self.tries = 0
         self.wait = 0.0  # before the next list
+
+    @property
+    def blind(self) -> bool:
+        return self.failed or self.odd
 
 
 class _Source(KubeResourceSource):
@@ -170,8 +178,8 @@ class _Place:
         self._state: str | None = None  # None: not known yet, nothing to report
         self._why: str | None = None
         self._since = self._sure = _now()  # `sure`: the last moment known to be covered
-        self._blind: set[str] = set()  # kinds that can't be read now
-        self._told: set[str] = set()  # and those that could not in some of the current span
+        self._told: set[str] = set()  # kinds that could not be read in some of the current span
+        self._holes: set[str] = set()  # readable again, but what happened meanwhile is not known
         self._past: deque[dict] = deque(maxlen=50)  # finished spans the hub has not heard of
         self._outbox: dict[str, Change] = {}
         # By object and action, then by the changed fields (None: all that did not fit).
@@ -217,6 +225,7 @@ class _Place:
                 raise CloudClusterUnavailable(
                     "None of the resources in this cluster could be read with its login."
                 )
+            self._holes.clear()
             self._begin("watching", _now())
             async with asyncio.TaskGroup() as group:
                 group.create_task(self._stay_sure(api))
@@ -230,33 +239,43 @@ class _Place:
 
     async def _stay_sure(self, api: ApiClient) -> None:
         """A dead connection is silent, like a quiet cluster: so the cluster is asked."""
+        last = _now()
         while True:
             await asyncio.sleep(PROBE_SECONDS)
             began = _now()
-            if began - self._sure > ASLEEP:
+            if began - last > ASLEEP:
                 raise CloudClusterUnavailable("OmniKrux was asleep, or too busy to watch.")
+            last = began
             await self._probe(api)
             self._covered(began)
 
     def _covered(self, until: datetime) -> None:
         """The cluster answered. Only now are the unreadable kinds settled: in an outage they all
-        are, and that says nothing about the time before it."""
-        told = self._told
-        new = self._blind - told
+        are, and that says nothing about the time before it. The others are covered until each of
+        their watches was last heard: a dead one is silent too."""
+        told, blind = self._told, self._blind()
+        new = (blind | self._holes) - told
+        self._holes.clear()
+        heard = (k.heard for k in self._kinds if not (k.absent or k.blind))
+        until = max(self._sure, min(until, *heard))
         if new:
             heard = (kind.heard for kind in self._kinds if kind.label in new)
             self._begin("watching", max(self._since, min(self._sure, *heard)))
-            self._told |= told
+            self._told |= told | new
         self._sure = until
-        if not new and self._blind != told:
+        back = told - blind
+        if back and not new and all(k.listed <= until for k in self._kinds if k.label in back):
             self._begin("watching", until)
+
+    def _blind(self) -> set[str]:
+        return {kind.label for kind in self._kinds if kind.blind}
 
     def _begin(self, state: str, since: datetime, why: str | None = None) -> None:
         if self._state is not None:
             self._past.append(self._span() | {"at": since.isoformat()})
         self._state, self._why = state, why
         self._since = self._sure = since
-        self._told = set(self._blind)
+        self._told = self._blind()
         self._wake.set()
 
     def _lost(self, exc: Exception) -> None:
@@ -289,11 +308,9 @@ class _Place:
         except Exception as exc:  # noqa: BLE001 (one kind never stops the others)
             status = getattr(exc, "status", None)
             log.debug("%s can't be listed (%s)", kind.spec.plural, type(exc).__name__)
-            if status == 404:  # not installed: whatever is there later is new
+            kind.absent, kind.failed = status == 404, status != 404
+            if kind.absent:  # whatever is there later is new
                 kind.known, kind.heard = kind.known or {}, began
-                self._blind.discard(kind.label)
-            else:
-                self._blind.add(kind.label)
             if isinstance(exc, _TooMany):
                 kind.wait = TOO_MANY_SECONDS
             elif status in (403, 404):
@@ -304,9 +321,10 @@ class _Place:
             return
         known, after = kind.known, kind.heard
         kind.known = {ident: fact for ident, fact, _ in found}
-        kind.heard, kind.source = began, source
-        if not kind.odd:
-            self._blind.discard(kind.label)
+        if known is not None and not kind.absent and began - after > HOLE:
+            self._holes.add(kind.label)
+        kind.heard = kind.listed = began
+        kind.source, kind.absent, kind.failed = source, False, False
         for ident, _, change in found:
             self._notice(kind, ident, change, after)
         for ident in (known or {}).keys() - kind.known.keys():
@@ -348,7 +366,6 @@ class _Place:
         new = facts(kind.spec.kind, obj, self._key)
         if new is None:  # what changes in it is not seen, until the kind is listed again
             kind.odd = True
-            self._blind.add(kind.label)
         if kind.known is None:
             return ident, new, None
         if ident not in kind.known:
@@ -515,7 +532,8 @@ def _merged(first: Change, last: Change) -> Change:
     what = list(both.values())
     if len(what) > MAX_WHAT:
         what[MAX_WHAT - 1 :] = [{"field": "more settings", "before": None, "after": None}]
-    return last | {"after": first["after"], "what": what}
+    by = last["by"] if last["by"] == first["by"] else None
+    return last | {"after": first["after"], "by": by, "what": what}
 
 
 class ChangeWatch:

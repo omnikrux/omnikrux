@@ -57,6 +57,7 @@ import copy
 import gzip
 import json
 import re
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -298,6 +299,8 @@ class FakeKubeApi:
         # kind key -> the (type, object) events a watch sends as they come, instead of every
         # object at the start; None ends the watch.
         self.live: dict[str, asyncio.Queue[tuple[str, dict] | None]] = {}
+        # Seconds between two bookmarks of a watch, which a real cluster sends each minute.
+        self.bookmarks: float | None = None
         # metrics-server: ok; missing (the group is not served: absent from discovery, 404);
         # unavailable (the aggregated API answers 503, also in discovery).
         self.metrics_mode = "ok"
@@ -721,9 +724,18 @@ class FakeKubeApi:
         await response.prepare(request)
         metadata_only = "as=PartialObjectMetadata" in request.headers.get("Accept", "")
         shape = _metadata_only if metadata_only else dict
+        marked = time.monotonic()
+
+        async def bookmark() -> None:
+            nonlocal marked
+            if self.bookmarks is not None and time.monotonic() - marked >= self.bookmarks:
+                marked = time.monotonic()
+                await response.write(b'{"type": "BOOKMARK", "object": {}}\n')
+
         if (live := self.live.get(res.key)) is not None:
             while request.transport is not None and not self.release.is_set():
                 if live.empty():  # polled, so a watch nobody reads takes no event
+                    await bookmark()
                     await asyncio.sleep(0.005)
                     continue
                 if (event := live.get_nowait()) is None:
@@ -736,6 +748,9 @@ class FakeKubeApi:
             line = {"type": "ADDED", "object": shape(obj)}
             await response.write(json.dumps(line).encode() + b"\n")
         if self.mode != "instant_close":
+            while self.bookmarks is not None and request.transport and not self.release.is_set():
+                await bookmark()
+                await asyncio.sleep(0.02)
             await self.release.wait()
         await response.write_eof()
         return response
