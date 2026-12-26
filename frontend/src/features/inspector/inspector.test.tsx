@@ -170,6 +170,13 @@ describe("describe view", () => {
 });
 
 describe("events", () => {
+  it("in the pod's details the events are newest first, the ones without a time last", () => {
+    const ev = (reason: string, last_seen: string | null) => ({ type: "Warning", reason, message: reason, count: 1, last_seen });
+    render(<DescribeView data={describeBody({ events: [ev("Old", "2026-12-26T10:00:00Z"), ev("NoTime", null), ev("New", "2026-12-26T12:00:00Z")] })} />);
+    const text = within(screen.getByRole("region", { name: "Events" })).getAllByRole("row").map((r) => r.textContent ?? "").join("|");
+    expect(text.indexOf("New")).toBeLessThan(text.indexOf("Old"));
+    expect(text.indexOf("Old")).toBeLessThan(text.indexOf("NoTime"));
+  });
   it("events show grouped count ×58", () => {
     render(
       <EventsTable

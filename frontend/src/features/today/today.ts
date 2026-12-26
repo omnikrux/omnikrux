@@ -42,10 +42,12 @@ export function gapsOf(apps: AppAnswer<unknown>[]): Gap[] {
 }
 
 const RANK: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
-/** Every answered item but the `setup` ones (they feed Get started), worst first, then newest. */
+// A cluster that cannot be reached is only "unreachable": a pod failing now comes before it.
+const unreached = (id: string) => Number(id.startsWith("cluster:"));
+/** Every answered item but the `setup` ones (they feed Get started), worst first, then what fails now before what is only unreachable, then newest, then by app, so two loads never differ. */
 export function attentionRows(apps: AppAnswer<AttentionItem>[]) {
   return apps.flatMap((a) => a.state === "answered" ? a.items.filter((i) => i.id !== "setup").map((i) => ({ ...i, app: a.id, appTitle: a.title })) : [])
-    .sort((x, y) => RANK[x.severity] - RANK[y.severity] || (y.at ?? "").localeCompare(x.at ?? ""));
+    .sort((x, y) => RANK[x.severity] - RANK[y.severity] || unreached(x.id) - unreached(y.id) || (y.at ?? "").localeCompare(x.at ?? "") || x.app.localeCompare(y.app));
 }
 
 type Row = ReturnType<typeof attentionRows>[number];

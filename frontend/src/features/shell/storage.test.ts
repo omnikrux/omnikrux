@@ -113,28 +113,24 @@ it("validates closed tabs, caps them, and falls back to the first active tab", (
   expect(ws.kubernetes.closed).toHaveLength(10);
   expect(ws.kubernetes.closed.map(c=>c.tab.id)).toEqual(Array.from({length:10},(_,i)=>`closed${i}`));
 });
-it("round trips tabs, histories, closed tabs and audit filters", () => {
+it("round trips tabs, histories and closed tabs", () => {
   const ws=defaultWorkspace();
   const v=kind as typeof ws.kubernetes.tabs[0]["view"];
   ws.kubernetes.tabs[0]={id:"a",view:v,back:[{page:"home"}],forward:[v],scrollTop:17};
   ws.kubernetes.tabs.push({id:"b",view:{page:"home"},back:[v],forward:[],scrollTop:2});
   ws.kubernetes.active="b";
   ws.kubernetes.closed=[{tab:{id:"c",view:v,back:[{page:"home"}],forward:[],scrollTop:3},closedAt:123}];
-  ws.audit.filters={cluster:"c",action:"scale",text:"needle",outcome:"failed",who:"local",from:"2026-11-07",to:"2026-11-08"}; ws.app="audit";
+  ws.app="audit";
   expect(parseWorkspace(serializeWorkspace(ws)).workspace).toEqual(ws);
 });
-it("legacy and invalid Audit outcome values preserve other filters", () => {
-  const otherFilters = { cluster: "c", action: "scale", text: "needle" };
-  for (const outcome of [undefined, "succeeded", "Failed", null, 1]) {
-    const input = JSON.parse(raw([tab(kind)]));
-    input.app = "audit";
-    input.audit.filters = { ...otherFilters, outcome };
-    const { workspace, problem } = parseWorkspace(JSON.stringify(input));
-    expect(problem).toBeNull();
-    expect(workspace.app).toBe("audit");
-    expect(workspace.audit.filters).toEqual({ ...otherFilters, outcome: "", who: "", from: "", to: "" });
-    expect(parseWorkspace(serializeWorkspace(workspace)).workspace).toEqual(workspace);
-  }
+it("a filter of the audit log from an earlier visit is not brought back", () => {
+  const input = JSON.parse(raw([tab(kind)]));
+  input.app = "audit";
+  input.audit.filters = { cluster: "c", action: "scale", text: "tester", outcome: "failed", who: "local", from: "2026-11-07", to: "" };
+  const { workspace, problem } = parseWorkspace(JSON.stringify(input));
+  expect(problem).toBeNull();
+  expect(workspace.app).toBe("audit");
+  expect(workspace.audit.filters).toEqual(defaultWorkspace().audit.filters);
 });
 it("preserves UI pick values longer than the user-entered text limit", () => {
   const picked={...kind,filters:{...kind.filters,columns:[{key:"node",op:"oneOf",values:["x".repeat(501)]}]}};
@@ -146,7 +142,6 @@ it.each([undefined, null, [], "bad", {}, {tabs:null}, {tabs:"bad"}])("reports ma
  const parsed=parseWorkspace(JSON.stringify({version:1,kubernetes,audit:{filters:{cluster:"east",action:"",text:""}}}));
  expect(parsed.problem?.reset).toBe(true);
  expect(parsed.workspace.kubernetes.tabs[0].view.page).toBe("home");
- expect(parsed.workspace.audit.filters.cluster).toBe("east");
 });
 it("missing storage is normal",()=>expect(parseWorkspace(null).problem).toBeNull());
 

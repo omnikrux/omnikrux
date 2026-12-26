@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { isKindKey } from "../../route";
-import { NO_AUDIT_FILTER, type AuditFilters } from "../audit/useAudit";
+import { NO_AUDIT_FILTER } from "../audit/useAudit";
 import { validColumnFilter, validSort } from "../territories/columnFilters";
 import { FILTER_STATUSES, type FilterStatus } from "../territories/model";
 import { parseMonitoringTabs } from "../../monitoring/shell/tabState";
@@ -25,11 +25,6 @@ function tab(x: unknown): Tab<KubeView> | null {
   const history=(v:unknown): KubeView[] => Array.isArray(v) ? v.map(view).filter((item): item is KubeView => item!==null).slice(-MAX_BACK) : [];
   return {id:x.id,view:v,back:history(x.back),forward:history(x.forward),scrollTop:typeof x.scrollTop === "number" && Number.isFinite(x.scrollTop) && x.scrollTop>=0 ? x.scrollTop : 0};
 }
-function audit(x: unknown): AuditFilters {
-  if (!record(x) || !text(x.cluster) || !text(x.action) || !text(x.text)) return { ...NO_AUDIT_FILTER };
-  // Saved before Who and the dates: everyone, any day.
-  return { cluster: x.cluster, action: x.action, text: x.text, outcome: x.outcome === "failed" ? "failed" : "", who: text(x.who) ? x.who : "", from: text(x.from) ? x.from : "", to: text(x.to) ? x.to : "" };
-}
 export function parseWorkspace(raw: string | null): {workspace:Workspace;problem:Problem|null} {
   if (raw===null) return {workspace:defaultWorkspace(),problem:null};
   let value: unknown; try { value=JSON.parse(raw); } catch { return {workspace:defaultWorkspace(),problem:{text:"they aren't valid JSON",reset:true}}; }
@@ -45,7 +40,7 @@ export function parseWorkspace(raw: string | null): {workspace:Workspace;problem
   const app: AppId = (["today", "monitoring", "email", "calendar", "infra", "compliance", "secops", "agents", "assistant", "audit", "settings", "incidents"] as unknown[]).includes(value.app) ? value.app as AppId : "kubernetes";
   // A workspace saved before Monitoring has none: a fresh Home tab, no notice.
   const monitoring=parseMonitoringTabs(value.monitoring); dropped+=monitoring.dropped;
-  const workspace: Workspace={version:1,app,kubernetes:{tabs,active:typeof k.active==="string" && tabs.some(t=>t.id===k.active) ? k.active : tabs[0].id,closed},monitoring:monitoring.tabs,audit:{filters:audit(record(value.audit)?value.audit.filters:null)}};
+  const workspace: Workspace={version:1,app,kubernetes:{tabs,active:typeof k.active==="string" && tabs.some(t=>t.id===k.active) ? k.active : tabs[0].id,closed},monitoring:monitoring.tabs,audit:{filters:{...NO_AUDIT_FILTER}}};
   const message=dropped===1 ? "1 saved tab couldn't be read and was left out" : `${dropped} saved tabs couldn't be read and were left out`;
   return {workspace,problem:malformedTabs?{text:"the saved tab list is missing or invalid",reset:true}:dropped?{text:message,reset}:null};
 }

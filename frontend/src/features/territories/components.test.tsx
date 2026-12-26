@@ -845,6 +845,18 @@ describe("kinds in the table", () => {
     }
   });
 
+  it("on a phone the Namespace column goes and Status stays", () => {
+    layout();
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} }));
+    try {
+      const dep = row({}, { status: "Available", status_class: "ok", ready: "2/2", up_to_date: 2, available: 0, images: ["nginx:1.27"] });
+      render(<Table territories={[terr({ rows: [dep], total: 1 })]} kind={DEPLOYMENTS} onRetry={() => {}} />);
+      const heads = screen.getAllByRole("columnheader").map((h) => h.textContent);
+      expect(heads).not.toContain("Namespace");
+      expect(heads).toContain("Status");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("columns follow the kind's column specs", () => {
     layout();
     vi.useFakeTimers({ now: new Date("2026-11-06T16:00:00Z"), toFake: ["Date"] });

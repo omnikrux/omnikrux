@@ -281,6 +281,17 @@ describe("Today for a Viewer on OmniKrux", () => {
   });
 });
 
+describe("the order of Needs attention", () => {
+  it("critical first, a failing pod before an unreachable cluster, the same on every load", () => {
+    const k = (ids: string[]) => answer("kubernetes", ids.map((id) => ({ ...item(id), severity: "critical" as const })));
+    const other = answer("secops", [{ ...item("s"), severity: "critical" as const }]);
+    const a = attentionRows([k(["cluster:x", "pod:a"]), other]).map((r) => r.id);
+    const b = attentionRows([other, k(["cluster:x", "pod:a"])]).map((r) => r.id);
+    expect(a).toEqual(["pod:a", "s", "cluster:x"]);
+    expect(b).toEqual(a);
+  });
+});
+
 describe("grouping attention by app", () => {
   it("takes one row from each app in turn, so one busy app cannot push the others out, and keeps the true count", () => {
     const rows = attentionRows([

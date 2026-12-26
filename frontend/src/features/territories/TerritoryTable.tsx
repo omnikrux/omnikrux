@@ -43,6 +43,19 @@ const BAND_HEIGHT = 52;
 const ROW_HEIGHT = 36;
 /** First guess for the inspector; the virtualizer measures the real height once it renders. */
 const INSPECTOR_ESTIMATE = 360;
+const PHONE = "(max-width: 600px)";
+function usePhone() {
+  const [phone, set] = useState(() => window.matchMedia?.(PHONE).matches ?? false);
+  useEffect(() => {
+    const m = window.matchMedia?.(PHONE);
+    if (!m) return;
+    const f = () => set(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return phone;
+}
+
 /** The sticky column header's height; keep in step with `.cols` in TerritoryTable.module.css. */
 const HEADER_HEIGHT = 30;
 const OVERSCAN = 10;
@@ -138,7 +151,7 @@ function verbsFor(kind: KindInfo, row: ResourceRow): readonly string[] {
 export const TerritoryTable = memo(function TerritoryTable({
   territories, initialScrollTop = 0, onScroll, onMissingSelection, isDeleted,
   columnFilters = [], sort = null, onColumnFilter = () => {}, onSort = () => {}, pickSource = territories, emptyBy,
-  kind,
+  kind: fullKind,
   selection,
   attentionFocusOwner,
   missingFocusOwner = false,
@@ -160,6 +173,12 @@ export const TerritoryTable = memo(function TerritoryTable({
   paneActive = true,
 }: TerritoryTableProps) {
   const { selected, open } = selection;
+  // On a phone the Namespace column goes first, so Status stays in sight without a sideways scroll.
+  const phone = usePhone();
+  const kind = useMemo(
+    () => (phone && fullKind.columns.some((c) => c.key === "status") && !columnFilters.some((f) => f.key === "namespace") && sort?.key !== "namespace" ? { ...fullKind, columns: fullKind.columns.filter((c) => c.key !== "namespace") } : fullKind),
+    [phone, fullKind, columnFilters, sort],
+  );
   const resizeKey = useMemo(() => JSON.stringify(menuView ?? null), [menuView]);
   const items = useMemo(() => flatten(territories, open ? selected : null), [territories, open, selected]);
   const indexByKey = useMemo(() => {
