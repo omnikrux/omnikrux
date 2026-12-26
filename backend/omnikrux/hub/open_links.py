@@ -197,7 +197,7 @@ def board_page(board: dict) -> str:
         f"<title>{e(board['title'])}</title><style>{STYLE}</style></head><body><main>"
         f"<h1>{e(board['title'])}</h1>"
         f'<p class="read">Read only. Read from OmniKrux at {e(read)}. '
-        "Done tasks show for 14 days.</p>"
+        "Refreshes about every minute. Done tasks show for 14 days.</p>"
         f'<div class="cols">{"".join(columns)}</div></main></body></html>'
     )
 

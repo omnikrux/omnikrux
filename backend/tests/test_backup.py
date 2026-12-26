@@ -435,3 +435,16 @@ async def test_hub_restore_lists_the_people_who_come_back(tmp_path, hub):
     run(database, "DELETE FROM hub_users WHERE id = 'u1'")
     message = await backup.restore(hub, made, ACTOR, overwrite=True)
     assert "ann@example.com (admin)" in message
+
+
+async def test_hub_restore_lists_the_people_whose_password_changed_since(tmp_path, hub):
+    database = hub.data_dir / "omnikrux.db"
+    run(
+        database,
+        "INSERT INTO hub_users (id, kind, issuer, subject, email, name, groups, created_at, totp_step, password_hash) "
+        "VALUES ('u2', 'local', 'local', 'bob', 'bob@example.com', 'Bob', '[]', '2026-01-01', 0, 'old')",
+    )
+    made = await backed_up(hub, tmp_path / "out")
+    run(database, "UPDATE hub_users SET password_hash = 'new' WHERE id = 'u2'")
+    message = await backup.restore(hub, made, ACTOR, overwrite=True)
+    assert "got a new password since the backup: bob@example.com" in message

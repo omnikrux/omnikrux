@@ -551,6 +551,7 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
             con.execute("UPDATE hub_tokens SET applies_since = NULL, asks_delete = 1")
             lost = database.is_file() and not _readable(database)
             back: list[str] = []
+            changed: list[str] = []
             if lost:  # what was revoked can't be known: cancel everything that was open
                 con.execute(
                     "UPDATE hub_tokens SET revoked_at = ? WHERE revoked_at IS NULL",
@@ -582,6 +583,17 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
                         ]
                     except sqlite3.Error:  # only the message is lost: the restore goes on
                         back = []
+                    try:
+                        # Same person, other password: the backup's old one works again.
+                        changed = [
+                            email or name
+                            for name, email in con.execute(
+                                "SELECT u.name, u.email FROM hub_users u JOIN now.hub_users n ON n.id = u.id "
+                                "WHERE u.password_hash IS NOT n.password_hash ORDER BY u.created_at"
+                            )
+                        ]
+                    except sqlite3.Error:
+                        changed = []
                 columns = {r[1] for r in con.execute("PRAGMA now.table_info(hub_tokens)")}
                 if {"applies_since", "asks_delete"} <= columns:
                     con.execute(
@@ -619,6 +631,13 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
             " People who are back, with their old password and grants: "
             + ", ".join(back[:20])
             + (f" and {len(back) - 20} more." if len(back) > 20 else ".")
+        )
+    if changed:
+        note += (
+            " People who got a new password since the backup: "
+            + ", ".join(changed[:20])
+            + (f" and {len(changed) - 20} more" if len(changed) > 20 else "")
+            + ". Their old password works again."
         )
     return (
         f"{message}{note} Review users, grants and service tokens: "

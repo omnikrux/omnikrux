@@ -447,6 +447,7 @@ describe("a task from the search box", () => {
     open();
     type("task call bank fri");
     await screen.findByText(/^Add task: call bank,/);
+    expect(screen.getByText("keep the words, no date")).toBeTruthy();
     fireEvent.keyDown(input(), { key: "Tab" });
     expect(await screen.findByText("Add task: call bank fri, No date")).toBeTruthy();
     fireEvent.keyDown(input(), { key: "Enter" });
