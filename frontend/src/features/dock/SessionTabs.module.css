@@ -186,6 +186,13 @@
   max-width: 368px;
 }
 
+/* On a phone the pod name gives way, so the production sign is never cut off. */
+@media (max-width: 480px) {
+  .sess[data-production],
+  .sess[data-follow][data-production] { min-width: min(236px, 100%); max-width: 100%; }
+  .sess[data-production] .pod { min-width: 0; }
+}
+
 /* "{n} open ⌄": only while the tabs don't fit. */
 .more {
   flex: none;

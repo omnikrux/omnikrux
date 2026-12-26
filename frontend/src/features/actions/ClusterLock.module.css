@@ -44,5 +44,5 @@
 
 /* A band on a phone has one row: the button alone says it. */
 @container (max-width: 430px) {
-  .state:not(:last-child) { display: none; }
+  [role="rowheader"] .state:not(:last-child) { display: none; }
 }

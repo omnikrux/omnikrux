@@ -317,6 +317,7 @@ export function recordActionLabel(r: Pick<AuditRecord, "app" | "action" | "detai
     const fields = ["name", "regions"].filter((f) => r.details && f in r.details);
     if (fields.length) return `Edited a cloud account (${fields.join(", ")})`;
   }
+  if (r.action === "cluster_read_only" && typeof r.details?.on === "boolean") return `Turned ${r.details.on ? "on" : "off"} read only for`;
   return actionLabel(r.action);
 }
 
@@ -355,8 +356,9 @@ export function whatOf(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" |
   return { kind: word, name: r.name ?? "" };
 }
 
-/** The sentence Monitoring wrote for a record that has no diff, or null when it wrote none. */
-export function changeOf(r: Pick<AuditRecord, "app" | "details">): string | null {
+/** What a record without a diff says about itself in words, or null when it says nothing. */
+export function changeOf(r: Pick<AuditRecord, "app" | "action" | "details">): string | null {
+  if (r.action === "cluster_unlock" && typeof r.details?.reason === "string") return `Reason: ${r.details.reason}`;
   if (r.app === "infra") {
     const counts = (r.details?.changes ?? {}) as Record<string, number>;
     const said = Object.entries({ create: "to add", update: "to change", replace: "to replace", delete: "to destroy", import: "to import" })
