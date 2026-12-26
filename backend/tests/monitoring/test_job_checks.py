@@ -16,7 +16,7 @@ from omnikrux.monitoring.checks.store import SAID, overdue
 from omnikrux.monitoring.hub_share import Ping, ping
 from omnikrux.monitoring.incidents.watch import SETTLE
 from omnikrux.monitoring.models import now
-from tests.monitoring.test_checks import API, T0, body, made, watching
+from tests.monitoring.test_checks import API, BAD, GOOD, T0, body, made, watching
 from tests.monitoring.test_rules_api import monitoring_records
 
 EVERY, GRACE = 60, 30
@@ -375,3 +375,27 @@ async def test_a_call_and_the_judging_at_the_same_moment_never_lose_the_call(mon
         store.late(deadline), *(store.ping(digest(f"j{i}"), False, deadline) for i in range(20))
     )
     assert {(await store.get(i)).state for i in ids} == {"ok"}
+
+
+async def test_a_late_job_behind_a_router_that_goes_down_in_the_same_minute_joins_it(
+    monitoring_app,
+):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    c = await job(services, through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await services.checks.ping(digest("s1"), False, T0)
+    await services.checks.late(after(EVERY + GRACE + 1))
+    for s in (0, 30):
+        await services.checks.record(
+            router.id, BAD, after(EVERY + GRACE + 1) + timedelta(seconds=s)
+        )
+    await watch.tick(after(EVERY + GRACE + 2))
+    inc = [i for i in await services.incidents.watched() if i.closed_at is None]
+    assert [i.target_id for i in inc] == [f"check:{router.id}"]
+    assert c.id and any(
+        t.startswith("Also down: Backup")
+        for t in [e.text for e in await services.incidents.events(inc[0].id)]
+    )

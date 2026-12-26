@@ -130,8 +130,8 @@ def incident_out(row: IncidentRow) -> Incident:
         firing=True if seen in ("firing", "silenced") else False if seen == "ok" else None,
         proof=proof,
         down_seconds=down_seconds(proof, utc(row.closed_at) or now())
-        if proof and proof.failing_since
-        else None,
+        if proof and proof.failing_since and (proof.ended_at or row.closed_at is None)
+        else None,  # closed while not watched (paused, deleted): how long it was down is unknown
     )
 
 

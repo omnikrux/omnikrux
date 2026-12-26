@@ -631,3 +631,90 @@ async def test_a_router_with_a_certificate_warning_back_makes_the_sites_look_aga
 )
 def test_more_secrets_are_removed(dirty):
     assert "abc123" not in clean(dirty) and "p@ss" not in clean(dirty)
+
+
+# The messages, the wait limit, the errors kept (M28 review)
+
+
+async def test_the_messages_hold_the_error_and_stay_in_200_with_the_link_whole(monitoring_app):
+    from tests.monitoring.test_incidents import GUIDE, FakeHub
+
+    _, app = monitoring_app
+    services = app.state.monitoring
+    services.hub = hub = FakeHub()
+    watch = IncidentWatch(services, services.incidents, enabled=False)
+    await services.incidents.put_settings(IncidentSettings(channel_id="c1", wait_minutes=5))
+    c = await made(services, name="Shop " + "n" * 40, instructions_url=GUIDE)
+    await services.checks.record(c.id, GOOD, T0)
+    bad = Result(False, 502, error="The site answered 502 token=hunter2 " + "e" * 200)
+    await services.checks.record(c.id, bad, T0 + timedelta(minutes=5))
+    await services.checks.record(c.id, bad, T0 + timedelta(minutes=5, seconds=30))
+    for minutes in (6, 12, 18):
+        await watch.tick(T0 + timedelta(minutes=minutes))
+    first, second, bell = [n["title"] for n in hub.notices()[:3]]
+    for title in (first, second, bell):
+        assert len(title) <= 200 and title.endswith(f" Instructions: {GUIDE}")
+        assert "Shop " + "n" * 40 in title and "hunter2" not in title
+    assert "Last fine" in first and "Failing since" in first
+    short = await made(services, name="Blog", url="https://b.test/")
+    await services.checks.record(short.id, GOOD, T0 + timedelta(minutes=17))
+    await fail(services, short, T0 + timedelta(minutes=18))
+    await watch.tick(T0 + timedelta(minutes=19))
+    [blog] = [n["title"] for n in hub.notices() if "Blog" in n["title"]]
+    assert "The connection was refused" in blog
+
+
+async def test_a_site_waits_at_most_90_seconds_for_a_router_nobody_looks_at(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    router = await made(services, name="Router", every_minutes=15)
+    site = await made(services, name="Site A", url="https://a.test/", through_id=router.id)
+    await services.checks.record(router.id, GOOD, T0)
+    await services.checks.record(site.id, GOOD, T0)
+    await fail(services, site, T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=2))
+    assert await services.incidents.watched() == []
+    await watch.tick(T0 + timedelta(minutes=2, seconds=100))
+    [inc] = await services.incidents.watched()
+    assert inc.target_id == f"check:{site.id}"
+
+
+async def test_many_different_errors_add_a_line_once_each_and_stop_after_ten(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    c = await made(services)
+    await fail(services, c, T0)
+    await watch.tick(T0 + timedelta(minutes=1))
+    [inc] = await services.incidents.watched()
+    at = T0 + timedelta(minutes=1)
+    for n in [502, 503, 502, 503, *range(600, 620)]:
+        at += timedelta(minutes=1)
+        await services.checks.record(c.id, Result(False, n, error=f"The site answered {n}"), at)
+        await watch.tick(at)
+    now_lines = [t for t in await events(services, inc) if t.startswith("Now: ")]
+    assert now_lines[:2] == ["Now: The site answered 502", "Now: The site answered 503"]
+    assert len(now_lines) == 9  # ten errors kept in all, the first one is the proof's own
+
+
+async def test_a_weekly_job_says_the_day_it_last_called():
+    c = row(kind="job", last_at=T0 - timedelta(days=6), state_since=T0, last_error="No call")
+    text = IncidentWatch._first_words(c)
+    assert (T0 - timedelta(days=6)).strftime("%Y-%m-%d") in text and "Expected by" in text
+
+
+async def test_a_check_paused_while_failing_has_no_down_time_to_state(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    watch = await watching(services)
+    c = await made(services)
+    await fail(services, c, T0)
+    await watch.tick(T0)
+    [inc] = await services.incidents.watched()
+    await services.checks.change(c.id, {"paused": True}, T0)
+    await watch.tick(T0 + timedelta(minutes=1))
+    await watch.tick(T0 + timedelta(minutes=1) + SETTLE)
+    done = await services.incidents.get(inc.id)
+    assert done.closed_at is not None and incident_out(done).down_seconds is None
+    assert not any("Down for" in t for t in await events(services, inc))

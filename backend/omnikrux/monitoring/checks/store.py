@@ -22,8 +22,8 @@ SPAM = timedelta(seconds=5)  # the same answer from a job is written at most thi
 GAP = timedelta(minutes=3)  # OmniKrux not listening for less than this changes nothing
 LISTEN_EVERY = timedelta(minutes=1)
 SHOWN = 300  # an error text is cut here: it may come from a site
-# a user and password in an address, or a header or key that was written out
 CHAIN = 5  # a check is reached through at most this many others
+# a user and password in an address, or a header or key that was written out
 _SECRET = re.compile(
     r"(?i)(?<=://)[^/\s]*@"
     r"|\b(?:authorization|cookie|set-cookie)\b[\"']?\s*[:=].*"  # a header: the rest of the line

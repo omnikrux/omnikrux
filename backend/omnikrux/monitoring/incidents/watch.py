@@ -50,6 +50,8 @@ NO_CHANNEL = "Nobody is told yet: choose a channel in the incident settings"
 AUTO_OK = "Closed by itself: back to OK and nobody had taken it"
 AUTO_GONE = "Closed by itself: the alert rule was deleted and nobody had taken it"
 WAIT = object()  # `_behind`: not decided yet
+WAIT_AT_MOST = timedelta(seconds=90)  # then it opens its own: a failure is never hidden longer
+ERRORS = 10  # different errors kept on one incident
 DOWN, ENDS = "", ":cert"  # a check's incident keys: the site down, its certificate ending
 AUTO_GONE_CHECK = "Closed by itself: the check was deleted or paused and nobody had taken it"
 ALSO_MOST = 20  # names in the "Also down" line
@@ -118,7 +120,7 @@ def proof_of(check: CheckRow) -> dict:
         "failing_since": utc(check.state_since),
         "tries": check.fails if web else None,
         "ended_at": None,
-        "latest": clean(check.last_error),
+        "errors": [clean(check.last_error)],
     }
 
 
@@ -138,8 +140,27 @@ def first_step(settings: IncidentSettings, at: datetime, tell: bool = True) -> t
     return {"step": 0, "next_at": at}, []
 
 
-def hm(moment: datetime) -> str:
-    return f"{moment:%H:%M} UTC"  # the text is written once for everybody: say the zone
+def hm(moment: datetime, near: datetime | None = None) -> str:
+    """A time with its zone (the text is written once for everybody); with the date when `near`
+    is on another day."""
+    if near is not None and moment.date() != near.date():
+        return clock(moment)
+    return f"{moment:%H:%M} UTC"
+
+
+def web_words(ok_at, since, error) -> str:
+    fine = f"Last fine {hm(utc(ok_at), utc(since))}." if ok_at else "Never fine yet."
+    return f"{fine} Failing since {hm(utc(since))}: {error}."
+
+
+def proof_words(row: IncidentRow) -> str | None:
+    """The proof in a line for a message: what failed, and for a site when it last worked."""
+    proof = proof_out(row) if row.proof else None
+    if proof is None or not proof.error:
+        return None
+    if proof.tries is None:  # a job: its error already says when it last called
+        return clean(proof.error)
+    return web_words(proof.last_ok_at, proof.failing_since, clean(proof.error))
 
 
 class IncidentWatch:
@@ -163,6 +184,8 @@ class IncidentWatch:
             set()
         )  # checks and servers paused now (other gone ones are deleted)
         self._asked_at: datetime | None = None
+        self._waiting: dict[str, datetime] = {}  # check id: when its wait began (this round)
+        self._waited: dict[str, datetime] = {}  # the same, from the round before
         self._heard_at: datetime | None = None  # the hub's last answer, None after it gave none
         self._listening_since: datetime | None = None
         self._servers_firing: list[tuple[str, str, ServerRow, float, float | None]] = []
@@ -329,6 +352,7 @@ class IncidentWatch:
             return
         checks = await self._services.checks.states()
         inside: dict[str, list[CheckRow]] = {}  # an incident's id: the checks written on it
+        self._waited, self._waiting = self._waiting, {}
         for key, check in sorted(checks.items(), key=lambda kv: self._depth(checks, kv[1])):
             if check.paused or check.state not in ("failing", "cert_soon") or overdue(check, at):
                 continue  # overdue: nobody has looked lately, a stored answer is old
@@ -372,9 +396,10 @@ class IncidentWatch:
         if check.kind == "job":
             if check.last_error == SAID:
                 return "The job said that it failed."
-            return f"Last call {hm(utc(check.last_at))}. Expected by {since}."  # type: ignore[arg-type]
-        fine = f"Last fine {hm(utc(check.last_ok_at))}." if check.last_ok_at else "Never fine yet."  # type: ignore[arg-type]
-        return f"{fine} Failing since {since}: {clean(check.last_error)}."
+            return (
+                f"Last call {hm(utc(check.last_at), utc(check.state_since))}. Expected by {since}."  # type: ignore[arg-type]
+            )
+        return web_words(check.last_ok_at, check.state_since, clean(check.last_error))
 
     @staticmethod
     def _depth(checks: dict[str, CheckRow], check: CheckRow) -> int:
@@ -406,7 +431,10 @@ class IncidentWatch:
                     and back is not None
                     and (utc(check.last_at) or since) < back  # type: ignore[operator]
                 )
-                return WAIT if unlooked or after else None
+                if not (unlooked or after):
+                    return None
+                began = self._waiting[check.id] = self._waited.get(check.id, at)
+                return WAIT if at - began < WAIT_AT_MOST else None
             held = await self._store.holding(CHECK + above.id + DOWN)
             if held is not None:
                 return held
@@ -434,14 +462,18 @@ class IncidentWatch:
             check = checks.get(row.target_id or "")
             proof = json.loads(row.proof)
             error = clean(check.last_error) if check is not None else None
+            seen = proof.get("errors") or [
+                proof.get("latest")
+            ]  # `latest`: rows of an earlier build
             if (
                 check is None
                 or check.state != "failing"
                 or not error
-                or error == proof.get("latest")
+                or error in seen
+                or len(seen) >= ERRORS
             ):
                 continue
-            new = with_proof(row, latest=error)
+            new = with_proof(row, errors=[*seen, error])
             if await self._store.change(
                 row.id,
                 {"proof": new},
@@ -505,7 +537,9 @@ class IncidentWatch:
         if seen != row.seen:
             kind, text = await self._words(row, seen, at)
             changes = {"seen": seen, "seen_since": at}
-            if seen in ("ok", "firing") and row.proof:  # when it stopped being down, or again
+            if (
+                seen in ("ok", "firing", "silenced") and row.proof
+            ):  # when it stopped being down, or again
                 ended = proof_out(row).ended_at  # type: ignore[union-attr]
                 changes["proof"] = with_proof(row, ended_at=(ended or at) if seen == "ok" else None)
             if await self._store.change(
@@ -525,7 +559,7 @@ class IncidentWatch:
                 text = AUTO_GONE_CHECK
             if row.seen == "gone" and server:
                 text = AUTO_GONE_SERVER
-            if (proof := proof_out(row)) and proof.failing_since:
+            if (proof := proof_out(row)) and proof.failing_since and proof.ended_at:
                 text += f". Down for {span(down_seconds(proof, at))}."
             await self._store.change(
                 row.id,
@@ -653,7 +687,9 @@ class IncidentWatch:
         body = {
             "app": "monitoring",
             "title": with_instructions(
-                f"Nobody has answered: {row.title}", await instructions_for(self._services, row)
+                f"Nobody has answered: {row.title}",
+                await instructions_for(self._services, row),
+                proof_words(row),
             ),
             "when": at.isoformat(),
             "link": self._link(row),
@@ -717,7 +753,9 @@ class IncidentWatch:
         title = f"For {name}: {title}"  # a channel message names who it is for
         body = {
             "app": "monitoring",
-            "title": with_instructions(title, await instructions_for(self._services, row)),
+            "title": with_instructions(
+                title, await instructions_for(self._services, row), proof_words(row)
+            ),
             "link": self._link(row),
             "level": row.severity,
             "channels": [settings.channel_id],

@@ -76,6 +76,14 @@ describe("the incident page", () => {
     expect(document.querySelector("i")).toBeNull();
   });
 
+  it("says nothing of the down time when nobody watched it end", async () => {
+    const proof = { error: "x", status: null, last_ok_at: null, failing_since: mins(30), tries: null, ended_at: null };
+    setup("viewer", {}, inc({ proof, down_seconds: null, closed_at: mins(1) }));
+    await screen.findByText("Last worked");
+    expect(screen.queryByText("Was down for")).toBeNull();
+    expect(screen.queryByText("Down for")).toBeNull();
+  });
+
   it("shows no proof for an old incident", async () => {
     setup("viewer");
     await screen.findByText(/Posted in/);
