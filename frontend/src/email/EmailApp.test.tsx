@@ -6,6 +6,8 @@ import EmailApp from "./EmailApp";
 import type { CalendarSaid } from "./api";
 import { account, conversation, installFakeEmailApi, message } from "./test/fakeEmailApi";
 import { ReadingPane } from "./ReadingPane";
+import { grantsFixture } from "../test/grants";
+import type { Grant } from "../api/session";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
@@ -310,7 +312,7 @@ describe("EmailApp", () => {
     more.focus();
     fireEvent.click(more);
     const menu = await screen.findByRole("menu", { name: "More actions" });
-    expect(within(menu).getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Reply all", "Forward", "Move", "Snooze", "Flag", "Mark read"]);
+    expect(within(menu).getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Reply all", "Forward", "Move", "Snooze", "Flag", "Make a task", "Mark read"]);
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu", { name: "More actions" })).toBeNull();
     expect(document.activeElement).toBe(more);
@@ -709,6 +711,35 @@ describe("EmailApp", () => {
       show();
       expect(await screen.findByLabelText("Conversation")).toBeTruthy();
       expect(window.location.hash).toContain("open=");
+    } finally { window.location.hash = ""; }
+  });
+
+  it("Make a task is offered only to someone who may use Calendar", async () => {
+    installFakeEmailApi();
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const pane = within(await screen.findByLabelText("Reading pane"));
+    await pane.findByLabelText("Conversation");
+    expect(pane.getByRole("button", { name: "Make a task" })).toBeTruthy();
+    cleanup();
+    grantsFixture.current = [{ app: "email", role: "operator" }] as Grant[];
+    installFakeEmailApi();
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const again = within(await screen.findByLabelText("Reading pane"));
+    await again.findByLabelText("Conversation");
+    expect(again.queryByRole("button", { name: "Make a task" })).toBeNull();
+  });
+
+  it("a link to a mail the person has no mailbox for says so in words, not as an error", async () => {
+    window.location.hash = "#/email/inbox?open=other%7Ct9";
+    try {
+      installFakeEmailApi({ conversations: [conversation(1)] });
+      const real = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes("/threads/") ? new Response(JSON.stringify({ detail: { code: "not_found", message: "no" } }), { status: 404, headers: { "content-type": "application/json" } }) : real(input, init)));
+      show();
+      expect(await screen.findByText(/That mail is not in your mailboxes/)).toBeTruthy();
     } finally { window.location.hash = ""; }
   });
 

@@ -309,7 +309,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const last = t.messages.at(-1);
       if (!last) throw new Error("empty");
       select({ account_id: account, thread_id: thread, message_ids: t.messages.map((m) => m.message_id), from_name: last.from_name, from_addr: last.from_addr, subject: t.subject, sent_at: last.sent_at ?? new Date().toISOString(), count: t.messages.length, unread: false, flagged: false, has_attachment: t.messages.some((m) => m.attachments.length > 0), invite: false, labels: [], back_from_snooze: false, back_at: null });
-    } catch { say("That mail could not be found here. Its address is kept."); }
+    } catch { say("That mail is not in your mailboxes, or it is gone. Its address is kept."); }
   };
   useEffect(() => {
     if (!want || (view.kind !== "scheduled" && !list.data)) return;

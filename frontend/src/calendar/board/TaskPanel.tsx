@@ -141,6 +141,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
           </div>
         )}
         <div className={styles.field}><label htmlFor="tk-title">Title</label><input id="tk-title" maxLength={200} {...invalidProps(error, "tk-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>
+        {task?.link && <p className={styles.hint}><a href={task.link}>From a mail</a></p>}
         <div className={styles.field}>
           <span id="tk-col">Board column</span>
           <div className={styles.segWrap} role="group" aria-labelledby="tk-col">
