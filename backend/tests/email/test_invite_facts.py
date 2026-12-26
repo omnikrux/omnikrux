@@ -250,3 +250,36 @@ async def test_a_moved_meeting_is_listed_again_and_a_deleted_cancellation_still_
             )
         items = await today(client)
         assert [i["id"] for i in items] == ["invite:acc_1:m"]
+
+
+async def test_hostile_numbers_and_times_make_a_mail_unread_not_a_broken_mailbox(
+    start_email, fake_hub
+):
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url)) as client,
+    ):
+        ids = await synced(client, fake_hub, graph, 3)
+        far = ics(uid="far", seq=99999999999999999999999)
+        early = ics(uid="early").replace(
+            b"DTSTART:20990101T100000Z", b"DTSTART;TZID=Europe/Berlin:00010101T000000"
+        )
+        await step(client, Server({ids[0]: far, ids[1]: early, ids[2]: ics(uid="fine")}))
+        rows = await facts(client)
+        assert rows[ids[0]].uid == "" and rows[ids[1]].uid == "" and rows[ids[2]].uid == "fine"
+        assert [i["id"] for i in await today(client)] == ["invite:acc_1:fine"]
+
+
+async def test_a_failed_fact_write_does_not_stop_a_sync_step(start_email, fake_hub, monkeypatch):
+    async def broken(*args, **kwargs):
+        raise RuntimeError("database is locked")
+
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url)) as client,
+    ):
+        (mid,) = await synced(client, fake_hub, graph, 1)
+        monkeypatch.setattr(invites, "save_facts", broken)
+        server = Server({mid: ics(uid="a")})
+        await client.email.state.sync._invite_facts(server, "acc_1", ADDRESS)  # no error
+        assert await today(client) == []

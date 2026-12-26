@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
@@ -97,6 +98,7 @@ def mail_facts(address: str, *recipients: str) -> dict:
 
 
 # Viewer reads mail, Operator changes it, Admin changes the app's settings (shared templates)
+log = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api/email",
     dependencies=[
@@ -631,11 +633,14 @@ async def thread(
                 )
             )
         )
-    await invites.save_facts(
-        state.sessionmaker,
-        account_id,
-        [(m["message_id"], m["invite"]) for m in messages if m["invite"]],
-    )
+    try:  # the facts only help Today: a failed write never stops a mail from opening
+        await invites.save_facts(
+            state.sessionmaker,
+            account_id,
+            [(m["message_id"], m["invite"]) for m in messages if m["invite"]],
+        )
+    except Exception as error:
+        log.warning("Invitation facts not stored: %s", type(error).__name__)
     unread = {r.message_id: r.unread for r in rows}
     for message in messages:
         message["unread"] = unread.get(

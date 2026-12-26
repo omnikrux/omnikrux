@@ -374,6 +374,8 @@ class Sync:
             )
         except ProviderError as error:  # this account's round ends; the next pass tries again
             log.info("Invitation facts skipped: %s", error.code)
+        except Exception as error:  # the facts only help Today: a sync pass finishes without them
+            log.warning("Invitation facts not stored: %s", type(error).__name__)
 
     async def _prefetch(self, provider, account_id: str, folders: list[Folder]) -> None:
         """Reads the newest inbox mails ahead, so opening one needs no round trip to the server."""

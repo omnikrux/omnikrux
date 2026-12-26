@@ -251,13 +251,13 @@ FACT_DAYS = 30
 FACTS_PER_ROUND = 20
 
 
-def _utc_naive(text: str) -> tuple[datetime, bool]:
-    """(UTC time without a zone, all day) from an invitation's start or end text; a time with no
+def _utc_naive(text: str) -> datetime:
+    """UTC time without a zone from an invitation's start or end text; a time with no
     zone is read as UTC. shortcut: a floating time is off by the zone, upgrade if Today needs it."""
     moment_ = datetime.fromisoformat(text)
-    if "T" not in text:
-        return moment_, True
-    return (moment_.astimezone(UTC).replace(tzinfo=None) if moment_.tzinfo else moment_), False
+    if "T" not in text or not moment_.tzinfo:
+        return moment_
+    return moment_.astimezone(UTC).replace(tzinfo=None)
 
 
 def fact_row(account_id: str, message_id: str, invite: Invite | None) -> InviteFactRow:
@@ -269,19 +269,19 @@ def fact_row(account_id: str, message_id: str, invite: Invite | None) -> InviteF
             sequence=0,
             start=UNREADABLE,
             end=UNREADABLE,
-            all_day=False,
             cancelled=False,
             answered=False,
         )
-    start, all_day = _utc_naive(invite["start"])
+    if not 0 <= invite["sequence"] <= 2**31 - 1:  # more than the database can hold
+        raise ValueError("sequence")
+    start = _utc_naive(invite["start"])
     return InviteFactRow(
         account_id=account_id,
         message_id=message_id,
         uid=invite["uid"][:500],
         sequence=invite["sequence"],
         start=start,
-        end=_utc_naive(invite["end"])[0],
-        all_day=all_day,
+        end=_utc_naive(invite["end"]),
         cancelled=invite["cancelled"],
         answered=invite["answer"] is not None,
     )
@@ -294,7 +294,7 @@ async def save_facts(sessionmaker, account_id: str, pairs: list[tuple[str, Invit
     for message_id, invite in pairs:
         try:
             rows.append(fact_row(account_id, message_id, invite))
-        except (ValueError, TypeError):  # a time that is not one: never read again
+        except (ValueError, TypeError, OverflowError):  # a time that is not one: never read again
             rows.append(fact_row(account_id, message_id, None))
     async with sessionmaker() as session, session.begin():
         for row in rows:  # an upsert: two readers of one mail may race

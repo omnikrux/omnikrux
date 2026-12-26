@@ -80,8 +80,8 @@ async def attention(request: Request) -> dict:
     answered = set()
     for account_id, uid, start in answers:
         try:  # an answer without a time covers every occurrence of its invitation
-            answered.add((account_id, uid, _utc_naive(start)[0] if start else None))
-        except ValueError:
+            answered.add((account_id, uid, _utc_naive(start) if start else None))
+        except (ValueError, OverflowError):
             answered.add((account_id, uid, None))
     # the newest version of each invitation decides: an update replaces the older mail, a
     # cancellation ends it, and a mail that is gone or in Trash ends it too (the older mail

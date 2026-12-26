@@ -22,12 +22,10 @@ def upgrade() -> None:
         sa.Column("sequence", sa.Integer(), nullable=False),
         sa.Column("start", sa.DateTime(), nullable=False),
         sa.Column("end", sa.DateTime(), nullable=False),
-        sa.Column("all_day", sa.Boolean(), nullable=False),
         sa.Column("cancelled", sa.Boolean(), nullable=False),
         sa.Column("answered", sa.Boolean(), nullable=False),
         sa.PrimaryKeyConstraint("account_id", "message_id"),
     )
-    op.create_index("ix_email_invite_fact_uid", "email_invite_fact", ["account_id", "uid"])
     op.create_table(
         "email_sender",
         sa.Column("account_id", sa.String(), nullable=False),
