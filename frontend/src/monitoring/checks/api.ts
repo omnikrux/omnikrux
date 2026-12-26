@@ -38,6 +38,10 @@ export interface Check {
   instructions_url?: string | null;
   /** The website check this one is reached through (M28). */
   through_id?: string | null;
+  /** Who owns the certificate's end date in Calendar; none: it is not kept there. */
+  cert_owner_id?: string | null;
+  /** Calendar holds the date now, or is still to be told (off, not installed, a new date to move). */
+  cert_calendar?: "in" | "waiting" | null;
   through_name?: string | null;
   /** Down, and its failure is written on this check's incident. */
   behind?: string | null;
@@ -57,6 +61,7 @@ export interface CheckInput {
   paused: boolean;
   instructions_url?: string | null;
   through_id?: string | null;
+  cert_owner_id?: string | null;
 }
 /** The answer to adding a job or asking for a new address: the only time the address is told. */
 export type CheckCreated = CheckDetail & { ping_url: string | null };

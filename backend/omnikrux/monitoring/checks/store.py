@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from omnikrux.monitoring.models import CheckChangeRow, CheckDayRow, CheckRow, utc
 
 RETRY = timedelta(seconds=30)  # a failed check is asked once more after this
+DATE_EVERY = timedelta(hours=1)  # a certificate date that Calendar did not take is sent again
 KEEP_CHANGES = 200
 KEEP_DAYS = 400
 KEY = "check:"
@@ -60,6 +61,11 @@ class Result:
     ms: int | None = None
     error: str | None = None
     cert_ends_at: datetime | None = None
+
+
+def _day(moment: datetime | None) -> str | None:
+    moment = utc(moment)
+    return f"{moment:%Y-%m-%d}" if moment is not None else None
 
 
 def month_start(month: str) -> datetime:
@@ -182,6 +188,11 @@ class CheckStore:
             moved = values.get("url", row.url) != row.url
             resumed = row.paused and values.get("paused") is False
             sooner = values.get("every_minutes", row.every_minutes) != row.every_minutes
+            owner = values.get("cert_owner_id")
+            if owner != row.cert_owner_id:  # a new owner is sent again; none: the date goes
+                row.cert_date_tried_at = None
+                row.cert_date_sent = None if owner else row.cert_date_sent
+                row.cert_date_next = _day(row.cert_ends_at) if owner else None
             for name, value in values.items():
                 setattr(row, name, value)
             if moved or resumed or sooner:  # look again right away
@@ -189,7 +200,7 @@ class CheckStore:
             if moved or resumed:  # an old answer is not the new one
                 row.fails, row.state, row.state_since = 0, "new", None
                 if moved:
-                    row.cert_ends_at = None
+                    row.cert_ends_at = row.cert_date_next = None
             return row
 
     @staticmethod
@@ -253,6 +264,39 @@ class CheckStore:
                 )
             )
             return list(found)
+
+    async def dates_due(self, at: datetime, most: int) -> list[CheckRow]:
+        """Checks whose date Calendar must get or lose, each tried at most once an hour."""
+        wanted = (CheckRow.cert_owner_id.is_not(None) & CheckRow.cert_date_next.is_not(None)) | (
+            CheckRow.cert_owner_id.is_(None) & CheckRow.cert_date_sent.is_not(None)
+        )
+        async with self._sessionmaker.begin() as session:
+            rows = list(
+                await session.scalars(
+                    select(CheckRow)
+                    .where(
+                        CheckRow.kind == "web",
+                        wanted,
+                        CheckRow.cert_date_next.is_distinct_from(CheckRow.cert_date_sent)
+                        | CheckRow.cert_owner_id.is_(None),
+                        CheckRow.cert_date_tried_at.is_(None)
+                        | (CheckRow.cert_date_tried_at <= at - DATE_EVERY),
+                    )
+                    .order_by(CheckRow.cert_date_tried_at, CheckRow.id)
+                    .limit(most)
+                )
+            )
+            for row in rows:
+                row.cert_date_tried_at = at
+            return rows
+
+    async def dates_sent(self, saved: dict[str, str | None]) -> None:
+        """Calendar has these days (None: it has none now)."""
+        async with self._sessionmaker.begin() as session:
+            for id, day in saved.items():
+                row = await session.get(CheckRow, id)
+                if row is not None:
+                    row.cert_date_sent = day
 
     async def states(self) -> dict[str, CheckRow]:
         return {f"{KEY}{r.id}": r for r in await self.list()}
@@ -321,6 +365,12 @@ class CheckStore:
             row.next_at = at + (RETRY if not result.ok and row.fails < 2 else every)
             row.last_at, row.last_status, row.last_ms = at, result.status, result.ms
             row.last_error = None if result.ok else error
+            if ends is not None and row.cert_owner_id:  # X231: Calendar's date
+                day = _day(ends)
+                if day == row.cert_date_sent:
+                    row.cert_date_next = None
+                elif row.cert_date_sent is None or day == _day(row.cert_ends_at):
+                    row.cert_date_next = day  # a new date moves after two looks in a row
             if result.ok or ends is not None:  # a failure before the certificate was read keeps it
                 row.cert_ends_at = ends
             if state != row.state:

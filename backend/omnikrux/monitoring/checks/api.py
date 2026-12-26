@@ -12,10 +12,12 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from omnikrux import team
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.monitoring.addresses import BLOCKED, instructions_link, resolves_blocked
 from omnikrux.monitoring.alerts.contact_points.types import UnknownContactPoint
 from omnikrux.monitoring.audit import begin_change, finish_change
+from omnikrux.monitoring.checks import certdates
 from omnikrux.monitoring.checks.report import previous_month
 from omnikrux.monitoring.checks.store import CHAIN, CheckStore, overdue
 from omnikrux.monitoring.made import who_of
@@ -42,6 +44,7 @@ class CheckIn(BaseModel):
     paused: bool = False
     instructions_url: str | None = None
     through_id: str | None = Field(default=None, max_length=40)
+    cert_owner_id: str | None = Field(default=None, max_length=64)  # X231: the date in Calendar
 
     @field_validator("instructions_url")
     @classmethod
@@ -64,10 +67,18 @@ class CheckIn(BaseModel):
                 raise ValueError("Pick 1, 5, 15 or 60 minutes.")
             if self.grace_minutes is not None:
                 raise ValueError("Only a job waits before telling.")
+            if self.cert_owner_id and not self.url.startswith("https://"):
+                raise ValueError("Only an https address has a certificate.")
         else:
             if self.every_minutes < 5 or self.grace_minutes is None:
                 raise ValueError("A job needs how often it runs (5 minutes or more) and a wait.")
-            if self.model_fields_set & {"url", "expect_status", "expect_text", "cert_days"}:
+            if self.model_fields_set & {
+                "url",
+                "expect_status",
+                "expect_text",
+                "cert_days",
+                "cert_owner_id",
+            }:
                 raise ValueError("A job has no address to call, status, text or certificate.")
         return self
 
@@ -120,6 +131,8 @@ class CheckOut(BaseModel):
     instructions_url: str | None = None
     through_id: str | None = None
     through_name: str | None = None
+    cert_owner_id: str | None = None
+    cert_calendar: Literal["in", "waiting"] | None = None  # the date in Calendar, when asked for
     behind: str | None = None  # the name of the check it is down behind, when one incident holds it
 
 
@@ -186,7 +199,16 @@ def _out(row: CheckRow, admin: bool, at: datetime, names=None, behind=None) -> C
         created_by=row.created_by,
         instructions_url=row.instructions_url,
         through_id=row.through_id,
+        cert_owner_id=row.cert_owner_id,
+        cert_calendar=_in_calendar(row),
     )
+
+
+def _in_calendar(row: CheckRow) -> str | None:
+    if row.cert_owner_id is None:
+        return None
+    held = row.cert_date_sent is not None
+    return "in" if held and row.cert_date_next in (None, row.cert_date_sent) else "waiting"
 
 
 def _change(row: CheckChangeRow) -> CheckChange:
@@ -213,6 +235,26 @@ def _details(body: CheckIn) -> dict:
         "every_minutes": body.every_minutes,
         "through": body.through_id is not None,
     }
+
+
+async def _owner(request: Request, body: CheckIn, row: CheckRow | None = None) -> None:
+    """A new owner of the date is a person in OmniKrux, and the one saving may put a date in
+    Calendar (Calendar says so; if it cannot answer the save goes on and the date waits)."""
+    owner = body.cert_owner_id
+    if owner is None or (row is not None and row.cert_owner_id == owner):
+        return
+    hub = request.app.state.monitoring.hub
+    if hub is None:
+        raise _fail(409, "no_calendar", "Calendar cannot be reached from here.")
+    await team.resolve(hub, owner)
+    try:
+        await hub.call("POST", certdates.PATH, {"items": []}, person=identity_of(request))
+    except HubAnswered as exc:
+        if exc.status == 403:
+            detail = exc.detail if isinstance(exc.detail, dict) else {}
+            raise _fail(403, "operator_needed", detail.get("message") or "Calendar said no.")
+    except HubUnreachable:
+        pass
 
 
 async def _through(store: CheckStore, id: str | None, through_id: str | None) -> None:
@@ -312,6 +354,7 @@ async def add_check(body: CheckIn, request: Request) -> CheckCreated:
     else:
         await _allowed(body.url)
     await _through(store, None, body.through_id)
+    await _owner(request, body)
     at = now()
     row = await _audited(
         request, "check_add", body.name, _details(body), lambda: store.add(values, at)
@@ -398,6 +441,8 @@ async def import_checks(body: ImportIn, request: Request) -> dict:
     """All or nothing. One that is already there (same name and address; a job: same name) is
     left out and counted, so the same file twice adds nothing. A job's new address is in the
     answer once, here."""
+    if any(c.cert_owner_id for c in body.checks):
+        raise _fail(422, "no_owner", "An import cannot put a certificate date in Calendar.")
     if any(c.through_id for c in body.checks):
         raise _fail(
             422, "no_through", "An import cannot set which check a website is reached through."
@@ -470,6 +515,7 @@ async def change_check(id: str, body: CheckIn, request: Request) -> CheckOut:
     if body.url != row.url:
         await _allowed(body.url)
     await _through(_store(request), id, body.through_id)
+    await _owner(request, body, row)
     at = now()
     values = body.model_dump()
     done = await _audited(
@@ -505,6 +551,10 @@ async def delete_check(id: str, request: Request, clear: bool = False) -> None:
         {"host": urlsplit(row.url).hostname, "cleared": len(others)},
         lambda: _store(request).remove(id),
     )
+    hub = request.app.state.monitoring.hub
+    if row.cert_date_sent is not None and hub is not None:  # its date goes from Calendar too
+        # shortcut: if Calendar is off now the key date stays, and a person can delete it there
+        await certdates.send(hub, [{"source_id": id, "date": None}])
 
 
 @router.post("/checks/{id}/address")

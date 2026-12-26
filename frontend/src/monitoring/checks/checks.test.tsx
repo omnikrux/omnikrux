@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SignedIn } from "../../api/session";
 import { grantsFixture } from "../../test/grants";
+import { bothRunning, hubApp, hubFixture } from "../../test/hubApps";
 import { ChecksTab } from "./ChecksTab";
 import { NO_CHECKS, daysLeft, stateWords } from "./words";
 import type { Check, CheckDetail } from "./api";
@@ -257,5 +258,43 @@ describe("Uptime and Kuma import", () => {
     const sent = calls.find((c) => c.method === "POST" && c.url.endsWith("/import"));
     expect(sent?.body).toEqual({ checks: [{ kind: "web", name: "Shop", url: "https://shop.example.com", every_minutes: 1, severity: "critical", paused: false }] });
     expect(JSON.stringify(calls)).not.toMatch(/SECRET/);
+  });
+});
+
+describe("The certificate's end date in Calendar", () => {
+  const hub = (calendar: boolean) => {
+    hubFixture.current = { ...bothRunning(), apps: calendar ? [...bothRunning().apps, hubApp("calendar")] : bothRunning().apps };
+    return {
+    "GET /api/hub/team": () => json({ people: [{ id: "u-ana", name: "Ana" }] }),
+    "POST /api/monitoring/checks": () => json(check(), 201),
+    };
+  };
+  const fill = async (calls: { method: string; body: unknown }[], address: string) => {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a website" }));
+    await user.type(screen.getByLabelText("Name"), "Shop");
+    await user.type(screen.getByLabelText("Address"), address);
+    return user;
+  };
+
+  it("sends the owner picked for an https address", async () => {
+    const { calls } = setup("admin", [], {}, hub(true));
+    const user = await fill(calls, "https://shop.test");
+    await user.selectOptions(await screen.findByLabelText(/end date in Calendar/), "u-ana");
+    await user.click(document.querySelector("form button[type=submit]")!);
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ cert_owner_id: "u-ana" });
+  });
+
+  it("offers nothing for an http address or when Calendar is not installed", async () => {
+    const { calls } = setup("admin", [], {}, hub(false));
+    await fill(calls, "https://shop.test");
+    expect(screen.queryByLabelText(/end date in Calendar/)).toBeNull();
+  });
+
+  it("says when the date is not in Calendar yet", async () => {
+    setup("admin", [check({ cert_owner_id: "u-ana", cert_calendar: "waiting" })], { check: "c1" }, hub(true));
+    expect(await screen.findByText(/not in Calendar yet/)).toBeTruthy();
   });
 });
