@@ -15,6 +15,8 @@ export interface ChangesReply { changes: Change[]; next_before: string | null; p
 
 /** The hub's words for a cluster nothing was ever reported on: its `first` is not a watched moment. */
 export const NOT_REPORTED = "The Kubernetes app has not reported on this cluster yet.";
+/** The hub gives a removed place no gap up to now, so the screen says it in a line. */
+export const REMOVED = "It was removed from OmniKrux.";
 export const NAMES_FOR_AUDITORS = "Changes made through OmniKrux are listed with names only for people with the Auditor role.";
 /** True for both: nothing added yet, and nothing this person may see. */
 export const NOTHING_WATCHED = "There is no cluster, cloud environment or server to show you. OmniKrux watches them once they are added, and you see the ones you have access to.";

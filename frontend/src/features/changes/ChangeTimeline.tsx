@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { HttpError, failure } from "../../api/http";
 import { useChanges, type ChangesAsk } from "./useChanges";
 import {
-  NAMES_FOR_AUDITORS, NOTHING_WATCHED, NOT_REPORTED, dayWords, fieldWords, firstWords, gapWords, timeWords, told, whoWords,
+  NAMES_FOR_AUDITORS, NOTHING_WATCHED, NOT_REPORTED, REMOVED, dayWords, fieldWords, firstWords, gapWords, timeWords, told, whoWords,
   type Change, type Watched,
 } from "./words";
 import s from "./Changes.module.css";
@@ -47,7 +47,7 @@ function merge(changes: Change[], places: Watched[], since: string, more: boolea
 
 /** What an empty list may claim: "no change" only for places watched the whole window. */
 function emptyWords(places: Watched[], since: string): string {
-  const unsure = places.filter((p) => p.gaps.length > 0 || p.blind.length > 0 || Date.parse(p.first) > Date.parse(since)).map((p) => p.name);
+  const unsure = places.filter((p) => p.why === REMOVED || p.gaps.length > 0 || p.blind.length > 0 || Date.parse(p.first) > Date.parse(since)).map((p) => p.name);
   return unsure.length === 0 ? "No change seen in this time." : `No change seen, but OmniKrux cannot tell for all of this time about ${unsure.join(", ")}.`;
 }
 
@@ -84,7 +84,7 @@ export function ChangeTimeline({ since, span, until, place, limit = 50, seeMore,
       {first.places.length === 0 && <p className={s.note}>{NOTHING_WATCHED}</p>}
       {first.audit === "not_allowed" && <p className={s.note}>{NAMES_FOR_AUDITORS}</p>}
       {first.places.filter((p) => p.blind.length > 0).map((p) => <p key={p.id} className={s.note}>In {p.name}, OmniKrux could not read these for some or all of this time: {p.blind.join(", ")}.</p>)}
-      {first.places.filter((p) => p.why === NOT_REPORTED).map((p) => <p key={p.id} className={s.note}>{p.name}: {p.why}</p>)}
+      {first.places.filter((p) => p.why === NOT_REPORTED || p.why === REMOVED).map((p) => <p key={p.id} className={s.note}>{p.name}: {p.why}</p>)}
       {changes.length === 0 && first.places.length > 0 && <p className={s.note}>{emptyWords(first.places, from)}</p>}
       {days.map(({ day, items: rows }) => (
         <section key={day} aria-label={day}>

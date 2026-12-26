@@ -103,6 +103,13 @@ describe("the change timeline", () => {
     expect(screen.queryByText(/^Watching prod-eu since/)).toBeNull();
   });
 
+  it("says a place was removed and does not call it quiet", async () => {
+    const why = "It was removed from OmniKrux.";
+    list({ places: [watched({ state: "not_watching", why })] });
+    expect(await screen.findByText(`prod-eu: ${why}`)).toBeTruthy();
+    expect(screen.getByText("No change seen, but OmniKrux cannot tell for all of this time about prod-eu.")).toBeTruthy();
+  });
+
   it("with no places says what gets watched", async () => {
     list({ places: [] });
     expect(await screen.findByText(NOTHING_WATCHED)).toBeTruthy();
