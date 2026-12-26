@@ -30,6 +30,7 @@ CalendarKind = Literal[
     "pto",
     "zone",
     "key_date",
+    "link",
 ]
 
 

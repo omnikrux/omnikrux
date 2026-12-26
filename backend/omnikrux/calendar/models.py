@@ -228,3 +228,22 @@ class TeamEvent(Base):
     __tablename__ = "calendar_team_events"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     ics: Mapped[str] = mapped_column(Text)
+
+
+class Link(Base):
+    """A secret address that opens without sign-in (C21): a person's own feed for their phone, or
+    a read-only board. Only the digest of the address is kept."""
+
+    __tablename__ = "calendar_links"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)  # feed, board
+    person_id: Mapped[str | None] = mapped_column(String, nullable=True)  # a feed's account
+    parts: Mapped[list] = mapped_column(
+        JSON, default=list
+    )  # a feed's: tasks, oncall, daysoff, team
+    title: Mapped[str] = mapped_column(String, default="")  # a board link's
+    secret_digest: Mapped[str] = mapped_column(String, unique=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_by: Mapped[str] = mapped_column(String)  # an OmniKrux account
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

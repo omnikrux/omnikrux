@@ -77,23 +77,7 @@ async def agenda(start: str, end: str, request: Request) -> dict:
         )
         rows = list(shifts)
         for role in {r.role for r in rows}:
-            mine = [r for r in rows if r.role == role]
-            edges = {first, last}
-            for r in mine:
-                edges |= {e for e in (utc(r.starts_at), utc(r.ends_at)) if first < e < last}
-            pieces: list[
-                list
-            ] = []  # [winner, from, to]: the shift added last wins, as the rota draws it
-            for lo, hi in pairwise(sorted(edges)):
-                covering = [r for r in mine if utc(r.starts_at) <= lo < utc(r.ends_at)]
-                if not covering:
-                    continue
-                win = max(covering, key=lambda r: r.added_at)
-                if pieces and pieces[-1][0] is win and pieces[-1][2] == lo:
-                    pieces[-1][2] = hi
-                else:
-                    pieces.append([win, lo, hi])
-            for win, lo, hi in pieces:
+            for win, lo, hi in on_call_pieces([r for r in rows if r.role == role], first, last):
                 items.append(
                     {
                         "id": f"on_call:{win.id}:{lo.isoformat()}"[:200],
@@ -172,6 +156,27 @@ async def agenda(start: str, end: str, request: Request) -> dict:
     if len(items) > MOST:
         partial.append({"name": "Calendar", "why": f"Shown up to {items[MOST - 1]['start'][:10]}."})
     return {"items": items[:MOST], "partial": partial[:20]}
+
+
+def on_call_pieces(
+    mine: list[Shift], first: datetime, last: datetime
+) -> list[tuple[Shift, datetime, datetime]]:
+    """One role's shifts cut to [first, last): who is really on call when. The shift added last
+    wins, as the rota draws it."""
+    edges = {first, last}
+    for r in mine:
+        edges |= {e for e in (utc(r.starts_at), utc(r.ends_at)) if first < e < last}
+    pieces: list[list] = []  # [winner, from, to]
+    for lo, hi in pairwise(sorted(edges)):
+        covering = [r for r in mine if utc(r.starts_at) <= lo < utc(r.ends_at)]
+        if not covering:
+            continue
+        win = max(covering, key=lambda r: r.added_at)
+        if pieces and pieces[-1][0] is win and pieces[-1][2] == lo:
+            pieces[-1][2] = hi
+        else:
+            pieces.append([win, lo, hi])
+    return [(w, lo, hi) for w, lo, hi in pieces]
 
 
 def _names(w: Window) -> list[str]:

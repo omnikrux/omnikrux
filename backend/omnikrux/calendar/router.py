@@ -11,6 +11,7 @@ from omnikrux.calendar import (
     events,
     invites,
     key_dates,
+    links,
     notes,
     oncall,
     reminders,
@@ -38,6 +39,9 @@ ROLES = role_check(
             "/api/calendar/pto/{pto_id}",
             "/api/calendar/pto/{pto_id}/plan",
             "/api/calendar/pto/{pto_id}/decide",
+            # a person's own phone link; a board link needs Admin, which `links` checks
+            "/api/calendar/links",
+            "/api/calendar/links/{link_id}",
         }
     ),
     admin=frozenset(
@@ -70,3 +74,4 @@ router.include_router(time_off.router)
 router.include_router(status.router)
 router.include_router(invites.router)
 router.include_router(key_dates.router)
+router.include_router(links.router)

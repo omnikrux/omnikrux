@@ -50,6 +50,8 @@ class HideCallback(logging.Filter):
             path = str(args[2]).split("?")[0]
             if path.startswith("/ping/"):  # a job's address is a secret
                 record.args = (*args[:2], "/ping/...", *args[3:])
+            elif path.startswith(("/calendar-feed/", "/shared-board/")):  # so are these links
+                record.args = (*args[:2], path[: path.index("/", 1)] + "/...", *args[3:])
             elif path.startswith("/auth/callback") or path == "/api/audit":
                 record.args = (*args[:2], path, *args[3:])
         return True
