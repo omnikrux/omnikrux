@@ -209,13 +209,19 @@ async def apply(
         row = SyncRow(account_id=account_id, folder_id=folder_id)
         session.add(row)
     row.cursor, row.last_ok_at = changes.cursor, now
-    if changes.reset or changes.removed:  # facts and claims of mails that are gone stay otherwise
+    if changes.reset or changes.removed:  # facts of mails that are gone stay otherwise
         mine = HeaderRow.account_id == account_id
         for table, key in ((InviteFactRow, "message_id"), (ClaimRow, "thread_id")):
             same = getattr(HeaderRow, key) == getattr(table, key)
-            await session.execute(
-                delete(table).where(table.account_id == account_id, ~exists().where(mine, same))
-            )
+            gone = ~exists().where(mine, same)
+            if (
+                table is ClaimRow
+            ):  # typed by a person, and its mail may be archived or on a later page
+                gone &= ClaimRow.at < (now - CLAIM_KEEP).astimezone(UTC).replace(tzinfo=None)
+            await session.execute(delete(table).where(table.account_id == account_id, gone))
+
+
+CLAIM_KEEP = timedelta(days=90)  # a claim whose mail is in no synced folder is dropped after this
 
 
 SENT_MATCH = timedelta(minutes=10)
