@@ -1,0 +1,18 @@
+/* C21: the new address and the phone steps. */
+.shown { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; }
+.shown > label { flex: 1; min-width: 240px; }
+.mono.mono.mono.mono { font-family: var(--okx-font-code); font-size: 12px; max-width: none; } /* beats the settings field rule, whose :not() terms raise its weight */
+.shown > button { min-height: 36px; }
+.parts { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; font-size: 13px; }
+.parts legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
+.parts label { display: flex; align-items: center; gap: 8px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.steps summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.steps summary:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
+.phones { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px 20px; margin-top: 10px; }
+.phones h4 { margin: 0; font-size: 13px; }
+.phones ol { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; color: var(--okx-text-muted); font-size: 13px; line-height: 1.5; }
+.board { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px 14px; }
+.board > button { grid-column: 1 / -1; justify-self: start; }
+.board input[type="number"] { width: 96px; }
+@media (max-width: 520px) { .board { grid-template-columns: minmax(0, 1fr); } }

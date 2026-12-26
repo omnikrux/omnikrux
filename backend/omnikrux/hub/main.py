@@ -56,6 +56,7 @@ from omnikrux.hub.notify.notices import Notices
 from omnikrux.hub.notify.notifier import Notifier
 from omnikrux.hub.notify.routes import internal as notify_internal
 from omnikrux.hub.notify.routes import router as notify_router
+from omnikrux.hub.open_links import router as open_links_router
 from omnikrux.hub.people.credentials import new_setup_code
 from omnikrux.hub.people.directory import Directory
 from omnikrux.hub.people.directory import router as directory_router
@@ -357,6 +358,7 @@ def create_app(
     for app_id in KNOWN_APPS:
         mount_ui(app, app_id, settings.ui_root / app_id)
     app.include_router(ping_router)
+    app.include_router(open_links_router)
     app.include_router(server_report_router)
     app.include_router(proxy_router)  # after the hub's own routes: it takes the rest of /api
     if settings.static_dir is not None and settings.static_dir.is_dir():

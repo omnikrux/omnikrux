@@ -21,7 +21,7 @@ from omnikrux.appkit import (
     own_url,
     secure_app,
 )
-from omnikrux.calendar import invites, notes, reminders
+from omnikrux.calendar import invites, links, notes, reminders
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.events import EventsService
 from omnikrux.calendar.evidence import internal as evidence_internal
@@ -157,6 +157,7 @@ def create_app(
     app.include_router(key_dates_internal)
     app.include_router(windows_internal)
     app.include_router(invites.internal)
+    app.include_router(links.internal)
     app.include_router(calendar_router)
     mount_ui(app, me.id, settings.static_dir)
     return app

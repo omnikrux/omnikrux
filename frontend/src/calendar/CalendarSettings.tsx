@@ -5,6 +5,8 @@ import { getInviteCalendar, putInviteCalendar, putZone } from "./api/client";
 import { browserZone, useStatus } from "./api/hooks";
 import { SaveFooter, SettingsCard, SettingsField, SettingsPage, SettingsSection } from "../features/settings/page";
 import a from "../features/settings/appPages.module.css";
+import { PhoneLink } from "./links/PhoneLink";
+import { BoardLinks } from "./links/BoardLinks";
 
 const NONE = "";
 
@@ -85,5 +87,7 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
           </>}
       </SettingsCard>
     </SettingsSection>
+    <PhoneLink />
+    <BoardLinks />
   </SettingsPage>;
 }
