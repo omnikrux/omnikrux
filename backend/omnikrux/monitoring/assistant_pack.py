@@ -261,6 +261,13 @@ PACK = {
             coverage="gaps",
         ),
         _tool(
+            "list_servers",
+            "Plain servers that report to Monitoring: state (waiting, ok or silent), the last "
+            "report time, limits and the latest numbers (percent, bytes per second).",
+            "/servers",
+            keep=["id", "name", "state", "state_since", "last_at", "paused", "limits", "latest"],
+        ),
+        _tool(
             "list_incidents",
             "Incidents: open ones by default, or closed ones (state=closed), newest first. "
             "`next` is the id to pass as `before` for the next page.",

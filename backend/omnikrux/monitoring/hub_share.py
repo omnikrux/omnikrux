@@ -31,6 +31,21 @@ async def ping(body: Ping, request: Request) -> dict[str, bool]:
     return {"known": known}
 
 
+class ServerReport(BaseModel):
+    """A server's report (M26), relayed by the hub: the digest of its key, never the key. The
+    hub checked the shape; every value is cleaned again before it is kept (`servers/store.py`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    report: dict
+
+
+@internal.post("/server-report")
+async def server_report(body: ServerReport, request: Request) -> dict[str, bool]:
+    known = await request.app.state.monitoring.servers.report(body.digest, body.report, now())
+    return {"known": known}
+
+
 @internal.get("/attention")
 async def attention(request: Request) -> dict:
     # the same bar as the alerts overview: Viewer on Monitoring

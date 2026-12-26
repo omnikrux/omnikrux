@@ -1,7 +1,7 @@
-"""Quiet maintenance windows (M24). Calendar holds a window that names projects and checks; while
+"""Quiet maintenance windows (M24). Calendar holds a window that names projects, checks and servers; while
 it runs, Monitoring opens no incident and tells no one for them, and for nothing else.
 
-A name matches a project name or a check name exactly, ignoring case and outer spaces. A project's
+A name matches a project, check or server name exactly, ignoring case and outer spaces. A project's
 rules are quiet through a silence made here for the project (nothing is stored), so the engine,
 the bell notices and the alert list all follow it. Calendar's last good answer counts for at most
 5 minutes after it was read, and never past the window's own end: a Calendar that stops
@@ -152,10 +152,11 @@ class Ask(BaseModel):
 @internal.post("/quiet")
 async def quiet_answer(body: Ask, request: Request) -> dict:
     """For Calendar's quiet window form (hub relay): may the person asking keep things quiet
-    (Operator on Monitoring), and which of the names are a project or a check here."""
+    (Operator on Monitoring), and which of the names are a project, a check or a server here."""
     allowed = _no_sign_in(request) or can(identity_of(request), "monitoring", "operator")
     services = request.app.state.monitoring
     have = {norm(p.name) for p in await services.projects.list()}
     have |= {norm(c.name) for c in await services.checks.list()}
+    have |= {norm(s.name) for s in await services.servers.list()}
     # names are told only to someone who may use them
     return {"allowed": allowed, "known": [n for n in body.names if allowed and norm(n) in have]}

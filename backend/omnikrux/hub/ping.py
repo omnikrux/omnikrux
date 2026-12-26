@@ -25,6 +25,25 @@ def _text(text: str, status: int, **more: str) -> Response:
     return Response(text, status_code=status, media_type="text/plain", headers=HEADERS | more)
 
 
+async def ask_monitoring(state, path: str, body: dict) -> bool | None:
+    """Whether Monitoring knows the digest in `body`; None when it cannot answer now."""
+    directory = state.directory
+    target = directory.get("monitoring")
+    if target is None or target.state(directory.now()) != "running":
+        return None
+    try:
+        async with directory.http().post(
+            f"{target.base_url}/internal/hub/{path}",
+            json=body,
+            headers=directory.headers("monitoring"),
+            timeout=aiohttp.ClientTimeout(total=ASK_SECONDS),
+            allow_redirects=False,
+        ) as answer:
+            return (await answer.json(content_type=None))["known"] if answer.status == 200 else None
+    except (TimeoutError, aiohttp.ClientError, ValueError, KeyError, TypeError):
+        return None
+
+
 async def _take(secret: str, request: Request, failed: bool) -> Response:
     if request.method not in ("GET", "POST"):
         return _text("Use GET or POST.", 405, Allow="GET, POST")
@@ -39,25 +58,9 @@ async def _take(secret: str, request: Request, failed: bool) -> Response:
             return _text(TOO_MANY, 429)
         failures.add(who)
         return _text(NO_SUCH, 404)
-    directory = state.directory
-    target = directory.get("monitoring")
-    if target is None or target.state(directory.now()) != "running":
-        return _text("OmniKrux cannot take this call now. Try again.", 503)  # curl --retry
-    try:
-        async with directory.http().post(
-            f"{target.base_url}/internal/hub/ping",
-            json={"digest": digest(secret), "failed": failed},
-            headers=directory.headers("monitoring"),
-            timeout=aiohttp.ClientTimeout(total=ASK_SECONDS),
-            allow_redirects=False,
-        ) as answer:
-            known = (
-                (await answer.json(content_type=None))["known"] if answer.status == 200 else None
-            )
-    except (TimeoutError, aiohttp.ClientError, ValueError, KeyError, TypeError):
-        known = None
+    known = await ask_monitoring(state, "ping", {"digest": digest(secret), "failed": failed})
     if known is None:
-        return _text("OmniKrux cannot take this call now. Try again.", 503)
+        return _text("OmniKrux cannot take this call now. Try again.", 503)  # curl --retry
     if not known:  # the tries only turn a wrong address away: a right one is never locked out
         if locked:
             return _text(TOO_MANY, 429)

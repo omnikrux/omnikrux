@@ -19,6 +19,7 @@ from omnikrux.monitoring.projects.api import router as projects_router
 from omnikrux.monitoring.projects.cluster_uses import router as cluster_uses_router
 from omnikrux.monitoring.query.api import router as query_router
 from omnikrux.monitoring.roles import check_role
+from omnikrux.monitoring.servers.api import router as servers_router
 from omnikrux.monitoring.sources.api import finding_router
 from omnikrux.monitoring.sources.api import router as sources_router
 from omnikrux.monitoring.transfer.api import router as transfer_router
@@ -55,6 +56,7 @@ adopt(explore_router)
 adopt(alerts_router)
 adopt(incidents_router)
 adopt(checks_router)
+adopt(servers_router)
 adopt(install_router)
 adopt(transfer_router)
 adopt(import_router)
