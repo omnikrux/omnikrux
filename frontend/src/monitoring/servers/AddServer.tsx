@@ -18,7 +18,7 @@ export function AddServer({ back, open, sources }: { back(): void; open(id: stri
   if (made) return <section className={v.view} aria-label="Add a server"><KeyWindow made={made} close={() => open(made.id)} /></section>;
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (name.trim() && !add.isPending) add.mutate({ name: name.trim(), limits: { silent_minutes: null, disk: null, memory: null, cpu: null, temperature: null }, paused: false }, { onSuccess: setMade });
+    if (name.trim() && !add.isPending) add.mutate({ name: name.trim(), paused: false }, { onSuccess: setMade });
   };
   return (
     <section className={v.view} aria-label="Add a server">

@@ -39,7 +39,7 @@ export interface Server {
 export type ServerDetail = Server & { incidents: Record<string, string> };
 /** The answer to adding a server or asking for a new key: the only time the key is told. */
 export type ServerCreated = Server & { key: string; commands: string[] };
-export interface ServerIn { name: string; limits: Limits; paused: boolean }
+export interface ServerIn { name: string; limits?: Limits; paused: boolean }
 
 export const COLUMNS = ["cpu", "memory", "swap", "disk", "load1", "rx", "tx", "read", "written", "temperature"] as const;
 export type Column = (typeof COLUMNS)[number];

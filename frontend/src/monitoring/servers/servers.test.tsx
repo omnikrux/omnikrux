@@ -24,11 +24,11 @@ const prom = (host: string, over: Partial<PromServer> = {}): PromServer => ({
 const source = (name: string, servers: PromServer[], over: Partial<PromSource> = {}): PromSource => ({ source_id: name, name, error: null, total: servers.length, servers, ...over });
 
 function setup(role: "viewer" | "operator", opts: { servers?: Server[]; sources?: PromSource[]; view?: MonitoringView; routes?: Record<string, () => Response> } = {}) {
-  const calls: { method: string; url: string }[] = [];
+  const calls: { method: string; url: string; body?: string }[] = [];
   grantsFixture.current = [{ app: "monitoring", role, scope: null }];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
-    calls.push({ method, url });
+    calls.push({ method, url, body: typeof init?.body === "string" ? init.body : undefined });
     const hit = opts.routes?.[`${method} ${url}`];
     if (hit) return Promise.resolve(hit());
     if (url === "/api/monitoring/servers") return Promise.resolve(json(opts.servers ?? []));
@@ -98,11 +98,13 @@ describe("Servers page", () => {
 describe("Add a server and its key", () => {
   it("shows the key once and then goes to the server, which offers a new key", async () => {
     const created = { ...own({ state: "waiting", latest: {} }), key: "k-secret-1", commands: ["curl one", "run two"] };
-    const { navigate } = setup("operator", { view: { page: "servers", add: true }, routes: { "POST /api/monitoring/servers": () => json(created, 201) } });
+    const { navigate, calls } = setup("operator", { view: { page: "servers", add: true }, routes: { "POST /api/monitoring/servers": () => json(created, 201) } });
     await userEvent.click(screen.getByRole("button", { name: "Install a small program" }));
     await userEvent.type(screen.getByLabelText("Name of the server"), "shop-1");
     await userEvent.click(screen.getByRole("button", { name: "Add and show the commands" }));
     expect(await screen.findByText("k-secret-1")).toBeTruthy();
+    const posted = JSON.parse(calls.find((c) => c.method === "POST")!.body!);
+    expect("limits" in posted).toBe(false); // the server's own defaults apply
     expect(screen.getByText("curl one")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "I have saved it" }));
     expect(navigate).toHaveBeenCalledWith({ page: "servers", server: "s1" }, "replace");
@@ -113,6 +115,24 @@ describe("Add a server and its key", () => {
     expect(await screen.findByText(/No report has arrived yet/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Make a new key" }));
     expect(await screen.findByText("k-new")).toBeTruthy();
+  });
+
+  it("an empty limit is saved as off, and a word in a field says so and sends nothing", async () => {
+    const full = { silent_minutes: 5, disk: 90, memory: 95, cpu: null, temperature: null };
+    const { calls } = setup("operator", { servers: [own({ limits: full })], view: { page: "servers", server: "s1" }, routes: { "PUT /api/monitoring/servers/s1": () => json(own()) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Limits" }));
+    expect(screen.getByText("Leave a field empty to turn that check off.")).toBeTruthy();
+    const disk = screen.getByLabelText("Disk full, %");
+    await userEvent.clear(disk);
+    await userEvent.type(screen.getByLabelText("Memory used, %"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Memory used, % must be a number/);
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+    await userEvent.clear(screen.getByLabelText("Memory used, %"));
+    await userEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    const sent = JSON.parse(calls.find((c) => c.method === "PUT")!.body!);
+    expect(sent.limits).toMatchObject({ silent_minutes: 5, disk: null, memory: null });
   });
 
   it("a viewer sees no key button and no delete on a server", async () => {
