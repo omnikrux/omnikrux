@@ -147,7 +147,9 @@ async def test_board_page_is_text_with_no_script_and_misses_look_alike(tmp_path)
     assert r.headers["content-security-policy"] == BOARD_POLICY
     assert "script-src" not in BOARD_POLICY and "default-src 'none'" in BOARD_POLICY
     assert "<script" not in page and "&lt;script&gt;" in page and "<b>" not in page
-    assert "Read only" in page and "Due 9 Dec 2026" in page
+    assert (
+        "Read only" in page and "Refreshes about every minute" in page and "Due 9 Dec 2026" in page
+    )
     assert "set-cookie" not in r.headers and r.headers["cache-control"] == "private, no-store"
     assert ended[:2] == bad[:2] == (404, "There is no such address.")
 

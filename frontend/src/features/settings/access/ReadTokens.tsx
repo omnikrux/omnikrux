@@ -80,7 +80,7 @@ function CreateReadToken({ offered, onClose }: { offered: [string, string][]; on
       <div className={a.form}>
         <div className={h.copy}><input readOnly aria-label="Token" value={token} onFocus={e => e.target.select()} /><CopyButton className={h.btn} text={token} /></div>
         <p className={h.sm}>Put it in the variable <span className={h.mono}>OMNIKRUX_TOKEN</span>, then try it:</p>
-        <div className={h.copy}><textarea readOnly rows={3} aria-label="Example command" value={curl} onFocus={e => e.target.select()} /><CopyButton className={h.btn} text={curl} label="Copy command" /></div>
+        <div className={h.copy}><textarea readOnly rows={6} aria-label="Example command" value={curl} onFocus={e => e.target.select()} /><CopyButton className={h.btn} text={curl} label="Copy command" /></div>
         <div className={h.foot}><span /><button type="button" className={h.primary} onClick={onClose}>Done</button></div>
       </div>
     </Drawer>;
@@ -95,6 +95,7 @@ function CreateReadToken({ offered, onClose }: { offered: [string, string][]; on
           <span><b>{APPS[app]}</b></span></label>)}
       </fieldset>
       <label className={h.field}>Expires after<select value={days} onChange={e => setDays(Number(e.target.value))}>{(strict ? [30, 90] : [30, 90, 180, 366]).map(d => <option key={d} value={d}>{d} days</option>)}</select></label>
+      {apps.length === 0 && <p role="status" className={h.sm}>Pick at least one app.</p>}
       {problem && <p role="alert" className={h.err}>{problem}</p>}
       <div className={`${h.foot} ${a.stick}`}><span /><button type="button" className={h.btn} onClick={onClose}>Cancel</button>
         <button type="submit" className={h.primary} disabled={busy || !name.trim() || apps.length === 0}>{busy ? "Creating…" : "Create read token"}</button></div>

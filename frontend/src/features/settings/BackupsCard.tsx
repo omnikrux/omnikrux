@@ -18,6 +18,16 @@ function hourLabel(h: number) {
   return `${String(h).padStart(2, "0")}:00 UTC (${mine} your time)`;
 }
 
+/** The coming run, as the server plans it: daily, or Sunday for weekly, at the hour in UTC. */
+export function nextBackup(plan: BackupPlan, now = new Date()): Date | null {
+  if (plan.every === "off") return null;
+  const at = new Date(now);
+  at.setUTCHours(plan.hour, 0, 0, 0);
+  if (plan.every === "week") at.setUTCDate(at.getUTCDate() + ((7 - at.getUTCDay()) % 7));
+  while (at <= now) at.setUTCDate(at.getUTCDate() + (plan.every === "week" ? 7 : 1));
+  return at;
+}
+
 /** Settings, Address and secret key: backups of the hub and of every app that keeps data, on a schedule. */
 export function BackupsCard() {
   const client = useQueryClient();
@@ -29,6 +39,7 @@ export function BackupsCard() {
   const d = q.data;
   // A new version from the hub (ours saved, or somebody else's) replaces what is in the form.
   useEffect(() => { if (d) setPlan(d.plan); }, [d?.version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const next = d?.plan ? nextBackup(d.plan) : null; // the saved plan, in the reader's own time
   const dirty = !!d && !!plan && !same(plan, d.plan);
 
   async function save() {
@@ -51,16 +62,17 @@ export function BackupsCard() {
             <option value="week">Every week</option>
           </select>
         </SettingsField>
-        <SettingsField label="At">
-          <select value={plan.hour} disabled={plan.every === "off"} onChange={e => set({ hour: Number(e.target.value) })}>
+        {plan.every !== "off" && <SettingsField label="At">
+          <select value={plan.hour} onChange={e => set({ hour: Number(e.target.value) })}>
             {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
           </select>
-        </SettingsField>
+        </SettingsField>}
         <SettingsField label="Backups to keep" hint="Per app. Older scheduled ones are deleted after a new one is complete. Nothing else in the backups folder is touched.">
           <select value={plan.keep} disabled={plan.every === "off"} onChange={e => set({ keep: Number(e.target.value) })}>
             {Array.from({ length: 14 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
           </select>
         </SettingsField>
+        {next && <p className={s.sm}>Next planned backup: {WHEN.format(next)}.</p>}
         <ul className={s.sm} aria-label="Backups by app">
           {d.apps.map(a => <li key={a.app}>
             <strong>{name(a.app)}</strong>: {ago(a.last_backup) ? `last backup ${ago(a.last_backup)}` : "no backup yet"}, {ago(a.last_restore_test) ? `last restore test ${ago(a.last_restore_test)}` : "no restore test yet"}.

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { BackupsCard } from "./BackupsCard";
+import { BackupsCard, nextBackup } from "./BackupsCard";
 import { calls, fakeHub, refusal } from "../../test/fakeHub";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -47,4 +47,26 @@ it("shows an error when the plan cannot be read, with a retry", async () => {
   wrap();
   await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+it("next backup: the coming run in UTC, Sunday for weekly, nothing while off", () => {
+  const wed = new Date("2026-12-23T10:00:00Z");
+  expect(nextBackup({ every: "off", hour: 3, keep: 3 }, wed)).toBeNull();
+  expect(nextBackup({ every: "day", hour: 3, keep: 3 }, wed)?.toISOString()).toBe("2026-12-24T03:00:00.000Z");
+  expect(nextBackup({ every: "day", hour: 12, keep: 3 }, wed)?.toISOString()).toBe("2026-12-23T12:00:00.000Z");
+  expect(nextBackup({ every: "week", hour: 3, keep: 3 }, wed)?.toISOString()).toBe("2026-12-27T03:00:00.000Z");
+  expect(nextBackup({ every: "week", hour: 3, keep: 3 }, new Date("2026-12-27T04:00:00Z"))?.toISOString()).toBe("2027-01-03T03:00:00.000Z");
+});
+
+it("shows the next backup after saving, and hides the time while off", async () => {
+  fakeHub({ "GET /backups": body() });
+  wrap();
+  await screen.findByLabelText(/^Back up/);
+  expect(screen.queryByLabelText("At")).toBeNull();
+  expect(screen.queryByText(/Next planned backup/)).toBeNull();
+  cleanup();
+  fakeHub({ "GET /backups": body({ every: "day", hour: 3, keep: 3 }) });
+  wrap();
+  expect(await screen.findByText(/Next planned backup:/)).toBeTruthy();
+  expect(screen.getByLabelText("At")).toBeTruthy();
 });
