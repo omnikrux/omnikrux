@@ -191,7 +191,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
               <label><input type="checkbox" checked={quiet} onChange={e => setQuiet(e.target.checked)} /> Keep alerts quiet in Monitoring</label>
               <span className={styles.hint}>Only the projects and checks named above are kept quiet, and only while the window runs. Alerts sent straight from Prometheus or Grafana are not quieted. Needs the Operator role in Monitoring.</span>
               {quiet && known && !known.allowed && <span className={styles.hint} role="status">You do not have the Operator role in Monitoring, so this cannot be saved.</span>}
-              {quiet && known && systems.filter(s => s.name.trim()).map((s, i) => (
+              {quiet && known?.allowed && systems.filter(s => s.name.trim()).map((s, i) => (
                 <span key={i} className={styles.hint} role="status">{s.name.trim()}: {found(s.name) ? "Found in Monitoring" : "Not found in Monitoring, nothing is kept quiet for it"}</span>
               ))}
             </div>

@@ -10,10 +10,12 @@ pass through here."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from aiohttp import ClientError
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
@@ -68,12 +70,16 @@ class QuietWindows:
         self._good_at: datetime | None = None  # the last answer that came
         self._failed = False
         self._windows: list[Quiet] = []
+        self._lock = (
+            asyncio.Lock()
+        )  # a second caller waits for the read instead of seeing no windows
 
     async def current(self, at: datetime) -> list[Quiet]:
         """The windows that quiet things at `at`."""
-        if self._read_at is None or not (self._read_at <= at < self._read_at + FRESH):
-            self._read_at = at
-            await self._read(at)
+        async with self._lock:
+            if self._read_at is None or not (self._read_at <= at < self._read_at + FRESH):
+                self._read_at = at
+                await self._read(at)
         found = []
         for w in self._windows:
             end = w.ends_at
@@ -89,7 +95,11 @@ class QuietWindows:
         if hub is not None:
             try:
                 body = await hub.call("GET", "/internal/relay/calendar/windows")
-            except HubUnreachable:
+            except (
+                HubUnreachable,
+                ClientError,
+                ValueError,
+            ):  # a cut or unreadable answer is not an answer
                 self._failed = True
                 return
             except HubAnswered as exc:
@@ -144,4 +154,5 @@ async def quiet_answer(body: Ask, request: Request) -> dict:
     services = request.app.state.monitoring
     have = {norm(p.name) for p in await services.projects.list()}
     have |= {norm(c.name) for c in await services.checks.list()}
-    return {"allowed": allowed, "known": [n for n in body.names if norm(n) in have]}
+    # names are told only to someone who may use them
+    return {"allowed": allowed, "known": [n for n in body.names if allowed and norm(n) in have]}

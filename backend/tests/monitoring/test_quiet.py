@@ -1,5 +1,6 @@
 """Quiet maintenance windows (M24): what Calendar says is quiet stays quiet, and only that."""
 
+import asyncio
 from datetime import timedelta
 
 from omnikrux.appkit import HubUnreachable
@@ -124,6 +125,29 @@ async def test_a_calendar_that_stops_answering_quiets_at_most_five_more_minutes(
     assert len(await services.incidents.watched()) == 1
 
 
+async def test_an_unreadable_answer_also_ages_out_after_five_minutes(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    hub = services.hub = Calendar()
+    hub.windows = [window(["site"], T0, T0 + timedelta(hours=2))]
+    assert await services.quiet.for_check(T0 + timedelta(minutes=1), "site")
+    hub.down = ValueError("not json")
+    assert await services.quiet.for_check(T0 + timedelta(minutes=3), "site")
+    assert await services.quiet.for_check(T0 + timedelta(minutes=7), "site") is None
+
+
+async def test_two_callers_at_once_both_see_the_window(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    hub = services.hub = Calendar()
+    hub.windows = [window(["site"], T0, T0 + timedelta(hours=2))]
+    at = T0 + timedelta(minutes=1)
+    one, two = await asyncio.gather(
+        services.quiet.for_check(at, "site"), services.quiet.for_check(at, "site")
+    )
+    assert one and two
+
+
 async def test_an_older_calendar_quiets_nothing(monitoring_app):
     from omnikrux.appkit import HubAnswered
 
@@ -180,6 +204,16 @@ async def test_a_renamed_check_is_not_quieted_and_the_form_is_told(monitoring_ap
     assert len(await services.incidents.watched()) == 1  # the alert arrives
     answer = await quiet_answer(Ask(names=["shop-db", "shop database"]), asked(app, _operator()))
     assert answer == {"allowed": True, "known": ["shop database"]}  # the form says not found
+
+
+async def test_names_are_told_only_to_someone_who_may_use_them(monitoring_app):
+    _, app = monitoring_app
+    services = app.state.monitoring
+    await made(services, name="shop database")
+    answer = await quiet_answer(
+        Ask(names=["shop database"]), asked(app, person(Grant("viewer", "monitoring")))
+    )
+    assert answer == {"allowed": False, "known": []}
 
 
 def _operator():
