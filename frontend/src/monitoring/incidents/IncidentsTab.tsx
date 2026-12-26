@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
+import type { IncidentDraft } from "../../route";
 import type { AlertsView } from "../shell/tabState";
 import { staleWords } from "../alerts/page/words";
 import { listIncidents, useIncidentList, useOpenIncident, type Incident, type IncidentPage as Page, type Severity } from "./api";
@@ -35,16 +36,17 @@ function Row({ i, now, open }: { i: Incident; now: number; open(): void }) {
   );
 }
 
-function NewIncident({ told, done }: { told: boolean; done(id: string | null): void }) {
+function NewIncident({ told, draft, done }: { told: boolean; draft: IncidentDraft; done(id: string | null): void }) {
   const open = useOpenIncident();
-  const [title, setTitle] = useState("");
-  const [severity, setSeverity] = useState<Severity>("critical");
-  const [tell, setTell] = useState(told);
+  const [title, setTitle] = useState(draft.title ?? "");
+  const [severity, setSeverity] = useState<Severity>(draft.severity ?? "critical");
+  const [link, setLink] = useState(draft.link ?? "");
+  const [tell, setTell] = useState(true); // the list may not be read yet: `told` decides at sending
   const ok = title.trim().length > 0 && title.length <= 200;
   return (
     <form className={v.form} aria-label="New incident" onSubmit={(e) => {
       e.preventDefault();
-      if (ok && !open.isPending) open.mutate({ title: title.trim(), severity, tell: told && tell }, { onSuccess: (d) => done(d.id) });
+      if (ok && !open.isPending) open.mutate({ title: title.trim(), severity, tell: told && tell, ...(link.trim() && { link: link.trim() }) }, { onSuccess: (d) => done(d.id) });
     }}>
       <h3 className={v.formTitle}>New incident</h3>
       <label className={v.field}>
@@ -57,6 +59,12 @@ function NewIncident({ told, done }: { told: boolean; done(id: string | null): v
           {(["critical", "warning", "info"] as const).map((x) => <option key={x} value={x}>{SEVERITY_WORDS[x]}</option>)}
         </select>
       </label>
+      {draft.link && (
+        <label className={v.field}>
+          <span className={v.label}>Where it happens (optional)</span>
+          <input className={v.input} maxLength={500} value={link} onChange={(e) => setLink(e.target.value)} />
+        </label>
+      )}
       {told && (
         <label className={s.check}>
           <input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />
@@ -78,6 +86,7 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
   const openList = useIncidentList("open");
   const closedList = useIncidentList("closed");
   const [creating, setCreating] = useState(false);
+  const [draft, setDraft] = useState<{ n: number; fill: IncidentDraft }>({ n: 0, fill: {} });
   const [older, setOlder] = useState<{ items: Incident[]; next: string | null; base: string | undefined } | null>(null);
   const [olderError, setOlderError] = useState<string | null>(null);
   const newRef = useRef<HTMLButtonElement>(null);
@@ -93,6 +102,15 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
     (row ?? headRef.current)?.focus();
   }, [view.incident]);
   const now = Date.now();
+  // Asked from Today: keep what the address said, then drop it so Back or a reload never asks again.
+  useEffect(() => {
+    const fill = view.newIncident;
+    if (!fill) return;
+    setDraft((d) => ({ n: d.n + 1, fill }));
+    setCreating(true);
+    write({ incident: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.newIncident]);
 
   if (view.incident) {
     return <IncidentPage id={view.incident} back={() => write({ incident: null })} ruleHref={(r) => `#/monitoring/alerts/${encodeURIComponent(r)}`} openCheck={(c) => write({ tab: "websites", check: c })} />;
@@ -154,13 +172,13 @@ export function IncidentsTab({ view, write }: IncidentsTabProps) {
       <div className={v.head}>
         <h2 ref={headRef} tabIndex={-1} className={v.headTitle}>Incidents</h2>
         <span className={v.spacer} />
-        {operator && <button ref={newRef} type="button" className={v.secondary} aria-disabled={creating || undefined} onClick={() => setCreating(true)}>New incident</button>}
+        {operator && <button ref={newRef} type="button" className={v.secondary} aria-disabled={creating || undefined} onClick={() => { if (!creating) setDraft((d) => ({ n: d.n + 1, fill: {} })); setCreating(true); }}>New incident</button>}
       </div>
       {stale && <p className={v.problem} role="status">{staleWords(staleAt)}</p>}
       {nobodyTold && <p className={v.problem} role="status">{admin
         ? <>Nobody is told yet. <button type="button" className={v.small} onClick={() => { if (settingsRef.current) settingsRef.current.open = true; settingsRef.current?.scrollIntoView?.({ block: "nearest" }); settingsRef.current?.querySelector<HTMLElement>("select, input")?.focus(); }}>Choose how</button></>
         : NOBODY_TOLD_OTHERS}</p>}
-      {operator && creating && <NewIncident told={told} done={(id) => { setCreating(false); if (id) write({ incident: id }); else newRef.current?.focus(); }} />}
+      {operator && creating && <NewIncident key={draft.n} told={told} draft={draft.fill} done={(id) => { setCreating(false); if (id) write({ incident: id }); else newRef.current?.focus(); }} />}
       {body}
       {admin && (
         <details ref={settingsRef} className={v.fold}>

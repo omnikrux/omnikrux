@@ -33,6 +33,9 @@ export interface Incident {
   target_id: string | null;
   project_name: string | null;
   by_hand: boolean;
+  /** Where it happens: a "#..." address inside this OmniKrux. */
+  link?: string | null;
+  recovered?: boolean;
   /** Null when it is not known: by hand, the rule is gone, or it can't be checked. */
   firing: boolean | null;
   proof?: Proof | null;
@@ -91,7 +94,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
 export const listIncidents = (state: "open" | "closed", before?: string | null, signal?: AbortSignal) =>
   request<IncidentPage>("GET", `?state=${state}${before ? `&before=${enc(before)}` : ""}`, undefined, signal);
 export const getIncident = (id: string, signal?: AbortSignal) => request<IncidentDetail>("GET", `/${enc(id)}`, undefined, signal);
-export const openIncident = (body: { title: string; severity: Severity; tell: boolean }) => request<IncidentDetail>("POST", "", body);
+export const openIncident = (body: { title: string; severity: Severity; tell: boolean; link?: string }) => request<IncidentDetail>("POST", "", body);
 export const takeIncident = (id: string, over: string | null) => request<IncidentDetail>("POST", `/${enc(id)}/take`, { over });
 export const addNote = (id: string, text: string) => request<IncidentDetail>("POST", `/${enc(id)}/notes`, { text });
 export const setSeverity = (id: string, severity: Severity) => request<IncidentDetail>("PUT", `/${enc(id)}/severity`, { severity });

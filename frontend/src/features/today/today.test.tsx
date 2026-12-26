@@ -1,3 +1,4 @@
+import { parseHash } from "../../route";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -180,6 +181,27 @@ describe("the Today page", () => {
       await screen.findByRole("region", { name: "Needs attention" });
       expect(screen.queryByRole("region", { name: "Incidents" })).toBeNull();
       cleanup();
+    }
+  });
+
+  it("offers Open an incident on a Kubernetes problem, only with Monitoring running and the right", async () => {
+    const pod = item("pod:c1/shop/web-1", { label: "Pod", title: "web-1", detail: "shop, kind-dev", severity: "warning", link: "#kind=pods?cluster=c1&namespace=shop&name=web-1" });
+    const apps = (monitoring: boolean) => ({ "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [answer("kubernetes", [pod]), ...(monitoring ? [answer("monitoring", [])] : [])] } });
+    for (const [role, monitoring, shown] of [["operator", true, true], ["viewer", true, false], ["operator", false, false]] as const) {
+      grantsFixture.current = [{ app: "monitoring", role, scope: {} }];
+      serve({ ...quiet, ...apps(monitoring), "/api/hub/me": me([{ role, app: "monitoring" }]) });
+      show();
+      await screen.findByText("web-1");
+      const open = screen.queryByRole("link", { name: "Open an incident for web-1" });
+      expect(Boolean(open)).toBe(shown);
+      if (open) expect(parseHash(open.getAttribute("href")!)).toEqual({ app: "monitoring", newIncident: { title: "web-1 (shop, kind-dev)", severity: "warning", link: pod.link } });
+      cleanup();
+    }
+  });
+
+  it("drops wrong values that come in with the page address", () => {
+    for (const q of ["link=javascript:alert(1)", "link=https://evil.example/", "link=%2F%2Fevil.example", "severity=fatal", `title=${"x".repeat(201)}`, "title=%20"]) {
+      expect(parseHash(`#/monitoring/incidents?${q}`)).toEqual({ app: "monitoring", newIncident: {} });
     }
   });
 

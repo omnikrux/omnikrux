@@ -144,6 +144,7 @@ async def everybody(request: Request) -> dict:
             "until": i.closed_at.isoformat() if i.closed_at else None,
             "who": i.taken_by,
             "what": i.what[:500] if i.what else None,
+            "recovered": i.recovered,
         }
         for i in map(incident_out, rows)
     ]

@@ -222,6 +222,28 @@ describe("nobody is told yet", () => {
   });
 });
 
+describe("opened from Today", () => {
+  it("fills the form from the address and sends nothing until Open", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    listSetup("operator", "on");
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return inner(url, init);
+      sent.push(JSON.parse(String(init.body)));
+      return Promise.resolve(json(inc(), 201));
+    });
+    cleanup();
+    const link = "#kind=pods?cluster=c1&namespace=shop&name=web-1";
+    render(<QueryClientProvider client={new QueryClient()}><IncidentsTab view={{ page: "alerts", tab: "incidents", newIncident: { title: "web-1", severity: "info", link } }} write={vi.fn()} /></QueryClientProvider>);
+    expect((await screen.findByRole<HTMLInputElement>("textbox", { name: "What is wrong" })).value).toBe("web-1");
+    expect(screen.getByDisplayValue(link)).toBeTruthy();
+    expect(sent).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Open incident" }));
+    await waitFor(() => expect(sent).toEqual([{ title: "web-1", severity: "info", tell: true, link }]));
+  });
+});
+
 describe("keyboard focus", () => {
   it("moves to the title on open and back to that incident's row on return", async () => {
     const { rerender, tree } = listSetup("viewer", "on");

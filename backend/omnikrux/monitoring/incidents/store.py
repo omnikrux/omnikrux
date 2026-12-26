@@ -79,6 +79,8 @@ class Incident(BaseModel):
     project_name: str | None
     by_hand: bool
     firing: bool | None
+    link: str | None = None
+    recovered: bool = False  # closed, and by no person: a check saw it work again
     proof: Proof | None = None
     down_seconds: int | None = None
 
@@ -126,6 +128,8 @@ def incident_out(row: IncidentRow) -> Incident:
         target_id=row.target_id,
         project_name=row.project_name,
         by_hand=row.by_hand,
+        link=row.link,
+        recovered=row.closed_at is not None and row.closed_by is None and seen == "ok",
         # still firing while silenced; unknown when it can't be checked, is gone or by hand
         firing=True if seen in ("firing", "silenced") else False if seen == "ok" else None,
         proof=proof,

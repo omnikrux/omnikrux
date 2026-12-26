@@ -25,7 +25,7 @@ describe("the page for everybody", () => {
     expect(screen.getByRole("heading", { name: "What is going on" })).toBeTruthy();
     expect(screen.getByText("Everybody with an account can read this page.")).toBeTruthy();
     expect(await screen.findByText("No open incidents.")).toBeTruthy();
-    expect(screen.queryByText("Fixed lately")).toBeNull();
+    expect(screen.queryByText("Closed lately")).toBeNull();
     expect(screen.queryByText(/Everything works/)).toBeNull();
   });
 
@@ -40,7 +40,7 @@ describe("the page for everybody", () => {
       line({ state: "taken", who: "Gus Hale" }),
     ]));
     expect(await screen.findByText(/Gus Hale is on it, critical/)).toBeTruthy();
-    expect(screen.getByText("Fixed lately")).toBeTruthy();
+    expect(screen.getByText("Closed lately")).toBeTruthy();
     expect(screen.getByText(/handled by Ann Lee/)).toBeTruthy();
     expect(screen.getByText(/Restarted the <b>queue<\/b>/)).toBeTruthy();
     expect(screen.getByText("Fixed <i>thing</i>")).toBeTruthy();

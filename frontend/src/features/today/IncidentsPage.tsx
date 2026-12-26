@@ -9,7 +9,7 @@ function Title({ i, link }: { i: IncidentLine; link: boolean }) {
   return link ? <a href={`#/monitoring/incidents/${encodeURIComponent(i.id)}`}><b>{i.title}</b></a> : <b>{i.title}</b>;
 }
 
-/** What is going on: open incidents and the ones fixed in the last 7 days, for every signed-in person. Titles and lines are text, never HTML. */
+/** What is going on: open incidents and the ones closed in the last 7 days, for every signed-in person. Titles and lines are text, never HTML. */
 export function IncidentsPage() {
   const q = useIncidentLines();
   const viewer = useCan("monitoring", "viewer");
@@ -32,8 +32,8 @@ export function IncidentsPage() {
           {open.length === 0 ? <p className={s.quiet}>No open incidents.</p>
             : <ul className={s.feed}>{open.map((i) => <li key={i.id}><time dateTime={i.since}>{ago(i.since)}</time><span><Title i={i} link={viewer} />. {incidentWords(i, ago)}.</span></li>)}</ul>}
         </section>
-        {fixed.length > 0 && <section className={s.card} aria-label="Fixed lately">
-          <div className={s.cardHead}><h2>Fixed lately</h2></div>
+        {fixed.length > 0 && <section className={s.card} aria-label="Closed lately">
+          <div className={s.cardHead}><h2>Closed lately</h2></div>
           <ul className={s.feed}>{fixed.map((i) => <li key={i.id}><time dateTime={i.since}>{ago(i.since)}</time>
             <span><Title i={i} link={viewer} />. {incidentWords(i, ago)}.
               <span className={s.faint}>From {when(i.since)}{i.until && ` to ${when(i.until)}`}{i.who && `, handled by ${i.who}`}</span></span></li>)}</ul>
