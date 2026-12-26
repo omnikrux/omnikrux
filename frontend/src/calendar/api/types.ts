@@ -64,6 +64,8 @@ export interface KeyDateOut extends Omit<KeyDateIn, "owner_id" | "version"> {
   id: string; version: number;
   /** The date less the days of notice. */
   last_day: string; owner: { id: string; name: string }; state: "active" | "done" | "cancelled"; task: { id: string } | null;
+  /** Monitoring keeps the name, date, repeats and link of a managed date. */
+  managed?: boolean;
 }
 export interface TasksOut { tasks: TaskOut[]; labels: string[]; more?: boolean }
 

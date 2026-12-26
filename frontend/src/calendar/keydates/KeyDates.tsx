@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChangedNotice, GoneNotice, isChanged, isGone, useLastSeen } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
-import { OwnerPicker } from "../../features/people/OwnerPicker";
+import { OwnerPicker, usePeople } from "../../features/people/OwnerPicker";
 import { createKeyDate, removeKeyDate, updateKeyDate } from "../api/client";
 import { useReread } from "../api/reread";
 import type { KeyDateIn, KeyDateOut, Repeats } from "../api/types";
@@ -31,6 +31,9 @@ export default function KeyDates({ keyDates, open, zone, today, onChanged }: Pro
   useEffect(() => { if (open) setSelected(open); }, [open]);
   const current = keyDates?.find(k => k.id === selected) ?? null;
   const { seen, gone } = useLastSeen(current, !!selected);
+  const people = usePeople().data?.people;
+  // An owner whose account is gone or turned off is shown as no owner, never as a stale name.
+  const ownerName = (k: KeyDateOut) => (people && !people.some(p => p.id === k.owner.id) ? "No owner" : k.owner.name);
   return (
     <div className={styles.scroll} style={{ paddingTop: 18 }}>
       <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Key dates</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => { if (selected !== "") orAsk(() => setSelected("")); }}>New</button></div>
@@ -41,7 +44,7 @@ export default function KeyDates({ keyDates, open, zone, today, onChanged }: Pro
             <button key={k.id} type="button" className={styles.listCard} aria-current={selected === k.id} onClick={() => { if (selected !== k.id) orAsk(() => setSelected(k.id)); }}>
               <b>{k.name}</b>
               <span>{leftText(k, today)}</span>
-              <span className={styles.hint}>Date {longDay(k.date)}, {days(k.notice_days)} notice, {k.owner.name}{k.task ? ", task open" : ""}</span>
+              <span className={styles.hint}>Date {longDay(k.date)}, {days(k.notice_days)} notice, {ownerName(k)}{k.task ? ", task open" : ""}</span>
             </button>
           ))}
           {keyDates?.length === 0 && <span className={styles.hint}>No key dates yet. Write down something like "Accounting software renews 1 March, 60 days notice", and its owner gets a task to keep or cancel it before it is too late.</span>}
@@ -60,6 +63,7 @@ function Editor({ existing, gone, zone, today, onChanged, onDone }: { existing: 
   const [refused, setRefused] = useState<unknown>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const kept = !!existing?.managed;
   const first = useRef(JSON.stringify(form));
   const guard = useDiscardGuard(JSON.stringify(form) !== first.current, onDone);
   const top = useRef<HTMLFormElement>(null);
@@ -83,7 +87,7 @@ function Editor({ existing, gone, zone, today, onChanged, onDone }: { existing: 
     if (!form.date) return problem("kd-date", "Pick the date.");
     if (!Number.isInteger(form.notice_days) || form.notice_days < 0 || form.notice_days > 730) return problem("kd-notice", "Days of notice has to be a whole number from 0 to 730.");
     if (!form.owner_id) return problem("kd-owner", "Pick who owns this date.");
-    if (form.link.trim() && !/^https?:\/\/[^/\s]/i.test(form.link.trim())) return problem("kd-link", "A link has to start with http:// or https://.");
+    if (!kept && form.link.trim() && !/^https?:\/\/[^/\s]/i.test(form.link.trim())) return problem("kd-link", "A link has to start with http:// or https://.");
     const body = { ...form, name: form.name.trim(), amount: form.amount.trim(), link: form.link.trim(), note: form.note.trim() };
     return run(() => (existing ? updateKeyDate(existing.id, { ...body, version: v }) : createKeyDate(body)));
   };
@@ -93,13 +97,14 @@ function Editor({ existing, gone, zone, today, onChanged, onDone }: { existing: 
       <h3 className={styles.editorHead}>{existing ? "Edit key date" : "New key date"}</h3>
       <div className={styles.editorBody}>
         <fieldset disabled={!!needs} className={styles.bare}>
-          <div className={styles.field}><label htmlFor="kd-name">Name</label><input id="kd-name" maxLength={140} {...invalidProps(error, "kd-name")} value={form.name} onChange={e => patch({ name: e.target.value })} /></div>
-          <div className={styles.field}><label htmlFor="kd-date">Date</label><DateField id="kd-date" mode="date" zone={zone} value={form.date} onChange={date => patch({ date })} {...invalidProps(error, "kd-date")} /></div>
-          <div className={styles.field}><label htmlFor="kd-repeats">Repeats</label><select id="kd-repeats" value={form.repeats} onChange={e => patch({ repeats: e.target.value as Repeats })}>{REPEATS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></div>
+          {kept && <p className={styles.hint} style={{ margin: 0 }}>Monitoring keeps the name, date and link of this key date and moves it when the certificate is renewed. You can change the owner, the notice and the note.</p>}
+          <div className={styles.field}><label htmlFor="kd-name">Name</label><input id="kd-name" maxLength={140} readOnly={kept} {...invalidProps(error, "kd-name")} value={form.name} onChange={e => patch({ name: e.target.value })} /></div>
+          <div className={styles.field}><label htmlFor="kd-date">Date</label><DateField id="kd-date" mode="date" disabled={kept} zone={zone} value={form.date} onChange={date => patch({ date })} {...invalidProps(error, "kd-date")} /></div>
+          <div className={styles.field}><label htmlFor="kd-repeats">Repeats</label><select id="kd-repeats" disabled={kept} value={form.repeats} onChange={e => patch({ repeats: e.target.value as Repeats })}>{REPEATS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></div>
           <div className={styles.field}><label htmlFor="kd-notice">Days of notice</label><input id="kd-notice" type="number" min={0} max={730} {...invalidProps(error, "kd-notice")} value={Number.isNaN(form.notice_days) ? "" : form.notice_days} onChange={e => patch({ notice_days: e.target.value === "" ? NaN : +e.target.value })} /></div>
           <OwnerPicker name="owner_id" className={styles.field} id={form.owner_id} current={existing?.owner.name} onPick={owner_id => patch({ owner_id })} />
           <div className={styles.field}><label htmlFor="kd-amount">Amount (optional)</label><input id="kd-amount" maxLength={100} value={form.amount} onChange={e => patch({ amount: e.target.value })} /></div>
-          <div className={styles.field}><label htmlFor="kd-link">Link (optional)</label><input id="kd-link" type="url" maxLength={2000} {...invalidProps(error, "kd-link")} value={form.link} onChange={e => patch({ link: e.target.value })} />{existing && /^https?:\/\//i.test(existing.link) && <a href={existing.link} target="_blank" rel="noreferrer">Open the saved link</a>}</div>
+          <div className={styles.field}><label htmlFor="kd-link">Link (optional)</label><input id="kd-link" type="url" maxLength={2000} readOnly={kept} {...invalidProps(error, "kd-link")} value={form.link} onChange={e => patch({ link: e.target.value })} />{existing?.managed && existing.link.startsWith("#/") && <a href={existing.link}>Open the check</a>}{existing && /^https?:\/\//i.test(existing.link) && <a href={existing.link} target="_blank" rel="noreferrer">Open the saved link</a>}</div>
           <div className={styles.field}><label htmlFor="kd-note">Note (optional)</label><textarea id="kd-note" maxLength={2000} value={form.note} onChange={e => patch({ note: e.target.value })} /></div>
           <p className={styles.hint} style={{ margin: 0 }}>Everyone with Calendar can see the amount and the note. The owner gets a task 14 days before the last day to act.</p>
           <ChangedNotice error={refused} busy={busy} reread={reread} ready={!gone}
