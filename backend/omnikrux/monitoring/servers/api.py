@@ -15,6 +15,7 @@ from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.checks.api import _new_secret
 from omnikrux.monitoring.made import who_of
 from omnikrux.monitoring.models import ServerRow, now, utc
+from omnikrux.monitoring.servers.prometheus import from_sources
 from omnikrux.monitoring.servers.store import DEFAULT_LIMITS, KEY, KINDS, MOST, ServerStore
 
 router = APIRouter()
@@ -170,6 +171,12 @@ def _details(body: ServerIn) -> dict:
 @router.get("/servers")
 async def list_servers(request: Request) -> list[ServerOut]:
     return [_out(r) for r in await _store(request).list()]
+
+
+@router.get("/servers/from-sources")
+async def servers_from_sources(request: Request, find: str = Query("", max_length=100)) -> dict:
+    """The servers each connected Prometheus knows (M27); a source that fails says so, alone."""
+    return {"sources": await from_sources(request.app.state.monitoring, find)}
 
 
 @router.post("/servers", status_code=201)
