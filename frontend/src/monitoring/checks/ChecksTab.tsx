@@ -19,7 +19,7 @@ import s from "../incidents/Incidents.module.css";
 
 export interface ChecksTabProps {
   view: AlertsView;
-  write(patch: { check?: string | null; tab?: "incidents"; incident?: string | null }): void;
+  write(patch: { check?: string | null; tab?: "incidents" | "contacts"; incident?: string | null }): void;
 }
 
 function Row({ c, now, open }: { c: Check; now: number; open(): void }) {
@@ -97,6 +97,7 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
         )}
       </div>
       {problem && <p className={v.formError} role="alert">{problem}</p>}
+      {run.data && !run.isPending && <p role="status">Checked {run.data.last_at ? `at ${clockTime(run.data.last_at)}` : "just now"}: {stateWords(run.data, now)}{run.data.last_error ? `. ${run.data.last_error}` : ""}.</p>}
       {address && <JobAddress name={c.name} address={address} close={() => setAddress(null)} />}
       {editing && admin && <CheckForm check={c} done={() => setEditing(false)} />}
       <p className={s.facts}>
@@ -110,7 +111,7 @@ function Details({ id, back, write }: { id: string; back(): void; write: ChecksT
         {c.incident_id && <a className={s.link} href="#incident" onClick={(e) => { e.preventDefault(); write({ tab: "incidents", incident: c.incident_id }); }}>Open incident</a>}
       </p>
       {c.cert_calendar && <p className={s.reason}>{c.cert_calendar === "in" ? "The certificate's end date is in Calendar." : "The certificate's end date is not in Calendar yet. It is sent when Calendar can take it."}</p>}
-      {c.last_error && c.state === "failing" && <p className={s.reason}>{c.last_error}</p>}
+      {c.last_error && (c.state === "failing" || (c.state === "new" && c.last_at)) && <p className={s.reason}>{c.last_error}</p>}
       {job && c.state === "new" && <p className={v.empty}>Waiting for the first call. It is not judged before.</p>}
       <h3 className={s.group}>Changes</h3>
       {c.changes.length === 0
@@ -128,7 +129,7 @@ export function ChecksTab({ view, write }: ChecksTabProps) {
   const [told, setTold] = useState<{ name: string; address: string } | null>(null);
   if (view.check) return <Details id={view.check} back={() => write({ check: null })} write={write} />;
 
-  if (shown === "uptime") return <UptimeView back={() => setShown("list")} />;
+  if (shown === "uptime") return <UptimeView back={() => setShown("list")} addContact={() => write({ tab: "contacts" })} />;
   const now = Date.now();
   const items = list.data ?? [];
   let body;

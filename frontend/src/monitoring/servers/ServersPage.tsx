@@ -2,7 +2,7 @@
 // Prometheus knows, each with where it comes from. A source that does not answer says so and never
 // holds up the rest. Problems first, then by name.
 
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useRef, useState, type MutableRefObject } from "react";
 import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
 import type { MonitoringPageProps } from "../MonitoringApp";
@@ -18,9 +18,10 @@ import c from "./Servers.module.css";
 export default function ServersPage({ view, nav }: MonitoringPageProps) {
   const here = view as ServersView;
   const go = (next: ServersView) => nav.navigate(next, "push");
-  if (here.add) return <AddServer back={() => go({ page: "servers" })} open={(id) => nav.navigate({ page: "servers", server: id }, "replace")} sources={() => nav.navigate({ page: "sources" }, "push")} />;
+  const direct = useRef(false); // the empty page already asked which way: the add view does not ask again
+  if (here.add) return <AddServer start={direct.current ? "install" : null} back={() => go({ page: "servers" })} open={(id) => nav.navigate({ page: "servers", server: id }, "replace")} sources={() => nav.navigate({ page: "sources" }, "push")} />;
   if (here.server) return <ServerPage id={here.server} back={() => go({ page: "servers" })} openIncident={(incident) => nav.navigate({ page: "alerts", tab: "incidents", incident }, "push")} />;
-  return <List go={go} nav={nav} />;
+  return <List go={go} nav={nav} direct={direct} />;
 }
 
 function Links({ p, nav }: { p: PromServer; nav: MonitoringPageProps["nav"] }) {
@@ -33,7 +34,7 @@ function Links({ p, nav }: { p: PromServer; nav: MonitoringPageProps["nav"] }) {
   );
 }
 
-function List({ go, nav }: { go(v: ServersView): void; nav: MonitoringPageProps["nav"] }) {
+function List({ go, nav, direct }: { go(v: ServersView): void; nav: MonitoringPageProps["nav"]; direct: MutableRefObject<boolean> }) {
   const operator = useCan("monitoring", "operator");
   const [typed, setTyped] = useState("");
   const [from, setFrom] = useState("");
@@ -62,7 +63,7 @@ function List({ go, nav }: { go(v: ServersView): void; nav: MonitoringPageProps[
       <div className={v.head} style={{ flexWrap: "wrap" }}>
         <h2 className={v.headTitle}>Servers</h2>
         <span className={v.spacer} />
-        {operator && !nothing && <button type="button" className={v.primary} onClick={() => add("install")}>Add a server</button>}
+        {operator && !nothing && <button type="button" className={v.primary} onClick={() => { direct.current = false; add("install"); }}>Add a server</button>}
       </div>
       {own.isError && <p className={v.formError} role="alert">The servers that report themselves couldn't be read. {failure(own.error, "try again")}</p>}
       {prom.isError && <p className={v.formError} role="alert">The connected sources couldn't be asked. {failure(prom.error, "try again")}</p>}
@@ -72,7 +73,7 @@ function List({ go, nav }: { go(v: ServersView): void; nav: MonitoringPageProps[
           <p>{NO_SERVERS_YET}</p>
           {operator ? (
             <div className={v.actions}>
-              <button type="button" className={v.primary} onClick={() => add("install")}>Install a small program</button>
+              <button type="button" className={v.primary} onClick={() => { direct.current = true; add("install"); }}>Install a small program</button>
               <button type="button" className={v.secondary} onClick={() => add("prom")}>I already use Prometheus</button>
             </div>
           ) : <p>Ask someone who can change Monitoring to add one.</p>}

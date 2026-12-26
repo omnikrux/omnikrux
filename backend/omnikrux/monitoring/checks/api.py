@@ -2,6 +2,7 @@
 delete with Admin (`roles.py`), because they make the server call an address. Below Admin an
 address shows only its scheme and host: it may hold a key."""
 
+import asyncio
 import hashlib
 import re
 import secrets
@@ -287,6 +288,8 @@ async def _behind(request: Request, rows: list[CheckRow], row: CheckRow, at: dat
         above = by.get(cur)
         if above is None or above.paused or above.state != "failing" or overdue(above, at):
             return None
+        if await request.app.state.monitoring.quiet.for_check(at, above.name) is not None:
+            return None  # the same rule as the watch: a quiet window links nothing
         held = await incidents.holding(f"check:{above.id}")
         if held is not None:
             return above.name
@@ -424,7 +427,10 @@ async def send_report(request: Request) -> dict:
     if saved["contact_point_id"] is None:
         raise _fail(409, "no_contact_point", saved["last_error"] or "Pick a contact point first.")
     at = now()
-    problem, _ = await report.send(previous_month(at), at, tries=1)  # the user can press again
+    month = previous_month(at)
+    problem, counted = await report.send(month, at, tries=1)  # the user can press again
+    if counted:  # some people got it: the monthly round must not send it again
+        await report.mark_sent(month)
     if problem:
         raise _fail(502, "not_sent", problem)
     return await report.get()
@@ -457,9 +463,12 @@ async def import_checks(body: ImportIn, request: Request) -> dict:
             fresh.append(c)
     if len(await store.list()) + len(fresh) > MOST:
         raise _fail(422, "too_many", f"There can be {MOST} checks. Delete one first.")
-    for c in fresh:
-        if c.kind == "web":
-            await _allowed(c.url)
+
+    async def allowed(c: CheckIn) -> None:
+        if await resolves_blocked(c.url):
+            raise _fail(422, "blocked_address", f"{c.name}: {BLOCKED}")
+
+    await asyncio.gather(*(allowed(c) for c in fresh if c.kind == "web"))
     base = await _ping_base(request) if any(c.kind == "job" for c in fresh) else None
     who, at = who_of(request), now()
     secrets: list[str | None] = []

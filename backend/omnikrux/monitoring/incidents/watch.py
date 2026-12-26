@@ -163,6 +163,9 @@ def proof_words(row: IncidentRow) -> str | None:
     return web_words(proof.last_ok_at, proof.failing_since, clean(proof.error))
 
 
+ALSO_BACK = "The others are back"
+
+
 class IncidentWatch:
     def __init__(
         self,
@@ -191,8 +194,17 @@ class IncidentWatch:
         self._servers_firing: list[tuple[str, str, ServerRow, float, float | None]] = []
 
     def start(self) -> None:
-        if self.enabled and (self._task is None or self._task.done()):
-            self._task = asyncio.create_task(self._loop(), name="omnikrux-incident-watch")
+        if self._task is None or self._task.done():
+            loop = self._loop() if self.enabled else self._housekeeping()
+            self._task = asyncio.create_task(loop, name="omnikrux-incident-watch")
+
+    async def _housekeeping(self) -> None:
+        while True:  # the engine is off: nothing is judged, but nothing may grow for ever
+            try:
+                await self.housekeep(self._clock())
+            except Exception:
+                log.exception("The clean-up failed this round; it tries again")
+            await asyncio.sleep(PRUNE_EVERY.total_seconds())
 
     async def stop(self) -> None:
         task, self._task = self._task, None
@@ -223,6 +235,10 @@ class IncidentWatch:
             await self._follow(row, at, states)
         for row in await self._store.watched():
             await self._tell(row, at, settings)
+        await self.housekeep(at)
+
+    async def housekeep(self, at: datetime) -> None:
+        """Old closed incidents and server samples go once an hour (also with the engine off)."""
         if self._pruned_at is None or at - self._pruned_at >= PRUNE_EVERY:
             self._pruned_at = at
             await self._store.prune(at)
@@ -389,6 +405,14 @@ class IncidentWatch:
             )
         for id, found in inside.items():
             await self._also_down(id, found, at)
+        stood = any(c.state == "failing" and c.through_id for c in checks.values())
+        for row in (
+            () if stood else await self._store.watched()
+        ):  # the children came back: the last line is old
+            if row.closed_at is None and row.target_id.startswith(CHECK) and row.id not in inside:
+                last = [e for e in await self._store.events(row.id) if e.kind == "also_down"]
+                if last and last[-1].text != ALSO_BACK:
+                    await self._store.add(line(row.id, at, "also_down", ALSO_BACK))
 
     @staticmethod
     def _first_words(check: CheckRow) -> str:
@@ -552,7 +576,8 @@ class IncidentWatch:
                 row.seen, row.seen_since = seen, at
                 row.proof = changes.get("proof", row.proof)
         server = row.target_id.startswith(SERVER)  # its own 10 minutes are already waited
-        settle = timedelta(0) if server else SETTLE
+        # except a silent one: a link that drops out now and then must not page each time
+        settle = timedelta(0) if server and not row.target_id.endswith(":silent") else SETTLE
         if row.seen in ("ok", "gone") and not row.taken_by and at - utc(row.seen_since) >= settle:  # type: ignore[operator]
             text = AUTO_OK if row.seen == "ok" else AUTO_GONE
             if row.seen == "gone" and row.target_id.startswith(CHECK):
@@ -560,7 +585,7 @@ class IncidentWatch:
             if row.seen == "gone" and server:
                 text = AUTO_GONE_SERVER
             if (proof := proof_out(row)) and proof.failing_since and proof.ended_at:
-                text += f". Down for {span(down_seconds(proof, at))}."
+                text += f". From the first failure to the end: {span(down_seconds(proof, at))}."
             await self._store.change(
                 row.id,
                 {"closed_at": at, "holds": None, "next_at": None},

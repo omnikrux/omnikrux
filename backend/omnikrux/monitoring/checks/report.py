@@ -62,7 +62,7 @@ def build(cp, month: str, rows: list[dict]):
     lines = lines_of(rows)
     note = (
         "Time when OmniKrux was not running, or a check was paused, is not measured: "
-        "it counts as neither up nor down."
+        "it counts as neither up nor down. Incidents include planned time."
     )
     message = email_envelope(cp, title)
     message.set_content("\n".join([title, "", *(f"{n}: {t}" for n, t in lines), "", note]) + "\n")
@@ -123,6 +123,18 @@ class UptimeReport:
             values["last_sent"] = previous_month(at)  # the first mail is for the month that ends
         await self._save(**values)
         self._failed_day = None  # new settings: the next tick may try
+
+    async def mark_sent(self, month: str) -> None:
+        """A mail sent by hand counts: the next day's round must not send the month again."""
+        async with self._services.sessionmaker.begin() as session:
+            await session.execute(
+                update(CheckReportRow)
+                .where(
+                    CheckReportRow.id == 1,
+                    (CheckReportRow.last_sent.is_(None)) | (CheckReportRow.last_sent < month),
+                )
+                .values(last_sent=month)
+            )
 
     async def tick(self, at: datetime) -> None:
         """Called every few seconds by the check runner; never raises."""

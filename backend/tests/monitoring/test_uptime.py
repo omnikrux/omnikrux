@@ -1,7 +1,7 @@
 """Uptime per website and month (M29): seconds are counted from each run, time that was not
 measured is counted nowhere, and a check made late in the month says since when."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -117,3 +117,39 @@ async def test_the_route_lists_websites_only_and_checks_the_month(monitoring_app
 
 def test_a_float_never_lands_a_cent_low():
     assert cut(29, 100) == 29.0 and cut(5, 3) == 100.0 and cut(1, 3) == 33.33
+
+
+async def test_a_day_without_a_stop_is_measured_100(monitoring_app):
+    _, app = monitoring_app
+    s = app.state.monitoring
+    c = await made(s)
+    at = t(1, 0)
+    while at <= t(2, 0):  # the runner looks a little after next_at each time
+        await s.checks.record(c.id, GOOD, at)
+        at += timedelta(seconds=300.4)
+    [r] = await s.checks.uptime(JAN, t(2, 0))
+    assert r["measured_percent"] == 100.0
+
+
+async def test_the_hour_not_looked_at_yet_is_not_missed(monitoring_app):
+    _, app = monitoring_app
+    s = app.state.monitoring
+    c = await made(s, every_minutes=60)
+    await s.checks.record(c.id, GOOD, t(1, 0))
+    await s.checks.record(c.id, GOOD, t(1, 1))
+    [r] = await s.checks.uptime(JAN, t(1, 1, 59))
+    assert r["measured_percent"] == 100.0
+
+
+async def test_old_day_rows_go_with_any_look_of_the_day(monitoring_app):
+    _, app = monitoring_app
+    s = app.state.monitoring
+    c = await made(s)
+    async with s.sessionmaker.begin() as session:
+        session.add(
+            CheckDayRow(
+                check_id=c.id, day="2020-01-01", up=1, down=0, planned=0, ms_sum=0, ms_count=0
+            )
+        )
+    await s.checks.record(c.id, GOOD, t(3, 7, 7))
+    assert "2020-01-01" not in {x.day for x in await days(s)}

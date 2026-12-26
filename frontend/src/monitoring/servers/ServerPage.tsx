@@ -2,10 +2,9 @@
 // 1 hour to 30 days, the incidents it holds, and for someone who can change Monitoring its limits,
 // pause, a new key and removal (the name typed to confirm).
 
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
-import TimeSeriesChart from "../charts/TimeSeriesChart";
 import { newPanel, type Unit } from "../dashboards/schema";
 import type { ChartSeries } from "../dashboards/runPanel";
 import { clockTime } from "../alerts/page/words";
@@ -15,6 +14,8 @@ import { ServerLimits } from "./ServerLimits";
 import { RANGE_HOURS, RANGE_NAMES, bytes, load, percent, stateWords } from "./words";
 import v from "../alerts/silences/Silences.module.css";
 import s from "../incidents/Incidents.module.css";
+
+const ChartView = lazy(() => import("../charts")); // the chart chunk loads only when a chart is shown
 
 const CHARTS: { title: string; unit: Unit; lines: [keyof HistoryPoint, string][] }[] = [
   { title: "Processor and memory", unit: "percent", lines: [["cpu", "Processor"], ["memory", "Memory"], ["disk", "Fullest disk"]] },
@@ -39,7 +40,7 @@ function Chart({ title, unit, lines, points, range }: { title: string; unit: Uni
     <figure style={{ margin: 0 }}>
       <figcaption className={v.label}>{title}</figcaption>
       <div style={{ height: 200 }}>
-        <TimeSeriesChart panel={panel as Parameters<typeof TimeSeriesChart>[0]["panel"]} series={series} range={range} animate={false} changeId={0} editId={0} />
+        <Suspense fallback={null}><ChartView panel={panel} data={{ state: "ready", series, logs: [], problems: [], summary: { series: series.length, points: 0, tookMs: 0 }, editId: 0 }} range={range} animate={false} changeId={0} /></Suspense>
       </div>
     </figure>
   );
@@ -103,7 +104,7 @@ export function ServerPage({ id, back, openIncident }: { id: string; back(): voi
         {[f.host, f.os, f.kernel, f.cores != null && `${f.cores} cores`, f.program && `program ${f.program}`, f.boot_at && `up since ${clockTime(f.boot_at)}`, sv.last_at && `last report ${clockTime(sv.last_at)}`].filter(Boolean).join(", ")}
       </p>
       <p className={s.meta}>
-        Processor {percent(l.cpu)}, memory {percent(l.memory?.[0] != null && l.memory[1] ? (100 * l.memory[0]) / l.memory[1] : null)}, load {load(l.load?.[0])}
+        {sv.state === "silent" && sv.last_at && <>From the last report, at {clockTime(sv.last_at)}: </>}Processor {percent(l.cpu)}, memory {percent(l.memory?.[0] != null && l.memory[1] ? (100 * l.memory[0]) / l.memory[1] : null)}, load {load(l.load?.[0])}
         {l.net && <>, network in {bytes(l.net[0])}/s, out {bytes(l.net[1])}/s</>}
       </p>
       {(l.disks?.length ?? 0) > 0 && (

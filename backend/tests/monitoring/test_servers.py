@@ -368,7 +368,19 @@ async def test_omnikrux_off_for_an_hour_calls_nobody_silent_and_wakes_nobody(mon
     assert incident.title == "shop-1 has not reported for 5 minutes"
     assert len(hub.notices()) == 1
     await minutes(services, w, 126, 127, lambda m: report())
+    assert (await services.incidents.get(incident.id)).closed_at is None  # settles first
+    await minutes(services, w, 127, 157, lambda m: report())
     assert (await services.incidents.get(incident.id)).closed_at is not None
+
+
+async def test_a_server_that_drops_out_twice_keeps_one_incident_and_one_page(monitoring_app):
+    services, hub, _row, w = await watched(monitoring_app)
+    await minutes(services, w, 0, 10, lambda m: report())
+    await minutes(services, w, 10, 17)
+    await minutes(services, w, 17, 18, lambda m: report())
+    await minutes(services, w, 18, 25)
+    assert len(await opened(services)) == 1
+    assert len({n["link"] for n in hub.notices()}) == 1  # one incident, so one page
 
 
 async def test_a_number_around_its_limit_opens_one_incident(monitoring_app):
@@ -432,5 +444,24 @@ async def test_while_silent_only_silent_opens_and_the_others_stay(monitoring_app
     rows = await opened(services)
     assert {r.holds.rsplit(":", 1)[1] for r in rows} == {"disk", "silent"}
     await minutes(services, w, 30, 31, lambda m: full(50))  # back, and the disk was cleaned
-    [left] = await opened(services)
-    assert left.id == disk.id  # closed after 10 minutes under, not before
+    left = await opened(services)  # the silent one settles for 30 minutes
+    assert disk.id in {r.id for r in left}  # closed after 10 minutes under, not before
+
+
+async def test_with_the_engine_off_old_samples_go_and_a_stopped_server_reads_silent(monitoring_app):
+    http, app = monitoring_app
+    services = app.state.monitoring
+    row = await add(services)
+    assert not services.incident_watch.enabled
+    for m in (-25 * 60, -25 * 60 + 1, -60):
+        assert await services.servers.report(digest("k1"), report(), after(m))
+    services.incident_watch._pruned_at = None  # the loop already ran once at start
+    await services.incident_watch.housekeep(after(0))
+    async with services.sessionmaker() as session:
+        left = await session.scalar(select(func.count()).where(ServerSampleRow.step == MINUTE))
+    assert left == 1  # only the one inside 24 hours
+    got = (await http.get(f"{API}/{row.id}")).json()
+    assert got["state"] == "silent"
+    assert got["state_since"].startswith(
+        after(-60).strftime("%Y-%m-%dT%H:%M")
+    )  # the last report, not the day it became ok

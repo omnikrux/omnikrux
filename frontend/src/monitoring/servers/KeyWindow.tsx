@@ -8,7 +8,7 @@ import v from "../alerts/silences/Silences.module.css";
 
 export function KeyWindow({ made, close }: { made: ServerCreated; close(): void }) {
   const live = useServer(made.id).data;
-  const arrived = live && live.state !== "waiting";
+  const arrived = live?.last_at != null && (made.last_at == null || Date.parse(live.last_at) > Date.parse(made.last_at));
   return (
     <section className={v.note} aria-label="Key of the server">
       <h3 className={v.formTitle}>Install on {made.name}</h3>

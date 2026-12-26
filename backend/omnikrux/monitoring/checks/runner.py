@@ -140,6 +140,7 @@ class CheckRunner:
         self._running: set[asyncio.Task] = set()
         self._tls = ssl.create_default_context()  # built once: building it takes real time
         self._asked_at: datetime | None = None
+        self._judged_once = False  # the first answer after a start counts a restart as a gap
         self._dating = False  # one send of dates to Calendar at a time
 
     def start(self) -> None:
@@ -198,7 +199,8 @@ class CheckRunner:
             return  # judged only right after an answer, never on an old one
         except HubAnswered:  # the hub answered, with an error: it is listening
             pass
-        await self._store.listening(at)
+        await self._store.listening(at, restarted=not self._judged_once)
+        self._judged_once = True
         await self._store.late(at)
 
     async def sync_dates(self, at: datetime) -> None:
@@ -250,4 +252,4 @@ class CheckRunner:
             at = self._clock()
             # time down inside a quiet window is planned, not down (the uptime numbers)
             quiet = row.state == "failing" and await self._services.quiet.for_check(at, row.name)
-            await self._store.record(row.id, result, at, quiet=bool(quiet))
+            await self._store.record(row.id, result, at, quiet=bool(quiet), url=row.url)

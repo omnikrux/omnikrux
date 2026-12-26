@@ -96,7 +96,7 @@ function Loaded({ i, stale, ruleHref, openCheck }: { i: IncidentDetail; stale: n
           {i.proof.error && <><dt>What failed</dt><dd>{i.proof.error}{i.proof.status !== null && ` (code ${i.proof.status})`}</dd></>}
           <dt>Last worked</dt><dd>{i.proof.last_ok_at ? clockTime(i.proof.last_ok_at) : "Never, as far as OmniKrux saw"}</dd>
           <dt>Failing since</dt><dd>{clockTime(i.proof.failing_since)}</dd>
-          {i.down_seconds != null && <><dt>{i.proof.ended_at || i.closed_at ? "Was down for" : "Down for"}</dt><dd>{durationWords(i.down_seconds)}</dd></>}
+          {i.down_seconds != null && <><dt>{i.proof.ended_at || i.closed_at ? "From the first failure to the end" : "Since the first failure"}</dt><dd>{durationWords(i.down_seconds)}</dd></>}
           {i.proof.tries !== null && <><dt>Tries</dt><dd>{i.proof.tries}</dd></>}
         </dl>
       )}

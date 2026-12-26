@@ -44,7 +44,8 @@ function setup(role: "viewer" | "operator" | "admin", items: Check[], view: { ch
 describe("website words", () => {
   it("says what the check is doing", () => {
     expect(stateWords(check(), NOW)).toBe("Answers");
-    expect(stateWords(check({ state: "new" }), NOW)).toBe("Not checked yet");
+    expect(stateWords(check({ state: "new", last_at: null }), NOW)).toBe("Not checked yet");
+    expect(stateWords(check({ state: "new", last_error: "The connection was refused" }), NOW)).toBe("The first look failed, it is tried again");
     expect(stateWords(check({ paused: true }), NOW)).toBe("Paused");
     expect(stateWords(check({ state: "cert_soon", cert_ends_at: iso(5 * 86_400_000 + 1000) }), NOW)).toBe("Certificate ends in 5 days");
     expect(stateWords(check({ state: "failing" }), NOW)).toMatch(/^Not answering since /);
@@ -192,6 +193,27 @@ describe("jobs", () => {
     expect(screen.queryByText(ADDRESS)).toBeNull();
   });
 
+  it("says before the fields that a job needs a saved address, and does not send", async () => {
+    const { calls } = setup("admin", [], {}, { "GET /api/hub/address": () => json({ address: null, effective: "http://127.0.0.1:8091", needs_https: false }) });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a job" }));
+    const link = await screen.findByRole("link", { name: /Save the public address in Settings/ });
+    expect(link.getAttribute("href")).toBe("#/settings/address");
+    await user.type(screen.getByLabelText("Name"), "Backup");
+    await user.click(document.querySelector("form button[type=submit]")!);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("shows no address warning when one is saved", async () => {
+    setup("admin", [], {}, { "GET /api/hub/address": () => json({ address: "https://omni.example.com", effective: "https://omni.example.com", needs_https: false }) });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Watch a job" }));
+    await screen.findByRole("form", { name: "Add job" });
+    expect(screen.queryByRole("link", { name: /Save the public address/ })).toBeNull();
+  });
+
   it("refuses a job that runs more often than every 5 minutes before asking the server", async () => {
     const { calls } = setup("admin", []);
     const user = userEvent.setup();
@@ -239,7 +261,7 @@ describe("Uptime and Kuma import", () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Uptime" }));
-    expect(await screen.findByText(/99\.99 %, since (20 May|May 20), measured 61 % of the time, down 10 min, planned 5 min, 1 incident/)).toBeTruthy();
+    expect(await screen.findByText(/99\.99 %, since (20 May|May 20), measured 61.96 % of the time, down 10 min, planned 5 min, 1 incident/)).toBeTruthy();
     expect(screen.getByText(/jobs call in/)).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "Send last month now" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/report/send"))).toBe(true));
