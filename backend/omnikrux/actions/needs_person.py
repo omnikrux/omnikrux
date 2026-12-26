@@ -23,7 +23,9 @@ def asks_gitops(action, before, after) -> bool:
         notes = ((obj or {}).get("metadata") or {}).get("annotations") or {}
         return (obj or {}).get("operation"), notes.get(ARGO_REFRESH), notes.get(FLUX_REQUESTED)
 
-    return action in GITOPS or (any(asked(after)) and asked(after) != asked(before))
+    # an empty annotation asks too: the tools look for the key, not its value
+    asks = any(value is not None for value in asked(after))
+    return action in GITOPS or (asks and asked(after) != asked(before))
 
 
 def needs_person(action, group, kind, target, before, after) -> bool:

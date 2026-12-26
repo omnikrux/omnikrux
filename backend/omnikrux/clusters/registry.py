@@ -138,7 +138,10 @@ def _info(row: ClusterRecord) -> ClusterInfo:
 
 
 async def _read_only(session: AsyncSession, server: str) -> bool:
-    """A cluster added a second time stays read only: another record is no way around the lock."""
+    """A cluster added a second time stays read only: another record is no way around the lock.
+
+    shortcut: the same address written differently counts as another cluster, compare the clusters'
+    own ids when that matters."""
     found = select(ClusterRecord.id).where(ClusterRecord.server == server, ClusterRecord.read_only)
     return await session.scalar(found.limit(1)) is not None
 

@@ -298,7 +298,7 @@ async def _exec_shell(
             return
         except HTTPException as exc:  # locked, no reason given, or the hub can't be asked
             code = {422: 4422, 423: LOCKED_AGAIN.code}.get(exc.status_code, 1011)
-            if exc.status_code == 423:
+            if exc.status_code != 422:  # locked, or nobody can say
                 cleanup = False  # a delete is a change too; the pod ends at its own deadline
             await _fail(websocket, exc.detail["message"], code)
             return

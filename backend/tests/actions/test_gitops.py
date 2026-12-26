@@ -254,6 +254,7 @@ async def test_a_token_prepares_a_sync_and_never_applies_it(env):
         {"operation": {"sync": {"prune": True}}},
         {"metadata": {"annotations": {"argocd.argoproj.io/refresh": "hard"}}},
         {"metadata": {"annotations": {"reconcile.fluxcd.io/requestedAt": "now"}}},
+        {"metadata": {"annotations": {"argocd.argoproj.io/refresh": ""}}},
     ],
 )
 def test_the_same_request_written_by_hand_counts_too(asks):

@@ -15,7 +15,7 @@ from omnikrux.exec.debug import NODE_SHELL_LABEL
 from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.kubernetes.falco.routes import router as falco_router
 from omnikrux.kubernetes.wazuh.routes import router as wazuh_router
-from omnikrux.security.identity import HEADER, Identity, IdentityFromHub
+from omnikrux.security.identity import ACTING, HEADER, Identity, IdentityFromHub
 from omnikrux.stream_sessions import StreamSession, StreamStopped
 from tests.actions.clusters import plan, records, target
 from tests.actions.test_approvals import WHY, ask, decide, operator, replicas, switch  # noqa: F401
@@ -242,7 +242,10 @@ async def test_a_terminal_does_not_open(env):
     assert (record.action, record.outcome) == ("shell", "failed")
 
 
-async def test_a_refused_terminal_deletes_no_node_shell_pod(env):
+@pytest.mark.parametrize(("hub", "code"), [("up", 4423), ("down", 1011)])
+async def test_a_refused_terminal_deletes_no_node_shell_pod(env, unlocked, hub, code):
+    unlocked.add(hub)
+    ACTING.set(holding(env, "pat"))
     env.fakes["dev-a"].pods[("demo", "web-a")] = pod("web-a", labels={NODE_SHELL_LABEL: "true"})
     await set_lock(env)
     ws = BrowserSocket(env.app)
@@ -255,7 +258,7 @@ async def test_a_refused_terminal_deletes_no_node_shell_pod(env):
         command=None,
         cleanup_pod=True,
     )
-    assert ws.closed[0] == 4423
+    assert ws.closed[0] == code
     assert not writes(env)
 
 
