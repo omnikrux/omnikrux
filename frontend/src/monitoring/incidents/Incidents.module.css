@@ -37,6 +37,8 @@
 .eventText { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
 .eventWhen { margin: 0; color: var(--ink-3); font-size: 12px; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* a link styled as a button keeps its words in the middle at touch height */
+.buttons > a { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .proof { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; padding: 10px 14px; border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 8px; font-size: 13px; }
 .proof dt { color: var(--ink-2); }
 .proof dd { margin: 0; overflow-wrap: anywhere; }

@@ -13,7 +13,7 @@ export function MonitoringSettings() {
     </SettingsSection>
     <SettingsSection title="Status page" hint="One file for people outside, on a web host of your own.">
       <SettingsCard padded={false}>
-        <SettingsRow title="Public status page" hint="Open Incidents and choose Status page. Off until an admin sets it up.">
+        <SettingsRow title="Public status page" hint="Your website checks on a public page. An admin sets it up under Incidents, Status page.">
           <a className={a.go} href="#/monitoring/incidents">Open Incidents</a>
         </SettingsRow>
       </SettingsCard>
